@@ -21,6 +21,8 @@ pub struct QaBlock {
     pub template: String,
     pub model: String,
     pub range: String,
+    /// `origin=` attribute: where the question came from.
+    pub origin: Option<lowk_types::QaOrigin>,
     /// Header attributes this version does not know, kept in order.
     pub extra_attrs: Vec<(String, String)>,
     pub question: String,
@@ -457,6 +459,7 @@ fn parse_qa(lines: &[&str]) -> QaBlock {
         template: String::new(),
         model: String::new(),
         range: String::new(),
+        origin: None,
         extra_attrs: vec![],
         question: String::new(),
         answer: String::new(),
@@ -469,6 +472,10 @@ fn parse_qa(lines: &[&str]) -> QaBlock {
             "template" => q.template = v,
             "model" => q.model = v,
             "range" => q.range = v,
+            "origin" => match lowk_types::QaOrigin::parse(&v) {
+                Some(o) => q.origin = Some(o),
+                None => q.extra_attrs.push((k, v)),
+            },
             _ => q.extra_attrs.push((k, v)),
         }
     }
@@ -567,6 +574,9 @@ fn render_block(b: &Block, fm: &CallFm) -> String {
                 if !v.is_empty() {
                     h.push_str(&format!(" {k}={}", ws_free(v)));
                 }
+            }
+            if let Some(o) = q.origin {
+                h.push_str(&format!(" origin={}", o.as_str()));
             }
             for (k, v) in &q.extra_attrs {
                 h.push_str(&format!(" {k}={v}"));

@@ -193,6 +193,7 @@ impl Model {
                 range,
                 question,
                 answer,
+                origin,
             } => {
                 self.doc.blocks_mut().push(Block::Qa(QaBlock {
                     id: id.to_string(),
@@ -200,6 +201,7 @@ impl Model {
                     template: template.clone(),
                     model: model.clone(),
                     range: range.clone(),
+                    origin: *origin,
                     extra_attrs: vec![],
                     question: question.clone(),
                     answer: answer.clone(),

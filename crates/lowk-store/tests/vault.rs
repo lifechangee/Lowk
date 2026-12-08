@@ -65,6 +65,7 @@ fn record(v: &Vault, folder: FolderRef) -> CallMeta {
         range: "00:00:03-00:00:11".into(),
         question: "Q?".into(),
         answer: "A.".into(),
+        origin: None,
     })
     .unwrap();
     w.push(CallEntry::MyAnswer {
@@ -507,6 +508,7 @@ fn image_ask_qa_with_empty_question_is_in_the_md_and_reads_back() {
         range: "00:00:00-00:00:10".into(),
         question: String::new(),
         answer: "Ответ по скриншоту".into(),
+        origin: None,
     })
     .unwrap();
     let meta = w.finish_at("2026-10-19T10:31:12+03:00".into()).unwrap();

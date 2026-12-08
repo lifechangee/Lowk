@@ -37,6 +37,47 @@ fn readable_run(
     result
 }
 
+/// The transcript lines and the saved Q&A (call order, with «Мой ответ» where captured) a summary is built from.
+pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDigest>) {
+    let name = |s: &Speaker| match s {
+        Speaker::Me => doc.fm.speaker_me.clone(),
+        Speaker::System => doc.fm.speaker_system.clone(),
+        Speaker::Other(n) => n.clone(),
+    };
+    let mut transcript = String::new();
+    let mut qa = vec![];
+    for b in doc.blocks() {
+        match b {
+            Block::Turn { at_s, speaker, text } => {
+                transcript.push_str(&format!(
+                    "[{}] **{}:** {}\n",
+                    fmt_offset(u64::from(*at_s)),
+                    name(speaker),
+                    text
+                ));
+            }
+            Block::Marker { at_s, text } if text == "Важный момент" => {
+                transcript.push_str(&format!(
+                    "[{}] [MARKED MOMENT] {}\n",
+                    fmt_offset(u64::from(*at_s)),
+                    text
+                ));
+            }
+            Block::Qa(q) => qa.push(QaDigest {
+                question: q.question.clone(),
+                hint: q.answer.clone(),
+                my_answer: q
+                    .my_answer
+                    .as_ref()
+                    .map(|m| m.1.clone())
+                    .filter(|t| !t.trim().is_empty()),
+            }),
+            _ => {}
+        }
+    }
+    (transcript, qa)
+}
+
 impl Services {
     pub fn deepseek_models(&self) -> Result<Vec<String>> {
         let s = self.settings().llm;
@@ -63,42 +104,7 @@ impl Services {
     fn summarize_input(&self, id: &CallId) -> Result<(CallMeta, SummarizeInput)> {
         let call = self.vault.read_call(id)?;
         let doc = call_codec::parse(&call.md);
-        let name = |s: &Speaker| match s {
-            Speaker::Me => doc.fm.speaker_me.clone(),
-            Speaker::System => doc.fm.speaker_system.clone(),
-            Speaker::Other(n) => n.clone(),
-        };
-        let mut transcript = String::new();
-        let mut qa = vec![];
-        for b in doc.blocks() {
-            match b {
-                Block::Turn { at_s, speaker, text } => {
-                    transcript.push_str(&format!(
-                        "[{}] **{}:** {}\n",
-                        fmt_offset(u64::from(*at_s)),
-                        name(speaker),
-                        text
-                    ));
-                }
-                Block::Marker { at_s, text } if text == "Важный момент" => {
-                    transcript.push_str(&format!(
-                        "[{}] [MARKED MOMENT] {}\n",
-                        fmt_offset(u64::from(*at_s)),
-                        text
-                    ));
-                }
-                Block::Qa(q) => qa.push(QaDigest {
-                    question: q.question.clone(),
-                    hint: q.answer.clone(),
-                    my_answer: q
-                        .my_answer
-                        .as_ref()
-                        .map(|m| m.1.clone())
-                        .filter(|t| !t.trim().is_empty()),
-                }),
-                _ => {}
-            }
-        }
+        let (transcript, qa) = transcript_and_qa(&doc);
         let instructions = match &call.meta.folder {
             FolderRef::User(u) => self
                 .vault
@@ -310,5 +316,43 @@ mod tests {
         assert_eq!(worker.join().unwrap().unwrap_err().code, ErrorCode::LlmCancelled);
         assert!(!saved.load(Ordering::SeqCst));
         assert!(runs.lock().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    fn call_with_qa() -> String {
+        "---\nlowk: 1\ntype: call\nid: 01JC8Z3K6Q9X2M4N7R5T0V8WBD\ntitle: T\nfolder: F\nstarted: 2026-10-19T10:30:12+03:00\nscenario: assist\naudio: none\n---\n\n# T\n\n## Transcript\n\n\
+[00:00:03] **Система:** Расскажите о себе.\n\n\
+> [!lowk-qa] id=a at=00:00:05 origin=system\n> **Вопрос:** Расскажите о себе.\n> **Подсказка ИИ:** Кратко про опыт.\n> **Мой ответ:** [00:00:09] Я бэкенд-разработчик.\n\n\
+> [!lowk-qa] id=b at=00:01:00 origin=typed\n> **Вопрос:** Что такое EBITDA?\n> **Подсказка ИИ:** Прибыль до вычетов.\n\n\
+> [!lowk-qa] id=c at=00:02:00 origin=screenshot\n> **Вопрос:** (скриншот)\n> **Подсказка ИИ:** На слайде график.\n> **Мой ответ:** [00:02:05] Это рост выручки.\n"
+            .into()
+    }
+
+    #[test]
+    fn assist_summary_input_has_every_question_in_call_order_with_my_answers() {
+        let doc = call_codec::parse(&call_with_qa());
+        assert_eq!(doc.fm.scenario, Some(Scenario::Assist));
+        let (transcript, qa) = transcript_and_qa(&doc);
+        assert!(transcript.contains("Расскажите о себе."));
+        let got: Vec<_> = qa
+            .iter()
+            .map(|q| (q.question.as_str(), q.hint.as_str(), q.my_answer.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "Расскажите о себе.",
+                    "Кратко про опыт.",
+                    Some("Я бэкенд-разработчик.")
+                ),
+                ("Что такое EBITDA?", "Прибыль до вычетов.", None),
+                ("(скриншот)", "На слайде график.", Some("Это рост выручки.")),
+            ]
+        );
     }
 }

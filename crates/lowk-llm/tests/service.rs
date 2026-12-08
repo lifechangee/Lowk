@@ -477,3 +477,54 @@ fn readable_text_round_trip() {
         .unwrap()
         .contains("Do not summarize, shorten, translate"));
 }
+
+#[test]
+fn assist_summary_sends_all_qa_in_order_and_keeps_only_the_main_points() {
+    let reply: &[&str] = &[
+        "## Вопросы ко мне\n- **Первый?** → Мой ответ: раз\n\n## Главное\n- Собеседование на бэкенд\n- Обсудили опыт\n",
+    ];
+    let s = MockServer::scripted(vec![Reply::answer(reply)]);
+    let svc = CloudLlm::new(cfg(&s));
+    let mut i = input(SAMPLE_RU);
+    i.scenario = Some(lowk_types::Scenario::Assist);
+    i.qa = ["Первый?", "Второй?", "Третий?"]
+        .iter()
+        .enumerate()
+        .map(|(n, q)| QaDigest {
+            question: (*q).into(),
+            hint: format!("подсказка {n}"),
+            my_answer: (n != 1).then(|| format!("ответ {n}")),
+        })
+        .collect();
+    let sum = svc.summarize(&i, &mut |_| {}, &|| true).unwrap();
+    assert_eq!(sum.md, "## Главное\n- Собеседование на бэкенд\n- Обсудили опыт");
+    assert_eq!(sum.key_points.len(), 2);
+    assert!(sum.questions.is_empty());
+
+    let j = s.chat_requests()[0].json();
+    let sys = j["messages"][0]["content"].as_str().unwrap();
+    assert!(sys.contains("The user chose the interview kind"));
+    assert!(sys.contains("do NOT write a \"Вопросы ко мне\" section"), "{sys}");
+    let user = j["messages"][1]["content"].as_str().unwrap();
+    let at = |t: &str| user.find(t).unwrap_or_else(|| panic!("{t} missing"));
+    assert!(at("Первый?") < at("Второй?") && at("Второй?") < at("Третий?"));
+    assert!(user.contains("Me answered: ответ 0") && user.contains("Me answered: ответ 2"));
+    assert!(user.contains(
+        "2. Question: Второй?\n   AI hint shown to Me: подсказка 1\n   Me answered: (no answer recorded)"
+    ));
+}
+
+#[test]
+fn other_scenarios_keep_their_questions_section() {
+    let s = MockServer::scripted(vec![Reply::answer(RU_REPLY)]);
+    let svc = CloudLlm::new(cfg(&s));
+    let mut i = input(SAMPLE_RU);
+    i.scenario = Some(lowk_types::Scenario::Listen);
+    let sum = svc.summarize(&i, &mut |_| {}, &|| true).unwrap();
+    assert_eq!(sum.questions.len(), 2);
+    let j = s.chat_requests()[0].json();
+    assert!(!j["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("do NOT write"));
+}

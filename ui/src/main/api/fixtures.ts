@@ -84,9 +84,9 @@ const SRC_PREV = ref('call', ulid(102), 'Демо для CFO', { at_s: 1105 });
 const SRC_INSTR = ref('instructions', F_ACME, 'Инструкции папки', { pinned: true });
 
 const q4Qa: QaItem[] = [
-  { id: ulid(201), at_s: 1424, question: 'А какой у вас сейчас EBITDA margin по сегменту B2B?', question_stream: 'system', template: 'Кратко ответить', answer: '**EBITDA margin по B2B — 23,4%** за Q3 (+2,1 п.п. к Q2). Драйвер: CAC −11% после запуска partner-канала.', my_answer: 'Если коротко, около двадцати трёх процентов, плюс два пункта к прошлому кварталу.', my_answer_at_s: 1432, sources: [SRC_INSTR, SRC_MODEL, SRC_PREV] },
-  { id: ulid(202), at_s: 2481, question: 'И как объясните рост CAC в сентябре?', question_stream: 'system', template: 'Дополни мой ответ', answer: '**Добавь:** сентябрьский всплеск — разовая закупка на конференцию; без неё CAC ниже августовского на 6%.', my_answer: 'Там была разовая история с конференцией.', my_answer_at_s: 2463, sources: [SRC_INSTR, SRC_CONTRACT] },
-  { id: ulid(203), at_s: 3500, question: 'Какой срок интеграции вы можете гарантировать?', question_stream: 'system', template: 'Что сказать?', answer: 'Не обещай жёстких сроков: назови 6–8 недель при условии, что sandbox будет доступен на следующей неделе.', my_answer: 'Ориентируемся на шесть-восемь недель, если успеем со sandbox.', my_answer_at_s: 3511, sources: [SRC_BRIEF] },
+  { id: ulid(201), at_s: 1424, question: 'А какой у вас сейчас EBITDA margin по сегменту B2B?', question_stream: 'system', template: 'Кратко ответить', origin: 'system', answer: '**EBITDA margin по B2B — 23,4%** за Q3 (+2,1 п.п. к Q2). Драйвер: CAC −11% после запуска partner-канала.', my_answer: 'Если коротко, около двадцати трёх процентов, плюс два пункта к прошлому кварталу.', my_answer_at_s: 1432, sources: [SRC_INSTR, SRC_MODEL, SRC_PREV] },
+  { id: ulid(202), at_s: 2481, question: 'И как объясните рост CAC в сентябре?', question_stream: 'system', template: 'Дополни мой ответ', origin: 'typed', answer: '**Добавь:** сентябрьский всплеск — разовая закупка на конференцию; без неё CAC ниже августовского на 6%.', my_answer: 'Там была разовая история с конференцией.', my_answer_at_s: 2463, sources: [SRC_INSTR, SRC_CONTRACT] },
+  { id: ulid(203), at_s: 3500, question: 'Какой срок интеграции вы можете гарантировать?', question_stream: 'system', template: 'Что сказать?', origin: 'screenshot', answer: 'Не обещай жёстких сроков: назови 6–8 недель при условии, что sandbox будет доступен на следующей неделе. Если спросят про штрафы за срыв, ответь, что они зависят от согласованного объёма и этапов, и предложи вернуться к вопросу после уточнения scope. Заранее проверь по договору, какие SLA уже прописаны.', my_answer: null, my_answer_at_s: null, sources: [SRC_BRIEF] },
 ];
 
 const q4Shots: ShotItem[] = [
@@ -100,10 +100,14 @@ const Q4_SUMMARY = '- Цель Q4: рост выручки выше 30% без �
 const SUMMARIZED = ['0102', '0105', '0107'];
 export const summarizedIds = (calls: CallMeta[]): string[] => calls.filter((c) => SUMMARIZED.some((x) => c.id.endsWith(x))).map((c) => c.id);
 
-export function makeDetail(meta: CallMeta): CallDetail {
-  const base = { meta, keep_audio: false, model: 'DeepSeek V4.1 Flash' };
-  const n = meta.id.endsWith('0101');
-  if (n) return { ...base, summary: null, transcript: q4Transcript, qa: q4Qa, shots: q4Shots, sources: dedupeSources(q4Qa.flatMap((q) => q.sources ?? [])) };
+export const ASSIST_SUMMARY_MD = '## Главное\n- Созвон о финансовых метриках B2B: маржа, CAC, сроки интеграции.\n- На вопрос про CAC в сентябре ответил про разовую закупку на конференцию.\n- Обсудили сроки интеграции: ориентир 6–8 недель при условии доступного sandbox.';
+export const ASSIST_SUMMARY_MD_EN = '## Key points\n- A call about B2B finance metrics: margin, CAC, integration timing.\n- Explained the September CAC jump as a one-off conference purchase.\n- Discussed integration timing: 6–8 weeks, provided the sandbox is available.';
+
+/** `scenario`: QA hook (`?callScenario=`): the call finished in that scenario (the Q4 call is used as the sample). */
+export function makeDetail(meta: CallMeta, scenario: CallDetail['scenario'] = null): CallDetail {
+  const base = { meta, keep_audio: false, model: 'DeepSeek V4.1 Flash', scenario };
+  const n = meta.id.endsWith('0101') || scenario === 'assist';
+  if (n) return { ...base, summary: scenario === 'assist' ? (meta.languages[0] === 'en' ? ASSIST_SUMMARY_MD_EN : ASSIST_SUMMARY_MD) : null, transcript: q4Transcript, qa: q4Qa, shots: q4Shots, sources: dedupeSources(q4Qa.flatMap((q) => q.sources ?? [])) };
   const summary = SUMMARIZED.some((x) => meta.id.endsWith(x)) ? Q4_SUMMARY : null;
   // Other calls: a short synthetic transcript; "Weekly sync" has no AI usage at all (empty states).
   const empty = meta.id.endsWith('0103');

@@ -1,7 +1,7 @@
 <script lang="ts">
   // A finished call: tabs Transcript / Summary / Questions to AI / Screenshots / Sources; page actions in the ⋯ menu.
   import { onMount, tick } from 'svelte';
-  import type { AppError, SourceRef, LlmProviderStatus, RetxStatus, Settings } from '../../lib/ipc';
+  import type { AppError, QaOrigin, SourceRef, LlmProviderStatus, RetxStatus, Settings } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import Menu from '../../lib/components/Menu.svelte';
@@ -19,6 +19,8 @@
   import { hrefs, router } from '../router.svelte';
   import { pickLine } from '../search/util';
   import { summaryRoute } from './summary-route';
+  import QaCards from './QaCards.svelte';
+  import { pointsMarkdown, reviewText } from './review';
   import { library, ui } from '../state.svelte';
 
   let { id, at = null, match = null }: { id: string; at?: number | null; match?: string | null } = $props();
@@ -86,16 +88,20 @@
     if (ui.callTab === 'md' && detail) api.exportMarkdown(detail.meta.id).then((t) => (md = t));
   });
   // A search hit / source label opens the call at a minute: scroll to the nearest preceding line and flash it.
-  $effect(() => {
-    const t = at;
-    if (t === null || !detail) return;
+  function focusLine(t: number, m: string | null) {
     ui.callTab = 'transcript';
     void tick().then(() => {
-      const best = pickLine(detail!.transcript, t, match);
+      if (!detail) return;
+      const best = pickLine(detail.transcript, t, m);
       hitIdx = best;
       body?.querySelector<HTMLElement>(`[data-line="${best}"]`)?.scrollIntoView({ block: 'center' });
       setTimeout(() => { if (hitIdx === best) hitIdx = null; }, 2600);
     });
+  }
+  $effect(() => {
+    const t = at;
+    if (t === null || !detail) return;
+    focusLine(t, match);
   });
 
   onMount(() =>
@@ -227,11 +233,25 @@
   const byKind = (k: SourceRef['kind']) => sources.filter((s) => s.kind === k);
 
   const hasSummary = $derived(!!detail?.summary);
+  // Assist: the result tab is «Разбор вопросов» (main points + every question with the hint and my answer);
+  // «Вопросы к AI» is merged into it. Other scenarios keep «Саммари» and «Вопросы к AI».
+  const assist = $derived(detail?.scenario === 'assist');
+  const points = $derived(pointsMarkdown(sum.phase === 'streaming' ? sum.text : detail?.summary));
+  const reviewLabels = () => ({
+    title: tm('review.tab'), points: tm('review.points'), questions: tm('review.questions'), hint: tm('m.aiHint'),
+    myAnswer: tm('m.myAnswer'), noAnswer: tm('review.noAnswer'), origin: (o: QaOrigin) => tm(`review.origin.${o}`),
+  });
+  async function copyReview() {
+    if (!detail) return;
+    try { await navigator.clipboard.writeText(reviewText(detail.meta.title, detail.summary, detail.qa, reviewLabels(), clock)); ui.notify(tm('summary.copied')); }
+    catch { ui.notify(tm('summary.copyFailed')); }
+  }
+  $effect(() => { if (assist && ui.callTab === 'qa') ui.callTab = 'summary'; });
   const tabs = $derived([
     { id: 'transcript' as const, label: tm('main.transcript') },
     { id: 'readable' as const, label: 'Читаемый текст' },
-    { id: 'summary' as const, label: tm('main.summary') },
-    { id: 'qa' as const, label: tm('main.aiQuestions'), count: detail?.qa.length ?? 0 },
+    { id: 'summary' as const, label: assist ? tm('review.tab') : tm('main.summary') },
+    ...(assist ? [] : [{ id: 'qa' as const, label: tm('main.aiQuestions'), count: detail?.qa.length ?? 0 }]),
     { id: 'shots' as const, label: tm('main.screenshots'), count: detail?.shots.length ?? 0 },
     { id: 'sources' as const, label: tm('main.sources'), count: sources.length },
   ]);
@@ -346,7 +366,7 @@
             {:else if summaryNotice?.kind === 'blocked'}<small class="note warnl"><Icon name="alert" size={12} />{tm('summary.route.blocked')}</small>{/if}
             {#if sum.phase === 'streaming'}
               <div class="sh" role="status"><span class="lbl"><i class="spin"></i>{tm('summary.building')}</span><Button size="sm" onclick={cancelSummary}>{tm('common.cancel')}</Button></div>
-              {#if sum.text}<Md md={sum.text} cursor />{:else}<p class="muted">{sum.total && sum.total > 2 ? tm('summary.progress', { step: sum.step ?? 1, total: sum.total }) : tm('summary.waiting')}</p>{/if}
+              {#if sum.text}<Md md={assist ? points : sum.text} cursor />{:else}<p class="muted">{sum.total && sum.total > 2 ? tm('summary.progress', { step: sum.step ?? 1, total: sum.total }) : tm('summary.waiting')}</p>{/if}
             {:else}
               {#if sum.phase === 'error' && sum.error}
                 <div class="err" role="alert" data-testid="summary-error"><Icon name="alert" size={16} /><span>{appErrorText(sum.error)}</span>
@@ -355,17 +375,21 @@
               {/if}
               {#if detail.summary}
                 <div class="sh"><span class="lbl muted">{tm('summary.by', { model: provider?.model ?? detail.model })}</span>
-                  <span class="acts"><Button size="sm" icon="copy" onclick={copySummary}>{tm('common.copy')}</Button><Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('m.regenerate')}</Button></span></div>
-                <Md md={detail.summary} />
+                  <span class="acts"><Button size="sm" icon="copy" onclick={assist ? copyReview : copySummary}>{tm('common.copy')}</Button><Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('m.regenerate')}</Button></span></div>
+                <Md md={assist ? points : detail.summary} />
               {:else if sum.phase !== 'error'}
                 <div class="start" data-testid="summary-empty">
                   <div class="eic"><Icon name="sparkle" size={20} /></div>
-                  <h2>{tm('summary.empty.title')}</h2>
-                  <p>{tm('summary.empty.body')}</p>
+                  <h2>{assist ? tm('review.noPoints.title') : tm('summary.empty.title')}</h2>
+                  <p>{assist ? tm('review.noPoints.body') : tm('summary.empty.body')}</p>
                   {#if provider && !provider.key_present}<small class="note warnl" data-testid="summary-nokey"><Icon name="key" size={12} />{tm('summary.noKey')} <a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a></small>{/if}
                   <Button variant="primary" icon="sparkle" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('summary.create')}</Button>
                 </div>
               {/if}
+            {/if}
+            {#if assist}
+              <div class="sh"><h3 class="h6">{tm('review.questions')}</h3>{#if !detail.summary}<Button size="sm" icon="copy" onclick={copyReview}>{tm('common.copy')}</Button>{/if}</div>
+              <QaCards qa={detail.qa} onjump={(t) => focusLine(t, null)} />
             {/if}
           </div>
         {:else if ui.callTab === 'qa'}
@@ -488,6 +512,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .srctab .lead { margin: 0 0 var(--s4); color: var(--tx2); }
   .grp { margin-bottom: var(--s4); }
+  .sumbox .h6 { margin: 0; }
   .h6 { margin: 0 0 var(--s2); font: 600 var(--fs-xs) var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx3); }
   .held2 { display: flex; gap: var(--s2); align-items: flex-start; color: var(--tx2); font-size: 13px; margin: 0; }
   .held2 :global(svg) { margin-top: 2px; flex: none; }

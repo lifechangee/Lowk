@@ -28,6 +28,8 @@ import type {
   NewFolder,
   Os,
   PermKind,
+  QaOrigin,
+  Scenario,
   RecoveredCall,
   PermState,
   PinnedUsage,
@@ -81,6 +83,8 @@ export type QaItem = {
   template: string;
   my_answer: string | null;
   my_answer_at_s: number | null;
+  /** Where the question came from (system speech / my speech / typed / screenshot); absent in calls saved before it was recorded. */
+  origin?: QaOrigin | null;
   /** What the answer was grounded on (`llm://sources`): documents, previous calls, instructions. */
   sources?: SourceRef[];
   /** Chunks withheld because the folder is local-only (`allow_cloud = false`). */
@@ -104,6 +108,8 @@ export type CallDetail = {
   transcript: Utterance[];
   qa: QaItem[];
   shots: ShotItem[];
+  /** Scenario active when the call ended; Assist calls get «Разбор вопросов» as their result tab. */
+  scenario?: Scenario | null;
   keep_audio: boolean;
   /** Answering model shown in the properties pane. */
   model: string;
