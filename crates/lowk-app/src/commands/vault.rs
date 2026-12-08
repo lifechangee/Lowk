@@ -202,6 +202,8 @@ pub struct QaItem {
     pub template: String,
     pub my_answer: Option<String>,
     pub my_answer_at_s: Option<u32>,
+    /// Where the question came from; `None` for calls saved before it was recorded.
+    pub origin: Option<QaOrigin>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -223,6 +225,8 @@ pub struct CallDetail {
     pub transcript: Vec<Utterance>,
     pub qa: Vec<QaItem>,
     pub shots: Vec<ShotItem>,
+    /// Scenario active when the call ended (front-matter); decides the result tab.
+    pub scenario: Option<Scenario>,
     pub keep_audio: bool,
     pub model: String,
 }
@@ -237,6 +241,7 @@ fn detail(meta: CallMeta, md: &str, templates: &[Template], lang_ru: bool) -> Ca
         transcript: vec![],
         qa: vec![],
         shots: vec![],
+        scenario: doc.fm.scenario,
         meta,
     };
     for b in doc.blocks() {
@@ -276,11 +281,16 @@ fn detail(meta: CallMeta, md: &str, templates: &[Template], lang_ru: bool) -> Ca
                     id: q.id.clone(),
                     at_s: q.at_s,
                     question: q.question.clone(),
-                    question_stream: Stream::System,
+                    question_stream: if q.origin == Some(QaOrigin::Me) {
+                        Stream::Me
+                    } else {
+                        Stream::System
+                    },
                     answer: q.answer.clone(),
                     template: name,
                     my_answer: q.my_answer.as_ref().map(|m| m.1.clone()),
                     my_answer_at_s: q.my_answer.as_ref().map(|m| m.0),
+                    origin: q.origin,
                 });
             }
             Block::Image(i) => d.shots.push(ShotItem {
@@ -525,4 +535,38 @@ pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportS
 #[specta::specta]
 pub fn import_vault(st: State<'_, Shared>, src: String) -> Result<ImportSummary> {
     import_any(&st, &PathBuf::from(src))
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn call_detail_carries_the_scenario_and_where_each_question_came_from() {
+        let md = "---\nlowk: 1\ntype: call\nid: 01JC8Z3K6Q9X2M4N7R5T0V8WBD\ntitle: T\nfolder: F\nstarted: 2026-10-19T10:30:12+03:00\nscenario: assist\naudio: none\n---\n\n# T\n\n## Transcript\n\n\
+> [!lowk-qa] id=a at=00:00:05 origin=system\n> **Вопрос:** Q1\n> **Подсказка ИИ:** A1\n\n\
+> [!lowk-qa] id=b at=00:01:00 origin=typed\n> **Вопрос:** Q2\n> **Подсказка ИИ:** A2\n\n\
+> [!lowk-qa] id=c at=00:02:00\n> **Вопрос:** Q3\n> **Подсказка ИИ:** A3\n";
+        let meta = CallMeta {
+            id: Ulid::new(),
+            title: "T".into(),
+            folder: FolderRef::Unsorted,
+            started: "2026-10-19T10:30:12+03:00".into(),
+            ended: None,
+            duration_s: None,
+            languages: vec![],
+            tags: vec![],
+            sources: CallSources {
+                me: None,
+                system: None,
+            },
+            stt_engine: None,
+            path: String::new(),
+            deleted: false,
+        };
+        let d = detail(meta, md, &[], true);
+        assert_eq!(d.scenario, Some(Scenario::Assist));
+        let o: Vec<_> = d.qa.iter().map(|q| q.origin).collect();
+        assert_eq!(o, [Some(QaOrigin::System), Some(QaOrigin::Typed), None]);
+    }
 }

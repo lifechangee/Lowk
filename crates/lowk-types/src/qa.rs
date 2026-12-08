@@ -24,6 +24,40 @@ pub enum MyAnswerState {
     Closed,
 }
 
+/// Where the question of a Q&A came from (saved with the call, shown in the review).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum QaOrigin {
+    /// The other side's speech (System stream).
+    System,
+    /// My own speech (Me stream), used when nobody else spoke since the last Ask.
+    Me,
+    /// Typed into the Ask field.
+    Typed,
+    /// Nothing typed or said: the question is the queued screenshot.
+    Screenshot,
+}
+
+impl QaOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Me => "me",
+            Self::Typed => "typed",
+            Self::Screenshot => "screenshot",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "system" => Self::System,
+            "me" => Self::Me,
+            "typed" => Self::Typed,
+            "screenshot" => Self::Screenshot,
+            _ => return None,
+        })
+    }
+}
+
 /// One question/hint/answer triple.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct QaRecord {

@@ -92,6 +92,7 @@ struct Core {
     range_from: MonoNs,
     last_materialize: MonoNs,
     pending_q: HashMap<QaId, String>,
+    pending_origin: HashMap<QaId, QaOrigin>,
     /// Folder of the call being recorded (retrieval scope, local-only policy).
     folder: FolderRef,
     /// Chunk ids already sent to the model in this call, and whether a first Ask succeeded.
@@ -139,6 +140,7 @@ impl Core {
             range_from: 0,
             last_materialize: 0,
             pending_q: HashMap::new(),
+            pending_origin: HashMap::new(),
             folder: FolderRef::Unsorted,
             sent_chunks: vec![],
             cite_docs: vec![],
@@ -721,7 +723,7 @@ impl Session {
         }
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
-        let (delta, prev_cursor, question, my_answer, folder, call, first_turn, sent, cite_docs) = {
+        let (delta, prev_cursor, question, origin, my_answer, folder, call, first_turn, sent, cite_docs) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -740,11 +742,10 @@ impl Session {
             if template.id != "recap" {
                 c.llm_cursor = c.transcript.next_seq();
             }
-            let question = req
-                .typed_text
-                .clone()
-                .filter(|t| !t.trim().is_empty())
-                .or_else(|| {
+            let typed = req.typed_text.clone().filter(|t| !t.trim().is_empty());
+            let (question, origin) = match typed {
+                Some(t) => (Some(t), Some(QaOrigin::Typed)),
+                None => {
                     let pick = |sys_only: bool| {
                         delta
                             .iter()
@@ -753,8 +754,12 @@ impl Session {
                             .find(|l| !sys_only || l.stream == Stream::System)
                             .map(|l| l.text.clone())
                     };
-                    pick(true).or_else(|| pick(false))
-                });
+                    match pick(true) {
+                        Some(t) => (Some(t), Some(QaOrigin::System)),
+                        None => (pick(false), Some(QaOrigin::Me)),
+                    }
+                }
+            };
             let my = if template.needs_my_answer {
                 c.qa.current_answer().map(str::to_owned)
             } else {
@@ -771,6 +776,7 @@ impl Session {
                 delta,
                 prev,
                 question.unwrap_or_default(),
+                origin,
                 my,
                 c.folder.clone(),
                 c.state.call,
@@ -779,7 +785,8 @@ impl Session {
                 c.cite_docs.clone(),
             )
         };
-        inner.qa_begin(qa_id, req_id, &question, now_mono_ns());
+        let origin = origin.filter(|_| !question.trim().is_empty());
+        inner.qa_begin(qa_id, req_id, &question, origin, now_mono_ns());
         let cancelled = Arc::new(AtomicBool::new(false));
         *inner.ask_cancel.lock().unwrap() = Some(cancelled.clone());
         let typed_text = req.typed_text;
@@ -791,6 +798,7 @@ impl Session {
                     let mut c = me.core();
                     c.llm_cursor = prev_cursor;
                     c.pending_q.remove(&qa_id);
+                    c.pending_origin.remove(&qa_id);
                     c.qa.discard(&qa_id);
                     drop(c);
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
@@ -813,7 +821,9 @@ impl Session {
                         UiLanguage::En => "(screenshot)",
                         _ => "(скриншот)",
                     };
-                    me.core().pending_q.insert(qa_id, label.to_owned());
+                    let mut c = me.core();
+                    c.pending_q.insert(qa_id, label.to_owned());
+                    c.pending_origin.insert(qa_id, QaOrigin::Screenshot);
                 }
                 let pack = match &folder {
                     _ if template.id == "recap" => ContextPack::default(),
@@ -1546,7 +1556,14 @@ impl Inner {
         self.flush(out);
     }
 
-    fn qa_begin(&self, qa_id: QaId, req_id: ReqId, question: &str, armed_at: MonoNs) {
+    fn qa_begin(
+        &self,
+        qa_id: QaId,
+        req_id: ReqId,
+        question: &str,
+        origin: Option<QaOrigin>,
+        armed_at: MonoNs,
+    ) {
         let mut out = Out::default();
         {
             let mut c = self.core();
@@ -1557,6 +1574,9 @@ impl Inner {
                 c.absorb_qa(o, &mut out);
             }
             c.pending_q.insert(qa_id, question.to_owned());
+            if let Some(o) = origin {
+                c.pending_origin.insert(qa_id, o);
+            }
         }
         out.events.push(AppEvent::Llm(LlmEvent::Start { req_id, qa_id }));
         self.flush(out);
@@ -1582,6 +1602,7 @@ impl Inner {
         {
             let mut c = self.core();
             let question = c.pending_q.remove(&qa_id).unwrap_or_default();
+            let origin = c.pending_origin.remove(&qa_id);
             if let Some(clock) = c.clock {
                 let range = format!(
                     "{}-{}",
@@ -1599,6 +1620,7 @@ impl Inner {
                     range,
                     question: question.clone(),
                     answer: answer.clone(),
+                    origin,
                 });
             }
             c.qa.set_hint(&qa_id, answer);
@@ -1634,7 +1656,13 @@ impl Inner {
             ReplayKind::Stt(ev) => self.ingest(rebase(ev, t0)),
             ReplayKind::HintStart { qa, question } => {
                 let (q, r) = ids(*qa);
-                self.qa_begin(q, r, question, t0 + item.at_ms * NS_PER_MS);
+                self.qa_begin(
+                    q,
+                    r,
+                    question,
+                    Some(QaOrigin::System),
+                    t0 + item.at_ms * NS_PER_MS,
+                );
             }
             ReplayKind::HintDelta { qa, text } => {
                 self.bus.emit(AppEvent::Llm(LlmEvent::Delta {

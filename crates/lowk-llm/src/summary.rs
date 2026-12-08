@@ -510,8 +510,17 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
         ""
     };
     let kind_rule = hint.map_or(String::new(), |k| format!("\nThe user chose the {k} kind. Use this kind instead of guessing; include relevant Q&A even if it arose in another scenario."));
+    let assist_rule = if input.scenario == Some(lowk_types::Scenario::Assist) {
+        format!(
+            "\nThe app lists every question with its hint and Me's answer itself: do NOT write a \"{}\" section. Write \"## {}\" with 3 to 5 bullets: the main points of the call.",
+            lang.headings().questions,
+            lang.headings().key_points
+        )
+    } else {
+        String::new()
+    };
     l.append_system(&format!(
-        "{SUMMARY_SYSTEM}\n{}{multi_rule}{kind_rule}{marker_rule}",
+        "{SUMMARY_SYSTEM}\n{}{multi_rule}{kind_rule}{assist_rule}{marker_rule}",
         lang_rules(lang)
     ));
     l.append_user(&user_prompt(input, body_tag, &body));
@@ -534,10 +543,34 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
         out.model.clone()
     };
     let mut s = parse_summary_checked(&out.text, lang, &input_text(input))?;
+    if input.scenario == Some(lowk_types::Scenario::Assist) {
+        drop_questions_section(&mut s);
+    }
     s.call = input.call;
     s.model = model;
     s.generated_at = now_rfc3339();
     Ok(s)
+}
+
+/// Assist: the app shows the questions itself (from the saved Q&A), so a questions section the model wrote
+/// anyway is dropped, unless it is all there is.
+fn drop_questions_section(s: &mut Summary) {
+    if s.sections.iter().all(|g| kind_of(&g.heading) == Kind::Questions) {
+        return;
+    }
+    s.sections.retain(|g| kind_of(&g.heading) != Kind::Questions);
+    s.questions.clear();
+    let mut keep = true;
+    let mut out: Vec<&str> = vec![];
+    for line in s.md.lines() {
+        if let Some(h) = line.trim().strip_prefix("## ") {
+            keep = kind_of(h.trim().trim_matches('*').trim()) != Kind::Questions;
+        }
+        if keep {
+            out.push(line);
+        }
+    }
+    s.md = out.join("\n").trim_end().to_string();
 }
 
 /// Everything untrusted that went into the prompt (transcript and Q&A), for the injection checks.
@@ -994,6 +1027,23 @@ mod tests {
         assert_eq!(s.questions[0].my_answer.as_deref(), Some("хотел расти"));
         assert_eq!(s.questions[1].my_answer, None);
         assert_eq!(s.key_points, ["Собеседование на роль бэкенда"]);
+    }
+
+    #[test]
+    fn assist_drops_a_questions_section_the_app_shows_itself() {
+        let raw = "## Вопросы ко мне и мои ответы\n- **Почему вы ушли?** → Мой ответ: хотел расти\n\n## Главное\n- Собеседование на роль бэкенда\n- Обсудили Rust\n";
+        let mut s = parse_summary(raw, Lang::Ru).unwrap();
+        drop_questions_section(&mut s);
+        assert!(s.questions.is_empty());
+        assert_eq!(s.sections.len(), 1);
+        assert_eq!(
+            s.md,
+            "## Главное\n- Собеседование на роль бэкенда\n- Обсудили Rust"
+        );
+        // only questions: kept as is rather than an empty review
+        let mut only = parse_summary("## Questions to me\n- **Why?** → My answer: —\n", Lang::En).unwrap();
+        drop_questions_section(&mut only);
+        assert_eq!(only.questions.len(), 1);
     }
 
     #[test]

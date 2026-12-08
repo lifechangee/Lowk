@@ -179,6 +179,9 @@ pub enum CallEntry {
         range: String,
         question: String,
         answer: String,
+        /// Where the question came from; `None` for calls saved before this was recorded.
+        #[serde(default)]
+        origin: Option<crate::QaOrigin>,
     },
     Image {
         at_s: u32,
