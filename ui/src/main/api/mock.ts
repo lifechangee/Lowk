@@ -2,7 +2,7 @@
 // for every command the backend has not wired yet. Mutations are real within the page's life.
 import type { AboutInfo, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
-import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, summarizedIds } from './fixtures';
+import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, summarizedIds } from './fixtures';
 import { CommandError, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
@@ -183,8 +183,11 @@ export class MockBackend implements Backend {
     const meta = this.#calls.find((c) => c.id === id);
     if (!meta) return null;
     let d = this.#details.get(id);
-    if (!d) { d = makeDetail(meta); this.#details.set(id, d); }
-    return { ...structuredClone(d), meta: structuredClone(meta), summary: this.#summaries.has(id) ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
+    const scenario = this.#callScenario();
+    if (!d) { d = makeDetail(meta, scenario); this.#details.set(id, d); }
+    // `?callScenario=assist` shows the call as a finished Assist call: its summary (main points) is already there.
+    const summarized = this.#summaries.has(id) || (scenario === 'assist' && !!d.summary);
+    return { ...structuredClone(d), meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
   }
   async callImage(id: string, relPath: string): Promise<string> {
     const detail = await this.callGet(id);
@@ -752,7 +755,11 @@ export class MockBackend implements Backend {
   }
 
   // ================= summary, provider =================
-  #summaryFor(meta: CallMeta): string { return meta.languages[0] === 'en' ? SUMMARY_MD_EN : SUMMARY_MD; }
+  #callScenario(): CallDetail['scenario'] { const v = qp('callScenario'); return v === 'listen' || v === 'assist' || v === 'run' ? v : null; }
+  #summaryFor(meta: CallMeta): string {
+    const en = meta.languages[0] === 'en';
+    return this.#callScenario() === 'assist' ? (en ? ASSIST_SUMMARY_MD_EN : ASSIST_SUMMARY_MD) : en ? SUMMARY_MD_EN : SUMMARY_MD;
+  }
   #sumEmit(e: SummaryEvent): void { for (const f of this.#sumSubs) f(e); }
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void { this.#sumSubs.add(cb); return () => this.#sumSubs.delete(cb); }
   #readableCancelled = new Set<string>();

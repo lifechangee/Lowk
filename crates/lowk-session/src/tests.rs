@@ -1813,3 +1813,50 @@ fn screenshot_is_saved_at_capture_and_reused_by_ask() {
     assert!(r.store.entries.lock().unwrap().iter().any(|e| matches!(e, CallEntry::Image { rel_path, source, .. } if *rel_path == path && source.starts_with("ask:"))));
     r.session.stop().unwrap();
 }
+
+fn qa_origins(r: &Rig) -> Vec<(String, Option<QaOrigin>)> {
+    r.store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            CallEntry::Qa { question, origin, .. } => Some((question.clone(), *origin)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn saved_qa_remembers_where_the_question_came_from() {
+    let r = rig(|d| d.hints = Arc::new(StubHints("Подсказка.".into())));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    r.session.ask(brief(Some("Что такое EBITDA?"))).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    assert_eq!(
+        qa_origins(&r),
+        [
+            ("Расскажите о себе.".to_string(), Some(QaOrigin::System)),
+            ("Что такое EBITDA?".to_string(), Some(QaOrigin::Typed)),
+        ]
+    );
+}
+
+#[test]
+fn a_screenshot_only_question_is_saved_with_the_screenshot_origin() {
+    let (r, _shots, _hints) = shot_rig(false);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let got = qa_origins(&r);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].1, Some(QaOrigin::Screenshot));
+}

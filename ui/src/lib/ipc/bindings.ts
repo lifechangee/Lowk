@@ -504,12 +504,16 @@ export type CallDetail = {
 	transcript: Utterance[],
 	qa: QaItem[],
 	shots: ShotItem[],
+	/**  Scenario active when the call ended (front-matter); decides the result tab. */
+	scenario: Scenario | null,
 	keep_audio: boolean,
 	model: string,
 };
 
 /**  What `CallWriter::push` accepts. */
-export type CallEntry = { type: "final"; event: SttEvent } | { type: "qa"; id: Ulid; at_s: number; template: string; model: string; range: string; question: string; answer: string } | { type: "image"; at_s: number; rel_path: string; source: string; caption: string } | 
+export type CallEntry = { type: "final"; event: SttEvent } | { type: "qa"; id: Ulid; at_s: number; template: string; model: string; range: string; question: string; answer: string; 
+/**  Where the question came from; `None` for calls saved before this was recorded. */
+origin?: QaOrigin | null } | { type: "image"; at_s: number; rel_path: string; source: string; caption: string } | 
 /**  A state-change line in the transcript (e.g. «Микрофон выключен»), stamped with the call time. */
 { type: "marker"; at_s: number; text: string } | { type: "my_answer"; qa_id: Ulid; at_s: number; text: string };
 
@@ -1270,7 +1274,20 @@ export type QaItem = {
 	template: string,
 	my_answer: string | null,
 	my_answer_at_s: number | null,
+	/**  Where the question came from; `None` for calls saved before it was recorded. */
+	origin: QaOrigin | null,
 };
+
+/**  Where the question of a Q&A came from (saved with the call, shown in the review). */
+export type QaOrigin = 
+/**  The other side's speech (System stream). */
+"system" | 
+/**  My own speech (Me stream), used when nobody else spoke since the last Ask. */
+"me" | 
+/**  Typed into the Ask field. */
+"typed" | 
+/**  Nothing typed or said: the question is the queued screenshot. */
+"screenshot";
 
 /**  One question/hint/answer triple. */
 export type QaRecord = {

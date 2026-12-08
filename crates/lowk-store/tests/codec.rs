@@ -205,6 +205,7 @@ fn s6_lines_are_ordered_by_audio_time_not_by_final_arrival() {
         range: "00:00:00-00:00:50".into(),
         question: "q".into(),
         answer: "a".into(),
+        origin: None,
     })
     .unwrap();
     w.push(fin(Stream::Me, 1, 20, 30, "Мой ответ раньше.")).unwrap();
@@ -304,4 +305,50 @@ fn scenario_frontmatter_roundtrips_and_old_calls_have_none() {
         let text = call_codec::render(&doc);
         assert_eq!(call_codec::parse(&text).fm.scenario, Some(scenario));
     }
+}
+
+#[test]
+fn qa_origin_roundtrips_and_an_unknown_origin_is_kept() {
+    let src = "---\nlowk: 1\ntype: call\nid: 01JC8Z3K6Q9X2M4N7R5T0V8WBD\ntitle: T\nfolder: F\nstarted: 2026-10-19T10:30:12+03:00\naudio: none\n---\n\n# T\n\n## Transcript\n\n> [!lowk-qa] id=a at=00:00:24 template=brief model=m range=00:00:03-00:00:23 origin=typed\n> **Вопрос:** Q1\n> **Подсказка ИИ:** A1\n\n> [!lowk-qa] id=b at=00:00:30 origin=future\n> **Вопрос:** Q2\n> **Подсказка ИИ:** A2\n";
+    let doc = call_codec::parse(src);
+    let qa: Vec<_> = doc
+        .blocks()
+        .iter()
+        .filter_map(|b| match b {
+            Block::Qa(q) => Some(q.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(qa[0].origin, Some(lowk_types::QaOrigin::Typed));
+    assert_eq!(qa[1].origin, None);
+    assert_eq!(qa[1].extra_attrs, [("origin".to_string(), "future".to_string())]);
+    let out = call_codec::render(&doc);
+    for line in src.lines().filter(|l| l.starts_with("> [!lowk-qa]")) {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+}
+
+#[test]
+fn writer_persists_the_qa_origin_in_the_call_file() {
+    let mut doc = call_codec::parse(&fixture("call_minimal.md"));
+    let q = call_codec::QaBlock {
+        id: "x".into(),
+        at_s: 5,
+        template: "brief".into(),
+        model: "m".into(),
+        range: String::new(),
+        origin: Some(lowk_types::QaOrigin::Screenshot),
+        extra_attrs: vec![],
+        question: "(скриншот)".into(),
+        answer: "a".into(),
+        my_answer: None,
+    };
+    doc.blocks_mut().push(Block::Qa(q));
+    let md = call_codec::render(&doc);
+    assert!(md.contains("origin=screenshot"), "{md}");
+    let back = call_codec::parse(&md);
+    assert!(back
+        .blocks()
+        .iter()
+        .any(|b| matches!(b, Block::Qa(q) if q.origin == Some(lowk_types::QaOrigin::Screenshot))));
 }
