@@ -215,6 +215,7 @@ fn hint_req(
         pack,
         first_turn: first,
         sent_chunk_ids: vec![],
+        cite_docs: vec![],
         folder: folder.clone(),
         call: Some(Ulid::new()),
         cancelled: Arc::new(AtomicBool::new(false)),

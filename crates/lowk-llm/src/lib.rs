@@ -23,7 +23,7 @@ pub use local::{
 };
 pub use netcheck::{check as net_check, CHECK_URL as NET_CHECK_URL};
 pub use probe::{list_providers, probe_fastest_provider, ProbeOptions, ProbeResult, ProbeSample};
-pub use prompt::{BuildInput, BuiltTurn, ImagePart, PromptBuilder, SYSTEM_PROMPT};
+pub use prompt::{BuildInput, BuiltTurn, DocKey, ImagePart, PromptBuilder, SYSTEM_PROMPT};
 pub use sse::{SseEvent, SseParser};
 pub use summary::{parse_summary, part_range, pick_language, split_parts, split_parts_timed, Lang};
 

@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
-  import { splitBold } from './store.svelte';
+  import { answerParts } from './cite';
   import { et, ot } from './i18n';
   import { copyPlainAnswer } from './clipboard';
   import { follow } from './follow';
-  import { groupSources } from './source-groups';
+  import { answerChips } from './source-groups';
 
   let { store, source }: { store: OverlayStore; source?: OverlaySource } = $props();
   const ERR_KEYS: Record<string, Parameters<typeof ot>[0]> = {
@@ -18,8 +18,8 @@
   };
   const errKey = $derived(ERR_KEYS[store.errorCode ?? ''] ?? 'overlay.answer.error');
   const lang = $derived(store.lang);
-  const sources = $derived(groupSources(store.sources, lang));
-  const parts = $derived(splitBold(store.answer));
+  const parts = $derived(answerParts(store.answer, (n) => n in store.citeRefs, store.streaming));
+  const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
   const order = ['question', 'hint', 'my'] as const;
   const idx = $derived(order.indexOf(store.stage));
   const labels = ['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const;
@@ -57,7 +57,7 @@
       {:else if !store.hasAnswered}
         <span class="empty">{ot('overlay.answer.empty', lang, { key: store.keys.ask })}</span>
       {:else}
-        {#each parts as p, i (i)}{#if p.bold}<b>{p.text}</b>{:else}{p.text}{/if}{/each}{#if store.streaming}<span class="caret"></span>{/if}
+        {#each parts as p, i (i)}{#if p.cite !== undefined}<button class="cite" type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else if p.bold}<b>{p.text}</b>{:else}{p.text}{/if}{/each}{#if store.streaming}<span class="caret"></span>{/if}
       {/if}
     </div>
       {#if !store.streaming}

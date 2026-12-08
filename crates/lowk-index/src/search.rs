@@ -64,6 +64,7 @@ impl Row {
             heading_path: self.heading.clone(),
             chunk_id: Some(self.cid.clone()),
             pinned: self.pinned,
+            cite: None,
         }
     }
 }
