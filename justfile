@@ -25,6 +25,7 @@ worker:
 build: setup worker
     #!/usr/bin/env bash
     set -euo pipefail
+    root=$(pwd)
     cd crates/lowk-app
     cfg=(--config tauri.bundle.conf.json)
     # Default to the trusted "Lowk Dev" identity when it exists (stable TCC + keychain grants across rebuilds).
@@ -42,6 +43,7 @@ build: setup worker
       if ! command -v meson >/dev/null || ! command -v ninja >/dev/null; then uv tool install meson && uv tool install ninja; fi
       feat=(-- --features aec)
     fi
+    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "${CARGO_TARGET_DIR:-$root/target}"; fi
     cargo tauri build "${cfg[@]}" --bundles app ${feat[@]+"${feat[@]}"}
     cd ../..
     if [ "$(uname -s)" = Darwin ]; then tools/sign-bundle.sh; fi
@@ -100,6 +102,7 @@ qa-bundle *args:
 build-qa: setup worker
     #!/usr/bin/env bash
     set -euo pipefail
+    root=$(pwd)
     cd crates/lowk-app
     cfg=(--config tauri.bundle.conf.json)
     if [ -z "${LOWK_SIGN_IDENTITY+x}" ] && [ "$(uname -s)" = Darwin ] \
@@ -112,6 +115,7 @@ build-qa: setup worker
     feat=(--features aec,qa)
     export PATH="$HOME/.local/bin:$PATH"
     if ! command -v meson >/dev/null || ! command -v ninja >/dev/null; then uv tool install meson && uv tool install ninja; fi
+    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "${CARGO_TARGET_DIR:-$root/target}"; fi
     cargo tauri build --debug "${cfg[@]}" --bundles app -- "${feat[@]}"
     cd ../..
     tools/sign-bundle.sh target/debug/bundle/macos/Lowk.app
