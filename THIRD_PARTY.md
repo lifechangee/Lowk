@@ -53,7 +53,7 @@ Models are not part of the app: they are downloaded on demand from the source be
 | style-mod | 4.1.4 | MIT | <https://code.haverbeke.berlin/marijn/style-mod> |
 | w3c-keyname | 2.2.8 | MIT | <https://github.com/marijnh/w3c-keyname#readme> |
 
-## Rust crates in the app (701)
+## Rust crates in the app (704)
 
 | Crate | Version | Licence | Repository |
 |---|---|---|---|
@@ -118,13 +118,14 @@ Models are not part of the app: they are downloaded on demand from the source be
 | bytes | 1.12.1 | MIT | <https://github.com/tokio-rs/bytes> |
 | cairo-rs | 0.18.5 | MIT | <https://github.com/gtk-rs/gtk-rs-core> |
 | cairo-sys-rs | 0.18.2 | MIT | <https://github.com/gtk-rs/gtk-rs-core> |
-| calamine | 0.38.0 | MIT | <https://github.com/tafia/calamine> |
+| calamine | 0.39.0 | MIT | <https://github.com/tafia/calamine> |
 | camino | 1.2.6 | MIT OR Apache-2.0 | <https://github.com/camino-rs/camino> |
 | cargo-platform | 0.1.9 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cargo> |
 | cargo_metadata | 0.19.2 | MIT | <https://github.com/oli-obk/cargo_metadata> |
 | cbc | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | cesu8 | 1.1.0 | Apache-2.0/MIT | <https://github.com/emk/cesu8-rs> |
 | cfb | 0.14.0 | MIT | <https://github.com/mdsteele/rust-cfb> |
+| cfb | 0.16.0 | MIT | <https://github.com/mdsteele/rust-cfb> |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/stream-ciphers> |
 | chardetng | 1.0.0 | Apache-2.0 OR MIT | <https://github.com/hsivonen/chardetng> |
@@ -139,7 +140,8 @@ Models are not part of the app: they are downloaded on demand from the source be
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/concurrent-queue> |
 | const-oid | 0.10.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | constant_time_eq | 0.4.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | <https://github.com/cesarb/constant_time_eq> |
-| cookie | 0.18.2 | MIT OR Apache-2.0 | <https://github.com/SergioBenitez/cookie-rs> |
+| constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | <https://codeberg.org/cesarb/constant_time_eq> |
+| cookie | 0.18.3 | MIT OR Apache-2.0 | <https://github.com/SergioBenitez/cookie-rs> |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
@@ -224,7 +226,7 @@ Models are not part of the app: they are downloaded on demand from the source be
 | foreign-types | 0.5.0 | MIT/Apache-2.0 | <https://github.com/sfackler/foreign-types> |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | <https://github.com/sfackler/foreign-types> |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | <https://github.com/sfackler/foreign-types> |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | fsevent-sys | 4.1.0 | MIT | <https://github.com/octplane/fsevent-rust/tree/master/fsevent-sys> |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
@@ -508,7 +510,7 @@ Models are not part of the app: they are downloaded on demand from the source be
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | <https://github.com/dtolnay/serde-repr> |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | serde_spanned | 1.1.2 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
@@ -623,7 +625,7 @@ Models are not part of the app: they are downloaded on demand from the source be
 | try-lock | 0.2.5 | MIT | <https://github.com/seanmonstar/try-lock> |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
 | tungstenite | 0.30.0 | MIT OR Apache-2.0 | <https://github.com/snapview/tungstenite-rs> |
-| typed-path | 0.12.4 | MIT OR Apache-2.0 | <https://github.com/chipsenkbeil/typed-path> |
+| typed-path | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/chipsenkbeil/typed-path> |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | <https://github.com/dtolnay/typeid> |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | <https://github.com/paholg/typenum> |
 | uds_windows | 1.2.1 | MIT | <https://github.com/haraldh/rust_uds_windows> |
@@ -637,7 +639,7 @@ Models are not part of the app: they are downloaded on demand from the source be
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
 | ureq | 3.4.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
 | ureq-proto | 0.6.5 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
-| url | 2.5.8 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| url | 2.5.9 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | urlpattern | 0.6.0 | MIT | <https://github.com/denoland/rust-urlpattern> |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT | <https://github.com/hsivonen/utf8_iter> |
@@ -746,10 +748,11 @@ Models are not part of the app: they are downloaded on demand from the source be
 | zerofrom | 0.1.8 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | zeroize | 1.9.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
+| zeroize_derive | 1.5.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | zerotrie | 0.2.5 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | zerovec | 0.11.8 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | zerovec-derive | 0.11.6 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
-| zip | 9.0.5 | MIT | <https://github.com/zip-rs/zip2> |
+| zip | 9.9.0 | MIT | <https://github.com/zip-rs/zip2> |
 | zlib-rs | 0.6.8 | Zlib | <https://github.com/trifectatechfoundation/zlib-rs> |
 | zmij | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
 | zopfli | 0.8.4 | Apache-2.0 | <https://github.com/zopfli-rs/zopfli> |
@@ -759,9 +762,10 @@ Models are not part of the app: they are downloaded on demand from the source be
 | zvariant_derive | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zvariant_utils | 4.2.0 | MIT | <https://github.com/z-galaxy/zbus/> |
 
-## Rust crates in the speech worker only (2)
+## Rust crates in the speech worker only (3)
 
 | Crate | Version | Licence | Repository |
 |---|---|---|---|
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | transcribe-cpp | 0.4.0 | MIT | <https://github.com/handy-computer/transcribe.cpp> |
 | transcribe-cpp-sys | 0.4.0 | MIT | <https://github.com/handy-computer/transcribe.cpp> |
