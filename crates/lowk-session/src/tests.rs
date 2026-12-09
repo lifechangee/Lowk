@@ -598,6 +598,18 @@ fn failed_ask_emits_error_and_arms_nothing() {
 }
 
 #[test]
+fn stored_answers_carry_no_citation_markers() {
+    let r = rig(|d| d.hints = Arc::new(StubHints("Ставка 5% [2]. Ещё [1][3] факт.".into())));
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("Какая ставка?"))).unwrap();
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Ставка 5%. Ещё факт.")));
+}
+
+#[test]
 fn ask_takes_the_question_from_the_utterance_still_being_spoken() {
     // Regression: the user presses Ask while the interviewer is still mid-question. The question
     // must be that partial, not the previous (final) sentence.
@@ -806,6 +818,7 @@ impl HintGenerator for SeenHints {
         self.seen.lock().unwrap().push(req.clone());
         let mut ids = vec![];
         let mut srcs = vec![];
+        let mut cites = req.cite_docs.clone();
         for c in req
             .pack
             .instructions
@@ -814,6 +827,10 @@ impl HintGenerator for SeenHints {
             .chain(&req.pack.relevant)
         {
             ids.push(c.id.clone());
+            let key = (c.source_ref.kind, c.source_ref.id);
+            if !cites.contains(&key) {
+                cites.push(key);
+            }
             srcs.push(c.source_ref.clone());
         }
         on_sources(srcs, req.pack.withheld);
@@ -821,6 +838,7 @@ impl HintGenerator for SeenHints {
         Ok(HintOutcome {
             answer: "ответ".into(),
             sent_chunk_ids: ids,
+            cite_docs: cites,
             ..HintOutcome::default()
         })
     }
@@ -893,6 +911,44 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     assert!(!q2.include_folder_context);
     assert_eq!(q2.exclude.len(), 3);
     assert!(!hints.seen.lock().unwrap()[1].first_turn);
+    r.session.stop().unwrap();
+}
+
+/// The citation numbering lives with the call: later Asks get it back, a new call starts empty.
+#[test]
+fn citation_numbering_persists_across_asks_and_resets_per_call() {
+    let spy = Arc::new(SpyRetriever::default());
+    let hints = Arc::new(SeenHints {
+        seen: Mutex::new(vec![]),
+        refuse: None,
+        cloud: true,
+    });
+    let (s2, h2) = (spy.clone(), hints.clone());
+    let r = rig(move |d| {
+        d.retriever = Arc::new(SpyHandle(s2));
+        d.hints = h2;
+    });
+    r.session.start(user_folder_opts()).unwrap();
+    let rx = r.session.subscribe();
+    r.session.ask(brief(Some("Что такое EBITDA?"))).unwrap();
+    wait_llm_end(&rx);
+    r.session.ask(brief(Some("А ARR?"))).unwrap();
+    wait_llm_end(&rx);
+    let seen = hints.seen.lock().unwrap().clone();
+    assert!(seen[0].cite_docs.is_empty(), "first ask starts unnumbered");
+    assert_eq!(
+        seen[1].cite_docs.len(),
+        3,
+        "instructions, pinned doc, relevant doc"
+    );
+    r.session.stop().unwrap();
+    r.session.start(user_folder_opts()).unwrap();
+    r.session.ask(brief(Some("Снова"))).unwrap();
+    wait_llm_end(&rx);
+    assert!(
+        hints.seen.lock().unwrap()[2].cite_docs.is_empty(),
+        "new call: numbering reset"
+    );
     r.session.stop().unwrap();
 }
 

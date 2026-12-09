@@ -296,6 +296,10 @@ img.thumb { object-fit: cover; display: block; background: none; opacity: 1; }
 .ans .lnk { margin-left: 6px; background: none; border: 0; padding: 0; color: var(--ac, #8ba6c4); text-decoration: underline; cursor: pointer; font: inherit; pointer-events: auto; }
 .ans .srcs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .ans .srcs .chip { max-width: 100%; padding: 1px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tx) 25%, transparent); background: transparent; color: var(--tx2); font: inherit; font-size: 0.85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.ans .cite { all: unset; box-sizing: border-box; position: relative; display: inline-block; margin: 0; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--tx) 18%, transparent); vertical-align: super; font-size: 0.7em; line-height: 1.2; font-weight: 600; color: var(--tx); cursor: pointer; pointer-events: auto; }
+.ans .cite + .cite { margin-left: 2px; }
+.ans .cite:hover, .ans .cite:focus-visible { background: color-mix(in srgb, var(--tx) 38%, transparent); }
+.ans .cite:focus-visible { outline: 1px solid var(--tx); outline-offset: 0; }
 .ans .srcs .chip.held { cursor: default; font-style: italic; }
 
 /* ---- scrolling (O6/O7): the text areas follow the newest text on their own; they scroll by wheel / trackpad only while

@@ -73,6 +73,47 @@ pub fn clean_speech(s: &str) -> String {
 // S3 (language drift): the script policy lives in `langpolicy` (shared with the STT worker).
 pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_foreign};
 
+/// An AI answer without its citation markers (`[3]`, `[1][2]`) and the blanks before them (and after them,
+/// at the start of a line or before punctuation). Backtick spans
+/// are left alone; `[` + 1-2 digits + `]` is the whole syntax (the overlay renders the markers, stored
+/// answers carry none).
+pub fn strip_citations(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '`' {
+            let close = rest[1..]
+                .find(['`', '\n'])
+                .filter(|&i| rest.as_bytes()[1 + i] == b'`');
+            let end = close.map_or(1, |i| i + 2);
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+        } else if let Some(len) = marker_len(rest) {
+            out.truncate(out.trim_end_matches([' ', '\t']).len());
+            let line_start = out.is_empty() || out.ends_with('\n');
+            rest = &rest[len..];
+            let after = rest.trim_start_matches([' ', '\t']);
+            if line_start || after.starts_with(['.', ',', ';', ':', '!', '?', ')', '»', '…']) {
+                rest = after;
+            }
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// Byte length of a `[12]` marker at the start of `s`.
+fn marker_len(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    if b.first() != Some(&b'[') {
+        return None;
+    }
+    let digits = b[1..].iter().take_while(|c| c.is_ascii_digit()).count();
+    (matches!(digits, 1 | 2) && b.get(1 + digits) == Some(&b']')).then_some(digits + 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +222,26 @@ mod tests {
             "Давай rauncie? Ебета."
         );
         assert_eq!(strip_foreign("Okay 可 我 now", &a), "Okay now");
+    }
+
+    #[test]
+    fn strip_citations_removes_markers_and_their_blanks_only() {
+        assert_eq!(
+            strip_citations("Ставка 5% [2]. Дальше [1][3] текст."),
+            "Ставка 5%. Дальше текст."
+        );
+        assert_eq!(strip_citations("a [1] [2] b"), "a b");
+        assert_eq!(strip_citations("Конец [12]"), "Конец");
+        assert_eq!(
+            strip_citations("`x[1]` и [a] и [123] и [] и [1"),
+            "`x[1]` и [a] и [123] и [] и [1"
+        );
+        assert_eq!(strip_citations("**Жирный [1]** текст"), "**Жирный** текст");
+        assert_eq!(strip_citations("без маркеров"), "без маркеров");
+        assert_eq!(strip_citations("Строка [1]\n[2] другая"), "Строка\nдругая");
+        assert_eq!(strip_citations("[1] [2] Начало"), "Начало");
+        assert_eq!(strip_citations("до квартала [1] [3] , а"), "до квартала, а");
+        assert_eq!(strip_citations("квартала [1][3], а"), "квартала, а");
+        assert_eq!(strip_citations("`открытый [1]"), "`открытый");
     }
 }

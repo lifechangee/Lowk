@@ -5,8 +5,8 @@ use lowk_audio::{AudioBackend, NoopAudioBackend};
 use lowk_stt::{Corrector, EngineRegistry, FakeEngineFactory};
 use lowk_types::{
     CallEntry, CallId, CallMeta, ContextPack, FolderRef, Frame16k, LlmUsage, MainThread, MicPreset, NewCall,
-    QaId, QueuedImage, Result, Retriever, SentImage, SessionClock, SettingsStore, SourceRef, TranscriptLine,
-    Ulid,
+    QaId, QueuedImage, RefKind, Result, Retriever, SentImage, SessionClock, SettingsStore, SourceRef,
+    TranscriptLine, Ulid,
 };
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -158,6 +158,8 @@ pub struct HintRequest {
     pub first_turn: bool,
     /// Chunk ids already sent in this call (not resent, not listed as sources again).
     pub sent_chunk_ids: Vec<String>,
+    /// Documents already given a citation number in this call (position + 1 is the number).
+    pub cite_docs: Vec<(RefKind, Ulid)>,
     pub folder: FolderRef,
     pub call: Option<CallId>,
     /// Set by `Session::cancel_ask`; generators stop streaming when it turns true.
@@ -176,6 +178,8 @@ pub struct HintOutcome {
     pub answer: String,
     /// Chunk ids this turn carried (the session adds them to the call's sent set).
     pub sent_chunk_ids: Vec<String>,
+    /// The call's citation numbering after this turn (the session keeps it for the next Ask).
+    pub cite_docs: Vec<(RefKind, Ulid)>,
     pub truncated: bool,
     pub usage: Option<LlmUsage>,
     /// The screenshots that went out with this answer (the session removes them from the queue and

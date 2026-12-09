@@ -3,7 +3,7 @@
 import type { LlmIn, OverlayStore } from './store.svelte';
 import type { OverlaySource } from './source';
 import { ot } from './i18n';
-import type { Stream } from '../lib/ipc/bindings';
+import type { SourceRef, Stream } from '../lib/ipc/bindings';
 import type { QaUpdate } from '../lib/ipc/bindings';
 
 interface Beat {
@@ -199,6 +199,11 @@ export class MockSource implements OverlaySource {
     const s = this.#store;
     s.phase = 'idle';
     s.flash(s.lang === 'ru' ? 'Запись остановлена' : 'Recording stopped');
+  }
+
+  /** QA hook: the opened sources are recorded on `window.__ovOpened`. */
+  openSource(s: SourceRef): void {
+    ((window as unknown as { __ovOpened?: SourceRef[] }).__ovOpened ??= []).push(s);
   }
 
   setMic(on: boolean): void {

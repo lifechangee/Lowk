@@ -31,6 +31,10 @@ pub struct SourceRef {
     pub chunk_id: Option<String>,
     /// Came from the folder's pinned documents rather than from search.
     pub pinned: bool,
+    /// Citation number of the document in this call's AI answers (`[n]` in the text); set only on
+    /// the `llm://sources` event, stable for the whole call.
+    #[serde(default)]
+    pub cite: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]

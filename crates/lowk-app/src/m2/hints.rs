@@ -289,6 +289,7 @@ impl HintGenerator for LlmHints {
                 include_folder_context: fresh_ctx.get(),
                 extra_chunks: &[],
                 sent_chunk_ids: if restarted.get() { &[] } else { &req.sent_chunk_ids },
+                cite_docs: &req.cite_docs,
                 transcript: &req.delta,
                 images: &parts,
             });
@@ -367,6 +368,7 @@ impl HintGenerator for LlmHints {
         Ok(HintOutcome {
             answer: out.text,
             sent_chunk_ids: built.chunk_ids,
+            cite_docs: built.cite_docs,
             truncated: out.truncated,
             usage: out.usage,
             images: sent_images,
@@ -453,6 +455,7 @@ mod tests {
             typed_text: Some("Какой ответ на тест?".into()),
             delta: vec![],
             pack: ContextPack::default(),
+            cite_docs: vec![],
             first_turn: true,
             sent_chunk_ids: vec![],
             folder,
@@ -689,7 +692,9 @@ mod tests {
             !text.contains("question number 1 "),
             "old turns were folded into the summary"
         );
-        // between two compactions the prefix is stable again
+        // between two compactions the prefix is stable again (the mock's summary text is always the same, so
+        // a compaction between the two Asks is told apart by the event count, not by the summary)
+        let compactions = r.hints.compactions().len();
         ask_n(&r, FolderRef::Unsorted, call, 10, 1);
         let (a, b) = {
             let v = asks(&srv);
@@ -699,7 +704,7 @@ mod tests {
             )
         };
         let (a, b) = (a.as_array().unwrap(), b.as_array().unwrap());
-        if b[2]["content"] == a[2]["content"] {
+        if r.hints.compactions().len() == compactions && b[2]["content"] == a[2]["content"] {
             assert_eq!(a[..], b[..a.len()]);
         }
     }
