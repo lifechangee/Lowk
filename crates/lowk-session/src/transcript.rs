@@ -89,7 +89,12 @@ impl TranscriptBuf {
 
     /// Non-empty utterances from the last five minutes of the call.
     pub fn recap(&self, now_s: u32) -> Vec<TranscriptLine> {
-        let cutoff = now_s.saturating_sub(300);
+        self.last_secs(now_s, 300)
+    }
+
+    /// The non-empty lines (partials included) spoken in the last `secs` seconds up to `now_s`.
+    pub fn last_secs(&self, now_s: u32, secs: u32) -> Vec<TranscriptLine> {
+        let cutoff = now_s.saturating_sub(secs);
         self.lines()
             .into_iter()
             .filter(|l| l.offset_s >= cutoff && l.offset_s <= now_s && !l.text.trim().is_empty())
@@ -158,6 +163,20 @@ mod tests {
             t.recap(400).iter().map(|l| l.offset_s).collect::<Vec<_>>(),
             vec![100, 400]
         );
+    }
+
+    #[test]
+    fn last_secs_is_a_window_ending_now() {
+        let mut t = TranscriptBuf::default();
+        for (id, sec) in [(1, 10), (2, 40), (3, 100), (4, 130)] {
+            let mut event = ev(Stream::System, id, 0, SttKind::Final, "speech");
+            event.t_start_ns = clock().t0_mono + sec * 1_000_000_000;
+            t.apply(&event, &clock());
+        }
+        let secs = |now, w| t.last_secs(now, w).iter().map(|l| l.offset_s).collect::<Vec<_>>();
+        assert_eq!(secs(130, 60), vec![100, 130]);
+        assert_eq!(secs(105, 60), vec![100]);
+        assert_eq!(secs(130, 300), vec![10, 40, 100, 130]);
     }
 
     #[test]

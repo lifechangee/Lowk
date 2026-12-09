@@ -21,6 +21,9 @@ const NS_PER_MS: u64 = 1_000_000;
 /// Journal -> `.md` cadence (call time).
 const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
+/// How much of the transcript «Зафиксировать» keeps.
+pub const PIN_WINDOW_S: u32 = 60;
+
 /// The transcript marker for a microphone switch, in the UI language (Russian unless English is chosen).
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     match (lang, on) {
@@ -437,6 +440,21 @@ impl Session {
             at_s,
             text: "Важный момент".into(),
         });
+        true
+    }
+
+    /// «Зафиксировать»: keeps the last [`PIN_WINDOW_S`] seconds of the transcript in the call (no LLM here; the
+    /// result after Stop classifies it). Returns false when no call is active.
+    pub fn pin_moment(&self) -> bool {
+        let mut c = self.inner.core();
+        if !matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
+            return false;
+        }
+        let at_s = c
+            .clock
+            .map_or(0, |k| (k.offset_ns(now_mono_ns()) / 1_000_000_000) as u32);
+        let lines = c.transcript.last_secs(at_s, PIN_WINDOW_S);
+        c.push_entry(CallEntry::Pin { at_s, lines });
         true
     }
 

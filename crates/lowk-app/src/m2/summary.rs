@@ -38,7 +38,7 @@ fn readable_run(
 }
 
 /// The transcript lines and the saved Q&A (call order, with «Мой ответ» where captured) a summary is built from.
-pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDigest>) {
+pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDigest>, Vec<PinDigest>) {
     let name = |s: &Speaker| match s {
         Speaker::Me => doc.fm.speaker_me.clone(),
         Speaker::System => doc.fm.speaker_system.clone(),
@@ -46,6 +46,7 @@ pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDig
     };
     let mut transcript = String::new();
     let mut qa = vec![];
+    let mut pins = vec![];
     for b in doc.blocks() {
         match b {
             Block::Turn { at_s, speaker, text } => {
@@ -63,6 +64,10 @@ pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDig
                     text
                 ));
             }
+            Block::Pin { at_s, text } => pins.push(PinDigest {
+                at: fmt_offset(u64::from(*at_s)),
+                text: text.clone(),
+            }),
             Block::Qa(q) => qa.push(QaDigest {
                 question: q.question.clone(),
                 hint: q.answer.clone(),
@@ -75,7 +80,7 @@ pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDig
             _ => {}
         }
     }
-    (transcript, qa)
+    (transcript, qa, pins)
 }
 
 impl Services {
@@ -104,7 +109,7 @@ impl Services {
     fn summarize_input(&self, id: &CallId) -> Result<(CallMeta, SummarizeInput)> {
         let call = self.vault.read_call(id)?;
         let doc = call_codec::parse(&call.md);
-        let (transcript, qa) = transcript_and_qa(&doc);
+        let (transcript, qa, pins) = transcript_and_qa(&doc);
         let instructions = match &call.meta.folder {
             FolderRef::User(u) => self
                 .vault
@@ -120,6 +125,7 @@ impl Services {
             title: call.meta.title.clone(),
             transcript,
             qa,
+            pins,
             languages: call.meta.languages.clone(),
             output_language: None,
             folder_instructions: instructions,
@@ -336,7 +342,8 @@ mod qa_tests {
     fn assist_summary_input_has_every_question_in_call_order_with_my_answers() {
         let doc = call_codec::parse(&call_with_qa());
         assert_eq!(doc.fm.scenario, Some(Scenario::Assist));
-        let (transcript, qa) = transcript_and_qa(&doc);
+        let (transcript, qa, pins) = transcript_and_qa(&doc);
+        assert!(pins.is_empty());
         assert!(transcript.contains("Расскажите о себе."));
         let got: Vec<_> = qa
             .iter()
@@ -354,5 +361,17 @@ mod qa_tests {
                 ("(скриншот)", "На слайде график.", Some("Это рост выручки.")),
             ]
         );
+    }
+
+    #[test]
+    fn run_summary_input_carries_every_pin_and_keeps_them_out_of_the_transcript() {
+        let md = "---\nlowk: 1\ntype: call\nid: 01JC8Z3K6Q9X2M4N7R5T0V8WBD\ntitle: T\nfolder: F\nstarted: 2026-10-19T10:30:12+03:00\nscenario: run\naudio: none\n---\n\n# T\n\n## Transcript\n\n\
+[00:00:03] **Система:** Берём вариант Б.\n\n[00:01:10] *Зафиксировано*\n> [00:00:03] Система: Берём вариант Б.\n\n[00:02:00] **Я:** Я пришлю смету.\n\n[00:02:05] *Зафиксировано*\n> [00:02:00] Я: Я пришлю смету.\n";
+        let doc = call_codec::parse(md);
+        let (transcript, _, pins) = transcript_and_qa(&doc);
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].at, "00:01:10");
+        assert_eq!(pins[1].text, "[00:02:00] Я: Я пришлю смету.");
+        assert!(!transcript.contains("Зафиксировано"));
     }
 }

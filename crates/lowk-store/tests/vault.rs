@@ -771,3 +771,48 @@ fn readable_text_survives_reopening_without_changing_transcript() {
     assert_eq!(doc.readable_text(), "[00:00:03] **Я:** Привет.");
     assert_eq!(doc.blocks(), before);
 }
+
+#[test]
+fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
+    let (_d, v) = open();
+    let mut w = v
+        .begin_call_with_clock(new_call(FolderRef::Unsorted), clock())
+        .unwrap();
+    w.push(fin(Stream::System, 3, "Берём вариант Б")).unwrap();
+    w.push(CallEntry::Pin {
+        at_s: 20,
+        lines: vec![
+            TranscriptLine {
+                seq: 0,
+                stream: Stream::System,
+                offset_s: 3,
+                text: "Берём вариант Б".into(),
+                is_final: true,
+            },
+            TranscriptLine {
+                seq: 1,
+                stream: Stream::Me,
+                offset_s: 12,
+                text: "Согласен".into(),
+                is_final: false,
+            },
+        ],
+    })
+    .unwrap();
+    let meta = w.finish_at("2026-10-19T10:31:12+03:00".into()).unwrap();
+    let doc = v.read_call_doc(&meta.id).unwrap();
+    let pins: Vec<_> = doc
+        .blocks()
+        .iter()
+        .filter_map(|b| match b {
+            lowk_store::call_codec::Block::Pin { at_s, text } => Some((*at_s, text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].0, 20);
+    let lines: Vec<&str> = pins[0].1.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("[00:00:03] ") && lines[0].ends_with(": Берём вариант Б"));
+    assert!(lines[1].starts_with("[00:00:12] ") && lines[1].ends_with(": Согласен"));
+}

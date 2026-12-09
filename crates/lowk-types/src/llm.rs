@@ -173,6 +173,15 @@ pub struct QaDigest {
     pub my_answer: Option<String>,
 }
 
+/// A «Зафиксировано» excerpt of a Run call: the last ~60 s of the transcript at the moment of the key press.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PinDigest {
+    /// `HH:MM:SS` call time of the key press.
+    pub at: String,
+    /// The excerpt lines (`[HH:MM:SS] Name: text`).
+    pub text: String,
+}
+
 /// Input of `LlmService::summarize`; `lowk-llm` never reads the vault.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct SummarizeInput {
@@ -184,6 +193,9 @@ pub struct SummarizeInput {
     pub transcript: String,
     /// Q&A callouts: question, AI hint, my answer.
     pub qa: Vec<QaDigest>,
+    /// «Зафиксировано» excerpts (Run calls); each must be reflected in the result.
+    #[serde(default)]
+    pub pins: Vec<PinDigest>,
     pub languages: Vec<LangTag>,
     /// Language of the summary; `None` = the dominant call language.
     pub output_language: Option<LangTag>,

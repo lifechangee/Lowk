@@ -36,6 +36,7 @@ fn live_summary() {
         title: "Релиз и платежи".into(),
         transcript: SAMPLE_RU.into(),
         qa: vec![],
+        pins: vec![],
         languages: vec!["ru".into()],
         output_language: None,
         folder_instructions: None,

@@ -262,6 +262,13 @@ fn detail(meta: CallMeta, md: &str, templates: &[Template], lang_ru: bool) -> Ca
                 text: text.clone(),
                 marker: true,
             }),
+            // «Зафиксировано»: a marker line in the transcript, the excerpt itself goes to the result
+            Block::Pin { at_s, .. } => d.transcript.push(Utterance {
+                at_s: *at_s,
+                speaker: Stream::System,
+                text: lowk_store::call_codec::PIN_MARKER.into(),
+                marker: true,
+            }),
             Block::Qa(q) => {
                 if d.model.is_empty() {
                     d.model = q.model.clone();

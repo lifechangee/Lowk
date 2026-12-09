@@ -79,6 +79,12 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                         .broadcast("session://moment-marked", serde_json::json!({}));
                 }
             }
+            ActionId::PinMoment => {
+                if st.session.pin_moment() {
+                    st.emitter
+                        .broadcast("session://moment-pinned", serde_json::json!({}));
+                }
+            }
             ActionId::ToggleRecord => crate::commands::session::toggle_record(st)?,
             ActionId::CycleScenario => {
                 let next = st

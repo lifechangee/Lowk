@@ -1,5 +1,5 @@
 //! Vault DTOs (the on-disk format itself is owned by `lowk-store`).
-use crate::{CallId, FolderRef, LangTag, QaId, SessionClock, SttEvent, Ulid};
+use crate::{CallId, FolderRef, LangTag, QaId, SessionClock, SttEvent, TranscriptLine, Ulid};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -193,6 +193,12 @@ pub enum CallEntry {
     Marker {
         at_s: u32,
         text: String,
+    },
+    /// «Зафиксировано» (Run): the last ~60 s of the transcript at the moment the user pressed the key.
+    /// Raw lines, no LLM; the result after Stop classifies them.
+    Pin {
+        at_s: u32,
+        lines: Vec<TranscriptLine>,
     },
     MyAnswer {
         qa_id: QaId,

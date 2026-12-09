@@ -249,6 +249,25 @@ impl Model {
                     text: text.clone(),
                 });
             }
+            CallEntry::Pin { at_s, lines } => {
+                let text = lines
+                    .iter()
+                    .filter(|l| !l.text.trim().is_empty())
+                    .map(|l| {
+                        let who = match l.stream {
+                            Stream::Me => &self.doc.fm.speaker_me,
+                            Stream::System => &self.doc.fm.speaker_system,
+                        };
+                        let body = lowk_types::text::clean_speech(&l.text).replace('\n', " ");
+                        format!(
+                            "[{}] {who}: {body}",
+                            lowk_types::fmt_offset(u64::from(l.offset_s))
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.doc.blocks_mut().push(Block::Pin { at_s: *at_s, text });
+            }
             CallEntry::MyAnswer { qa_id, at_s, text } => {
                 let id = qa_id.to_string();
                 let text = &lowk_types::text::clean_speech(text);
@@ -281,7 +300,7 @@ impl Model {
             Block::Turn { at_s, .. } => Some(*at_s),
             Block::Qa(q) => Some(q.at_s),
             Block::Image(i) => Some(i.at_s),
-            Block::Marker { at_s, .. } => Some(*at_s),
+            Block::Marker { at_s, .. } | Block::Pin { at_s, .. } => Some(*at_s),
             Block::Raw(_) => None,
         };
         let mut pos = blocks.len();
@@ -717,7 +736,9 @@ impl Vault {
                     .blocks()
                     .iter()
                     .map(|b| match b {
-                        Block::Turn { at_s, .. } | Block::Marker { at_s, .. } => *at_s,
+                        Block::Turn { at_s, .. } | Block::Marker { at_s, .. } | Block::Pin { at_s, .. } => {
+                            *at_s
+                        }
                         Block::Qa(q) => q.at_s.max(q.my_answer.as_ref().map_or(0, |a| a.0)),
                         Block::Image(i) => i.at_s,
                         _ => 0,
