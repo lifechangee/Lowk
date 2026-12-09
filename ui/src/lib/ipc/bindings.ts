@@ -1609,6 +1609,11 @@ export type SourceRef = {
 	chunk_id: string | null,
 	/**  Came from the folder's pinned documents rather than from search. */
 	pinned: boolean,
+	/**
+	 *  Citation number of the document in this call's AI answers (`[n]` in the text); set only on
+	 *  the `llm://sources` event, stable for the whole call.
+	 */
+	cite?: number | null,
 };
 
 export type StartOpts = {

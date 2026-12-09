@@ -91,6 +91,8 @@ export class OverlayStore {
   /** What the answer is grounded on (`llm://sources`), shown as chips under the answer. */
   sources = $state<SourceRef[]>([]);
   withheld = $state(0);
+  /** Citation number -> the source it stands for, for the whole call (answers of earlier turns stay clickable). */
+  citeRefs = $state<Record<number, SourceRef>>({});
   hasAnswered = $state(false);
   model = $state('DeepSeek V4.1 Flash');
   /** Screenshots that went with the current ask (`llm://meta`); 0 = none. */
@@ -194,6 +196,7 @@ export class OverlayStore {
       if (this.#req !== e.req_id) return;
       this.sources = e.sources;
       this.withheld = e.withheld;
+      for (const s of e.sources) if (typeof s.cite === 'number' && !(s.cite in this.citeRefs)) this.citeRefs[s.cite] = s;
     } else if (e.type === 'delta') {
       // Deltas of a finished/foreign request and deltas whose seq was already applied are dropped.
       if (this.#req !== e.req_id || !this.streaming) return;
@@ -304,6 +307,7 @@ export class OverlayStore {
     this.errorCode = null;
     this.sources = [];
     this.withheld = 0;
+    this.citeRefs = {};
     this.imagesSent = 0;
     this.hasAnswered = false;
     this.myAnswer = '';

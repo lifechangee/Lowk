@@ -293,6 +293,7 @@ pub fn fake_source(kind: RefKind, title: &str) -> SourceRef {
         heading_path: vec![],
         chunk_id: None,
         pinned: false,
+        cite: None,
     }
 }
 

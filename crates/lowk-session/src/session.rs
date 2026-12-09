@@ -96,6 +96,8 @@ struct Core {
     folder: FolderRef,
     /// Chunk ids already sent to the model in this call, and whether a first Ask succeeded.
     sent_chunks: Vec<String>,
+    /// Documents numbered for citations in this call, in order of first appearance (number = index + 1).
+    cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
     last_meta: Option<CallMeta>,
     stt_errors: Vec<SttError>,
@@ -139,6 +141,7 @@ impl Core {
             pending_q: HashMap::new(),
             folder: FolderRef::Unsorted,
             sent_chunks: vec![],
+            cite_docs: vec![],
             asked: false,
             last_meta: None,
             stt_errors: vec![],
@@ -718,7 +721,7 @@ impl Session {
         }
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
-        let (delta, prev_cursor, question, my_answer, folder, call, first_turn, sent) = {
+        let (delta, prev_cursor, question, my_answer, folder, call, first_turn, sent, cite_docs) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -773,6 +776,7 @@ impl Session {
                 c.state.call,
                 !c.asked,
                 c.sent_chunks.clone(),
+                c.cite_docs.clone(),
             )
         };
         inner.qa_begin(qa_id, req_id, &question, now_mono_ns());
@@ -845,6 +849,7 @@ impl Session {
                     pack,
                     first_turn,
                     sent_chunk_ids: sent,
+                    cite_docs,
                     folder: folder.clone(),
                     call,
                     cancelled,
@@ -877,6 +882,7 @@ impl Session {
                             let mut c = me.core();
                             c.asked = true;
                             c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
+                            c.cite_docs = out.cite_docs.clone();
                         }
                         // A cancelled Ask keeps the queue (nothing was really asked).
                         let images = if hint_req.cancelled.load(Ordering::SeqCst) {
@@ -1570,6 +1576,8 @@ impl Inner {
         armed_at: MonoNs,
         cancelled: bool,
     ) {
+        // Stored answers (call file, search, Q&A journal) carry no `[n]` markers: they only mean something live.
+        let answer = lowk_types::text::strip_citations(&answer);
         let mut out = Out::default();
         {
             let mut c = self.core();

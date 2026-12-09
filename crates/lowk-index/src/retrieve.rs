@@ -247,6 +247,7 @@ impl Index {
             heading_path: vec![],
             chunk_id: None,
             pinned: false,
+            cite: None,
         };
         (
             Some(ContextChunk {
