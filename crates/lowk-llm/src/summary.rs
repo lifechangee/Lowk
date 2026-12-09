@@ -31,6 +31,8 @@ pub struct Headings {
     /// Run («Итоги встречи»): questions nobody answered, and the key-pinned items.
     pub open_questions: &'static str,
     pub pinned: &'static str,
+    /// Lecture with marked moments («Отмеченные моменты»): the section that lists every marked timestamp.
+    pub marked: &'static str,
     /// Tag at the end of an item that came from a pinned excerpt: `(<tag> HH:MM:SS)`.
     pub pin_tag: &'static str,
     /// Tag before a task's deadline: `(<tag>: <when>)`.
@@ -55,6 +57,7 @@ impl Lang {
                 gist: "Коротко о главном",
                 open_questions: "Открытые вопросы",
                 pinned: "Зафиксировано",
+                marked: "Отмеченные моменты",
                 pin_tag: "зафиксировано",
                 due_tag: "срок",
             },
@@ -73,6 +76,7 @@ impl Lang {
                 gist: "In short",
                 open_questions: "Open questions",
                 pinned: "Pinned",
+                marked: "Marked moments",
                 pin_tag: "pinned",
                 due_tag: "due",
             },
@@ -524,13 +528,7 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
         lowk_types::Scenario::Assist => "interview",
         lowk_types::Scenario::Run => "meeting",
     });
-    let marker_rule = if input.scenario == Some(lowk_types::Scenario::Listen)
-        && input.transcript.contains("[MARKED MOMENT]")
-    {
-        "\nStart with a section «Отмеченные моменты»: list every marked timestamp and what was said around it. Preserve all marked moments from the input."
-    } else {
-        ""
-    };
+    let marker_rule = marker_rule(input, lang);
     let kind_rule = hint.map_or(String::new(), |k| format!("\nThe user chose the {k} kind. Use this kind instead of guessing; include relevant Q&A even if it arose in another scenario."));
     let assist_rule = if input.scenario == Some(lowk_types::Scenario::Assist) {
         format!(
@@ -585,6 +583,18 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
 }
 
 /// Run («Итоги встречи»): the sections, the task format and the rule that every key-pinned excerpt is reflected.
+/// Listen with marked moments: the summary opens with the marked-moments section, named in the summary language.
+fn marker_rule(input: &SummarizeInput, lang: Lang) -> String {
+    if input.scenario == Some(lowk_types::Scenario::Listen) && input.transcript.contains("[MARKED MOMENT]") {
+        format!(
+            "\nStart with a section \"## {}\": list every marked timestamp and what was said around it. Preserve all marked moments from the input.",
+            lang.headings().marked
+        )
+    } else {
+        String::new()
+    }
+}
+
 fn run_rule(lang: Lang, has_pins: bool) -> String {
     let h = lang.headings();
     let mut r = format!(
@@ -775,6 +785,7 @@ fn is_standard_heading(h: &str) -> bool {
                 x.gist,
                 x.open_questions,
                 x.pinned,
+                x.marked,
             ]
             .iter()
             .any(|n| h == n.to_lowercase())
@@ -998,6 +1009,21 @@ mod tests {
             output_language: None,
             folder_instructions: None,
         }
+    }
+
+    #[test]
+    fn marked_moments_section_is_named_in_the_summary_language() {
+        let mut i = input("[00:00:11] [MARKED MOMENT] Важный момент\n");
+        i.scenario = Some(lowk_types::Scenario::Listen);
+        let en = marker_rule(&i, Lang::En);
+        assert!(en.contains("\"## Marked moments\""), "{en}");
+        assert!(!en.contains("Отмеченные"), "{en}");
+        let ru = marker_rule(&i, Lang::Ru);
+        assert!(ru.contains("\"## Отмеченные моменты\""), "{ru}");
+        assert!(!ru.contains("Marked moments"), "{ru}");
+        // No marked moment in the transcript: no rule.
+        i.transcript = "[00:00:11] Обычная реплика\n".into();
+        assert!(marker_rule(&i, Lang::En).is_empty());
     }
 
     #[test]
