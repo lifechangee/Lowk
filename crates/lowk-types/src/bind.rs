@@ -9,6 +9,8 @@ pub enum ActionId {
     ToggleRecord,
     CycleScenario,
     MarkMoment,
+    /// Run scenario: pin the last ~60 s of the transcript as a «Зафиксировано» item of the call (default unbound).
+    PinMoment,
     Ask,
     Screenshot,
     ScreenshotArea,

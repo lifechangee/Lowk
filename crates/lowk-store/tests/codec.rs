@@ -352,3 +352,34 @@ fn writer_persists_the_qa_origin_in_the_call_file() {
         .iter()
         .any(|b| matches!(b, Block::Qa(q) if q.origin == Some(lowk_types::QaOrigin::Screenshot))));
 }
+
+#[test]
+fn a_pinned_excerpt_roundtrips_through_the_codec_and_the_writer() {
+    let src = "---\nlowk: 1\ntype: call\nid: 01JC8Z3K6Q9X2M4N7R5T0V8WBD\ntitle: T\nfolder: F\nstarted: 2026-10-19T10:30:12+03:00\naudio: none\n---\n\n# T\n\n## Transcript\n\n[00:00:03] **Система:** Берём вариант Б.\n\n[00:01:10] *Зафиксировано*\n> [00:00:03] Система: Берём вариант Б.\n> [00:01:00] Я: Согласен.\n\n[00:01:20] **Я:** Дальше.\n";
+    let doc = call_codec::parse(src);
+    let pins: Vec<_> = doc
+        .blocks()
+        .iter()
+        .filter_map(|b| match b {
+            Block::Pin { at_s, text } => Some((*at_s, text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        pins,
+        [(
+            70,
+            "[00:00:03] Система: Берём вариант Б.\n[00:01:00] Я: Согласен.".to_string()
+        )]
+    );
+    // the turn after the pin is still a turn, not swallowed by the quote
+    assert!(matches!(doc.blocks().last(), Some(Block::Turn { at_s: 80, .. })));
+    let out = call_codec::render(&doc);
+    assert!(
+        out.contains(
+            "[00:01:10] *Зафиксировано*\n> [00:00:03] Система: Берём вариант Б.\n> [00:01:00] Я: Согласен."
+        ),
+        "{out}"
+    );
+    assert_eq!(call_codec::parse(&out).blocks(), doc.blocks());
+}

@@ -187,6 +187,18 @@ describe('B8 overlay capture visibility', () => {
   });
 });
 
+describe('«Зафиксировать» (Run) bind', () => {
+  it('is assignable in the editor, unbound by default, and has both-language labels', () => {
+    expect(ACTIONS_PRIMARY).toContain('pin_moment');
+    for (const os of ['macos', 'windows'] as const) expect(defaultBinds(os).some((x) => x.action === 'pin_moment')).toBe(false);
+    for (const k of ['m.act.pin_moment', 'm.act.pin_moment.hint', 'meeting.tab', 'meeting.copyChat', 'meeting.pinned'] as const) {
+      expect(ru[k], k).toBeTruthy();
+      expect(en[k], k).toBeTruthy();
+    }
+    expect(ru['m.act.pin_moment']).toBe('Зафиксировать');
+  });
+});
+
 describe('microphone toggle and adaptive scrim', () => {
   it('the mic bind is assignable in the editor but unbound by default', () => {
     expect(ACTIONS_PRIMARY).toContain('toggle_mic');

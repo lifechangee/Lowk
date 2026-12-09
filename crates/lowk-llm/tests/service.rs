@@ -29,6 +29,7 @@ fn input(tr: &str) -> SummarizeInput {
             hint: "В четверг".into(),
             my_answer: Some("Думаю, в четверг после обеда".into()),
         }],
+        pins: vec![],
         languages: vec!["ru".into(), "en".into()],
         output_language: None,
         folder_instructions: Some("Клиент: Acme".into()),
@@ -527,4 +528,87 @@ fn other_scenarios_keep_their_questions_section() {
         .as_str()
         .unwrap()
         .contains("do NOT write"));
+}
+
+fn run_input() -> SummarizeInput {
+    let mut i = input(SAMPLE_RU);
+    i.scenario = Some(lowk_types::Scenario::Run);
+    i.qa.clear();
+    i.pins = vec![
+        lowk_types::PinDigest {
+            at: "00:01:10".into(),
+            text: "[00:00:40] Собеседник: Берём вариант Б.".into(),
+        },
+        lowk_types::PinDigest {
+            at: "00:02:05".into(),
+            text: "[00:01:30] Я: Смету пришлю до среды.".into(),
+        },
+    ];
+    i
+}
+
+#[test]
+fn run_summary_prompt_lists_every_pin_and_the_result_sections() {
+    let s = MockServer::scripted(vec![Reply::answer(&[
+        "## Решения\n- Берём вариант Б (зафиксировано 00:01:10)\n\n## Задачи\n- **Я:** прислать смету (срок: среда) (зафиксировано 00:02:05)\n- **Аня:** созвониться с клиентом\n\n## Открытые вопросы\n- Кто тестирует платежи?\n",
+    ])]);
+    let svc = CloudLlm::new(cfg(&s));
+    let sum = svc.summarize(&run_input(), &mut |_| {}, &|| true).unwrap();
+    // decisions, tasks and questions survive the parse
+    assert_eq!(sum.decisions, ["Берём вариант Б (зафиксировано 00:01:10)"]);
+    assert_eq!(sum.tasks.len(), 2);
+    assert_eq!(sum.tasks[1].who.as_deref(), Some("Аня"));
+    assert_eq!(
+        sum.sections
+            .iter()
+            .map(|g| g.heading.as_str())
+            .collect::<Vec<_>>(),
+        ["Решения", "Задачи", "Открытые вопросы"]
+    );
+    let j = s.chat_requests()[0].json();
+    let sys = j["messages"][0]["content"].as_str().unwrap();
+    assert!(sys.contains("The user chose the meeting kind"));
+    assert!(
+        sys.contains("EVERY pinned excerpt MUST appear exactly once"),
+        "{sys}"
+    );
+    assert!(sys.contains("## Открытые вопросы") && sys.contains("(срок: <deadline>)"));
+    let user = j["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("<pinned>"));
+    assert!(user.contains("1. pinned at 00:01:10\n[00:00:40] Собеседник: Берём вариант Б."));
+    assert!(user.contains("2. pinned at 00:02:05\n[00:01:30] Я: Смету пришлю до среды."));
+}
+
+#[test]
+fn run_summary_never_loses_a_pin_the_model_left_out() {
+    let s = MockServer::scripted(vec![Reply::answer(&[
+        "## Решения\n- Берём вариант Б (зафиксировано 00:01:10)\n",
+    ])]);
+    let svc = CloudLlm::new(cfg(&s));
+    let sum = svc.summarize(&run_input(), &mut |_| {}, &|| true).unwrap();
+    let pinned = sum
+        .sections
+        .iter()
+        .find(|g| g.heading == "Зафиксировано")
+        .unwrap();
+    assert_eq!(pinned.items.len(), 1);
+    assert!(
+        pinned.items[0].contains("Смету пришлю до среды")
+            && pinned.items[0].ends_with("(зафиксировано 00:02:05)")
+    );
+    assert!(sum.md.contains("## Зафиксировано"));
+}
+
+#[test]
+fn other_scenarios_do_not_see_pins_or_the_run_rules() {
+    for sc in [lowk_types::Scenario::Listen, lowk_types::Scenario::Assist] {
+        let s = MockServer::scripted(vec![Reply::answer(RU_REPLY)]);
+        let svc = CloudLlm::new(cfg(&s));
+        let mut i = run_input();
+        i.scenario = Some(sc);
+        svc.summarize(&i, &mut |_| {}, &|| true).unwrap();
+        let j = s.chat_requests()[0].json();
+        assert!(!j["messages"][0]["content"].as_str().unwrap().contains("pinned"));
+        assert!(!j["messages"][1]["content"].as_str().unwrap().contains("<pinned>"));
+    }
 }

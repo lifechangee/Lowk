@@ -103,9 +103,16 @@ export const summarizedIds = (calls: CallMeta[]): string[] => calls.filter((c) =
 export const ASSIST_SUMMARY_MD = '## Главное\n- Созвон о финансовых метриках B2B: маржа, CAC, сроки интеграции.\n- На вопрос про CAC в сентябре ответил про разовую закупку на конференцию.\n- Обсудили сроки интеграции: ориентир 6–8 недель при условии доступного sandbox.';
 export const ASSIST_SUMMARY_MD_EN = '## Key points\n- A call about B2B finance metrics: margin, CAC, integration timing.\n- Explained the September CAC jump as a one-off conference purchase.\n- Discussed integration timing: 6–8 weeks, provided the sandbox is available.';
 
+/** «Итоги встречи» of a Run call; the pinned items point at the «Зафиксировано» markers of `runTranscript`. */
+export const RUN_SUMMARY_MD = '## Решения\n- Делаем ставку на partner-канал: он дешевле на 20–25% (зафиксировано 00:05:05)\n- Темп роста держим выше 30% без роста CAC\n\n## Задачи\n- **Я:** подготовить цифры по пайплайну и conversion rate\n- **Партнёрская команда:** подтвердить срок интеграции — 6–8 недель, если успеем со sandbox (срок: до конца месяца) (зафиксировано 00:58:35)\n- Обсудить бюджет на партнёров\n\n## Открытые вопросы\n- Как объяснить рост CAC в сентябре?\n- Какой срок интеграции можно гарантировать клиенту?';
+export const RUN_SUMMARY_MD_EN = '## Decisions\n- Bet on the partner channel: it is 20–25% cheaper (pinned 00:05:05)\n- Keep growth above 30% without raising CAC\n\n## Tasks\n- **Me:** prepare the pipeline and conversion-rate figures\n- **Partner team:** confirm the integration timing — 6–8 weeks if the sandbox is ready (due: end of the month) (pinned 00:58:35)\n- Discuss the partner budget\n\n## Open questions\n- How to explain the CAC jump in September?\n- What integration timing can be guaranteed to the client?';
+const pinMark = (at_s: number): Utterance => ({ at_s, speaker: 'system', text: 'Зафиксировано', marker: true });
+const runTranscript: Utterance[] = [...q4Transcript, pinMark(305), pinMark(3515)].sort((a, b) => a.at_s - b.at_s);
+
 /** `scenario`: QA hook (`?callScenario=`): the call finished in that scenario (the Q4 call is used as the sample). */
 export function makeDetail(meta: CallMeta, scenario: CallDetail['scenario'] = null): CallDetail {
   const base = { meta, keep_audio: false, model: 'DeepSeek V4.1 Flash', scenario };
+  if (scenario === 'run') return { ...base, summary: meta.languages[0] === 'en' ? RUN_SUMMARY_MD_EN : RUN_SUMMARY_MD, transcript: runTranscript, qa: [], shots: [], sources: [] };
   const n = meta.id.endsWith('0101') || scenario === 'assist';
   if (n) return { ...base, summary: scenario === 'assist' ? (meta.languages[0] === 'en' ? ASSIST_SUMMARY_MD_EN : ASSIST_SUMMARY_MD) : null, transcript: q4Transcript, qa: q4Qa, shots: q4Shots, sources: dedupeSources(q4Qa.flatMap((q) => q.sources ?? [])) };
   const summary = SUMMARIZED.some((x) => meta.id.endsWith(x)) ? Q4_SUMMARY : null;

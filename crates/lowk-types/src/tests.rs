@@ -66,6 +66,11 @@ fn default_binds_per_os() {
     assert_eq!(mac.len(), 10);
     assert!(mac.iter().all(|b| b.action != ActionId::CopyAnswer));
     assert!(win.iter().all(|b| b.action != ActionId::CopyAnswer));
+    // «Зафиксировать» is unbound by default (suggested on the hotkeys page)
+    assert!(mac
+        .iter()
+        .chain(win.iter())
+        .all(|b| b.action != ActionId::PinMoment));
     for (binds, mods) in [(&mac, Mods::META_SHIFT), (&win, Mods::CTRL_SHIFT)] {
         let mark = Trigger::Combo {
             mods,
@@ -545,6 +550,7 @@ fn m2_contracts_roundtrip() {
                 title: "t".into(),
                 transcript: String::new(),
                 qa: vec![],
+                pins: vec![],
                 languages: vec![],
                 output_language: None,
                 folder_instructions: None,

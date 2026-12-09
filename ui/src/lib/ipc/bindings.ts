@@ -294,7 +294,9 @@ export type AboutInfo = {
 	source_url: string,
 };
 
-export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | 
+export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | 
+/**  Run scenario: pin the last ~60 s of the transcript as a «Зафиксировано» item of the call (default unbound). */
+"pin_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | 
 /**  Copy the current AI answer from the overlay (default unbound). */
 "copy_answer" | "clear_shots" | 
 /**  Microphone on/off during a recording (default unbound; roadmap «auto» mode: docs/ROADMAP.md). */
@@ -515,7 +517,12 @@ export type CallEntry = { type: "final"; event: SttEvent } | { type: "qa"; id: U
 /**  Where the question came from; `None` for calls saved before this was recorded. */
 origin?: QaOrigin | null } | { type: "image"; at_s: number; rel_path: string; source: string; caption: string } | 
 /**  A state-change line in the transcript (e.g. «Микрофон выключен»), stamped with the call time. */
-{ type: "marker"; at_s: number; text: string } | { type: "my_answer"; qa_id: Ulid; at_s: number; text: string };
+{ type: "marker"; at_s: number; text: string } | 
+/**
+ *  «Зафиксировано» (Run): the last ~60 s of the transcript at the moment the user pressed the key.
+ *  Raw lines, no LLM; the result after Stop classifies them.
+ */
+{ type: "pin"; at_s: number; lines: TranscriptLine[] } | { type: "my_answer"; qa_id: Ulid; at_s: number; text: string };
 
 export type CallMeta = {
 	id: Ulid,

@@ -28,6 +28,13 @@ pub struct Headings {
     pub asked: &'static str,
     pub homework: &'static str,
     pub gist: &'static str,
+    /// Run («Итоги встречи»): questions nobody answered, and the key-pinned items.
+    pub open_questions: &'static str,
+    pub pinned: &'static str,
+    /// Tag at the end of an item that came from a pinned excerpt: `(<tag> HH:MM:SS)`.
+    pub pin_tag: &'static str,
+    /// Tag before a task's deadline: `(<tag>: <when>)`.
+    pub due_tag: &'static str,
 }
 
 impl Lang {
@@ -46,6 +53,10 @@ impl Lang {
                 asked: "Что спрашивали",
                 homework: "Домашка / что выучить",
                 gist: "Коротко о главном",
+                open_questions: "Открытые вопросы",
+                pinned: "Зафиксировано",
+                pin_tag: "зафиксировано",
+                due_tag: "срок",
             },
             Lang::En => Headings {
                 key_points: "Key points",
@@ -60,6 +71,10 @@ impl Lang {
                 asked: "Questions asked",
                 homework: "Homework / what to learn",
                 gist: "In short",
+                open_questions: "Open questions",
+                pinned: "Pinned",
+                pin_tag: "pinned",
+                due_tag: "due",
             },
         }
     }
@@ -174,6 +189,13 @@ fn user_prompt(input: &SummarizeInput, body_tag: &str, body: &str) -> String {
                 s.push_str("</marked_context>\n");
             }
         }
+    }
+    if input.scenario == Some(lowk_types::Scenario::Run) && !input.pins.is_empty() {
+        s.push_str("<pinned>\n");
+        for (i, pin) in input.pins.iter().enumerate() {
+            s.push_str(&format!("{}. pinned at {}\n{}\n", i + 1, pin.at, pin.text.trim()));
+        }
+        s.push_str("</pinned>\n");
     }
     if !input.qa.is_empty() {
         s.push_str("<qa>\n");
@@ -381,7 +403,7 @@ pub(crate) fn run(
     on_progress: OnProgress,
     should_continue: &dyn Fn() -> bool,
 ) -> Result<Summary> {
-    if input.transcript.trim().is_empty() && input.qa.is_empty() {
+    if input.transcript.trim().is_empty() && input.qa.is_empty() && input.pins.is_empty() {
         return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("empty transcript"));
     }
     let lang = pick_language(input);
@@ -519,8 +541,13 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
     } else {
         String::new()
     };
+    let run_rule = if input.scenario == Some(lowk_types::Scenario::Run) {
+        run_rule(lang, !input.pins.is_empty())
+    } else {
+        String::new()
+    };
     l.append_system(&format!(
-        "{SUMMARY_SYSTEM}\n{}{multi_rule}{kind_rule}{assist_rule}{marker_rule}",
+        "{SUMMARY_SYSTEM}\n{}{multi_rule}{kind_rule}{assist_rule}{run_rule}{marker_rule}",
         lang_rules(lang)
     ));
     l.append_user(&user_prompt(input, body_tag, &body));
@@ -542,7 +569,12 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
     } else {
         out.model.clone()
     };
-    let mut s = parse_summary_checked(&out.text, lang, &input_text(input))?;
+    let reply = if input.scenario == Some(lowk_types::Scenario::Run) {
+        with_missing_pins(&out.text, &input.pins, lang)
+    } else {
+        out.text.clone()
+    };
+    let mut s = parse_summary_checked(&reply, lang, &input_text(input))?;
     if input.scenario == Some(lowk_types::Scenario::Assist) {
         drop_questions_section(&mut s);
     }
@@ -550,6 +582,70 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
     s.model = model;
     s.generated_at = now_rfc3339();
     Ok(s)
+}
+
+/// Run («Итоги встречи»): the sections, the task format and the rule that every key-pinned excerpt is reflected.
+fn run_rule(lang: Lang, has_pins: bool) -> String {
+    let h = lang.headings();
+    let mut r = format!(
+        "\nThis is the result of a meeting the call owner ran. Write ONLY these sections, in this order, and leave out an empty one: \"## {de}\" (what was decided), \"## {ta}\", \"## {oq}\" (questions raised and left unanswered). Do not write any other section.\n\
+In \"## {ta}\" write each task as \"**<who>:** <what> ({due}: <deadline>)\": who is a person or team, and the \"({due}: ...)\" part only when a deadline was said aloud; never invent a person or a date.",
+        de = h.decisions,
+        ta = h.tasks,
+        oq = h.open_questions,
+        due = h.due_tag,
+    );
+    if has_pins {
+        r.push_str(&format!(
+            "\nThe <pinned> block holds excerpts that Me pinned with a key press during the meeting. EVERY pinned excerpt MUST appear exactly once, as one short bullet in the section that fits it (a decision in \"## {de}\", a task in \"## {ta}\", an open question in \"## {oq}\"; when unsure, the closest one), phrased as the other bullets, and ending with the tag \"({tag} HH:MM:SS)\" with the pinned time exactly as given. Bullets that do not come from a pinned excerpt carry no tag.",
+            de = h.decisions,
+            ta = h.tasks,
+            oq = h.open_questions,
+            tag = h.pin_tag,
+        ));
+    }
+    r
+}
+
+/// The `(<tag> HH:MM:SS)` end of a bullet that reflects the pinned excerpt made at `at`.
+pub fn pin_tag(lang: Lang, at: &str) -> String {
+    format!("({} {at})", lang.headings().pin_tag)
+}
+
+/// Safety net for «every pinned excerpt appears»: a pin whose tag the model left out is appended as its own
+/// bullet in a «Зафиксировано» section (the excerpt itself, shortened), so nothing pinned is ever lost.
+fn with_missing_pins(raw: &str, pins: &[lowk_types::PinDigest], lang: Lang) -> String {
+    let missing: Vec<&lowk_types::PinDigest> = pins
+        .iter()
+        .filter(|p| !raw.contains(&pin_tag(lang, &p.at)) && !raw.contains(&pin_tag(other(lang), &p.at)))
+        .collect();
+    if missing.is_empty() {
+        return raw.to_string();
+    }
+    let mut out = raw.trim_end().to_string();
+    out.push_str(&format!("\n\n## {}\n", lang.headings().pinned));
+    for p in missing {
+        let flat: String = p
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(['*', '#'], "");
+        let short: String = if flat.chars().count() > 240 {
+            format!("{}…", flat.chars().take(240).collect::<String>())
+        } else {
+            flat
+        };
+        out.push_str(&format!("- {short} {}\n", pin_tag(lang, &p.at)));
+    }
+    out
+}
+
+fn other(lang: Lang) -> Lang {
+    match lang {
+        Lang::Ru => Lang::En,
+        Lang::En => Lang::Ru,
+    }
 }
 
 /// Assist: the app shows the questions itself (from the saved Q&A), so a questions section the model wrote
@@ -576,6 +672,10 @@ fn drop_questions_section(s: &mut Summary) {
 /// Everything untrusted that went into the prompt (transcript and Q&A), for the injection checks.
 fn input_text(input: &SummarizeInput) -> String {
     let mut t = input.transcript.clone();
+    for p in &input.pins {
+        t.push('\n');
+        t.push_str(&p.text);
+    }
     for q in &input.qa {
         t.push('\n');
         t.push_str(&q.question);
@@ -673,6 +773,8 @@ fn is_standard_heading(h: &str) -> bool {
                 x.asked,
                 x.homework,
                 x.gist,
+                x.open_questions,
+                x.pinned,
             ]
             .iter()
             .any(|n| h == n.to_lowercase())
@@ -891,6 +993,7 @@ mod tests {
             title: "Sync".into(),
             transcript: tr.into(),
             qa: vec![],
+            pins: vec![],
             languages: vec![],
             output_language: None,
             folder_instructions: None,

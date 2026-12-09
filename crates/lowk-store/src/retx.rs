@@ -107,7 +107,7 @@ pub fn merge_transcript(old: &[Block], chunks: &[RetxChunk]) -> Vec<Block> {
                 }
                 (*at_s, 1)
             }
-            Block::Marker { at_s, .. } => (*at_s, 0),
+            Block::Marker { at_s, .. } | Block::Pin { at_s, .. } => (*at_s, 0),
             Block::Qa(q) => (q.at_s, 2),
             Block::Image(m) => (m.at_s, 2),
             Block::Raw(_) => (last_t, 3),

@@ -20,6 +20,8 @@
   import { pickLine } from '../search/util';
   import { summaryRoute } from './summary-route';
   import QaCards from './QaCards.svelte';
+  import RunResult from './RunResult.svelte';
+  import { chatText } from './meeting';
   import { pointsMarkdown, reviewText } from './review';
   import { library, ui } from '../state.svelte';
 
@@ -246,11 +248,18 @@
     try { await navigator.clipboard.writeText(reviewText(detail.meta.title, detail.summary, detail.qa, reviewLabels(), clock)); ui.notify(tm('summary.copied')); }
     catch { ui.notify(tm('summary.copyFailed')); }
   }
+  // Run: the result tab is «Итоги встречи» (decisions, tasks, open questions, pinned items) with a chat-ready copy.
+  const run = $derived(detail?.scenario === 'run');
+  async function copyForChat() {
+    if (!detail) return;
+    try { await navigator.clipboard.writeText(chatText(detail.meta.title, fullDate(detail.meta.started), detail.summary, { title: tm('meeting.tab') })); ui.notify(tm('meeting.copied')); }
+    catch { ui.notify(tm('summary.copyFailed')); }
+  }
   $effect(() => { if (assist && ui.callTab === 'qa') ui.callTab = 'summary'; });
   const tabs = $derived([
     { id: 'transcript' as const, label: tm('main.transcript') },
     { id: 'readable' as const, label: 'Читаемый текст' },
-    { id: 'summary' as const, label: assist ? tm('review.tab') : tm('main.summary') },
+    { id: 'summary' as const, label: assist ? tm('review.tab') : run ? tm('meeting.tab') : tm('main.summary') },
     ...(assist ? [] : [{ id: 'qa' as const, label: tm('main.aiQuestions'), count: detail?.qa.length ?? 0 }]),
     { id: 'shots' as const, label: tm('main.screenshots'), count: detail?.shots.length ?? 0 },
     { id: 'sources' as const, label: tm('main.sources'), count: sources.length },
@@ -375,13 +384,13 @@
               {/if}
               {#if detail.summary}
                 <div class="sh"><span class="lbl muted">{tm('summary.by', { model: provider?.model ?? detail.model })}</span>
-                  <span class="acts"><Button size="sm" icon="copy" onclick={assist ? copyReview : copySummary}>{tm('common.copy')}</Button><Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('m.regenerate')}</Button></span></div>
-                <Md md={assist ? points : detail.summary} />
+                  <span class="acts"><Button size="sm" icon="copy" onclick={assist ? copyReview : copySummary}>{tm('common.copy')}</Button>{#if run}<Button size="sm" icon="copy" onclick={copyForChat}>{tm('meeting.copyChat')}</Button>{/if}<Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('m.regenerate')}</Button></span></div>
+                {#if run}<RunResult md={detail.summary} onjump={(t) => focusLine(t, null)} />{:else}<Md md={assist ? points : detail.summary} />{/if}
               {:else if sum.phase !== 'error'}
                 <div class="start" data-testid="summary-empty">
                   <div class="eic"><Icon name="sparkle" size={20} /></div>
-                  <h2>{assist ? tm('review.noPoints.title') : tm('summary.empty.title')}</h2>
-                  <p>{assist ? tm('review.noPoints.body') : tm('summary.empty.body')}</p>
+                  <h2>{assist ? tm('review.noPoints.title') : run ? tm('meeting.noSummary.title') : tm('summary.empty.title')}</h2>
+                  <p>{assist ? tm('review.noPoints.body') : run ? tm('meeting.noSummary.body') : tm('summary.empty.body')}</p>
                   {#if provider && !provider.key_present}<small class="note warnl" data-testid="summary-nokey"><Icon name="key" size={12} />{tm('summary.noKey')} <a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a></small>{/if}
                   <Button variant="primary" icon="sparkle" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('summary.create')}</Button>
                 </div>

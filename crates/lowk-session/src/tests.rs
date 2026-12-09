@@ -1804,6 +1804,38 @@ fn mark_moment_only_during_call() {
 }
 
 #[test]
+fn pin_moment_keeps_the_last_minute_of_the_transcript_with_its_time() {
+    let r = rig(|_| {});
+    assert!(!r.session.pin_moment(), "no call, nothing pinned");
+    let mut start = opts(true);
+    start.scenario = Some(Scenario::Run);
+    r.session.start(start).unwrap();
+    // the rig clock starts now: every injected line is at 0 s, so all of them are inside the window
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Берём вариант Б."));
+    r.session.inject_stt(ev(Stream::Me, 1, 0, 2, "Согласен."));
+    assert!(r.session.pin_moment());
+    let pins: Vec<_> = r
+        .store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            CallEntry::Pin { at_s, lines } => {
+                Some((*at_s, lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].0, 0);
+    assert_eq!(pins[0].1, ["Берём вариант Б.", "Согласен."]);
+    r.session.stop().unwrap();
+    assert!(!r.session.pin_moment());
+}
+
+#[test]
 fn recap_does_not_advance_normal_ask_cursor() {
     let hints = Arc::new(SeenHints {
         seen: Mutex::new(vec![]),

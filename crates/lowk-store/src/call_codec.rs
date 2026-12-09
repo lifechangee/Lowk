@@ -54,9 +54,18 @@ pub enum Block {
         at_s: u32,
         text: String,
     },
+    /// «Зафиксировано» (Run): the pinned transcript excerpt, rendered as `[00:12:34] *Зафиксировано*` followed by
+    /// the excerpt as quoted lines (`> [00:11:40] Name: text`).
+    Pin {
+        at_s: u32,
+        text: String,
+    },
     /// Anything we do not understand, preserved verbatim.
     Raw(String),
 }
+
+/// The marker text of a `Block::Pin` line.
+pub const PIN_MARKER: &str = "Зафиксировано";
 
 /// Document sections in file order. `Other` keeps user sections intact.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -415,8 +424,22 @@ fn parse_blocks(text: &str) -> Vec<Block> {
             out.push(Block::Image(b));
             i = j;
         } else if let Some((at_s, text)) = parse_marker(line) {
-            out.push(Block::Marker { at_s, text });
-            i += 1;
+            if text == PIN_MARKER {
+                let mut j = i + 1;
+                let mut body = vec![];
+                while j < lines.len() && lines[j].starts_with('>') && !lines[j].starts_with("> [!") {
+                    body.push(strip_quote(lines[j]));
+                    j += 1;
+                }
+                out.push(Block::Pin {
+                    at_s,
+                    text: body.join("\n"),
+                });
+                i = j;
+            } else {
+                out.push(Block::Marker { at_s, text });
+                i += 1;
+            }
         } else if let Some((at_s, speaker, text, _)) = parse_turn(line) {
             out.push(Block::Turn { at_s, speaker, text });
             i += 1;
@@ -606,6 +629,14 @@ fn render_block(b: &Block, fm: &CallFm) -> String {
             s
         }
         Block::Marker { at_s, text } => format!("[{}] *{}*", fmt_ts(*at_s), text.replace('*', "")),
+        Block::Pin { at_s, text } => {
+            let head = format!("[{}] *{PIN_MARKER}*", fmt_ts(*at_s));
+            if text.is_empty() {
+                head
+            } else {
+                format!("{head}\n{}", quote_lines(text))
+            }
+        }
         Block::Raw(r) => r.clone(),
     }
 }
