@@ -12,7 +12,7 @@
   const opts = { idleMs: 4000, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => { more = s.overflow && !s.atEnd; cut = s.cutTop; } };
 </script>
 
-<div class="sub" data-blk data-cut={cut || undefined} data-testid="sub">
+<div class="sub" data-blk data-cut={(cut && store.lines.length > 0) || undefined} data-testid="sub">
   {#if store.lines.length}
     <!-- Short scrollable history; always follows the newest line. Scrolling is possible only while the overlay is clickable (hold ⌃ / ⌘⇧I). -->
     <div class="hist" bind:this={hist} use:follow={opts} data-testid="sub-hist">

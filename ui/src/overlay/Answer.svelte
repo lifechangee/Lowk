@@ -67,14 +67,12 @@
     </div>
       {#if !store.streaming}
         <div class="message-footer" data-testid="ans-footer">
-          {#if (store.hasAnswered && !store.answerError) || store.cancelled}
+          {#if (store.hasAnswered && !store.answerError) || store.cancelled || (store.imagesSent > 0 && !store.answerError)}
             <div class="answer-actions">
               {#if store.hasAnswered && !store.answerError}<button class="answer-action" type="button" data-testid="ans-copy" onclick={copy}>{ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)}</button>{/if}
               {#if store.cancelled}<span class="answer-status" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
+              {#if store.imagesSent > 0 && !store.answerError}<span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
             </div>
-          {/if}
-          {#if store.imagesSent > 0 && !store.answerError}
-            <div class="srcs"><span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span></div>
           {/if}
           {#if sources.length || store.withheld}
             <div class="srcs" use:hscroll data-testid="ans-srcs">

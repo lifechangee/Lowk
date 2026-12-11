@@ -462,3 +462,16 @@ test('«Мой ответ» clamps to two lines in every state, the limit notice
   });
   expect(g).toEqual({ sameRow: true, above: true });
 });
+
+for (const px of PX) {
+  test(`hints: the Listen key hints are never cut at the window edge, they wrap (${px}px)`, async ({ page }) => {
+    await open(page, 'scenario=listen', px);
+    const g = await page.evaluate(() => {
+      const ov = document.querySelector('.ov')!.getBoundingClientRect();
+      const items = [...document.querySelectorAll<HTMLElement>('.foot .hints:not(.r2) > span')];
+      return { n: items.length, cut: items.filter((e) => e.getBoundingClientRect().right > ov.right - 12 || [...e.querySelectorAll<HTMLElement>('.lbl')].some((l) => l.scrollWidth > l.clientWidth + 0.5)).length };
+    });
+    expect(g.n).toBeGreaterThan(4);
+    expect(g.cut).toBe(0);
+  });
+}

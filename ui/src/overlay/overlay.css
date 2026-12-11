@@ -367,3 +367,7 @@ img.thumb { object-fit: cover; display: block; background: none; opacity: 1; }
 .ov .rz.corner::after { left: auto; right: 5px; bottom: 5px; width: 10px; height: 10px; margin: 0; border-radius: 0; background: none; border-right: 2px solid var(--tx2); border-bottom: 2px solid var(--tx2); border-bottom-right-radius: 4px; }
 /* the cut of an answer that continues below fades out instead of showing half a line */
 .ans .body[data-more] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent); }
+
+/* «screenshots sent» shares the Copy row; the key hints wrap (they grow with the text size) instead of being cut */
+.ans .answer-actions .chip { flex: 0 1 auto; min-width: 0; padding: 1px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tx) 25%, transparent); background: transparent; color: var(--tx2); font: inherit; font-size: 0.85em; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hints:not(.r2) { flex-wrap: wrap; row-gap: 0; }
