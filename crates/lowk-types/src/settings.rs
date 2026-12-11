@@ -567,6 +567,10 @@ pub struct OverlaySettings {
     pub positions: BTreeMap<String, OverlayPos>,
     /// G2: remembered pill origin per display (`x,y,WxH` of the display's visible frame).
     pub pill_positions: BTreeMap<String, OverlayPos>,
+    /// Remembered window size (logical points) after the person dragged the bottom edge / corner; `None` = the
+    /// default 600x384. Additive and `serde(default)`: files written before the key existed keep working, so no
+    /// schema bump is needed. The size is clamped to the screen again when it is applied.
+    pub size: Option<OverlaySize>,
     pub visibility: OverlayVisibility,
     pub pill_edge: PillEdge,
     pub tone_mode: ToneMode,
@@ -584,6 +588,7 @@ impl Default for OverlaySettings {
             display: "primary".into(),
             positions: BTreeMap::new(),
             pill_positions: BTreeMap::new(),
+            size: None,
             visibility: OverlayVisibility::RecordingOnly,
             pill_edge: PillEdge::Right,
             tone_mode: ToneMode::Auto,
@@ -608,6 +613,13 @@ impl OverlaySettings {
             (false, _) => ToneMode::Dark,
         }
     }
+}
+
+/// Overlay window size in logical points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct OverlaySize {
+    pub w: f64,
+    pub h: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -889,6 +901,21 @@ mod tests {
         assert_eq!(parsed.llm.provider, LlmProvider::Deepseek);
         let encoded = serde_json::to_value(parsed).unwrap();
         assert_eq!(encoded["llm"]["provider"], "deepseek");
+    }
+
+    #[test]
+    fn overlay_size_is_optional_and_round_trips() {
+        // a settings file written before the key existed
+        let old: OverlaySettings = serde_json::from_str(r#"{"opacity": 50, "font_px": 14}"#).unwrap();
+        assert_eq!(old.size, None);
+        let mut s = OverlaySettings::default();
+        assert_eq!(s.size, None);
+        s.size = Some(OverlaySize { w: 720.0, h: 460.0 });
+        let back: OverlaySettings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(back.size, Some(OverlaySize { w: 720.0, h: 460.0 }));
+        // the app persists it with a partial patch: {"overlay": {"size": {"w", "h"}}}
+        let patched: OverlaySettings = serde_json::from_str(r#"{"size": {"w": 800, "h": 500}}"#).unwrap();
+        assert_eq!(patched.size, Some(OverlaySize { w: 800.0, h: 500.0 }));
     }
 
     #[test]

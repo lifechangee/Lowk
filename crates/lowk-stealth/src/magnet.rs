@@ -73,6 +73,34 @@ pub fn clamp_origin(
     (origin.0.clamp(d.x, max_x), origin.1.clamp(d.y, max_y))
 }
 
+/// Smallest overlay window (logical points): the header chips and four answer lines still fit.
+pub const OVERLAY_MIN: (f64, f64) = (560.0, 320.0);
+/// Largest overlay window, whatever the screen.
+pub const OVERLAY_MAX: (f64, f64) = (1400.0, 1000.0);
+/// The default size (600x384), used when a stored size is unusable.
+pub const OVERLAY_DEFAULT: (f64, f64) = (600.0, 384.0);
+
+/// Clamp a wanted overlay size (logical points) to `OVERLAY_MIN..OVERLAY_MAX` and to `screen`
+/// (the usable size of the display it is on, logical points). The screen bound wins over the minimum on a tiny
+/// display; a non-finite request falls back to the default size.
+pub fn clamp_overlay_size(want: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
+    if !want.0.is_finite() || !want.1.is_finite() {
+        return clamp_overlay_size(OVERLAY_DEFAULT, screen);
+    }
+    let max_w = OVERLAY_MAX
+        .0
+        .min(if screen.0 > 0.0 { screen.0 } else { OVERLAY_MAX.0 });
+    let max_h = OVERLAY_MAX
+        .1
+        .min(if screen.1 > 0.0 { screen.1 } else { OVERLAY_MAX.1 });
+    let min_w = OVERLAY_MIN.0.min(max_w);
+    let min_h = OVERLAY_MIN.1.min(max_h);
+    (
+        want.0.clamp(min_w, max_w).round(),
+        want.1.clamp(min_h, max_h).round(),
+    )
+}
+
 /// Convert a rect from a bottom-left-origin space (AppKit) to top-left, given
 /// the height of the primary display. The single place where the flip lives.
 pub fn flip_y(r: Rect, primary_height: f64) -> Rect {
@@ -125,6 +153,24 @@ mod tests {
         assert_eq!(display_for((450.0, 50.0), &d).unwrap().x, 500.0);
         assert_eq!(display_for((-10.0, 50.0), &d).unwrap().x, 0.0);
         assert!(display_for((0.0, 0.0), &[]).is_none());
+    }
+
+    #[test]
+    fn overlay_size_is_clamped_to_min_max_and_screen() {
+        let screen = (1440.0, 900.0);
+        assert_eq!(clamp_overlay_size((600.0, 384.0), screen), (600.0, 384.0));
+        assert_eq!(clamp_overlay_size((100.0, 100.0), screen), OVERLAY_MIN);
+        assert_eq!(clamp_overlay_size((5000.0, 5000.0), screen), (1400.0, 900.0));
+        assert_eq!(
+            clamp_overlay_size((5000.0, 5000.0), (3000.0, 2000.0)),
+            OVERLAY_MAX
+        );
+        // a tiny display wins over the minimum
+        assert_eq!(clamp_overlay_size((600.0, 384.0), (500.0, 300.0)), (500.0, 300.0));
+        // unknown screen size (0) only applies the absolute bounds
+        assert_eq!(clamp_overlay_size((700.5, 400.4), (0.0, 0.0)), (701.0, 400.0));
+        // garbage falls back to the default
+        assert_eq!(clamp_overlay_size((f64::NAN, 10.0), screen), OVERLAY_DEFAULT);
     }
 
     #[test]

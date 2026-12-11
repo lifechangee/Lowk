@@ -74,18 +74,15 @@ for (const px of [14, 18]) {
   });
 }
 
-test('B19 pinned follow stops at the text end when the footer appears', async ({ page }) => {
+test('B19 a finished long answer is parked at its start, not left at the tail', async ({ page }) => {
   await start(page, 18);
   const body = page.getByTestId('ans-body');
-  const top = await body.evaluate((e) => e.scrollTop);
-  expect(top).toBeGreaterThan(100);
+  expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(100); // followed the stream
   await finish(page);
-  // Removing Cancel enlarges the viewport: follow may move up to keep the text end aligned.
-  await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBeLessThanOrEqual(top);
-  await expect.poll(() => body.evaluate((e) => Math.abs(e.querySelector('.bt')!.getBoundingClientRect().bottom - e.getBoundingClientRect().bottom))).toBeLessThanOrEqual(1);
+  await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
 });
 
-test('B19 sources wrap beyond two rows and all footer notes scroll with the text', async ({ page }) => {
+test('B19 sources sit in ONE scrolling row and all footer notes scroll with the text', async ({ page }) => {
   await start(page, 14, Array.from({ length: 12 }, (_, i) => ({ ...doc, id: `doc-${i}`, title: `Документ ${i + 1} с длинным названием` })));
   await page.evaluate(() => {
     const s = (window as unknown as { __ovStore: OverlayStore }).__ovStore;
@@ -98,9 +95,10 @@ test('B19 sources wrap beyond two rows and all footer notes scroll with the text
   await expect(body.getByTestId('ans-images')).toContainText('2');
   const chips = body.locator('.srcs').last();
   await expect(chips.locator('button')).toHaveCount(12);
-  expect(await chips.evaluate((e) => e.clientHeight)).toBeGreaterThan(3 * 24);
+  expect(await chips.evaluate((e) => new Set([...e.querySelectorAll<HTMLElement>('button')].map((b) => b.offsetTop)).size)).toBe(1);
+  expect(await chips.evaluate((e) => e.clientHeight)).toBeLessThan(2 * 24);
   await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
-  await expect(chips.locator('button').last()).toBeInViewport({ ratio: 1 });
+  await chips.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
   await expect(chips.locator('.held')).toContainText('3');
-  await expect(chips.locator('.held')).toBeInViewport({ ratio: 1 });
+  await expect(chips.locator('.held')).toBeInViewport({ ratio: 0.99 });
 });

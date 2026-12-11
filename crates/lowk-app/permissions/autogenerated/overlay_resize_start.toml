@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-resize-start"
+description = "Enables the overlay_resize_start command without any pre-configured scope."
+commands.allow = ["overlay_resize_start"]
+
+[[permission]]
+identifier = "deny-overlay-resize-start"
+description = "Denies the overlay_resize_start command without any pre-configured scope."
+commands.deny = ["overlay_resize_start"]

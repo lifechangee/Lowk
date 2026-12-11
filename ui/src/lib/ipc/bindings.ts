@@ -114,6 +114,14 @@ export const commands = {
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
+	/**
+	 *  Resize drag of the overlay (bottom edge = height, corner = both). Same protocol as the header drag: pointer
+	 *  deltas in screen points since the press. The window is a non-activating, capture-excluded panel, so Rust sets the
+	 *  size; there is no native resize border.
+	 */
+	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
+	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
+	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
 	/**  G2: header-less pointer drag of the pill window (the pill is always clickable). */
 	pillDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_start")),
 	pillDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to", { dx, dy })),
@@ -1216,6 +1224,12 @@ export type OverlaySettings = {
 	positions?: { [key in string]: OverlayPos },
 	/**  G2: remembered pill origin per display (`x,y,WxH` of the display's visible frame). */
 	pill_positions?: { [key in string]: OverlayPos },
+	/**
+	 *  Remembered window size (logical points) after the person dragged the bottom edge / corner; `None` = the
+	 *  default 600x384. Additive and `serde(default)`: files written before the key existed keep working, so no
+	 *  schema bump is needed. The size is clamped to the screen again when it is applied.
+	 */
+	size?: OverlaySize | null,
 	visibility?: OverlayVisibility,
 	pill_edge?: PillEdge,
 	tone_mode?: ToneMode,
@@ -1226,6 +1240,12 @@ export type OverlaySettings = {
 	 *  the overlay uses a fixed dark scrim with the transparency slider.
 	 */
 	adaptive_scrim?: boolean,
+};
+
+/**  Overlay window size in logical points. */
+export type OverlaySize = {
+	w: number | null,
+	h: number | null,
 };
 
 /**  When the overlay is shown during a call. */

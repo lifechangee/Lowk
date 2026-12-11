@@ -22,6 +22,37 @@
   // G6: hold-Ctrl (hover) makes the header as clickable as the typing mode, minus the keyboard.
   const interactive = $derived(store.mode === 'interactive' || store.mode === 'hover');
 
+  // «Виден на записи» collapses to its dot when the header is tight (the mode and template chips never shrink).
+  // Measured, not a breakpoint: expand, check whether the last item still fits the header's content box, collapse if not.
+  let head: HTMLDivElement | undefined = $state();
+  function fit() {
+    const badge = head?.querySelector<HTMLElement>('.cvis');
+    if (!head || !badge) return;
+    badge.classList.remove('dot');
+    const last = head.lastElementChild as HTMLElement;
+    const limit = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
+    badge.classList.toggle('dot', last.getBoundingClientRect().right > limit + 0.5);
+  }
+  $effect(() => {
+    if (!head) return;
+    // not inside the observer callback: the collapse changes sizes (ResizeObserver loop)
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(fit);
+    });
+    ro.observe(head);
+    const mo = new MutationObserver(fit);
+    mo.observe(head, { childList: true, subtree: true, characterData: true });
+    void document.fonts?.ready.then(fit);
+    fit();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  });
+
   function toggle() {
     if (interactive) store.menuOpen = !store.menuOpen;
   }
@@ -37,7 +68,7 @@
 
 <svelte:window onpointerdown={outside} />
 
-<div class="head" data-drag>
+<div class="head" data-drag bind:this={head}>
   {#if store.phase === 'recording'}
     <div class="rec" data-blk><i></i><span class="lbl">{formatElapsed(store.elapsedMs)}</span></div>
   {:else}
@@ -60,6 +91,7 @@
     <button class="tpl" type="button" data-testid="scenario-chip" title={ot(`overlay.scenario.${store.scenario ?? 'none'}`, lang)} aria-haspopup="menu" aria-expanded={store.scenarioMenuOpen} onclick={() => { if (interactive) store.scenarioMenuOpen = !store.scenarioMenuOpen; }}><span class="lbl">{ot(store.scenario ? `overlay.scenario.${store.scenario}` : 'overlay.scenario.short', lang)}</span></button>
     {#if store.scenarioMenuOpen}<div class="menu" role="menu">{#each scenarios as item}<button type="button" role="menuitem" onclick={() => source.setScenario(item)}><span class="lbl">{ot(`overlay.scenario.${item}`, lang)}</span></button>{/each}</div>{/if}
   </div>
+  {#if store.scenario}
   <div class="tpl-wrap" data-blk>
     <button class="tpl" type="button" title={tplName} aria-haspopup="menu" aria-expanded={store.menuOpen} aria-label={ot('overlay.template', lang)} onclick={toggle}>
       <span class="lbl">{tplName}</span>
@@ -78,10 +110,11 @@
       </div>
     {/if}
   </div>
+  {/if}
   <span class="sp"></span>
   {#if store.captureVisible}
     <!-- B8: the overlay is visible to screen capture (user setting): a persistent amber badge, in flow, never over controls -->
-    <span class="cvis" data-blk data-testid="ov-capture-badge" role="status" title={ot('overlay.captureVisible.hint', lang)}><i></i><span class="lbl">{ot('overlay.captureVisible', lang)}</span></span>
+    <span class="cvis" data-blk data-testid="ov-capture-badge" role="status" aria-label={ot('overlay.captureVisible', lang)} title={`${ot('overlay.captureVisible', lang)}. ${ot('overlay.captureVisible.hint', lang)}`}><i></i><span class="lbl">{ot('overlay.captureVisible', lang)}</span></span>
   {/if}
   {#if store.shots > 0}
     <span class="chip" data-blk>

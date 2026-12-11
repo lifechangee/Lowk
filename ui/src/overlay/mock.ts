@@ -206,6 +206,20 @@ export class MockSource implements OverlaySource {
     ((window as unknown as { __ovOpened?: SourceRef[] }).__ovOpened ??= []).push(s);
   }
 
+  /** QA hook: window resizing is native in the app; the dev stage records the calls on `window.__ovResize`. */
+  #resize(call: string) {
+    ((window as unknown as { __ovResize?: string[] }).__ovResize ??= []).push(call);
+  }
+  resizeStart(): void {
+    this.#resize('start');
+  }
+  resizeTo(dw: number, dh: number): void {
+    this.#resize(`to ${Math.round(dw)} ${Math.round(dh)}`);
+  }
+  resizeEnd(): void {
+    this.#resize('end');
+  }
+
   setMic(on: boolean): void {
     const s = this.#store;
     s.micOn = on;

@@ -80,6 +80,8 @@ export const overlay = {
   'overlay.more.sub': 'новое ↓',
   'overlay.more.ans': 'ещё ↓',
   'overlay.answer.empty': 'Нажмите {key}, чтобы спросить ИИ',
+  'overlay.answer.retry': 'Повторить',
+  'overlay.resize': 'Потяните, чтобы изменить размер окна',
   'overlay.answer.error': 'Не удалось получить ответ',
   'overlay.answer.blocked': 'OpenRouter отклонил запрос из вашей сети. Ключ верен: включите VPN или укажите прокси в Настройки → Сеть.',
   'overlay.answer.noKey': 'Не задан ключ OpenRouter.',
