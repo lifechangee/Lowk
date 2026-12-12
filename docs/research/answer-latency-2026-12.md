@@ -141,7 +141,7 @@ Expected impact is stated for a bad case and is an estimate until measured live.
 
 - The real time to first token of the default model (and of the pinned upstream) for prompts of 3k, 10k, 30k and 60k tokens, warm and cold, with and without a prompt-cache hit. The estimates above show how large the prompts are, not how long the provider takes.
 - The real `cached_tokens / prompt_tokens` ratio on consecutive Asks of one call (is the cache hit at all with `session_id` and the pinned provider?).
-- Whether the owner's slow answers are provider stalls (`attempts > 1`, `retry_ms` near 45000), a long first delta (`transcript_chars` large), a cold connection (`pool=cold`, `connect_ms` large), hidden reasoning (`output_tokens` far above `output_chars / 3`), or our own time (`ours_ms`, `retrieval_ms`, `image_encode_ms`).
+- Whether slow answers seen in real calls are provider stalls (`attempts > 1`, `retry_ms` near 45000), a long first delta (`transcript_chars` large), a cold connection (`pool=cold`, `connect_ms` large), hidden reasoning (`output_tokens` far above `output_chars / 3`), or our own time (`ours_ms`, `retrieval_ms`, `image_encode_ms`).
 - How much time passes between the key press and `Session::ask`. The trigger moment of the line is the entry of `ask`; the hotkey and the UI hop are not included.
 - Real token counts for Russian prompts (`ru` and `est` columns are estimates).
 - How much of the 15 s idle limit actually matters: whether the OS or the proxy closes idle connections earlier or later.
