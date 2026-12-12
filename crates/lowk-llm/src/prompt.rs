@@ -60,6 +60,46 @@ pub struct BuildInput<'a> {
     pub images: &'a [ImagePart],
 }
 
+/// Sizes (chars of the text sent, not the text) of the sections of one built user turn, for the
+/// timing log and the prompt-size analysis.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptSizes {
+    pub folder: usize,
+    pub pinned: usize,
+    /// Template instruction plus the direct-answer reminder.
+    pub template: usize,
+    pub context: usize,
+    pub transcript: usize,
+    pub typed: usize,
+    pub my_answer: usize,
+    /// Number of screenshots and the length of their `data:` URLs.
+    pub images: usize,
+    pub image_chars: usize,
+    /// The whole serialized user message.
+    pub message: usize,
+}
+
+impl PromptSizes {
+    /// `(name, chars)` of the text sections, in prompt order.
+    pub fn sections(&self) -> [(&'static str, usize); 7] {
+        [
+            ("folder", self.folder),
+            ("pinned", self.pinned),
+            ("template", self.template),
+            ("context", self.context),
+            ("transcript", self.transcript),
+            ("typed", self.typed),
+            ("my_answer", self.my_answer),
+        ]
+    }
+}
+
+/// Same rough estimate as the compaction budget (~3.5 chars per token; Cyrillic text is heavier,
+/// so this under-counts Russian by roughly a quarter).
+pub fn estimate_text_tokens(chars: usize) -> usize {
+    chars * 2 / 7
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltTurn {
     /// Final serialized user message: append it to the ledger as is.
@@ -73,6 +113,7 @@ pub struct BuiltTurn {
     pub chunk_ids: Vec<String>,
     /// `BuildInput::cite_docs` plus the documents this turn introduced (the call keeps it).
     pub cite_docs: Vec<DocKey>,
+    pub sizes: PromptSizes,
 }
 
 impl BuiltTurn {
@@ -120,6 +161,13 @@ impl PromptBuilder {
         let mut text = String::new();
         let (mut withheld, mut pinned_dropped) = (0, 0);
 
+        let mut sizes = PromptSizes::default();
+        let mut mark = 0usize;
+        let take = |text: &str, mark: &mut usize| {
+            let n = text[*mark..].chars().count();
+            *mark = text.len();
+            n
+        };
         let mut cites: Vec<DocKey> = input.cite_docs.to_vec();
         let already = |id: &str| input.sent_chunk_ids.iter().any(|s| s == id);
 
@@ -133,6 +181,7 @@ impl PromptBuilder {
                     push_source(&mut sources, &ins.source_ref, n);
                     chunk_ids.push(ins.id.clone());
                 }
+                sizes.folder = take(&text, &mut mark);
                 let pinned: Vec<&ContextChunk> = pack.pinned.iter().filter(|c| !already(&c.id)).collect();
                 if !pinned.is_empty() {
                     text.push_str("<pinned>\n");
@@ -144,11 +193,13 @@ impl PromptBuilder {
                     }
                     text.push_str("</pinned>\n");
                 }
+                sizes.pinned = take(&text, &mut mark);
             }
         }
 
         text.push_str(&format!("<template>\n{}\n</template>\n", esc(input.instruction)));
         text.push_str(DIRECT_ANSWER_REMINDER);
+        sizes.template = take(&text, &mut mark);
 
         let relevant: Vec<&ContextChunk> = input
             .pack
@@ -168,6 +219,7 @@ impl PromptBuilder {
             }
             text.push_str("</context>\n");
         }
+        sizes.context = take(&text, &mut mark);
 
         if !input.transcript.is_empty() {
             let since = input.transcript.first().map(|l| l.offset_s).unwrap_or(0);
@@ -181,12 +233,17 @@ impl PromptBuilder {
             }
             text.push_str("</transcript>\n");
         }
+        sizes.transcript = take(&text, &mut mark);
         if let Some(t) = input.typed_text.filter(|t| !t.trim().is_empty()) {
             text.push_str(&format!("<typed>\n{}\n</typed>\n", esc(t)));
         }
+        sizes.typed = take(&text, &mut mark);
         if let Some(m) = input.my_answer.filter(|t| !t.trim().is_empty()) {
             text.push_str(&format!("<my_answer>\n{}\n</my_answer>\n", esc(m)));
         }
+        sizes.my_answer = take(&text, &mut mark);
+        sizes.images = input.images.len();
+        sizes.image_chars = input.images.iter().map(|i| i.data_url.len()).sum();
 
         let message = if input.images.is_empty() {
             json!({"role":"user","content":text}).to_string()
@@ -198,6 +255,7 @@ impl PromptBuilder {
             }
             json!({"role":"user","content":parts}).to_string()
         };
+        sizes.message = message.chars().count();
         BuiltTurn {
             message,
             sources,
@@ -205,6 +263,7 @@ impl PromptBuilder {
             pinned_dropped,
             chunk_ids,
             cite_docs: cites,
+            sizes,
         }
     }
 }

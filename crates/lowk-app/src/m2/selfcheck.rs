@@ -222,6 +222,7 @@ fn hint_req(
         my_answer: None,
         images: vec![],
         vision_template: false,
+        phases: Default::default(),
     }
 }
 

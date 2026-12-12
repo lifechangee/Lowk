@@ -6,11 +6,12 @@
 use crate::config::{ChatOptions, LlmConfig, ProviderKind};
 use crate::ledger::ChatLedger;
 use crate::sse::SseParser;
+use crate::timing::{PoolState, RequestTiming, Trace};
 use lowk_types::{AppError, ErrorCode, LlmUsage, Result};
 use serde_json::Value;
 use std::io::Read;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -64,7 +65,13 @@ pub struct OpenAiClient {
     cfg: LlmConfig,
     /// One agent per resolved proxy: rebuilt when the system proxy (or the manual override) changes.
     agent: lowk_platform::proxy::ProxyCache<ureq::Agent>,
+    /// Last moment this client finished talking to the network (warm-up, headers, end of a request).
+    last_io: Mutex<Option<Instant>>,
 }
+
+/// How long ureq keeps an idle pooled connection (its default; set explicitly so the warm/cold
+/// estimate in the timing log follows the real configuration).
+pub(crate) const POOL_IDLE_AGE: Duration = Duration::from_secs(15);
 
 /// Failure of one attempt.
 struct Fail {
@@ -129,6 +136,18 @@ impl OpenAiClient {
         Self {
             cfg,
             agent: Default::default(),
+            last_io: Mutex::new(None),
+        }
+    }
+
+    fn touch(&self) {
+        *self.last_io.lock().unwrap() = Some(Instant::now());
+    }
+
+    fn pool_state(&self) -> PoolState {
+        match *self.last_io.lock().unwrap() {
+            Some(t) if t.elapsed() < POOL_IDLE_AGE => PoolState::Warm,
+            _ => PoolState::Cold,
         }
     }
 
@@ -146,6 +165,7 @@ impl OpenAiClient {
                 .timeout_connect(Some(self.cfg.connect_timeout))
                 .timeout_recv_response(Some(self.cfg.first_token_timeout.max(Duration::from_secs(1))))
                 .timeout_global(Some(self.cfg.total_timeout))
+                .max_idle_age(POOL_IDLE_AGE)
                 .build()
                 .into()
         })
@@ -187,17 +207,88 @@ impl OpenAiClient {
         on_delta: &mut dyn FnMut(&str),
         should_continue: &dyn Fn() -> bool,
     ) -> Result<StreamOutcome> {
+        self.complete_timed(kind, chunks, ledger, opts, on_delta, should_continue)
+            .0
+    }
+
+    /// Like `complete_kind_chunks`, and also returns the timing record (for success, cancel and
+    /// error alike). The same record is logged as one `llm request finished` line.
+    pub fn complete_timed(
+        &self,
+        kind: &str,
+        chunks: usize,
+        ledger: &ChatLedger,
+        opts: &ChatOptions,
+        on_delta: &mut dyn FnMut(&str),
+        should_continue: &dyn Fn() -> bool,
+    ) -> (Result<StreamOutcome>, RequestTiming) {
         let total = Instant::now();
+        let ser = Instant::now();
         let prompt_chars = ledger.to_json_array().chars().count();
-        let mut first_token = None;
+        let mut t = RequestTiming {
+            kind: kind.to_string(),
+            model: self.cfg.model.clone(),
+            provider: format!("{:?}", self.cfg.kind),
+            chunks,
+            prompt_chars,
+            est_prompt_tokens: crate::compact::estimate_tokens(ledger),
+            serialize_ms: ser.elapsed().as_millis() as u64,
+            ..RequestTiming::default()
+        };
+        let mut first_token: Option<u64> = None;
+        let mut last_token: Option<u64> = None;
         let mut timed_delta = |d: &str| {
-            first_token.get_or_insert_with(|| total.elapsed());
+            let now = total.elapsed().as_millis() as u64;
+            first_token.get_or_insert(now);
+            last_token = Some(now);
             on_delta(d);
         };
+        let mut trace = Trace::new(total);
+        let result = self.complete_inner(ledger, opts, &mut timed_delta, should_continue, &mut trace);
+        t.total_ms = total.elapsed().as_millis() as u64;
+        t.first_token_ms = first_token;
+        t.last_token_ms = last_token;
+        t.attempts = trace.attempts;
+        t.serialize_ms += trace.serialize_ms;
+        t.body_bytes = trace.body_bytes;
+        if let Some(fb) = trace.fallback_model.take() {
+            t.fallback = true;
+            t.model = fb;
+        }
+        t.pool = trace.pool;
+        t.final_attempt_start_ms = trace.attempt_start_ms;
+        t.connect_ms = trace.connect_ms;
+        t.headers_ms = trace.headers_ms;
+        match &result {
+            Ok(o) => {
+                t.model = o.model.clone();
+                t.output_chars = o.text.chars().count();
+                t.usage = o.usage.clone();
+                t.outcome = "ok".into();
+            }
+            Err(e) => t.outcome = format!("{:?}", e.code),
+        }
+        if trace.attempts > 0 {
+            self.touch();
+        }
+        t.log();
+        let result = result.map(|mut o| {
+            o.ttft_ms = t.first_token_ms;
+            o
+        });
+        (result, t)
+    }
+
+    fn complete_inner(
+        &self,
+        ledger: &ChatLedger,
+        opts: &ChatOptions,
+        on_delta: &mut dyn FnMut(&str),
+        should_continue: &dyn Fn() -> bool,
+        trace: &mut Trace,
+    ) -> Result<StreamOutcome> {
         if self.cfg.needs_key() && self.cfg.api_key.is_none() {
-            let e = AppError::new(ErrorCode::ApiKeyMissing);
-            tracing::info!(kind, model = %self.cfg.model, provider = ?self.cfg.kind, attempt = 0, fallback = false, prompt_chars, chunks, connect_ms = 0u64, ttft_ms = 0u64, total_ms = total.elapsed().as_millis() as u64, output_chars = 0, outcome = ?e.code, "llm request finished");
-            return Err(e);
+            return Err(AppError::new(ErrorCode::ApiKeyMissing));
         }
         if ledger.is_empty() {
             return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("empty ledger"));
@@ -209,34 +300,20 @@ impl OpenAiClient {
                 );
             }
         }
-        let primary = self.run_model(&self.cfg.model, ledger, opts, &mut timed_delta, should_continue);
-        match primary {
-            Ok(mut o) => {
-                o.ttft_ms = first_token.map(|d| d.as_millis() as u64);
-                tracing::info!(kind, model = %o.model, provider = ?self.cfg.kind, attempt = 1, fallback = false, prompt_chars, chunks, connect_ms = o.connection_ms.unwrap_or(0), ttft_ms = o.ttft_ms.unwrap_or(0), total_ms = total.elapsed().as_millis() as u64, output_chars = o.text.chars().count(), outcome = "ok", "llm request finished");
-                Ok(o)
-            }
+        match self.run_model(&self.cfg.model, ledger, opts, on_delta, should_continue, trace) {
+            Ok(o) => Ok(o),
             Err(f) => {
                 if f.fallback {
                     if let Some(fb) = self.cfg.fallback_model.as_deref() {
                         if fb != self.cfg.model {
                             tracing::warn!(model = %self.cfg.model, fallback = %fb, "primary model failed, trying fallback");
-                            let result = self.run_model(fb, ledger, opts, &mut timed_delta, should_continue);
-                            return match result {
-                                Ok(mut o) => {
-                                    o.ttft_ms = first_token.map(|d| d.as_millis() as u64);
-                                    tracing::info!(kind, model = %o.model, provider = ?self.cfg.kind, attempt = 2, fallback = true, prompt_chars, chunks, connect_ms = o.connection_ms.unwrap_or(0), ttft_ms = o.ttft_ms.unwrap_or(0), total_ms = total.elapsed().as_millis() as u64, output_chars = o.text.chars().count(), outcome = "ok", "llm request finished");
-                                    Ok(o)
-                                }
-                                Err(f2) => {
-                                    tracing::info!(kind, model = %fb, provider = ?self.cfg.kind, attempt = 2, fallback = true, prompt_chars, chunks, connect_ms = 0u64, ttft_ms = first_token.map_or(0, |d| d.as_millis() as u64), total_ms = total.elapsed().as_millis() as u64, output_chars = 0, outcome = ?f2.err.code, "llm request finished");
-                                    Err(f2.err)
-                                }
-                            };
+                            trace.fallback_model = Some(fb.to_string());
+                            return self
+                                .run_model(fb, ledger, opts, on_delta, should_continue, trace)
+                                .map_err(|f2| f2.err);
                         }
                     }
                 }
-                tracing::info!(kind, model = %self.cfg.model, provider = ?self.cfg.kind, attempt = 1, fallback = false, prompt_chars, chunks, connect_ms = 0u64, ttft_ms = first_token.map_or(0, |d| d.as_millis() as u64), total_ms = total.elapsed().as_millis() as u64, output_chars = 0, outcome = ?f.err.code, "llm request finished");
                 Err(f.err)
             }
         }
@@ -249,8 +326,12 @@ impl OpenAiClient {
         opts: &ChatOptions,
         on_delta: &mut dyn FnMut(&str),
         should_continue: &dyn Fn() -> bool,
+        trace: &mut Trace,
     ) -> std::result::Result<StreamOutcome, Fail> {
+        let ser = Instant::now();
         let body = self.build_body(model, ledger, opts);
+        trace.serialize_ms += ser.elapsed().as_millis() as u64;
+        trace.body_bytes = body.len();
         let mut attempt = 0;
         loop {
             if !should_continue() {
@@ -258,7 +339,7 @@ impl OpenAiClient {
             }
             let mut emitted = false;
             let attempt_started = Instant::now();
-            match self.attempt(model, &body, opts, on_delta, should_continue, &mut emitted) {
+            match self.attempt(model, &body, opts, on_delta, should_continue, &mut emitted, trace) {
                 Ok(o) => return Ok(o),
                 Err(f) => {
                     tracing::info!(attempt = attempt + 1, model, code = ?f.err.code, elapsed_ms = attempt_started.elapsed().as_millis() as u64, "llm attempt failed");
@@ -355,6 +436,7 @@ impl OpenAiClient {
         let mut resp = self.request(true, &url, None, &ChatOptions::default())?;
         // drain the body so the connection returns to the pool
         let _ = resp.body_mut().read_to_vec();
+        self.touch();
         Ok(t0.elapsed())
     }
 
@@ -417,6 +499,7 @@ impl OpenAiClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn attempt(
         &self,
         model: &str,
@@ -425,13 +508,18 @@ impl OpenAiClient {
         on_delta: &mut dyn FnMut(&str),
         should_continue: &dyn Fn() -> bool,
         emitted: &mut bool,
+        trace: &mut Trace,
     ) -> std::result::Result<StreamOutcome, Fail> {
         let started = Instant::now();
+        trace.begin_attempt(self.pool_state());
         let url = self.cfg.endpoint("chat/completions");
         let mut resp = self
             .request(false, &url, Some(body), opts)
             .map_err(Fail::transient)?;
         let connection_ms = started.elapsed().as_millis() as u64;
+        trace.connect_ms = connection_ms;
+        trace.headers_ms = Some(trace.t0.elapsed().as_millis() as u64);
+        self.touch();
         let status = resp.status().as_u16();
         if status >= 400 {
             let retry_after = resp

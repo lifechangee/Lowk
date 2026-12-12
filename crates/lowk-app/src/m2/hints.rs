@@ -5,6 +5,7 @@
 //!
 //! Local-only policy lives in `preflight` + `route::resolve`: a local-only folder is served by a
 //! local model or refused (`LocalOnlyBlocked`) before retrieval; nothing reaches the cloud.
+use super::ask_timing::AskRecord;
 use super::route::{self, Purpose};
 use super::{folder_allows_cloud, Env};
 use lowk_capture::prep;
@@ -18,6 +19,7 @@ use lowk_types::*;
 use parking_lot::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Assumed context window (tokens) when `llm.ask_context_tokens` is 0.
 const WINDOW_CLOUD: usize = 128_000;
@@ -183,36 +185,15 @@ impl LlmHints {
     }
 }
 
-impl HintGenerator for LlmHints {
-    fn generate(&self, _req: &HintRequest, _on_delta: &mut dyn FnMut(&str)) -> Result<String> {
-        Err(AppError::new(ErrorCode::Unsupported).with_detail("use generate_ex"))
-    }
-
-    fn preflight(&self, folder: &FolderRef) -> Result<bool> {
-        self.route(folder, None).map(|r| r.cloud)
-    }
-
-    fn model(&self) -> String {
-        self.last_model.lock().clone()
-    }
-
-    fn warm(&self, folder: &FolderRef) {
-        // no key / local-only without a local model: nothing to connect to, nothing to report
-        let Ok(route) = self.route(folder, None) else {
-            return;
-        };
-        match self.client_for(&route.cfg).warm() {
-            Ok(d) => tracing::info!(ms = d.as_millis() as u64, "llm connection warm"),
-            Err(e) => tracing::debug!(code = ?e.code, "llm warm-up failed"),
-        }
-    }
-
-    fn generate_ex(
+impl LlmHints {
+    fn generate_inner(
         &self,
         req: &HintRequest,
         on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
         on_delta: &mut dyn FnMut(&str),
+        rec: &mut AskRecord,
     ) -> Result<HintOutcome> {
+        let t_route = Instant::now();
         let settings = self.env.settings.get();
         let has_images = !req.images.is_empty();
         // Screenshots: local-only folders only reach a local vision model, a text-only cloud model hands
@@ -234,6 +215,13 @@ impl HintGenerator for LlmHints {
             .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("template"))?;
         route::apply_template_reasoning(&mut route.cfg, template);
         *self.last_model.lock() = route.cfg.model.clone();
+        rec.provider = format!("{:?}", route.cfg.kind);
+        rec.model = route.cfg.model.clone();
+        rec.reasoning = route.cfg.reasoning;
+        rec.route_ms = t_route.elapsed().as_millis() as u64;
+        rec.delta_lines = req.delta.len();
+        rec.delta_chars = req.delta.iter().map(|l| l.text.chars().count()).sum();
+        rec.first_turn = req.first_turn;
 
         let builder = PromptBuilder::new(&route.cfg.model);
         // append-only conversation per call: the prefix (system, folder context, earlier turns) is
@@ -260,7 +248,10 @@ impl HintGenerator for LlmHints {
         let edges = [prep::SEND_EDGE, prep::RETRY_EDGES[0], prep::RETRY_EDGES[1]];
         let restarted = std::cell::Cell::new(false);
         let fresh_ctx = std::cell::Cell::new(req.first_turn || conv.ledger.len() <= 1);
+        let image_ms = std::cell::Cell::new(0u64);
+        let build_ms = std::cell::Cell::new(0u64);
         let build = |edge: u32| -> Result<(lowk_llm::BuiltTurn, Vec<SentImage>)> {
+            let t_img = Instant::now();
             let mut parts = Vec::new();
             let mut sent = Vec::new();
             for (n, im) in req.images.iter().enumerate() {
@@ -281,6 +272,8 @@ impl HintGenerator for LlmHints {
                     height: p.height,
                 });
             }
+            image_ms.set(image_ms.get() + t_img.elapsed().as_millis() as u64);
+            let t_build = Instant::now();
             let built = builder.build(&BuildInput {
                 instruction: &template.instruction,
                 typed_text: req.typed_text.as_deref(),
@@ -293,9 +286,11 @@ impl HintGenerator for LlmHints {
                 transcript: &req.delta,
                 images: &parts,
             });
+            build_ms.set(build_ms.get() + t_build.elapsed().as_millis() as u64);
             Ok((built, sent))
         };
         let (mut built, mut sent_images) = build(edges[0])?;
+        rec.sizes = Some(built.sizes.clone());
         on_sources(built.sources.clone(), built.withheld);
 
         let client = self.client_for(&route.cfg);
@@ -304,11 +299,13 @@ impl HintGenerator for LlmHints {
             temperature: None,
             session_id: route.cfg.session_id.clone(),
         };
+        rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();
         let policy = policy_for(&settings.llm, &route);
         let local_only = self.local_only(&req.folder);
         // Hard limit: the request would not fit, so compact inline (summary, else truncation). If even
         // the kept turns do not fit, the conversation starts over (the next turn re-sends the folder context).
+        let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
             let sc = summary_client(&self.env, &settings, local_only);
             if let Some(l) = compact_ledger(&conv.ledger, &policy, sc.as_ref().map(|c| c as &dyn ChatClient))
@@ -326,6 +323,19 @@ impl HintGenerator for LlmHints {
                 (built, sent_images) = build(edges[0])?;
             }
         }
+        rec.compact_ms = t_compact.elapsed().as_millis() as u64;
+        rec.image_encode_ms = image_ms.get();
+        rec.prompt_build_ms = build_ms.get();
+        rec.sizes = Some(built.sizes.clone());
+        rec.history_msgs = conv.ledger.len();
+        rec.history_chars = conv.ledger.messages().iter().map(|m| m.chars().count()).sum();
+        rec.history_images = conv
+            .ledger
+            .messages()
+            .iter()
+            .filter(|m| m.contains("data:image/"))
+            .count();
+        rec.image_bytes = sent_images.iter().map(|i| i.bytes.len()).sum();
         let mut attempt = 0;
         let (out, ledger) = loop {
             let mut ledger = conv.ledger.clone();
@@ -335,9 +345,13 @@ impl HintGenerator for LlmHints {
             } else {
                 "ask"
             };
-            match client.complete_kind_chunks(kind, built.chunk_ids.len(), &ledger, &opts, on_delta, &|| {
-                !cancelled.load(Ordering::SeqCst)
-            }) {
+            rec.pre_ms = Some(rec.origin.elapsed().as_millis() as u64);
+            let (res, timing) =
+                client.complete_timed(kind, built.chunk_ids.len(), &ledger, &opts, on_delta, &|| {
+                    !cancelled.load(Ordering::SeqCst)
+                });
+            rec.timing = Some(timing);
+            match res {
                 Err(e) if has_images && e.params.get("status").map(String::as_str) == Some("413") => {
                     attempt += 1;
                     if attempt >= edges.len() {
@@ -373,6 +387,47 @@ impl HintGenerator for LlmHints {
             usage: out.usage,
             images: sent_images,
         })
+    }
+}
+
+impl HintGenerator for LlmHints {
+    fn generate(&self, _req: &HintRequest, _on_delta: &mut dyn FnMut(&str)) -> Result<String> {
+        Err(AppError::new(ErrorCode::Unsupported).with_detail("use generate_ex"))
+    }
+
+    fn preflight(&self, folder: &FolderRef) -> Result<bool> {
+        self.route(folder, None).map(|r| r.cloud)
+    }
+
+    fn model(&self) -> String {
+        self.last_model.lock().clone()
+    }
+
+    fn warm(&self, folder: &FolderRef) {
+        // no key / local-only without a local model: nothing to connect to, nothing to report
+        let Ok(route) = self.route(folder, None) else {
+            return;
+        };
+        match self.client_for(&route.cfg).warm() {
+            Ok(d) => tracing::info!(ms = d.as_millis() as u64, "llm connection warm"),
+            Err(e) => tracing::debug!(code = ?e.code, "llm warm-up failed"),
+        }
+    }
+
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        let mut rec = AskRecord::new(req);
+        let res = self.generate_inner(req, on_sources, on_delta, &mut rec);
+        match &res {
+            Ok(_) => rec.log("ok"),
+            Err(e) if e.code == ErrorCode::LlmCancelled => rec.log("cancelled"),
+            Err(e) => rec.log(&format!("{:?}", e.code)),
+        }
+        res
     }
 }
 
@@ -464,6 +519,7 @@ mod tests {
             my_answer: None,
             images,
             vision_template: false,
+            phases: Default::default(),
         }
     }
 
