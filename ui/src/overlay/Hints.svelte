@@ -7,7 +7,7 @@
   const k = $derived(store.keys);
 </script>
 
-<div class="foot" data-blk>
+<div class="foot" data-blk data-testid="foot">
   {#if store.mode !== 'interactive'}
     <div class="hints">
       {#if k.click}<span data-blk><kbd>{k.click}</kbd><span class="lbl">{ot('overlay.hint.click', lang)}</span></span>{/if}
@@ -24,13 +24,13 @@
     {#if store.toast}
       <span class="toast" role="status" data-blk>{store.toast}</span>
     {:else if store.audioLost}
-      <span class="toast" role="alert" data-testid="audio-lost" data-blk>{ot('overlay.audioLost', lang)}</span>
+      <span class="toast amber" role="alert" data-testid="audio-lost" data-blk>{ot('overlay.audioLost', lang)}</span>
     {:else if store.mode === 'moving'}
       <span class="badge" role="status" data-blk>{ot('overlay.move.badge', lang, { key: k.move })}</span>
     {:else if store.holdDegraded}
       <span class="lbl warn" role="status" data-testid="hold-degraded" data-blk>{ot('overlay.hint.degraded', lang, { key: k.move })}</span>
     {:else}
-      <span class="lbl" data-blk>{ot('overlay.hint.move', lang, { key: k.move, type: k.interactive })}</span>
+      <span class="lbl plain" data-blk>{ot('overlay.hint.move', lang, { key: k.move, type: k.interactive })}</span>
     {/if}
   </div>
 </div>

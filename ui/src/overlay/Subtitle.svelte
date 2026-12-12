@@ -6,11 +6,13 @@
   let { store }: { store: OverlayStore } = $props();
   const lang = $derived(store.lang);
   let more = $state(false);
+  // the history is scrolled: its first visible line may start mid-sentence, so a «…» marks the cut in the left gutter
+  let cut = $state(false);
   let hist: HTMLDivElement | undefined = $state();
-  const opts = { idleMs: 4000, onState: (s: { overflow: boolean; atEnd: boolean }) => (more = s.overflow && !s.atEnd) };
+  const opts = { idleMs: 4000, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => { more = s.overflow && !s.atEnd; cut = s.cutTop; } };
 </script>
 
-<div class="sub" data-blk>
+<div class="sub" data-blk data-cut={(cut && store.lines.length > 0) || undefined} data-testid="sub">
   {#if store.lines.length}
     <!-- Short scrollable history; always follows the newest line. Scrolling is possible only while the overlay is clickable (hold ⌃ / ⌘⇧I). -->
     <div class="hist" bind:this={hist} use:follow={opts} data-testid="sub-hist">

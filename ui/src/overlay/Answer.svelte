@@ -5,6 +5,7 @@
   import { et, ot } from './i18n';
   import { copyPlainAnswer } from './clipboard';
   import { follow } from './follow';
+  import { hscroll } from './hscroll';
   import { answerChips } from './source-groups';
 
   let { store, source }: { store: OverlayStore; source?: OverlaySource } = $props();
@@ -22,11 +23,13 @@
   const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
   const order = ['question', 'hint', 'my'] as const;
   const idx = $derived(order.indexOf(store.stage));
-  const labels = ['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const;
+  // «Мой ответ» exists only in Assist: Listen and Run show the two-step chain
+  const labels = $derived(store.scenario === 'assist' ? (['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const) : (['overlay.chain.question', 'overlay.chain.hint'] as const));
+  const generic = $derived(errKey === 'overlay.answer.error');
   let body: HTMLDivElement | undefined = $state();
   let more = $state(false);
   // Follows the stream; the person can scroll up (hold ⌃ / ⌘⇧I) and it then stays put until they scroll back to the end.
-  const opts = { idleMs: Infinity, endSelector: '.bt', onState: (s: { overflow: boolean; atEnd: boolean }) => (more = s.overflow && !s.atEnd) };
+  const opts = $derived({ idleMs: Infinity, endSelector: '.bt', epoch: store.askSeq, done: !store.streaming && store.hasAnswered && !!store.answer, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => (more = s.overflow && !s.atEnd) });
   async function copy() {
     try {
       await copyPlainAnswer(store.answer);
@@ -43,10 +46,11 @@
       {#if i}<em data-gt>›</em>{/if}
       <span data-gt class:on={i === idx} class:done={i < idx}>{ot(l, lang)}</span>
     {/each}
+    {#if more}<button class="more" tabindex="-1" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={() => body?.dispatchEvent(new Event('lowk-jump'))}>{ot('overlay.more.ans', lang)}</button>{/if}
     <b class="mdl lbl" data-gt data-testid="ans-model">{store.model}</b>
   </div>
   <div class="bodywrap">
-    <div class="body" bind:this={body} use:follow={opts} data-testid="ans-body"><div class="bt" data-gt>
+    <div class="body" bind:this={body} use:follow={opts} data-more={more || undefined} data-testid="ans-body"><div class="bt" data-gt>
       {#if store.errorCode === 'my_answer_empty'}
         <span class="empty" role="status">{et('error.my_answer_empty', lang)}</span>
       {:else if store.streaming && store.slowSeconds >= 6 && !store.answer}
@@ -54,6 +58,7 @@
       {:else if store.answerError}
         <span class="err">{ot(errKey, lang)}</span>
         {#if store.errorCode === 'api_key_missing'}<button class="lnk" onclick={() => source?.openSettings?.()}>{ot('overlay.answer.openSettings', lang)}</button>{/if}
+        {#if generic}<div class="err-row"><button class="answer-action" type="button" data-testid="ans-retry" onclick={() => source?.ask()}>{ot('overlay.answer.retry', lang)}</button>{#if store.errorDetail}<span class="err-detail" data-testid="ans-err-detail">{store.errorDetail.slice(0, 80)}</span>{/if}</div>{/if}
       {:else if !store.hasAnswered}
         <span class="empty">{ot('overlay.answer.empty', lang, { key: store.keys.ask })}</span>
       {:else}
@@ -62,17 +67,15 @@
     </div>
       {#if !store.streaming}
         <div class="message-footer" data-testid="ans-footer">
-          {#if store.cancelled}<span class="answer-status" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
-          {#if store.hasAnswered && !store.answerError}
+          {#if (store.hasAnswered && !store.answerError) || store.cancelled || (store.imagesSent > 0 && !store.answerError)}
             <div class="answer-actions">
-              <button class="answer-action" type="button" data-testid="ans-copy" onclick={copy}>{ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)}</button>
+              {#if store.hasAnswered && !store.answerError}<button class="answer-action" type="button" data-testid="ans-copy" onclick={copy}>{ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)}</button>{/if}
+              {#if store.cancelled}<span class="answer-status" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
+              {#if store.imagesSent > 0 && !store.answerError}<span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
             </div>
           {/if}
-          {#if store.imagesSent > 0 && !store.answerError}
-            <div class="srcs"><span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span></div>
-          {/if}
           {#if sources.length || store.withheld}
-            <div class="srcs">
+            <div class="srcs" use:hscroll data-testid="ans-srcs">
               {#each sources as s, i (i)}<button class="chip lbl" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
               {#if store.withheld}<span class="chip held">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
             </div>
@@ -83,6 +86,5 @@
     {#if store.streaming}
       <button class="answer-action cancel" type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
     {/if}
-    {#if more}<button class="more" tabindex="-1" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={() => body?.dispatchEvent(new Event('lowk-jump'))}>{ot('overlay.more.ans', lang)}</button>{/if}
   </div>
 </div>

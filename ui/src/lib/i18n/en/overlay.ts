@@ -80,6 +80,8 @@ export const overlay = {
   'overlay.more.sub': 'new ↓',
   'overlay.more.ans': 'more ↓',
   'overlay.answer.empty': 'Press {key} to ask the AI',
+  'overlay.answer.retry': 'Retry',
+  'overlay.resize': 'Drag to resize the window',
   'overlay.answer.error': 'Could not get an answer',
   'overlay.answer.blocked': 'OpenRouter rejected the request from this network. The key is fine: turn on a VPN or set a proxy in Settings → Network.',
   'overlay.answer.noKey': 'No OpenRouter API key is set.',

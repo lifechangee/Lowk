@@ -3,7 +3,7 @@
 use crate::state::{AppState, Shared};
 use lowk_types::*;
 use std::sync::Arc;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 #[tauri::command(async)]
 #[specta::specta]
@@ -114,6 +114,97 @@ pub fn overlay_drag_end(st: State<'_, Shared>) -> Result<()> {
     Ok(())
 }
 
+fn overlay_window(st: &AppState) -> Result<tauri::WebviewWindow> {
+    st.app
+        .get_webview_window(lowk_stealth::OVERLAY)
+        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay window missing"))
+}
+
+fn ui_err(e: tauri::Error) -> AppError {
+    AppError::new(ErrorCode::Unknown).with_detail(e.to_string())
+}
+
+/// Usable size of the screen the overlay is on, in logical points (a margin is left for the menu bar / taskbar);
+/// `(0, 0)` when unknown (only the absolute bounds apply then).
+fn screen_logical(win: &tauri::WebviewWindow) -> (f64, f64) {
+    win.current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+        .map(|m| {
+            let sf = m.scale_factor().max(0.1);
+            (
+                (m.size().width as f64 / sf - 40.0).max(0.0),
+                (m.size().height as f64 / sf - 80.0).max(0.0),
+            )
+        })
+        .unwrap_or((0.0, 0.0))
+}
+
+/// Set the overlay size (logical points, clamped) and put its top-left corner back where it was: the native resize
+/// anchors differently per platform. The sampler follows via the origin call.
+fn apply_overlay_size(
+    st: &AppState,
+    win: &tauri::WebviewWindow,
+    want: (f64, f64),
+    origin: (f64, f64),
+) -> Result<(f64, f64)> {
+    let (w, h) = lowk_stealth::magnet::clamp_overlay_size(want, screen_logical(win));
+    win.set_size(tauri::LogicalSize::new(w, h)).map_err(ui_err)?;
+    st.stealth()?.overlay.set_origin(origin.0, origin.1);
+    Ok((w, h))
+}
+
+/// Resize drag of the overlay (bottom edge = height, corner = both). Same protocol as the header drag: pointer
+/// deltas in screen points since the press. The window is a non-activating, capture-excluded panel, so Rust sets the
+/// size; there is no native resize border.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_resize_start(st: State<'_, Shared>) -> Result<()> {
+    let win = overlay_window(&st)?;
+    let sf = win.scale_factor().map_err(ui_err)?;
+    let size = win.inner_size().map_err(ui_err)?;
+    let f = st.stealth()?.overlay.frame();
+    *st.resize_origin.lock() = Some(crate::state::ResizeStart {
+        size: (size.width as f64 / sf, size.height as f64 / sf),
+        origin: (f.x, f.y),
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> {
+    let start = *st.resize_origin.lock();
+    if let Some(s) = start {
+        let win = overlay_window(&st)?;
+        apply_overlay_size(&st, &win, (s.size.0 + dw, s.size.1 + dh), s.origin)?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_resize_end(st: State<'_, Shared>) -> Result<()> {
+    if st.resize_origin.lock().take().is_some() {
+        remember_size(&st);
+        remember_position(&st);
+    }
+    Ok(())
+}
+
+/// Persist the overlay size (logical points) for the next start.
+pub fn remember_size(st: &Arc<AppState>) {
+    let Ok(win) = overlay_window(st) else { return };
+    let (Ok(sf), Ok(size)) = (win.scale_factor(), win.inner_size()) else {
+        return;
+    };
+    let (w, h) = (size.width as f64 / sf, size.height as f64 / sf);
+    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
+        "overlay": { "size": { "w": w.round(), "h": h.round() } }
+    })));
+}
+
 /// G2: header-less pointer drag of the pill window (the pill is always clickable).
 #[tauri::command(async)]
 #[specta::specta]
@@ -189,6 +280,14 @@ impl AppState {
         let Some(primary) = frames.first().copied() else {
             return;
         };
+        // The remembered size (clamped to this screen again) goes first: the default position centres on its width.
+        let mut width = crate::windows::OVERLAY_SIZE.0;
+        if let (Some(sz), Ok(win)) = (ov.size, overlay_window(self)) {
+            let (w, h) = lowk_stealth::magnet::clamp_overlay_size((sz.w, sz.h), screen_logical(&win));
+            if win.set_size(tauri::LogicalSize::new(w, h)).is_ok() {
+                width = w;
+            }
+        }
         let (x, y) = match ov.positions.get(&ov.display) {
             Some(p)
                 if frames
@@ -197,10 +296,7 @@ impl AppState {
             {
                 (p.x, p.y)
             }
-            _ => (
-                primary.x + (primary.w - crate::windows::OVERLAY_SIZE.0) / 2.0,
-                primary.y + 48.0,
-            ),
+            _ => (primary.x + (primary.w - width) / 2.0, primary.y + 48.0),
         };
         stealth.overlay.set_origin(x, y);
     }

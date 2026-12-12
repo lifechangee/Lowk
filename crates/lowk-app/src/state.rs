@@ -42,6 +42,13 @@ impl Driver {
 
 pub type Shared = Arc<AppState>;
 
+/// Overlay geometry at the start of a resize drag.
+#[derive(Clone, Copy, Debug)]
+pub struct ResizeStart {
+    pub size: (f64, f64),
+    pub origin: (f64, f64),
+}
+
 pub struct AppState {
     pub app: AppHandle,
     pub settings: Arc<FileSettingsStore>,
@@ -56,6 +63,8 @@ pub struct AppState {
     pub binds_report: Mutex<BindReport>,
     pub applied_binds: Mutex<Vec<BindSpec>>,
     pub drag_origin: Mutex<Option<(f64, f64)>>,
+    /// Bottom-edge / corner resize of the overlay: its size (logical points) and top-left origin when the press began.
+    pub resize_origin: Mutex<Option<ResizeStart>>,
     /// G2: pointer-drag origin of the pill window.
     pub pill_drag_origin: Mutex<Option<(f64, f64)>>,
     /// G6: generation counter that debounces the click-hold key (a quick Ctrl+C is not a hold).
@@ -112,6 +121,7 @@ impl AppState {
             binds_report: Mutex::new(BindReport::default()),
             applied_binds: Mutex::new(vec![]),
             drag_origin: Mutex::new(None),
+            resize_origin: Mutex::new(None),
             pill_drag_origin: Mutex::new(None),
             pill_moving: std::sync::atomic::AtomicU8::new(0),
             hover_gen: std::sync::atomic::AtomicU64::new(0),

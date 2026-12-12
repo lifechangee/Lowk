@@ -36,6 +36,10 @@ export interface OverlaySource {
   dragStart?(): void;
   dragTo?(dx: number, dy: number): void;
   dragEnd?(): void;
+  /** Resize the overlay window from its bottom edge / corner: pointer deltas in screen points since the press. */
+  resizeStart?(): void;
+  resizeTo?(dw: number, dh: number): void;
+  resizeEnd?(): void;
   /** G2: the pill window is draggable too (same pointer-delta protocol). */
   pillDragStart?(): void;
   pillDragTo?(dx: number, dy: number): void;

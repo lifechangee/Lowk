@@ -141,11 +141,14 @@ test('O7 a long streamed answer follows the stream and stays inside strict bound
   await page.goto(url());
   await page.waitForSelector('.ans .body');
   const h0 = (await ansState(page)).ansH;
-  await stream(page, 0, 36);
+  await stream(page, 0, 35);
   const s = await ansState(page);
   expect(s.max).toBeGreaterThan(200); // far more text than fits
-  expect(s.top).toBeGreaterThanOrEqual(s.max - 4); // newest text visible
-  expect(s.text).toContain('Пункт 36');
+  expect(s.top).toBeGreaterThanOrEqual(s.max - 4); // newest text visible while it streams
+  await stream(page, 35, 36); // done: a finished long answer is parked at its START (overlay-design.spec.ts)
+  expect((await ansState(page)).top).toBe(0);
+  expect(s.text).toContain('Пункт 35');
+  expect((await ansState(page)).text).toContain('Пункт 36');
   expect(Math.abs(s.ansH - h0)).toBeLessThanOrEqual(2); // the area did not grow with the text
   expect(s.ansBottom).toBeLessThanOrEqual(s.ovBottom + 1);
   await expect(page.locator('.ans .more')).toBeVisible(); // footer is below the followed text
@@ -196,7 +199,9 @@ test('scroll: Ctrl+wheel over the AI answer in passive+hold scrolls it and is no
   await page.goto(url('&mode=hover'));
   await page.waitForSelector('.ans .body');
   await stream(page, 0, 36);
+  await ctrlWheel(page, '.ans .body', 400); // a finished answer starts at its top: scroll down first
   const before = (await ansState(page)).top;
+  expect(before).toBeGreaterThan(0);
   const r = await ctrlWheel(page, '.ans .body', -150);
   expect(r.prevented).toBe(true);
   expect(r.scrollTop).toBeLessThan(before);

@@ -17,6 +17,7 @@
   import { ot } from './i18n';
   import type { Scenario } from '../lib/ipc/bindings';
   const scenarios: Scenario[] = ['listen', 'assist', 'run'];
+  const MIN_ANSWER_LINES = 4;
 
   let { store, source }: { store: OverlayStore; source: OverlaySource } = $props();
   const style = $derived(varsToStyle(store.tone, store.k, store.fontPx));
@@ -81,39 +82,76 @@
       el.setAttribute('data-grad', '');
     }
   }
+  // Layout budget: the answer keeps at least MIN_ANSWER_LINES lines. Level 1 squeezes «Мой ответ» to one line, level 2
+  // also hides the hint row (data-tight on .ov, see overlay.css). Idempotent: it always re-measures from the full layout,
+  // synchronously, so no intermediate state is ever painted.
+  function budget(): boolean {
+    if (!root) return false;
+    const was = root.getAttribute('data-tight');
+    const body = root.querySelector<HTMLElement>('.ans .body');
+    root.removeAttribute('data-tight');
+    if (body) {
+      const lh = parseFloat(getComputedStyle(body).lineHeight) || store.fontPx + 7;
+      const short = () => body.clientHeight < MIN_ANSWER_LINES * lh - 1;
+      if (short()) {
+        root.setAttribute('data-tight', '1');
+        if (short()) root.setAttribute('data-tight', '2');
+      }
+    }
+    return was !== root.getAttribute('data-tight');
+  }
   let raf = 0;
-  const soon = () => {
+  let wantBudget = false;
+  const later = (withBudget: boolean) => {
+    wantBudget ||= withBudget;
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
+      const b = wantBudget;
+      wantBudget = false;
+      if (b && budget()) measure();
       measureText();
     });
   };
+  const soon = () => later(true); // content or size changed
+  const scrolled = () => later(false); // text moved only
   $effect(() => {
     store.grid;
     store.mode;
     store.fontPx;
     store.phase;
     store.lang;
+    store.scenario;
     if (!root) return;
     void tick().then(() => {
+      budget();
       measure();
       measureText();
     });
+    // The budget changes the answer's size, so it must not run inside a ResizeObserver callback (the answer is
+    // observed too: «loop completed with undelivered notifications»). A window resize runs it synchronously before
+    // paint; an element-only resize goes through the next frame.
+    const onResize = () => {
+      if (budget()) measure();
+      measureText();
+    };
+    window.addEventListener('resize', onResize);
     const ro = new ResizeObserver(() => {
       measure();
       measureText();
+      soon();
     });
     ro.observe(root);
     // streamed text, new subtitle lines and scrolling move the text relative to the overlay
     const mo = new MutationObserver(soon);
     mo.observe(root, { childList: true, subtree: true, characterData: true });
-    root.addEventListener('scroll', soon, true);
+    root.addEventListener('scroll', scrolled, true);
     const el = root;
     return () => {
+      window.removeEventListener('resize', onResize);
       ro.disconnect();
       mo.disconnect();
-      el.removeEventListener('scroll', soon, true);
+      el.removeEventListener('scroll', scrolled, true);
     };
   });
 
@@ -148,6 +186,29 @@
     pressBtn = null;
     if (b) setTimeout(() => nativeClick || b.click(), 40);
   }
+  // Bottom edge (height) and bottom-right corner (width and height): same pointer-delta protocol as the header drag;
+  // the backend resizes the native window (clamped, remembered). Only while the overlay is clickable.
+  let rz: { x: number; y: number; w: boolean } | null = null;
+  function rzDown(e: PointerEvent, withWidth: boolean) {
+    if (e.button !== 0) return;
+    rz = { x: e.screenX, y: e.screenY, w: withWidth };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointers (QA) have no capturable id */
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    source.resizeStart?.();
+  }
+  function rzMove(e: PointerEvent) {
+    if (rz) source.resizeTo?.(rz.w ? e.screenX - rz.x : 0, e.screenY - rz.y);
+  }
+  function rzUp() {
+    if (rz) source.resizeEnd?.();
+    rz = null;
+  }
+  const canResize = $derived((store.mode === 'interactive' || store.mode === 'hover') && !!source.resizeStart);
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape' && store.mode === 'interactive') {
       if ((e.target as HTMLElement).closest?.('.my') && store.myAnswerState === 'listening') {
@@ -163,7 +224,7 @@
 {#if store.showPill}
   <div class="ovp" {style} style:width="100%" style:height="100%"><Pill {store} {source} /></div>
 {:else}
-  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} {style} data-mode={store.mode}>
+  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} {style} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
     <div class="scrim" style={scrimStyle} aria-hidden="true">{#each rowStyles as rs}<i style={rs}></i>{/each}</div>
     <Header {store} {source} />
     <Subtitle {store} />
@@ -174,6 +235,10 @@
     {#if store.scenario === 'assist'}<MyAnswer {store} {source} />{/if}
     {#if store.mode === 'interactive'}<InputRow {store} {source} />{/if}
     <Hints {store} />
+    {#if canResize}
+      <div class="rz" data-testid="ov-resize" role="separator" aria-orientation="horizontal" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, false)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp}></div>
+      <div class="rz corner" data-testid="ov-resize-corner" role="separator" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, true)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp}></div>
+    {/if}
     {#if store.sentinel}<div class="sentinel"></div>{/if}
   </div>
 {/if}

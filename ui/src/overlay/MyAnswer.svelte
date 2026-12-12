@@ -23,7 +23,7 @@
   }
 }}>
   <div class="my-content">
-    <span class="t lbl" data-gt>{#if view.dot}<i class="my-dot"></i>{/if}{ot(titleKeys[view.title], lang, { elapsed: view.elapsed })}</span>
+    <span class="t-row"><span class="t lbl" data-gt>{#if view.dot}<i class="my-dot"></i>{/if}{ot(titleKeys[view.title], lang, { elapsed: view.elapsed })}</span>{#if view.body === 'limit'}<span class="limit-note" data-gt>{ot('overlay.my.limit', lang)}</span>{/if}</span>
     <span class="tx" data-gt class:ph={!store.myAnswer && !store.myAnswerPartial}>
       {#if view.body === 'hotkey'}{ot('overlay.my.afterAsk', lang, { key: store.keys.ask })}
       {:else if view.body === 'paused'}{ot('overlay.my.paused', lang)}
@@ -31,7 +31,6 @@
         {store.myAnswer}{#if store.myAnswer && store.myAnswerPartial}{' '}{/if}<span class="partial">{store.myAnswerPartial}</span>
       {/if}
     </span>
-    {#if view.body === 'limit'}<span class="limit-note" data-gt>{ot('overlay.my.limit', lang)}</span>{/if}
   </div>
   {#if store.myAnswerState === 'listening' || store.myAnswerState === 'paused'}
     <button type="button" class="answer-action my-done" data-testid="my-done" onclick={(e) => { e.stopPropagation(); source.doneMyAnswer?.(); }}>{ot('overlay.my.done', lang)}</button>

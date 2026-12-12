@@ -18,9 +18,11 @@ function scroller() {
   class Scroller extends EventTarget {
     textHeight = 400;
     footerHeight = 0;
+    pad = 0;
     clientHeight = 100;
+    style = { setProperty: (name: string, v: string) => { if (name === '--snap-pad') this.pad = parseFloat(v); } };
     top = 0;
-    get scrollHeight() { return Math.max(this.clientHeight, this.textHeight + this.footerHeight); }
+    get scrollHeight() { return Math.max(this.clientHeight, this.textHeight + this.footerHeight + (this.footerHeight ? this.pad : 0)); }
     get scrollTop() { return this.top; }
     set scrollTop(value: number) { this.top = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); }
     setAttribute() {}
@@ -28,10 +30,14 @@ function scroller() {
     querySelector() { return { getBoundingClientRect: () => ({ bottom: 20 + this.textHeight - this.scrollTop }) }; }
     scrollTo(top: number) { this.scrollTop = top; this.dispatchEvent(new Event('scroll')); }
   }
+  vi.stubGlobal('getComputedStyle', () => ({ lineHeight: '25px' }));
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { cb(); return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
   const node = new Scroller();
   const onState = vi.fn();
-  const action = follow(node as unknown as HTMLElement, { idleMs: Infinity, endSelector: '.bt', onState });
-  return { node, action, onState, mutate: () => mutate(), resize: () => resize() };
+  const opts = { idleMs: Infinity, endSelector: '.bt', onState };
+  const action = follow(node as unknown as HTMLElement, opts);
+  return { node, action, onState, opts, mutate: () => mutate(), resize: () => resize() };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -46,7 +52,7 @@ describe('answer text follow', () => {
     node.footerHeight = 100;
     mutate();
     expect(node.scrollTop).toBe(350);
-    expect(onState).toHaveBeenLastCalledWith({ overflow: true, atEnd: false });
+    expect(onState).toHaveBeenLastCalledWith({ overflow: true, atEnd: false, cutTop: true });
     action.destroy();
   });
 
@@ -88,6 +94,52 @@ describe('answer text follow', () => {
     node.footerHeight = 100;
     resize();
     expect(node.scrollTop).toBe(324);
+    action.destroy();
+  });
+
+  it('parks a finished long answer at its START on a line boundary and pads the end to whole lines', () => {
+    const { node, action, mutate, opts } = scroller();
+    expect(node.scrollTop).toBe(300); // followed the stream to the tail
+    node.footerHeight = 60;
+    node.clientHeight = 126; // the cancel button went away
+    action.update({ ...opts, done: true });
+    mutate();
+    expect(node.scrollTop).toBe(0);
+    // scrolled all the way down, the position is a whole number of 25px lines: no half-cut top line
+    expect((node.scrollHeight - node.clientHeight) % 25).toBe(0);
+    action.destroy();
+  });
+
+  it('keeps the position when the reader scrolled by hand while the answer was streaming', () => {
+    const { node, action, mutate, opts } = scroller();
+    node.scrollTo(120); // by hand
+    node.footerHeight = 60;
+    action.update({ ...opts, done: true });
+    mutate();
+    expect(node.scrollTop).toBe(120);
+    action.destroy();
+  });
+
+  it('a short answer whose footer overflows scrolls just enough (whole lines) to show the footer', () => {
+    const { node, action, mutate, opts } = scroller();
+    node.textHeight = 60;
+    node.clientHeight = 100;
+    node.footerHeight = 50; // needs 10px more room
+    action.update({ ...opts, done: true });
+    mutate();
+    expect(node.scrollTop).toBe(25); // one whole line; the pad makes that reachable
+    expect(node.scrollHeight - node.clientHeight).toBe(25);
+    action.destroy();
+  });
+
+  it('Copy -> Copied after the answer is parked does not move it again', () => {
+    const { node, action, mutate, opts } = scroller();
+    node.footerHeight = 60;
+    action.update({ ...opts, done: true });
+    mutate();
+    node.scrollTo(75);
+    mutate();
+    expect(node.scrollTop).toBe(75);
     action.destroy();
   });
 });

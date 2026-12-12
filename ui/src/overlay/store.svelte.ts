@@ -88,6 +88,8 @@ export class OverlayStore {
   answerError = $state(false);
   /** `error.code` of the failed ask (`api_key_missing`, `local_only_blocked`, ...); null = generic. */
   errorCode = $state<string | null>(null);
+  /** `error.detail` of the failed ask (e.g. `HTTP 500`): shown as a short muted line under the generic error. */
+  errorDetail = $state<string | null>(null);
   /** What the answer is grounded on (`llm://sources`), shown as chips under the answer. */
   sources = $state<SourceRef[]>([]);
   withheld = $state(0);
@@ -127,6 +129,8 @@ export class OverlayStore {
   #myAnswerTimer: ReturnType<typeof setInterval> | undefined;
   #askStartedAt = 0;
   slowSeconds = $state(0);
+  /** Counts asks (`llm start`): the scroll follower treats a new number as a new message, even when start, text and done arrive in one tick. */
+  askSeq = $state(0);
 
   // ---- event folding (same shapes as the IPC DTOs) ----
   applyStt(e: SttEvent): void {
@@ -175,10 +179,12 @@ export class OverlayStore {
       this.cancelled = false;
       this.copied = false;
       this.errorCode = null;
+      this.errorDetail = null;
       this.sources = [];
       this.withheld = 0;
       this.imagesSent = 0;
       this.streaming = true;
+      this.askSeq++;
       this.#askStartedAt = Date.now();
       this.slowSeconds = 0;
       clearInterval(this.#slowTimer);
@@ -222,6 +228,7 @@ export class OverlayStore {
       }
       this.answerError = true;
       this.errorCode = e.error.code;
+      this.errorDetail = e.error.detail ?? null;
     }
   }
 
@@ -305,6 +312,7 @@ export class OverlayStore {
     this.cancelled = false;
     this.copied = false;
     this.errorCode = null;
+    this.errorDetail = null;
     this.sources = [];
     this.withheld = 0;
     this.citeRefs = {};
