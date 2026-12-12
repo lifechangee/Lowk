@@ -5,32 +5,29 @@
   import { locale } from '../lib/i18n/locale.svelte';
   import { api, folderKey } from './api';
   import { tm } from './i18n';
-  import Onboarding from './onboarding/Onboarding.svelte';
   import { recoveryNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
-  import SearchPalette from './search/SearchPalette.svelte';
-  import SearchPage from './search/SearchPage.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
   import { dnd } from './dnd.svelte';
-  import SettingsView from './settings/SettingsView.svelte';
   import NewFolderDialog from './shell/NewFolderDialog.svelte';
   import DeleteFolderDialog from './shell/DeleteFolderDialog.svelte';
   import RenameDialog from './shell/RenameDialog.svelte';
   import Sidebar from './shell/Sidebar.svelte';
   import { attachEvents, callLangs, index, library, prefs, session, ui } from './state.svelte';
-  import TourCoach from './tour/TourCoach.svelte';
   import UpdateNotice from './UpdateNotice.svelte';
+  import { tour } from './tour/tour.svelte';
   import { updates } from './updates.svelte';
   import Home from './home/Home.svelte';
+  import Lazy from './Lazy.svelte';
+  import { views } from './lazy';
   import CallMissing from './workspace/CallMissing.svelte';
-  import CallPage from './workspace/CallPage.svelte';
-  import DocPage from './workspace/DocPage.svelte';
-  import FolderView from './workspace/FolderView.svelte';
-  import LivePage from './workspace/LivePage.svelte';
 
   let ready = $state(false);
   const route = $derived(router.route);
+  // The palette (⌘K) is loaded the first time it is opened and stays mounted afterwards (it closes with an animation).
+  let paletteSeen = $state(false);
+  $effect(() => { if (ui.paletteOpen) paletteSeen = true; });
 
   onMount(() => {
     attachEvents();
@@ -113,7 +110,7 @@
 
 {#if ready}
   {#if route.name === 'onboarding'}
-    <Onboarding step={route.step} />
+    <Lazy load={views.onboarding} step={route.step} />
   {:else}
     <div class="app">
       <Sidebar {folder} />
@@ -131,27 +128,27 @@
         {/if}
         <div class="content">
           {#if route.name === 'home'}<Home />
-          {:else if route.name === 'settings'}<SettingsView page={route.page} />
-          {:else if route.name === 'search'}<SearchPage params={route} />
+          {:else if route.name === 'settings'}<Lazy load={views.settings} page={route.page} />
+          {:else if route.name === 'search'}<Lazy load={views.search} params={route} />
           {:else}
             <main class="ctr">
               {#if route.name === 'call'}
-                {#if call && call.ended === null}<LivePage />{:else if call || !library.loaded}{#key route.id}<CallPage id={route.id} at={route.at} match={route.match ?? null} />{/key}{:else}<CallMissing />{/if}
-              {:else if route.name === 'doc'}{#key route.id}<DocPage id={route.id} page={route.page} />{/key}
-              {:else if route.name === 'folder'}<FolderView folder={route.id} tab={route.tab} />{/if}
+                {#if call && call.ended === null}<Lazy load={views.live} />{:else if call || !library.loaded}{#key route.id}<Lazy load={views.call} id={route.id} at={route.at} match={route.match ?? null} />{/key}{:else}<CallMissing />{/if}
+              {:else if route.name === 'doc'}{#key route.id}<Lazy load={views.doc} id={route.id} page={route.page} />{/key}
+              {:else if route.name === 'folder'}<Lazy load={views.folder} folder={route.id} tab={route.tab} />{/if}
             </main>
           {/if}
         </div>
       </div>
     </div>
   {/if}
-  <SearchPalette />
+  {#if paletteSeen}<Lazy load={views.palette} silent />{/if}
   <EngineNeededDialog />
   <MoveMenu />
   <NewFolderDialog />
   <DeleteFolderDialog />
   <RenameDialog />
-  <TourCoach />
+  {#if tour.offer || tour.open}<Lazy load={views.tour} silent />{/if}
   {#if route.name !== 'onboarding'}<UpdateNotice />{/if}
   {#if dnd.call}
     <div class="ghost pop" style:left="{(dnd.x + 12) / zoom}px" style:top="{(dnd.y + 12) / zoom}px"><Icon name="doc" size={14} /><span class="lbl">{dnd.call.title}</span></div>

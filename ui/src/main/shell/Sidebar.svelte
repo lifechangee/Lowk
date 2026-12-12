@@ -16,7 +16,8 @@
   import { hrefs, router } from '../router.svelte';
   import { library, prefs, session, ui } from '../state.svelte';
   import { tour } from '../tour/tour.svelte';
-  import NewCallPopover from '../NewCallPopover.svelte';
+  import Lazy from '../Lazy.svelte';
+  import { views } from '../lazy';
   import StealthBadge from './StealthBadge.svelte';
 
   let { folder }: { folder: string } = $props();
@@ -81,7 +82,7 @@
   </div>
 
   {#if ui.newCallOpen && session.phase !== 'recording'}
-    <NewCallPopover {folderHint} onclose={() => { ui.newCallOpen = false; ui.newCallFolder = null; }} />
+    <Lazy load={views.newCall} silent {folderHint} onclose={() => { ui.newCallOpen = false; ui.newCallFolder = null; }} />
   {/if}
 </aside>
 
