@@ -3,6 +3,7 @@
 //! the logic stays in those crates. Nothing here knows Tauri: `Services` talks to the UI through
 //! an [`EventSink`] and to settings through [`SettingsStore`], so the same code runs in the app,
 //! in `cargo test` and in the bundle's headless self-check (`selfcheck.rs`).
+pub mod ask_timing;
 pub mod embed;
 pub mod feed;
 pub mod hints;

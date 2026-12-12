@@ -10,6 +10,7 @@ use lowk_types::{
 };
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Write side of one live call (implemented over `lowk_store::CallWriter`).
 pub trait CallRecorder: Send {
@@ -141,6 +142,22 @@ impl CallStore for MemCallStore {
     }
 }
 
+/// Where the time of one Ask went before the model call, measured by the session. Durations only.
+/// `asked_at: None` (tests, self-checks) means the Ask has no trigger moment: the timing line then
+/// counts from the start of generation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AskPhases {
+    /// The moment `Session::ask` was entered.
+    pub asked_at: Option<Instant>,
+    /// Local-only policy and key check.
+    pub preflight_ms: u64,
+    /// Taking the queued screenshots (or grabbing the screen for a vision template).
+    pub shots_ms: u64,
+    /// Retrieval of folder instructions, pinned documents and relevant chunks (index lookup,
+    /// query embedding included).
+    pub retrieval_ms: u64,
+}
+
 /// Everything the LLM stub needs to answer one Ask.
 #[derive(Clone, Debug)]
 pub struct HintRequest {
@@ -170,6 +187,8 @@ pub struct HintRequest {
     pub images: Vec<QueuedImage>,
     /// `Template.vision`: the template wants a vision model even when the queue is empty.
     pub vision_template: bool,
+    /// Timing of the session's own steps (see `AskPhases`).
+    pub phases: AskPhases,
 }
 
 /// What a finished generation tells the session.

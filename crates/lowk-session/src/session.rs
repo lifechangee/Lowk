@@ -1,7 +1,7 @@
 //! The `Session` coordinator and its state machine
 //! (Idle -> Starting -> Recording <-> Paused -> Stopping -> Idle).
 use crate::bus::EventBus;
-use crate::deps::{CallRecorder, HintRequest, SessionDeps};
+use crate::deps::{AskPhases, CallRecorder, HintRequest, SessionDeps};
 use crate::echo::EchoGuard;
 use crate::qa::{ClosedAnswer, QaOutput, QaTracker};
 use crate::replay::{rebase, Pacer, ReplayItem, ReplayKind, ReplaySource};
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const NS_PER_MS: u64 = 1_000_000;
 /// Journal -> `.md` cadence (call time).
@@ -724,6 +724,7 @@ impl Session {
     /// Ask the AI. Returns the new Q&A id at once; the answer streams as
     /// `AppEvent::Llm` events from a worker thread.
     pub fn ask(&self, req: AskRequest) -> Result<QaId> {
+        let asked_at = Instant::now();
         let inner = self.inner.clone();
         let settings = inner.deps.settings.get();
         let template = settings
@@ -822,16 +823,20 @@ impl Session {
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
                 };
                 // Local-only policy and key checks come first: a refused Ask retrieves and sends nothing.
+                let t_pre = Instant::now();
                 let cloud = match me.deps.hints.preflight(&folder) {
                     Ok(c) => c,
                     Err(e) => return fail(e),
                 };
+                let preflight_ms = t_pre.elapsed().as_millis() as u64;
+                let t_shots = Instant::now();
                 // Screenshots of the queue go with this Ask (after the policy checks: a refused Ask leaves
                 // the queue untouched). A vision template with an empty queue grabs the active display once.
                 let mut images = me.deps.shots.peek();
                 if images.is_empty() && template.vision {
                     images = me.deps.shots.capture_if_empty();
                 }
+                let shots_ms = t_shots.elapsed().as_millis() as u64;
                 // Nothing typed and nothing said since the last Ask: the Q&A (and the image caption) still
                 // records what was asked, so the callout is never an empty question.
                 if question.trim().is_empty() && !images.is_empty() {
@@ -843,6 +848,7 @@ impl Session {
                     c.pending_q.insert(qa_id, label.to_owned());
                     c.pending_origin.insert(qa_id, QaOrigin::Screenshot);
                 }
+                let t_retrieval = Instant::now();
                 let pack = match &folder {
                     _ if template.id == "recap" => ContextPack::default(),
                     FolderRef::User(fid) => me
@@ -868,6 +874,7 @@ impl Session {
                         }),
                     _ => ContextPack::default(),
                 };
+                let retrieval_ms = t_retrieval.elapsed().as_millis() as u64;
                 let hint_req = HintRequest {
                     qa_id,
                     template_id: template.id.clone(),
@@ -884,6 +891,12 @@ impl Session {
                     my_answer,
                     images,
                     vision_template: template.vision,
+                    phases: AskPhases {
+                        asked_at: Some(asked_at),
+                        preflight_ms,
+                        shots_ms,
+                        retrieval_ms,
+                    },
                 };
                 let n_images = hint_req.images.len() as u32;
                 let mut sources = |s: Vec<SourceRef>, withheld: u32| {
