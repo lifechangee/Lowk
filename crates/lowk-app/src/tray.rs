@@ -57,8 +57,12 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
     #[cfg(windows)]
     let handle = app.handle().clone();
     let state_for_menu = state.clone();
-    let builder = TrayIconBuilder::with_id("lowk")
-        .icon(icon)
+    let builder = TrayIconBuilder::with_id("lowk");
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_templated(icon);
+    #[cfg(windows)]
+    let builder = builder.icon(icon);
+    let builder = builder
         .tooltip(tooltip(indicator::current(), ru))
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -73,8 +77,6 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
             }
             _ => {}
         });
-    #[cfg(target_os = "macos")]
-    let builder = builder.icon_as_template(true);
     #[cfg(windows)]
     let builder = builder.on_tray_icon_event(move |_, event| {
         if matches!(
