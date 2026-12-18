@@ -9,14 +9,14 @@ Read first: [docs/architecture.md](docs/architecture.md) and [docs/testing.md](d
 Requirements: Rust (pinned in `rust-toolchain.toml`), Node 22, pnpm 10, [`just`](https://github.com/casey/just), `cargo install tauri-cli --version "^2" --locked`, `cargo-deny`. macOS: Xcode command line tools, CMake. Windows: MSVC build tools, WebView2. For cross-target lint run once: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`.
 
 ```sh
-just setup      # frontend dependencies
+just setup      # frontend dependencies (after a Playwright update also: pnpm --dir ui exec playwright install chromium webkit)
 just dev        # app with hot reload
 just lint       # fmt check, clippy -D warnings, dependency rules, ui check, cargo-deny
-just ci         # lint + cross-target lint + tests + UI checks (includes just ci-cross)
+just ci         # lint + cross-target lint + tests + UI checks and size budgets (includes just ci-cross)
 just bindings   # after changing Rust types used over IPC
 ```
 
-Never commit generated or machine-specific files: Playwright pixel baselines are local and gitignored, and temp files, models and virtualenvs you create must be removed when done.
+Build output goes to `target.noindex` (with `target` a symlink to it on macOS, see [docs/testing.md](docs/testing.md#build-output)); clean it by emptying `target.noindex`, never by deleting the symlink. Never commit generated or machine-specific files: Playwright pixel baselines are local and gitignored, and temp files, models and virtualenvs you create must be removed when done.
 
 ## What "green" means
 
@@ -31,7 +31,7 @@ Unit tests do not catch visual and overlay bugs. Follow [docs/testing.md](docs/t
 
 ## Release gate
 
-Builds that other people use must be bundled, signed `Lowk.app` from `just build`, never a dev-mode build.
+Builds that other people use must be bundled, signed `Lowk.app` from `just build` (output in `target/release/bundle/macos/`), never a dev-mode build.
 
 - Before a build is handed out, `just qa-bundle` must be green on the bundled app from a clean profile, plus a manual smoke test of the bundle covering every previously working feature.
 - No silent fallbacks to demo or fake data in user-facing builds. Demo data lives only behind the `qa` cargo feature, which must never be enabled in release (CI enforces this).
@@ -45,7 +45,7 @@ Builds that other people use must be bundled, signed `Lowk.app` from `just build
 
 - One topic per PR, on a branch, not on `main`. Describe what changed and how you verified it.
 - Commit messages: short imperative subject, optionally with a body. Use a prefix such as `feat(ui):`, `fix(index):`, `docs:`, `test:`.
-- **No AI attribution** in commits or PR text: no `Co-Authored-By` lines for tools and no "generated with" footers.
+- Commit and PR text carry no tool attribution: no `Co-Authored-By` lines for tools and no "generated with" footers.
 
 ## DCO sign-off
 

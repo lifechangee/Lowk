@@ -9,9 +9,10 @@
 Lowk is an open-source (AGPL-3.0-or-later) desktop copilot for calls and interviews, for macOS and Windows.
 
 - **Live transcription** of your microphone ("Me") and of the call app you pick ("System"), local by default (Nemotron streaming, with a Whisper pass that corrects finished phrases). Cloud engines (Deepgram, Soniox) are optional.
-- **Stealth overlay** with subtitles and answers, excluded from screen sharing where the OS allows it.
-- **AI answers on a hotkey**, not automatically. Cloud: DeepSeek through OpenRouter (bring your own key). Local: Ollama or LM Studio.
-- **A Markdown vault** (Obsidian-compatible): folders, calls as `.md` files, documents, hybrid search, post-call summary.
+- **Scenarios.** Every call starts as *I'm listening*, *I need help* or *I'm running the meeting*; the scenario decides which tools and which post-call result you get, and can be switched during the call.
+- **Stealth overlay** with subtitles and answers, excluded from screen sharing where the OS allows it (a setting can make it visible on recordings). It is resizable, exists only during a call, and has a tray / menu-bar icon outside calls.
+- **AI answers on a hotkey**, not automatically: one scrolling message with numbered `[n]` citations that match the source chips, copy and cancel while it streams, and "My answer" with a "Complement" request. Cloud: DeepSeek through OpenRouter or DeepSeek directly (bring your own key). Local: Ollama or LM Studio.
+- **A Markdown vault** (Obsidian-compatible): folders, calls as `.md` files, documents, hybrid search, post-call result that fits the scenario (summary, question review, meeting outcome), readable transcript text, marked moments, screenshots saved to the call, rename and move, trash with restore.
 - English and Russian interface, no telemetry.
 
 <p align="center"><img src="docs/images/en-home.png" alt="Library home" width="49%"> <img src="docs/images/en-folder-docs.png" alt="Folder documents tab" width="49%"></p>
@@ -58,8 +59,8 @@ Lowk has no telemetry and no account. The only automatic network request is a da
 
 | Feature | Sent to | When |
 |---|---|---|
-| AI answer | OpenRouter (your key) | When you press the answer hotkey: new transcript text since the last answer, folder instructions, pinned and relevant document chunks, optionally a screenshot |
-| Summary and tag suggestions | OpenRouter | When you press Summary after a call |
+| AI answer | OpenRouter or DeepSeek (your key) | When you press the answer hotkey: new transcript text since the last answer, folder instructions, pinned and relevant document chunks, optionally a screenshot |
+| Summary, question review, meeting outcome, readable text | OpenRouter or DeepSeek | When you open or start it on a finished call |
 | Cloud transcription | Deepgram or Soniox (your key) | Only if you select a cloud engine |
 | Cloud embeddings | The embedding provider | Only if you set embeddings to cloud (default is local) |
 | Model downloads | Model hosts | When you install local speech or search models |
@@ -76,17 +77,20 @@ Recording or transcribing a conversation may require the consent of other partic
 Requirements: Rust (version pinned in `rust-toolchain.toml`), Node 22 and pnpm 10, [`just`](https://github.com/casey/just), the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`), `cargo-deny`. macOS: Xcode command line tools and CMake (for the speech worker). Windows: MSVC build tools and WebView2.
 
 ```sh
+just setup      # frontend dependencies
 just dev        # Tauri + Vite with hot reload
 just build      # bundled Lowk.app (macOS), includes the speech worker
 just bindings   # regenerate ui/src/lib/ipc/bindings.ts from Rust types
-just ci         # fmt, clippy, dependency rules, licenses, tests, UI checks, cross-target lint
+just ci         # fmt, clippy, dependency rules, licenses, tests, UI checks, first-load size budget, cross-target lint
 ```
+
+Build output: on macOS the Cargo target directory is `target.noindex` and `target` is a symlink to it (created by `tools/mark-no-index.sh`), so Spotlight never indexes built apps; the bundle is at `target/release/bundle/macos/Lowk.app`. To clean, empty `target.noindex`; do not delete the `target` symlink. After a Playwright update run `pnpm --dir ui exec playwright install chromium webkit`.
 
 Layout: `crates/` (Rust crates, `lowk-types` at the bottom), `ui/` (Svelte 5 + Vite), `workers/` (speech worker), `tools/`, `docs/`. Architecture: [docs/architecture.md](docs/architecture.md); testing: [docs/testing.md](docs/testing.md).
 
 ## Roadmap
 
-Available now: live transcription and overlay, documents, search, summary, retrieval in answers. Later: diarization, slide capture, virtual camera, encryption, sync, per-app audio capture on Windows 10. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+Available now: scenarios, live transcription and overlay, AI answers with citations, "My answer", marked moments and screenshots, documents, search, post-call results, library management. Next: a post-call result screen after Stop, faster answers, a Windows build from current main. Later: diarization, slide capture, virtual camera, encryption, sync, per-app audio capture on Windows 10. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License and contributing
 
