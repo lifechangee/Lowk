@@ -37,6 +37,14 @@ Builds that other people use must be bundled, signed `Lowk.app` from `just build
 - No silent fallbacks to demo or fake data in user-facing builds. Demo data lives only behind the `qa` cargo feature, which must never be enabled in release (CI enforces this).
 - Every reported bug gets a permanent regression check that runs against the bundle (for UI bugs, a test in `ui/e2e` or `tools/qa/app-qa.mjs`).
 
+## Comments and lint suppressions
+
+Changes must not add new code comments or lint/type suppressions (`just hygiene`, part of `just ci`, checks the lines a change adds against the merge-base with `origin/main`; existing code is not affected). Make the code say it instead: rename, extract a function, introduce a type. Put the reasoning in the commit message.
+
+- Allowed comments: `// SAFETY: ...` on `unsafe` code, and `// OS: <one line> <https link>` (`# OS:` in scripts) for a platform bug the code works around.
+- Not allowed: `#[allow(..)]`, `#[expect(..)]`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `svelte-ignore`, `: any`, `as any`, `<any>`, `as unknown as`, `# noqa`, `# type: ignore`. Fix the warning; if it is a false positive, restructure the code.
+- Generated and vendored files, lockfiles, fixtures and Markdown are skipped.
+
 ## Architecture rules
 
 `crates/lowk-types` and `deny.toml`, `Cargo.toml`, `.github/` are architect-gated: propose additive changes in an issue or PR description instead of editing them casually. Crate dependency direction is enforced by `cargo xtask check-deps` (part of `just lint`). Keep claims in docs accurate: if it is not implemented, say "planned".

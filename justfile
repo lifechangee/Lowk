@@ -151,8 +151,24 @@ ci-cross:
 ci-cross:
     @echo "ci-cross: skipped on Windows (lint runs clippy natively for x86_64-pc-windows-msvc)"
 
+[unix]
+hygiene:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    node --test tools/diff-hygiene.test.mjs
+    if base=$(git merge-base origin/main HEAD 2>/dev/null); then
+      node tools/diff-hygiene.mjs --base "$base"
+    else
+      echo "hygiene: origin/main not found, comparing with HEAD~1"
+      node tools/diff-hygiene.mjs --base HEAD~1
+    fi
+
+[windows]
+hygiene:
+    @echo "hygiene: skipped on Windows (CI runs it on Linux for every pull request)"
+
 # Everything CI runs, incl. Linux and Windows cross-target clippy.
-ci: lint ci-cross
+ci: lint ci-cross hygiene
     cargo test --workspace
     pnpm --dir ui test
     pnpm --dir ui build

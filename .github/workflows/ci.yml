@@ -49,6 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -63,6 +65,8 @@ jobs:
       - run: cargo xtask check-deps
       - run: QA_GUARD_COMPILE=0 tools/qa/check-no-qa-release.sh # the qa feature must never reach a release build
       - run: cargo deny check
+      - if: github.event_name == 'pull_request'
+        run: just hygiene
 
   # THIRD_PARTY.md is generated (`just licenses`); a stale file fails the build.
   licenses:
