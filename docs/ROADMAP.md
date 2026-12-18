@@ -12,7 +12,7 @@
 
 ## Next
 - A post-call result screen after Stop (design in progress)
-- Answer speed: a first-token timeout with fallback, capping the transcript delta sent with a request, not re-sending screenshots in the chat history (see [research/answer-latency-2026-12.md](research/answer-latency-2026-12.md))
+- Answer speed: a first-token timeout with fallback, pre-sending the conversation in parts during long calls (not lectures) so the model's cache is warm when you ask, not re-sending screenshots in the chat history (see [research/answer-latency-2026-12.md](research/answer-latency-2026-12.md))
 - A Windows build from the current main
 
 ## Later
@@ -46,7 +46,7 @@
 
 ## Дальше
 - Экран итогов после «Стоп» (дизайн в работе)
-- Скорость ответов: тайм-аут первого токена с запасным вариантом, ограничение дельты транскрипта в запросе, не пересылать скриншоты повторно в истории (см. [research/answer-latency-2026-12.md](research/answer-latency-2026-12.md))
+- Скорость ответов: тайм-аут первого токена с запасным вариантом, отправка разговора частями во время длинных созвонов (не лекций), чтобы к вопросу кэш нейронки был «прогрет», не пересылать скриншоты повторно в истории (см. [research/answer-latency-2026-12.md](research/answer-latency-2026-12.md))
 - Сборка для Windows из актуальной ветки
 
 ## Позже
