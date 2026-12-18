@@ -10,6 +10,10 @@ Releases are cut by pushing a version tag. Test builds without a tag: see "Test 
 3. In GitHub -> Settings -> Secrets and variables -> Actions add `TAURI_SIGNING_PRIVATE_KEY` (the content of `lowk.key`) and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
+## Build output
+
+On macOS the local bundle is built to `target/release/bundle/macos/Lowk.app`; `target` is a symlink to `target.noindex` (made by `tools/mark-no-index.sh` before `just build`) so Spotlight does not index built apps. Clean by emptying `target.noindex`, not by deleting the symlink.
+
 ## Cutting a release
 1. `just bump 0.1.0-rc.1` (version source of truth: `[workspace.package]` in `Cargo.toml`; the script also updates
    `ui/package.json`, the worker crates and the lockfiles; `tauri.conf.json` inherits). `just lint` fails if they disagree.

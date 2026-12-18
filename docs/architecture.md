@@ -5,7 +5,7 @@ A short overview of how Lowk is put together. Vocabulary: **Me** = microphone st
 ## Shell and frontend
 
 - Tauri 2 (Rust core + system WebView) with two permanent windows: `overlay` (stealth, created at startup, never destroyed) and `main` (normal window).
-- Frontend: Svelte 5 + Vite + TypeScript, plain CSS with design tokens, RU/EN i18n. Two HTML entries (overlay, main) share `ui/src/lib`. IPC types are generated from Rust (`just bindings` writes `ui/src/lib/ipc/bindings.ts`).
+- Frontend: Svelte 5 + Vite + TypeScript, plain CSS with design tokens, RU/EN i18n. Two HTML entries (overlay, main) share `ui/src/lib`. Rarely used main-window screens (settings, call page and so on) are lazy-loaded chunks (`ui/src/main/lazy.ts`); `pnpm size` (part of `just ci`) checks a gzip budget for everything the main entry loads on first start (`ui/scripts/check-main-size.mjs`). IPC types are generated from Rust (`just bindings` writes `ui/src/lib/ipc/bindings.ts`).
 - Each window has its own capability file; the frontend has no permission to change window or stealth flags.
 
 ## Crates
@@ -22,11 +22,11 @@ A short overview of how Lowk is put together. Vocabulary: **Me** = microphone st
 | `lowk-index` | SQLite index (FTS5 over stemmed RU+EN text, vectors), hybrid search, retrieval |
 | `lowk-ingest` | PDF, DOCX, PPTX, XLSX, CSV, TXT, MD and images (OCR) to Markdown |
 | `lowk-capture` | Screenshots (display or area) and region grabs |
-| `lowk-llm` | OpenAI-compatible streaming client, provider profiles, append-only chat ledger, prompts, summaries |
+| `lowk-llm` | OpenAI-compatible streaming client (OpenRouter, DeepSeek directly, local servers), provider profiles, append-only chat ledger, prompts, summaries; one structured timing record per request |
 | `lowk-stealth` | Window policy, capture exclusion, overlay mode machine, adaptive tone, panic hide |
 | `lowk-input` | Bind model and hotkey, hold-key and mouse-button backends |
-| `lowk-session` | Session state machine, event bus, transcript buffer, Ask flow, Q&A links |
-| `lowk-app` | The Tauri shell: windows, capabilities, command and event glue, updater |
+| `lowk-session` | Session state machine, scenarios (listen / assist / run), event bus, transcript buffer, Ask flow, "My answer" state, Q&A links |
+| `lowk-app` | The Tauri shell: windows, capabilities, command and event glue, tray / menu-bar icon, updater, one `ask timing` log line per answer (sizes and timings only, no text) |
 
 Out-of-process engines live in `workers/`: `lowk-stt-worker` (local speech recognition) and `lowk-embed-worker` (local embeddings). They speak a small stdio protocol (JSON control lines, binary PCM frames), so a crash or hang in native inference cannot take the app down. Models are never part of the installer; they are downloaded on demand and checked against pinned SHA-256 sums.
 
@@ -40,13 +40,15 @@ Out-of-process engines live in `workers/`: `lowk-stt-worker` (local speech recog
  Ask: transcript since the last answer + folder instructions + retrieved chunks (+ screenshot) -> lowk-llm -> streamed answer
 ```
 
+The scenario chosen at call start (`listen`, `assist`, `run`) lives in the session and can be changed with `session_set_scenario` or the `cycle_scenario` action; a transcript marker records the change, `scenario:` is saved in the call front matter and passed to the summary as its kind hint, and it selects the answer template ("My answer" is collected only in Assist).
+
 Rules: real-time callbacks only copy into rings (no allocation, no locks); all window-affecting native calls run on the main thread; the bus carries low-rate events only; a lagging subscriber resyncs from a session snapshot.
 
 ## Storage
 
 - The vault of `.md` files is the source of truth (Obsidian-compatible: frontmatter, speaker lines, callouts). `.lowk/index.db` is a rebuildable cache.
-- Live calls are journaled to JSONL and materialized to `.md` atomically, so a crash loses at most a few seconds.
-- Settings are `settings.toml` in the app data directory (macOS `~/Library/Application Support/Lowk`, Windows `%APPDATA%\Lowk`), with defaults for every key and schema migration.
+- Live calls are journaled to JSONL (finals are appended at once, with a sync at most every ~2 s and a heartbeat that keeps the real length through silence) and materialized to `.md` atomically, so a crash loses at most a few seconds; a call finished after a crash is announced once on the next start. New call file names use local time.
+- Settings are `settings.toml` in the app data directory (macOS `~/Library/Application Support/Lowk`, Windows `%APPDATA%\Lowk`), with defaults for every key and schema migration. Large data (models, engines, logs) lives in the data root: on Windows `<install dir>\data` when writable, else `%LOCALAPPDATA%\Lowk`; on macOS the app data directory (`crates/lowk-platform/src/dirs.rs`). Network access honours a system or manual proxy (`lowk-platform`, Settings, Network).
 
 ## Platform backends
 
@@ -63,7 +65,7 @@ Rules: real-time callbacks only copy into rings (no allocation, no locks); all w
 
 - No telemetry and no account. The only automatic network request is a daily update check (switchable off).
 - API keys live in the OS keychain only: never in settings files, the vault, logs or the WebView, and never returned to JavaScript.
-- Cloud features (answers, summaries, cloud transcription, cloud embeddings) send data only when used. Folders marked local-only never reach a cloud model.
+- Cloud features (answers, summaries, readable text, cloud transcription, cloud embeddings) send data only when used. Folders marked local-only never reach a cloud model.
 - Stealth is fail-closed: apply the exclusion flags, read them back, and only then show the overlay; on a mismatch the overlay hides. It reduces visibility in many screen-share paths but is not a guarantee; see the user guide.
 - Demo and fake data exist only behind the `qa` cargo feature, which cannot compile in release builds (a `compile_error!` plus a CI guard).
 

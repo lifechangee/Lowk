@@ -15,15 +15,26 @@ macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF i
 
 | Layer | Command | What it checks |
 |---|---|---|
-| Rust and UI unit tests | `just ci` | `cargo test --workspace` (tests that start a real OS input hook are skipped, see below), vitest, lint, dependency rules, licenses, UI type check and build, bundle size. |
+| Rust and UI unit tests | `just ci` | `cargo test --workspace` (tests that start a real OS input hook are skipped, see below), vitest, lint, dependency rules, licenses, UI type check and build, size budgets (`pnpm --dir ui size`: size-limit plus the main window's first-load budget, `ui/scripts/check-main-size.mjs`). `crates/lowk-app/tests/window_ipc_capabilities.rs` checks that every command the overlay and main window invoke is allowed by that window's capability file. |
 | UI visual + layout suite | `just test-ui-visual` | Playwright, **chromium and webkit** (the app runs in WKWebView), against the mock IPC (`vite` on port 1431, never 1420). Every main-window route and state, every settings page, all onboarding steps, search palette, overlay states, 3 backgrounds x opacity 0/60/90, RU and EN, 2 sizes. Per state: pixel baseline + layout lint. |
+| Manual CI e2e | `e2e` job of `.github/workflows/ci.yml` (manual dispatch only) | The non-visual Playwright suite in Chromium on Linux, until the remaining Linux-only failures are fixed. |
 | Regression tests | `ui/e2e/regressions.spec.ts` (part of the above) | One test per previously reported UI bug that the browser can observe. |
 | Real-app QA | `just qa-app` (macOS) | A `qa` build of the real app driven over a localhost token channel. Lints the real WKWebView DOM, captures the real windows (including the overlay) through ScreenCaptureKit, samples the overlay at >=100 Hz across mode switches, checks streamed answers for duplicated words. |
 | Gallery | `just qa-report` -> `docs/qa/report.html` | Every screenshot (chromium, webkit, real app) next to the matching mockup frame, failures red, known issues amber. |
 | Everything available | `just qa` | guard + UI suite + real app + report. |
 | Bundle QA | `just qa-bundle` (macOS) | Checks the bundled, signed `Lowk.app`, not a dev build (see below). |
 
+Playwright browsers are downloaded separately: run once, and again after every Playwright update, `pnpm --dir ui exec playwright install chromium webkit`.
+
 Pixel baselines are machine specific (font rendering), so they are gitignored. Record them before you start: `just test-ui-visual-update`, then `just qa`. After your change run `just qa` again and look at the gallery; if the look changed on purpose, run `just test-ui-visual-update` and look at the new screenshots.
+
+## Answer timing
+
+Every answer writes one `ask timing` line to `lowk.log` (ours versus network time, phases, prompt and section sizes, outcome; sizes and timings only, never prompt or answer text), and every LLM request writes its own timing record. Tests: `crates/lowk-llm/tests/timing_log.rs` and `crates/lowk-app/tests/ask_timing.rs`; prompt sizes per minute of speech: `cargo run -p lowk-llm --example prompt_size`. Background and measurements: [research/answer-latency-2026-12.md](research/answer-latency-2026-12.md).
+
+## Build output
+
+On macOS `just build` and `just build-qa` first run `tools/mark-no-index.sh`, which moves the Cargo target directory to `target.noindex` and leaves `target` as a symlink to it, so Spotlight never indexes built apps and every `target/...` path keeps working. To free disk space empty `target.noindex`; never delete the `target` symlink.
 
 ## Lint rules (`ui/e2e/lib/lint.ts`, `lib/contrast.ts`)
 
