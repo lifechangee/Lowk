@@ -1,5 +1,3 @@
-//! Unsupported platforms: nothing can claim to be protected.
-
 use crate::backend::{unavailable, WindowBackend};
 use crate::RawWindow;
 use lowk_types::Result;

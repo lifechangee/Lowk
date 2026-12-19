@@ -1,17 +1,10 @@
-//! Native window operations behind a trait so the guard / controller logic is
-//! testable without a window server. Every method must be called on the main
-//! thread (the guard guarantees it through the injected `MainThread`).
-
 use crate::mode::Interaction;
 use crate::policy::WindowPolicy;
 use lowk_types::{AppError, ErrorCode, Rect, Result};
 
-/// What the OS reports back after a set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Readback {
-    /// Capture exclusion flag as read from the OS (not the value we set).
     pub capture_excluded: bool,
-    /// Cheap second opinion (macOS `kCGWindowSharingState == 0`), if available.
     pub window_server_excluded: Option<bool>,
     pub detail: String,
 }
@@ -26,27 +19,17 @@ impl Readback {
 }
 
 pub trait WindowBackend: Send + Sync {
-    /// One-time setup before the first show (panel conversion, level,
-    /// collection behaviour, tool-window styles).
     fn prepare(&self, policy: &WindowPolicy) -> Result<()>;
-    /// Idempotent: set every flag of the policy (and re-assert level /
-    /// collection behaviour / topmost), then read the capture flag back.
     fn apply(&self, policy: &WindowPolicy) -> Result<Readback>;
-    /// Read-back only.
     fn verify(&self, policy: &WindowPolicy) -> Readback;
-    /// Show without activating the app (unless `policy.activates`).
     fn show(&self, policy: &WindowPolicy) -> Result<()>;
     fn hide(&self);
     fn is_visible(&self) -> bool;
     fn set_interaction(&self, i: Interaction) -> Result<()>;
-    /// Global top-left coordinates.
     fn frame(&self) -> Rect;
     fn set_origin(&self, x: f64, y: f64);
-    /// Visible frames of all displays, global top-left coordinates.
     fn display_frames(&self) -> Vec<Rect>;
-    /// True while the window is the key window / foreground (for blur detection).
     fn is_key(&self) -> bool;
-    /// Native `ignoresMouseEvents` / click-through state, when the backend can read it (QA).
     fn ignores_mouse(&self) -> Option<bool> {
         None
     }
@@ -56,7 +39,6 @@ pub fn unavailable(detail: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::StealthUnavailable).with_detail(detail)
 }
 
-/// Scriptable backend for unit tests (also used by integration tests of dependents).
 pub mod fake {
     use super::*;
     use parking_lot::Mutex;
@@ -70,9 +52,7 @@ pub mod fake {
         pub origin: (f64, f64),
         pub size: (f64, f64),
         pub displays: Vec<Rect>,
-        /// `apply` silently fails to set the flag (OS ignores us).
         pub refuse_flag: bool,
-        /// Flag silently resets to false after the next `show`.
         pub reset_on_show: bool,
         pub fail_prepare: bool,
         pub calls: Vec<String>,

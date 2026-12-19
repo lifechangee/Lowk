@@ -1,6 +1,3 @@
-//! Writes tests/fixtures/swatches.{json,html} from the real adaptive tone:
-//! `cargo run -p lowk-stealth --features swatches --example overlay_swatches`
-//! (the PNG is rendered from the HTML by `pnpm --dir ui exec playwright test overlay-colors`, SWATCH_PNG=1).
 use lowk_stealth::swatches::{run_all, to_html, to_json};
 
 fn main() {

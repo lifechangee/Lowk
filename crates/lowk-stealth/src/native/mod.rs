@@ -1,5 +1,3 @@
-//! Per-OS native window code.
-
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]

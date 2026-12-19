@@ -1,6 +1,3 @@
-//! Overlay / pill capture visibility: one owner for every transition (the bind and the settings watcher).
-//! Principle: HIDING is always safe and wins; SHOWING is deliberate and transactional (both windows or none).
-
 use crate::guard::StealthGuard;
 use crate::policy::WindowPolicy;
 use crate::{OVERLAY, PILL};
@@ -13,9 +10,7 @@ type Listener = Arc<dyn Fn(bool) + Send + Sync>;
 pub struct CaptureSwitch {
     guard: StealthGuard,
     has_pill: bool,
-    /// Serialises transitions: no stale interleaving between a bind and a queued settings snapshot.
     txn: Mutex<()>,
-    /// Told the APPLIED state after every transition (the UI badge follows it, not the saved preference).
     on_capture: Mutex<Option<Listener>>,
 }
 
@@ -29,13 +24,10 @@ impl CaptureSwitch {
         }
     }
 
-    /// Callback for the applied capture state (called after every transition, under the transition lock).
     pub fn set_listener(&self, f: Arc<dyn Fn(bool) + Send + Sync>) {
         *self.on_capture.lock() = Some(f);
     }
 
-    /// Apply to overlay and pill as ONE transaction. Hiding always wins: showing that fails on either window
-    /// re-excludes both (a window that cannot be excluded is hidden by the guard). Never re-exposes on error.
     fn apply_capture(&self, visible: bool, source: &str) -> Result<()> {
         let old = self.applied();
         tracing::info!(old, new = visible, source, "overlay capture visibility changed");
@@ -62,9 +54,6 @@ impl CaptureSwitch {
         r
     }
 
-    /// A user-initiated change (the bind). `persist` saves the new preference; it runs inside the transition
-    /// lock so the settings watcher cannot interleave. Hide: applied first, never rolled back, a save failure is
-    /// reported. Show: only kept when applied on both windows AND saved; otherwise hidden again.
     pub fn change(&self, visible: bool, source: &str, persist: &dyn Fn(bool) -> Result<()>) -> Result<()> {
         let _t = self.txn.lock();
         if visible {
@@ -84,8 +73,6 @@ impl CaptureSwitch {
         }
     }
 
-    /// Settings watcher: make the windows match the CURRENT saved value (read under the transition lock, never a
-    /// queued snapshot). Returns `Some(Err)` when enabling failed (the caller should save `false`).
     pub fn reconcile(&self, current: &dyn Fn() -> bool, source: &str) -> Option<Result<()>> {
         let _t = self.txn.lock();
         let want = current();
@@ -95,7 +82,6 @@ impl CaptureSwitch {
         Some(self.apply_capture(want, source))
     }
 
-    /// The APPLIED state: both the overlay and (when present) the pill are set visible to capture.
     pub fn applied(&self) -> bool {
         self.guard.capture_excluded(OVERLAY) == Some(false)
             && (!self.has_pill || self.guard.capture_excluded(PILL) == Some(false))
@@ -157,13 +143,12 @@ mod tests {
     #[test]
     fn stale_visible_snapshot_never_re_exposes_after_a_hide() {
         let (c, _g, o, p) = rig(true);
-        let saved = AtomicBool::new(true); // a queued snapshot still says true
+        let saved = AtomicBool::new(true);
         c.change(false, "bind", &|v| {
             saved.store(v, Ordering::SeqCst);
             Ok(())
         })
         .unwrap();
-        // the watcher now processes the OLD snapshot: it reads the current saved value, not the snapshot
         assert!(c
             .reconcile(&|| saved.load(Ordering::SeqCst), "settings")
             .is_none());
@@ -187,7 +172,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s2 = seen.clone();
         c.set_listener(Arc::new(move |v| s2.lock().push(v)));
-        p.0.lock().refuse_flag = true; // the pill cannot be changed
+        p.0.lock().refuse_flag = true;
         let saved = AtomicBool::new(false);
         let r = c.change(true, "bind", &|v| {
             saved.store(v, Ordering::SeqCst);

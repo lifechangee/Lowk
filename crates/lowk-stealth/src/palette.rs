@@ -1,21 +1,3 @@
-//! Colour base of the adaptive overlay (O4). Pure functions, no OS code; the mapping table is documented in
-//! the mapping table below; every constant appears in it.
-//!
-//! The pipeline per region of the screen under the overlay:
-//!
-//! 1. the region's mean colour (averaged in linear light) is converted to **OKLab** / OKLCH (`L`, `C`, `h`);
-//! 2. the **polarity** is decided on `L` with a Schmitt trigger whose upper threshold rises with chroma
-//!    (saturated mid-tones such as red or green get a dark scrim and white text, not a pale one);
-//! 3. the **scrim** keeps the hue of the background, lowers its chroma and sets its lightness for contrast:
-//!    dark scrim `L = 0.17..0.30`, light scrim `L = 0.95..0.99`; near-neutral backgrounds use the fixed presets;
-//! 4. the **text** is white (`247,247,249`) on a dark scrim and near-black (`10,11,15`) on a light one; the
-//!    muted text is the same colour at the alpha the CSS gives it; **accents** (interactive green, moving amber)
-//!    keep their role but move in lightness (and, next to a scrim of the same hue, in hue) until they reach
-//!    WCAG 4.5:1 against the scrim;
-//! 5. contrast is verified as WCAG 2.x ratio and APCA Lc (W3 0.0.98G-4g) against the scrim blended over the
-//!    worst backdrop pixel.
-
-/// sRGB 0..255 triple.
 pub type Rgb = [u8; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,11 +11,9 @@ impl Oklab {
     pub fn chroma(&self) -> f32 {
         self.a.hypot(self.b)
     }
-    /// Hue in degrees 0..360.
     pub fn hue(&self) -> f32 {
         self.b.atan2(self.a).to_degrees().rem_euclid(360.0)
     }
-    /// Euclidean distance (ΔE_OK).
     pub fn dist(&self, o: &Oklab) -> f32 {
         ((self.l - o.l).powi(2) + (self.a - o.a).powi(2) + (self.b - o.b).powi(2)).sqrt()
     }
@@ -56,7 +36,6 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-/// Linear-light RGB (0..1 each) to OKLab.
 pub fn linear_to_oklab(r: f32, g: f32, b: f32) -> Oklab {
     let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
@@ -93,7 +72,6 @@ pub fn oklch(l: f32, c: f32, h_deg: f32) -> Oklab {
     }
 }
 
-/// OKLCH to sRGB8. Out-of-gamut colours lose chroma (never lightness or hue) until they fit.
 pub fn oklch_to_rgb(l: f32, c: f32, h_deg: f32) -> Rgb {
     let fits = |c: f32| {
         let lin = oklab_to_linear(oklch(l, c, h_deg));
@@ -117,25 +95,20 @@ pub fn oklch_to_rgb(l: f32, c: f32, h_deg: f32) -> Rgb {
     [q(lin[0]), q(lin[1]), q(lin[2])]
 }
 
-/// WCAG relative luminance.
 pub fn rel_luminance(c: Rgb) -> f32 {
     0.2126 * srgb_to_linear(c[0]) + 0.7152 * srgb_to_linear(c[1]) + 0.0722 * srgb_to_linear(c[2])
 }
 
-/// WCAG 2.x contrast ratio of two relative luminances.
 pub fn wcag(a: f32, b: f32) -> f32 {
     let (hi, lo) = if a > b { (a, b) } else { (b, a) };
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// APCA-W3 0.0.98G-4g luminance (simple sRGB 2.4 gamma, its own coefficients).
 pub fn apca_y(c: Rgb) -> f32 {
     let p = |v: u8| (f32::from(v) / 255.0).powf(2.4);
     0.212_672_9 * p(c[0]) + 0.715_152_2 * p(c[1]) + 0.072_175 * p(c[2])
 }
 
-/// APCA lightness contrast Lc (signed: positive = dark text on a light background).
-/// |Lc| 60 is the floor for body text, 75 is preferred, 90 is for small light-weight text.
 pub fn apca_lc(text: Rgb, bg: Rgb) -> f32 {
     const CLAMP: f32 = 0.022;
     let soft = |y: f32| if y < CLAMP { y + (CLAMP - y).powf(1.414) } else { y };
@@ -160,7 +133,6 @@ pub fn apca_lc(text: Rgb, bg: Rgb) -> f32 {
     }
 }
 
-/// `fg` (alpha `a`) over `bg`, per channel in sRGB space (what a browser does).
 pub fn over(fg: Rgb, a: f32, bg: Rgb) -> Rgb {
     let m = |f: u8, b: u8| {
         (f32::from(f) * a + f32::from(b) * (1.0 - a))
@@ -174,9 +146,6 @@ pub fn fmt(c: Rgb) -> String {
     format!("{},{},{}", c[0], c[1], c[2])
 }
 
-// ---- the mapping constants ----
-
-/// Fixed presets for near-neutral backdrops (the original look of the overlay).
 pub const DARK_SCRIM: Rgb = [12, 12, 15];
 pub const DARK_INV: Rgb = [0, 0, 0];
 pub const LIGHT_SCRIM: Rgb = [255, 255, 255];
@@ -184,47 +153,32 @@ pub const LIGHT_INV: Rgb = [255, 255, 255];
 pub const WHITE_TEXT: Rgb = [247, 247, 249];
 pub const BLACK_TEXT: Rgb = [10, 11, 15];
 
-/// Backdrops with OKLCH chroma below this are neutral: preset scrim, no tint.
 pub const NEUTRAL_C: f32 = 0.02;
-/// Polarity thresholds on OKLab `L` (Schmitt): dark text above `UP`, white text below `DOWN`.
-/// (`L` 0.60 / 0.52 equal the old linear-luma gates 0.22 / 0.14.)
 pub const POL_UP: f32 = 0.60;
 pub const POL_DOWN: f32 = 0.52;
-/// The upper threshold rises by up to this much for fully saturated backdrops (`C >= CHROMA_FULL`).
 pub const POL_CHROMA_BIAS: f32 = 0.20;
 pub const CHROMA_FULL: f32 = 0.25;
-/// Yellow-green hues (OKLCH `h`) look light at any mid lightness: the chroma bias is cut there to
-/// `1 - YELLOW_CUT` (full cut inside `YELLOW_CORE`, linear ramp out to `YELLOW_EDGE`). Yellow, olive-yellow, lime,
-/// yellow-orange and light green get a LIGHT tinted scrim with dark text; red, green, teal, blue, purple do not move.
 pub const YELLOW_CUT: f32 = 0.85;
 pub const YELLOW_CORE: (f32, f32) = (85.0, 125.0);
 pub const YELLOW_EDGE: (f32, f32) = (65.0, 140.0);
-/// Dark scrim: `L = clamp(0.17 + 0.25 * max(L_bg - 0.15, 0), 0.17, 0.30)`, chroma `min(0.6 * C_bg, 0.10)`.
 pub const DARK_L0: f32 = 0.17;
 pub const DARK_L_SLOPE: f32 = 0.25;
 pub const DARK_L_MAX: f32 = 0.30;
 pub const DARK_C_K: f32 = 0.60;
 pub const DARK_C_MAX: f32 = 0.10;
-/// Light scrim: `L = clamp(0.95 + 0.04 * (L_bg - 0.70) / 0.30, 0.95, 0.99)`, chroma `min(0.25 * C_bg, 0.04)`.
 pub const LIGHT_L0: f32 = 0.95;
 pub const LIGHT_L_MAX: f32 = 0.99;
 pub const LIGHT_C_K: f32 = 0.25;
 pub const LIGHT_C_MAX: f32 = 0.04;
-/// An accent whose hue is closer than this (degrees) to a tinted scrim moves to the next candidate hue.
 pub const ACCENT_HUE_GAP: f32 = 45.0;
-/// Accent targets: WCAG ratio against the scrim colour, and against the scrim over the worst backdrop.
 pub const ACCENT_CONTRAST: f32 = 4.5;
 pub const ACCENT_WORST: f32 = 3.0;
-/// Candidate hues, preferred first. `int` = interactive (green family), `mv` = moving (amber family).
 pub const INT_HUES: [f32; 3] = [150.0, 205.0, 100.0];
 pub const MV_HUES: [f32; 3] = [80.0, 25.0, 330.0];
 
-/// What the mapping decides for one region.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scheme {
-    /// `true` = dark text on a light scrim.
     pub dark_text: bool,
-    /// The scrim has a hue of the backdrop (not the fixed neutral preset).
     pub tinted: bool,
     pub scrim: Rgb,
     pub fg: Rgb,
@@ -233,7 +187,6 @@ pub struct Scheme {
     pub mv: Rgb,
 }
 
-/// Polarity with hysteresis. `prev`: the previous decision of this region (`true` = dark text).
 pub fn polarity(lab: &Oklab, prev: Option<bool>) -> bool {
     let bias = POL_CHROMA_BIAS
         * (lab.chroma() / CHROMA_FULL).min(1.0)
@@ -246,7 +199,6 @@ pub fn polarity(lab: &Oklab, prev: Option<bool>) -> bool {
     }
 }
 
-/// 1 inside the yellow core hue band, 0 outside the edge band, linear in between.
 fn yellow_weight(h: f32) -> f32 {
     let (c0, c1) = YELLOW_CORE;
     let (e0, e1) = YELLOW_EDGE;
@@ -266,9 +218,6 @@ fn hue_gap(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-/// An accent colour of one of `hues` (preferred first) that reaches WCAG [`ACCENT_CONTRAST`] against the scrim
-/// and [`ACCENT_WORST`] against the scrim blended over the worst backdrop (black under a light scrim, white
-/// under a dark one, at the CSS opacity floor).
 fn accent(
     hues: &[f32; 3],
     l_dark: f32,
@@ -301,7 +250,6 @@ fn accent(
     oklch_to_rgb(l, c, hue)
 }
 
-/// The scheme for a region whose mean colour is `lab`, with the polarity already decided.
 pub fn scheme(lab: &Oklab, dark_text: bool) -> Scheme {
     let c_bg = lab.chroma();
     let h = lab.hue();
@@ -327,7 +275,6 @@ pub fn scheme(lab: &Oklab, dark_text: bool) -> Scheme {
         } else {
             DARK_SCRIM
         };
-        // The halo is the scrim colour pushed towards black, so it never reads as a coloured glow.
         let inv = if tinted {
             oklch_to_rgb(0.08, (DARK_C_K * c_bg).min(DARK_C_MAX) * 0.5, h)
         } else {
@@ -352,15 +299,11 @@ pub fn scheme(lab: &Oklab, dark_text: bool) -> Scheme {
     }
 }
 
-/// Alpha of the muted text at the default 60 % transparency (k = 0.4): `0.72 + k * 0.16` in overlay.css.
 pub const MUTED_ALPHA: f32 = 0.784;
-/// Scrim opacity floor of the CSS (`--floor`): at k = 0.4 the scrim covers at least this much.
 pub const SCRIM_FLOOR: f32 = 0.72;
 
-/// Contrast numbers of one scheme over a backdrop pixel colour `bg` (the worst pixel), at scrim alpha `alpha`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Verdict {
-    /// Composite background (scrim over the backdrop pixel).
     pub bg: Rgb,
     pub body_wcag: f32,
     pub body_lc: f32,
@@ -423,7 +366,7 @@ mod tests {
 
     #[test]
     fn gamut_mapping_keeps_lightness_and_hue() {
-        let c = oklch_to_rgb(0.3, 0.4, 264.0); // far outside sRGB
+        let c = oklch_to_rgb(0.3, 0.4, 264.0);
         let l = lab(c);
         assert!((l.l - 0.3).abs() < 0.02, "{l:?}");
         assert!(hue_gap(l.hue(), 264.0) < 6.0, "{l:?}");
@@ -431,13 +374,10 @@ mod tests {
 
     #[test]
     fn apca_and_wcag_known_values() {
-        // black on white / white on black: Lc ~106 / ~-107 (published reference values)
         assert!((apca_lc([0, 0, 0], [255, 255, 255]) - 106.0).abs() < 1.5);
         assert!((apca_lc([255, 255, 255], [0, 0, 0]) + 107.9).abs() < 1.5);
         assert!((wcag(1.0, 0.0) - 21.0).abs() < 0.01);
-        // identical colours: no contrast
         assert_eq!(apca_lc([120, 120, 120], [120, 120, 120]), 0.0);
-        // mid-grey #777 on white is ~4.48:1 (just below AA)
         assert!((wcag(rel_luminance([255, 255, 255]), rel_luminance([119, 119, 119])) - 4.48).abs() < 0.05);
     }
 
@@ -454,7 +394,6 @@ mod tests {
 
     #[test]
     fn dark_saturated_blue_keeps_its_hue_instead_of_going_black() {
-        // O4: navy / dark blue used to fall back to the black preset.
         for navy in [[0u8, 0, 128], [10, 20, 90], [20, 40, 160], [0, 0, 255]] {
             let lb = lab(navy);
             let s = scheme(&lb, polarity(&lb, None));
@@ -534,7 +473,6 @@ mod tests {
             let sl = rgb_to_oklab(s.scrim);
             assert!(sl.l >= 0.94 && s.tinted, "{name} {:?}", s.scrim);
             if name.starts_with("yellow") || name.contains("lime") || name == "gold" {
-                // the scrim keeps the warm hue of the backdrop
                 assert!(s.scrim[2] < s.scrim[0].min(s.scrim[1]), "{name} {:?}", s.scrim);
             }
             for a in [SCRIM_FLOOR, 0.9, 1.0] {
@@ -568,7 +506,6 @@ mod tests {
 
     #[test]
     fn yellow_polarity_does_not_flicker_on_mid_colours() {
-        // sweep a yellow from dark olive to bright yellow and back with noise: the decision flips at most once each way
         let mut prev: Option<bool> = None;
         let mut flips = 0;
         let up: Vec<u8> = (60..=250).step_by(5).collect();
@@ -593,9 +530,7 @@ mod tests {
     #[test]
     fn polarity_has_hysteresis_and_chroma_bias() {
         let g = |v: u8| lab([v, v, v]);
-        // inside the neutral band the previous decision holds
         assert!(polarity(&g(118), Some(true)) && !polarity(&g(118), Some(false)));
-        // red (L 0.63) is above the neutral gate but below the chroma-raised one
         let red = lab([255, 0, 0]);
         assert!(!polarity(&red, None));
         assert!(polarity(&lab([255, 235, 40]), None));
@@ -603,7 +538,6 @@ mod tests {
 
     #[test]
     fn accent_avoids_the_scrim_hue_and_keeps_contrast() {
-        // a green backdrop gets a green-tinted scrim: the interactive accent must not be green on green
         let lb = lab([0, 150, 60]);
         let s = scheme(&lb, polarity(&lb, None));
         let (si, ai) = (rgb_to_oklab(s.scrim), rgb_to_oklab(s.int));
@@ -630,7 +564,6 @@ mod tests {
 
     #[test]
     fn scheme_is_total_over_a_colour_sweep() {
-        // every sampled colour yields readable body text (WCAG 4.5 and APCA 60) at the CSS scrim floor
         let mut worst: f32 = 99.0;
         for r in (0..=255).step_by(51) {
             for g in (0..=255).step_by(51) {

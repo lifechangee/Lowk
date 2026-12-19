@@ -1,19 +1,3 @@
-//! Stealth fixture for `tools/stealth-probe` (macOS): two raw AppKit windows (no
-//! webview), a magenta OVERLAY and a green MAIN, driven by the real
-//! `lowk-stealth` code through `create_stealth`.
-//!
-//!   cargo run -p lowk-stealth --example fixture -- <control-file> [log-file]
-//!
-//! Commands (one per line, written to the control file, polled every 100 ms):
-//!   overlay-show | overlay-hide | main-show | main-hide | panic
-//!   overlay-move X Y        overlay origin, global top-left points
-//!   mode passive|interactive|escape
-//!   magnet X0 Y0 X1 Y1      scripted cursor: press at (X0,Y0), drag to (X1,Y1), release
-//!   exclusion on|off        overlay policy; `off` is the probe's NEGATIVE CONTROL
-//!   hide-main on|off        "hide main from capture" setting
-//!   state | selftest        print diagnostics
-//!   quit
-
 use lowk_stealth::*;
 use lowk_types::test_support::{CollectEventSink, FixedCursor};
 use lowk_types::*;
@@ -123,9 +107,7 @@ pub fn main() {
         "Lowk Fixture MAIN",
         NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
     );
-    // Fixture only: keep MAIN above other apps' windows so the probe can see it.
     main_win.setLevel(3);
-    // An editable text field in the overlay: the typing (S-F) target.
     let field = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
     field.setFrame(NSRect::new(NSPoint::new(10.0, 10.0), NSSize::new(340.0, 24.0)));
     overlay_win.contentView().unwrap().addSubview(&field);
@@ -147,7 +129,6 @@ pub fn main() {
     st.set_event_sink(sink.clone());
     log(format!("fixture ready, status={:?}", st.controller.status()));
 
-    // Initial show happens on the control thread so the run loop is live.
     let st = Arc::new(st);
     let (ov_ptr, field_ptr) = (
         Retained::as_ptr(&overlay_win) as usize,
@@ -230,7 +211,9 @@ pub fn main() {
                         Main.run(Box::new(move || {
                             // SAFETY: pointers outlive the process main; read on the main thread.
                             let w = unsafe { &*(o as *const NSWindow) };
+                            // SAFETY: `f` points to the text field kept alive for the whole process.
                             let fl = unsafe { &*(f as *const NSTextField) };
+                            // SAFETY: this closure runs on the main thread through `Main.run`.
                             let app = NSApplication::sharedApplication(unsafe { MainThreadMarker::new_unchecked() });
                             let fr = w.firstResponder().map(|r| format!("{:?}", r.class()));
                             log(format!(
@@ -253,13 +236,11 @@ pub fn main() {
         }
         std::process::exit(0);
     });
-    // Show both windows before the run loop (apply -> verify -> show).
     log(format!("initial overlay show -> {:?}", st.controller.show()));
     log(format!("initial main show -> {:?}", st.guard.show(MAIN)));
     app.run();
 }
 
-/// Cursor that moves linearly from `from` to `to` over 400 ms (held there after).
 struct Drag {
     from: (f64, f64),
     to: (f64, f64),

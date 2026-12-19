@@ -1,25 +1,16 @@
-//! One window policy per label, defined in one place. Never shared state
-//! between windows: the overlay's policy cannot be changed by anything the
-//! main window does (predecessor failure: both windows shared one flag).
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WindowRole {
     Overlay,
     Main,
-    /// The unobtrusive edge strip ("pill" visibility option). Stealth like the overlay.
     Pill,
-    /// The area-selection window: stealth, but takes mouse and keys while open (never activates the app).
     Area,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowPolicy {
     pub role: WindowRole,
-    /// Excluded from screen capture / sharing.
     pub capture_excluded: bool,
-    /// Absent from Dock / taskbar / Alt+Tab / Cmd+Tab.
     pub hidden_from_switchers: bool,
-    /// May activate the app / take focus when shown.
     pub activates: bool,
 }
 
@@ -42,15 +33,12 @@ impl WindowPolicy {
         hidden_from_switchers: true,
         activates: false,
     };
-    /// Overlay policy for the capture switch: `capture_visible` lifts only the exclusion flag; the window
-    /// stays a stealth window (hidden from switchers, fail-closed show, panic hide).
     pub fn overlay(capture_visible: bool) -> WindowPolicy {
         WindowPolicy {
             capture_excluded: !capture_visible,
             ..Self::OVERLAY
         }
     }
-    /// Pill policy for the capture switch (see [`WindowPolicy::overlay`]).
     pub fn pill(capture_visible: bool) -> WindowPolicy {
         WindowPolicy {
             capture_excluded: !capture_visible,
@@ -65,8 +53,6 @@ impl WindowPolicy {
             activates: true,
         }
     }
-    /// True for windows that must fail closed and obey panic hide. Independent of the capture flag: an
-    /// overlay the user made visible to capture is still an overlay (panic hide must hide it).
     pub fn is_stealth(&self) -> bool {
         self.hidden_from_switchers
     }

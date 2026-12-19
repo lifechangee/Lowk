@@ -1,9 +1,3 @@
-//! `StealthGuard`: apply -> verify (read-back) -> show, fail closed.
-//!
-//! Callable from any thread; every native call is marshalled to the main
-//! thread through the injected [`MainThread`]. The watchdog thread only
-//! *decides* (it posts a verify job), the main thread *applies*.
-
 use crate::backend::{unavailable, Readback, WindowBackend};
 use crate::policy::WindowPolicy;
 use lowk_types::{AppError, AppEvent, ErrorCode, EventSink, MainThread, Result, StealthStatus};
@@ -13,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-/// Run `f` on the main thread and wait for the result (inline if already there).
 pub fn run_main_sync<R: Send + 'static>(
     main: &Arc<dyn MainThread>,
     f: impl FnOnce() -> R + Send + 'static,
@@ -31,9 +24,7 @@ pub fn run_main_sync<R: Send + 'static>(
 struct Win {
     policy: Mutex<WindowPolicy>,
     backend: Arc<dyn WindowBackend>,
-    /// We believe the window is shown (drives the watchdog).
     visible: AtomicBool,
-    /// Visible at the moment panic hide engaged.
     was_visible: AtomicBool,
     verify_inflight: AtomicBool,
 }
@@ -74,8 +65,6 @@ impl StealthGuard {
         *self.inner.notifier.sink.lock() = Some(sink);
     }
 
-    /// Register a native window under `label` with `policy`: prepare + apply +
-    /// verify. Any helper window MUST go through here before it is ever shown.
     pub fn protect_backend(
         &self,
         label: &str,
@@ -104,21 +93,16 @@ impl StealthGuard {
         r
     }
 
-    /// Forget a window whose native handle is about to die (the main window is
-    /// destroyed when closed). Nothing may touch the stale pointer afterwards.
     pub fn unprotect(&self, label: &str) {
         self.inner.wins.lock().remove(label);
         self.inner.status.lock().remove(label);
     }
 
-    /// Change the policy of one label (e.g. the "hide main from capture"
-    /// setting) and apply it. Other labels are untouched.
     pub fn set_policy(&self, label: &str, policy: WindowPolicy) -> Result<()> {
         let win = self.win(label)?;
         *win.policy.lock() = policy;
         let r = self.apply(label);
         if r.is_err() && policy.is_stealth() && policy.capture_excluded {
-            // Switching back to «hidden» must never leave a visible window that is not excluded: fail closed.
             let w = win.clone();
             run_main_sync(&self.inner.main, move || w.backend.hide());
             win.visible.store(false, Ordering::SeqCst);
@@ -127,7 +111,6 @@ impl StealthGuard {
         r
     }
 
-    /// The desired capture exclusion of `label` (`None` = unknown window).
     pub fn capture_excluded(&self, label: &str) -> Option<bool> {
         self.win(label).ok().map(|w| w.policy.lock().capture_excluded)
     }
@@ -143,7 +126,6 @@ impl StealthGuard {
         })
     }
 
-    /// Read-back only. `Degraded` means the flag drifted (a re-apply fixes it).
     pub fn verify(&self, label: &str) -> StealthStatus {
         let Ok(win) = self.win(label) else {
             return StealthStatus::Unavailable("unknown window".into());
@@ -151,8 +133,6 @@ impl StealthGuard {
         run_main_sync(&self.inner.main, move || verify_core(&win))
     }
 
-    /// apply -> verify -> only then show. While panic hide is engaged, stealth
-    /// windows stay hidden and this returns `Ok` without showing.
     pub fn show(&self, label: &str) -> Result<()> {
         let win = self.win(label)?;
         let policy = *win.policy.lock();
@@ -184,9 +164,6 @@ impl StealthGuard {
         self.inner.panic.load(Ordering::SeqCst)
     }
 
-    /// Toggle panic hide. Engage: every stealth window is hidden natively on
-    /// the main thread (no JS round-trip) and re-show is blocked. Disengage:
-    /// windows that were visible come back through apply -> verify -> show.
     pub fn panic_hide(&self) {
         let engage = !self.inner.panic.fetch_xor(true, Ordering::SeqCst);
         let this = self.clone();
@@ -221,8 +198,6 @@ impl StealthGuard {
         }
     }
 
-    /// Re-apply every window and re-assert level/topmost: after activation
-    /// policy flips, display changes, wake, Space changes, foreground changes.
     pub fn on_policy_change(&self) {
         let this = self.clone();
         let job = move || {
@@ -244,8 +219,6 @@ impl StealthGuard {
         }
     }
 
-    /// One watchdog pass: for each visible window post a verify job; drift is
-    /// re-applied, an unrecoverable failure hides the window (fail closed).
     pub fn watchdog_tick(&self) {
         let wins: Vec<(String, Arc<Win>)> = self
             .inner
@@ -266,7 +239,6 @@ impl StealthGuard {
         }
     }
 
-    /// Spawn the watchdog thread (stops when the guard is dropped).
     pub fn spawn_watchdog(&self, interval: Duration) -> std::thread::JoinHandle<()> {
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
         std::thread::Builder::new()
@@ -279,7 +251,6 @@ impl StealthGuard {
             .expect("spawn watchdog")
     }
 
-    /// Aggregate status over all capture-excluded windows.
     pub fn status(&self) -> StealthStatus {
         let st = self.inner.status.lock();
         let wins = self.inner.wins.lock();
@@ -287,12 +258,8 @@ impl StealthGuard {
         for (label, w) in wins.iter() {
             let p = *w.policy.lock();
             if !p.capture_excluded {
-                if p.is_stealth() {
-                    // The user chose «visible to capture»: the state is as wanted, but never reported as «hidden».
-                    if worst == StealthStatus::Verified {
-                        worst =
-                            StealthStatus::Degraded("overlay is visible to capture by the setting".into());
-                    }
+                if p.is_stealth() && worst == StealthStatus::Verified {
+                    worst = StealthStatus::Degraded("overlay is visible to capture by the setting".into());
                 }
                 continue;
             }
@@ -306,8 +273,6 @@ impl StealthGuard {
         worst
     }
 
-    // ---- internals (main thread) -------------------------------------------------
-
     fn win(&self, label: &str) -> Result<Arc<Win>> {
         self.inner
             .wins
@@ -317,7 +282,6 @@ impl StealthGuard {
             .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(format!("window {label}")))
     }
 
-    /// apply, and if the read-back disagrees apply once more, then give up.
     fn apply_core(&self, win: &Win) -> Result<Readback> {
         let policy = *win.policy.lock();
         let r = (|| {
@@ -332,8 +296,6 @@ impl StealthGuard {
             Ok(rb)
         })();
         if r.is_err() && policy.is_stealth() && !policy.capture_excluded {
-            // «Visible to capture» could not be applied or confirmed: hiding always wins. The desired state
-            // falls back to excluded, exclusion is re-applied best effort and the window is hidden.
             let mut safe = policy;
             safe.capture_excluded = true;
             *win.policy.lock() = safe;
@@ -350,7 +312,6 @@ impl StealthGuard {
         let r = (|| {
             self.apply_core(win)?;
             win.backend.show(&policy)?;
-            // show can reset level / flags (spike finding): re-assert and verify again.
             self.apply_core(win).inspect_err(|_| win.backend.hide())
         })();
         let ok = r.is_ok();
@@ -431,7 +392,6 @@ mod tests {
         let first_apply = calls.iter().position(|c| c == "apply").unwrap();
         assert!(first_apply < show, "apply must precede show: {calls:?}");
         assert_eq!(g.verify("overlay"), StealthStatus::Verified);
-        // main policy flip does not touch the overlay
         g.set_policy("main", WindowPolicy::main(true)).unwrap();
         assert!(m.0.lock().excluded && o.0.lock().excluded);
         g.set_policy("main", WindowPolicy::main(false)).unwrap();
@@ -467,12 +427,11 @@ mod tests {
     fn watchdog_repairs_drift_and_hides_on_unrecoverable() {
         let (g, o, _m) = guard();
         g.show("overlay").unwrap();
-        o.0.lock().excluded = false; // drift
+        o.0.lock().excluded = false;
         assert!(matches!(g.verify("overlay"), StealthStatus::Degraded(_)));
         g.watchdog_tick();
         assert!(o.0.lock().excluded);
         assert!(o.0.lock().visible);
-        // now the OS refuses: fail closed
         {
             let mut s = o.0.lock();
             s.excluded = false;
@@ -522,7 +481,6 @@ mod tests {
         );
         assert_eq!(g.verify("overlay"), StealthStatus::Verified);
         assert!(o.0.lock().visible, "still shown");
-        // never reported as «hidden»
         assert!(matches!(g.status(), StealthStatus::Degraded(_)));
     }
 
@@ -584,8 +542,7 @@ mod tests {
     fn failed_visible_apply_falls_back_to_exclusion_and_hides() {
         let (g, o) = visible_guard();
         g.show("overlay").unwrap();
-        o.0.lock().refuse_flag = true; // the OS no longer takes the flag (stays «visible» = not excluded, but...)
-                                       // simulate an unconfirmable state: readback says excluded although visible was requested
+        o.0.lock().refuse_flag = true;
         o.0.lock().excluded = true;
         assert!(g.set_policy("overlay", WindowPolicy::overlay(true)).is_err());
         assert_eq!(

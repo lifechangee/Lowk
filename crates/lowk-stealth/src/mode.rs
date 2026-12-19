@@ -1,30 +1,13 @@
-//! Overlay mode machine: pure state, no OS calls.
-//!
-//! Focus is separate from stealth: stealth flags never depend on the mode.
-//! The machine tracks a *base* mode (`Passive` or `Interactive`, the thing the
-//! native window style follows) and a *moving* flag (hold-to-move magnet).
-//! `Moving` never touches the native style, so releasing the bind restores
-//! the prior mode exactly and focus does not churn while the overlay follows
-//! the cursor.
-
 use lowk_types::OverlayMode;
 
-/// Native interaction style derived from the base mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interaction {
-    /// Click-through, never key, never activates.
     Passive,
-    /// Takes clicks and keyboard (key window / foreground), app not activated.
     Interactive,
-    /// G6: takes mouse events only (hold-Ctrl): never key, never activates, so the app below
-    /// keeps keyboard focus. Release returns to `Passive`.
     Hover,
 }
 
 impl Interaction {
-    /// Whether the native window must carry the no-activate style. Not while typing mode is on: a
-    /// click into the overlay has to give it the keyboard focus, also after another app took the
-    /// foreground. (The stealth re-apply used to force the bit back every second.)
     pub const fn no_activate(self) -> bool {
         !matches!(self, Interaction::Interactive)
     }
@@ -32,16 +15,12 @@ impl Interaction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeInput {
-    /// `Passive` / `Interactive`; `Moving` is treated as [`ModeInput::MoveDown`].
     Set(OverlayMode),
     MoveDown,
     MoveUp,
-    /// G6: the click-hold key went down / up.
     HoverDown,
     HoverUp,
-    /// Escape pressed in the interactive overlay.
     Escape,
-    /// The overlay was hidden (interactive cannot survive hiding).
     Hidden,
 }
 
@@ -49,7 +28,6 @@ pub enum ModeInput {
 pub struct ModeChange {
     pub prev: OverlayMode,
     pub now: OverlayMode,
-    /// The native style must be re-synced (base mode changed).
     pub style_changed: bool,
 }
 
@@ -75,7 +53,6 @@ impl ModeMachine {
         }
     }
 
-    /// What the UI sees.
     pub fn effective(&self) -> OverlayMode {
         if self.moving {
             OverlayMode::Moving
@@ -88,8 +65,6 @@ impl ModeMachine {
         }
     }
 
-    /// What the native window style must follow. Typing mode (Interactive) outranks the
-    /// hold-to-click state; `Moving` never touches the native style.
     pub fn style(&self) -> Interaction {
         if self.base == Interaction::Interactive {
             Interaction::Interactive
@@ -111,7 +86,6 @@ impl ModeMachine {
             ModeInput::Set(OverlayMode::Moving) | ModeInput::MoveDown => self.moving = true,
             ModeInput::Set(OverlayMode::Passive) => self.base = Interaction::Passive,
             ModeInput::Set(OverlayMode::Interactive) => self.base = Interaction::Interactive,
-            // Hover is driven by the hold bind only; as a `Set` it is the hold going down.
             ModeInput::Set(OverlayMode::Hover) | ModeInput::HoverDown => self.hover = true,
             ModeInput::MoveUp => self.moving = false,
             ModeInput::HoverUp => self.hover = false,
@@ -130,7 +104,6 @@ impl ModeMachine {
         })
     }
 
-    /// Undo a base-style change whose native application failed.
     pub fn force_style(&mut self, style: Interaction) {
         self.hover = style == Interaction::Hover;
         self.base = if style == Interaction::Interactive {
@@ -238,7 +211,6 @@ mod tests {
         m.apply(ModeInput::HoverDown);
         let c = m.apply(ModeInput::Set(Interactive)).unwrap();
         assert_eq!((c.now, c.style_changed), (Interactive, true));
-        // releasing the hold while typing changes nothing visible
         assert!(m.apply(ModeInput::HoverUp).is_none());
         let mut m = ModeMachine::new();
         m.apply(ModeInput::HoverDown);
@@ -264,8 +236,6 @@ mod tests {
         assert_eq!(m.apply(ModeInput::MoveUp).unwrap().now, Passive);
     }
 
-    /// Escape (only meaningful in typing mode) must not drop a running hover hold, and the hold
-    /// keeps the overlay in the Hover style (clickable, not click-through).
     #[test]
     fn hover_survives_escape() {
         let mut m = ModeMachine::new();

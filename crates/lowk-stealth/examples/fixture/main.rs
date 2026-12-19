@@ -1,4 +1,3 @@
-//! Stealth fixture for `tools/stealth-probe`; implemented for macOS (see `mac.rs`).
 #[cfg(target_os = "macos")]
 mod mac;
 
