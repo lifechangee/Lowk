@@ -1,29 +1,3 @@
-//! Document file codec (`type: doc`, architecture 4.3): frontmatter + converted Markdown body.
-//!
-//! ```markdown
-//! ---
-//! lowk: 1
-//! type: doc
-//! id: 01JC...
-//! title: Договор поставки
-//! kind: pdf
-//! source: Договор поставки.pdf      # original, untouched, next to this file
-//! original_name: spec_v3_final.pdf  # name as imported
-//! source_sha256: 9f2c...
-//! converter: pdf-text               # pdf-text | pdf-ocr | keynote-pdf | docx | pptx | xlsx | csv | txt | md | image-ocr
-//! unit: page                        # what <!-- p:N --> counts: page | slide | sheet
-//! pages: 12
-//! status: ready
-//! pinned: false
-//! tokens: 4310
-//! tags: [contract]
-//! added: 2026-10-21T10:00:00Z
-//! ---
-//! <!-- p:1 -->
-//! ...
-//! ```
-//! `error` and `warnings` are JSON strings (they carry UI params). Unknown keys survive a rewrite
-//! byte for byte, so Obsidian properties added by the user are kept.
 use crate::fm::{self, Frontmatter};
 use lowk_types::{AppError, DocKind, IngestStatus, IngestWarning};
 use serde::de::DeserializeOwned;
@@ -55,7 +29,6 @@ pub struct DocFm {
     pub id: String,
     pub title: String,
     pub kind: DocKind,
-    /// Stored original, a file name next to the `.md`.
     pub source: String,
     pub original_name: String,
     pub source_sha256: String,
@@ -69,7 +42,6 @@ pub struct DocFm {
     pub tokens: u32,
     pub tags: Vec<String>,
     pub added: String,
-    /// Everything else, in order, for byte-stable rewrites.
     pub raw: Frontmatter,
 }
 
@@ -84,8 +56,6 @@ fn from_enum<T: DeserializeOwned>(s: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(s.to_string())).ok()
 }
 
-/// Rough token estimate for budgets (no tokenizer dependency): Cyrillic costs about 2.3 characters
-/// per token, other scripts about 4.
 pub fn estimate_tokens(text: &str) -> u32 {
     let (mut cyr, mut other) = (0u64, 0u64);
     for c in text.chars().filter(|c| !c.is_whitespace()) {
@@ -98,7 +68,6 @@ pub fn estimate_tokens(text: &str) -> u32 {
     ((cyr as f64 / 2.3) + (other as f64 / 4.0)).ceil() as u32
 }
 
-/// Parses a document file. `None` when there is no frontmatter, no `id` or `type` is not `doc`.
 pub fn parse(text: &str) -> Option<(DocFm, String)> {
     let norm = fm::normalize_eol(text);
     let (front, body) = fm::split(&norm);
@@ -181,8 +150,6 @@ pub fn render(d: &DocFm, body: &str) -> String {
     format!("{}{}", out.render(), body)
 }
 
-/// A fresh placeholder (`status: queued`) for an imported file.
-#[allow(clippy::too_many_arguments)]
 pub fn placeholder(
     id: &str,
     title: &str,
@@ -190,8 +157,6 @@ pub fn placeholder(
     source: &str,
     original_name: &str,
     sha: &str,
-    pinned: bool,
-    tags: Vec<String>,
     added: &str,
 ) -> DocFm {
     DocFm {
@@ -207,9 +172,9 @@ pub fn placeholder(
         status: IngestStatus::Queued,
         error: None,
         warnings: vec![],
-        pinned,
+        pinned: false,
         tokens: 0,
-        tags,
+        tags: vec![],
         added: added.into(),
         raw: Frontmatter::default(),
     }
@@ -229,10 +194,10 @@ mod tests {
             "a.pdf",
             "a b.pdf",
             "abc",
-            true,
-            vec!["x, y".into()],
             "2026-10-21T10:00:00Z",
         );
+        d.pinned = true;
+        d.tags = vec!["x, y".into()];
         d.error = Some(
             AppError::new(ErrorCode::DocEmpty)
                 .with_param("reason", "blank")

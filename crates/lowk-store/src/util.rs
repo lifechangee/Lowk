@@ -1,4 +1,3 @@
-//! Small shared helpers: errors, atomic writes, names, hashing, time.
 use lowk_types::{AppError, ErrorCode};
 use std::fs;
 use std::io::Write;
@@ -14,7 +13,6 @@ pub(crate) fn hash_bytes(b: &[u8]) -> String {
     blake3::hash(b).to_hex().to_string()
 }
 
-/// Write `data` to `path` atomically: temp file in the same dir, fsync, rename.
 pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
     let dir = path
         .parent()
@@ -75,7 +73,6 @@ const RESERVED: [&str; 22] = [
     "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// Make `s` a safe file/dir name on every OS (Windows rules are the strictest).
 pub fn sanitize_name(s: &str) -> String {
     let mut out: String = s
         .chars()
@@ -101,7 +98,6 @@ pub fn sanitize_name(s: &str) -> String {
     out
 }
 
-/// First free `base`, `base (2)`, `base (3)` ... under `dir` (with `ext`).
 pub(crate) fn unique_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mk = |n: u32| {
         let name = if n == 1 {
@@ -135,7 +131,6 @@ pub(crate) fn fmt_rfc3339(t: OffsetDateTime) -> String {
     t.format(&Rfc3339).unwrap_or_default()
 }
 
-/// Current wall time expressed in the UTC offset of `like` (an RFC 3339 string).
 pub fn now_in_offset_of(like: &str) -> String {
     let off = parse_rfc3339(like).map(|t| t.offset()).unwrap_or(UtcOffset::UTC);
     fmt_rfc3339(OffsetDateTime::now_utc().to_offset(off))
@@ -153,7 +148,6 @@ pub(crate) fn diff_secs(a: &str, b: &str) -> Option<u64> {
     u64::try_from((b - a).whole_seconds()).ok()
 }
 
-/// `YYYY-MM-DD HHMM` prefix for call file names at the startup local offset.
 pub(crate) fn file_stamp(started: &str, offset_secs: i32) -> String {
     let Some(t) = parse_rfc3339(started) else {
         return "0000-00-00 0000".into();
@@ -168,7 +162,6 @@ pub(crate) fn file_stamp(started: &str, offset_secs: i32) -> String {
         .unwrap_or_else(|_| "0000-00-00 0000".into())
 }
 
-/// Build the same startup-local filename prefix used when the call was created.
 pub(crate) fn file_stamp_existing(started: &str, offset_secs: i32) -> String {
     file_stamp(started, offset_secs)
 }

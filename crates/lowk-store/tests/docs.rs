@@ -86,13 +86,11 @@ fn import_keeps_original_and_writes_a_queued_placeholder() {
     assert_eq!(doc.size_bytes, 13);
     assert_eq!(doc.source_sha256.len(), 64);
     assert_eq!(doc.folder, f);
-    // sanitized name, original untouched next to the md
     assert_eq!(doc.md_path, "Клиент Альфа/Docs/Договор поставки.md");
     assert_eq!(doc.original_path, "Клиент Альфа/Docs/Договор поставки.pdf");
     let root = v.root().to_path_buf();
     assert_eq!(fs::read(root.join(&doc.original_path)).unwrap(), b"%PDF-1.4 fake");
     assert!(p.exists(), "the source file is copied, not moved");
-    // the folder card links the document (Obsidian)
     assert_eq!(v.folder_doc(&fid).unwrap().docs(), ["Docs/Договор поставки"]);
     assert_eq!(v.list_docs(&f).unwrap().len(), 1);
     assert_eq!(v.get_doc(&doc.id).unwrap(), doc);
@@ -117,7 +115,6 @@ fn name_collisions_get_suffixes_and_md_originals_are_safe() {
     assert_eq!(d1.original_path, "P/Docs/notes.md.orig");
     assert_eq!(d2.original_path, "P/Docs/notes (2).md.orig");
     assert_ne!(d1.id, d2.id);
-    // the stored markdown original (with its own `type: doc` frontmatter) is not scanned as a document
     assert_eq!(v.list_docs(&f).unwrap().len(), 2);
 }
 
@@ -155,7 +152,6 @@ fn conversion_lifecycle_and_budget() {
         .unwrap();
     let d = v.set_doc_status(&d.id, IngestStatus::Converting, None).unwrap();
     assert_eq!(d.status, IngestStatus::Converting);
-    // failure keeps its error, success clears it
     let failed = v
         .set_doc_status(
             &d.id,
@@ -181,13 +177,11 @@ fn conversion_lifecycle_and_budget() {
     assert!(fs::read_to_string(v.root().join(&saved.md_path))
         .unwrap()
         .contains("unit: page"));
-    // never an empty document
     assert_eq!(
         v.save_converted_doc(&d.id, &converted("  \n")).unwrap_err().code,
         ErrorCode::DocEmpty
     );
     assert_eq!(v.read_doc_md(&d.id).unwrap(), md);
-    // user edit
     let e = v.save_doc_md(&d.id, "# Правка\r\nтекст").unwrap();
     assert_eq!(v.read_doc_md(&d.id).unwrap(), "# Правка\nтекст");
     assert_eq!(e.status, IngestStatus::Indexing);
@@ -195,7 +189,6 @@ fn conversion_lifecycle_and_budget() {
     let u = v.pinned_usage(&f, 6000).unwrap();
     assert_eq!((u.count, u.tokens, u.over_budget), (1, e.tokens, false));
     assert!(v.pinned_usage(&f, 1).unwrap().over_budget);
-    // slide and sheet units
     let s = v
         .save_converted_doc(
             &d.id,
@@ -267,7 +260,6 @@ fn trash_takes_the_original_along_and_restore_brings_it_back() {
     assert_eq!(trashed.len(), 1);
     assert!(trashed[0].deleted);
     assert!(v.folder_doc(&fid).unwrap().docs().is_empty());
-    // the generic vault delete / restore API handles documents too
     let back = v.restore_doc(&d.id).unwrap();
     assert!(!back.deleted);
     assert_eq!(fs::read(v.root().join(&back.original_path)).unwrap(), b"PK fake");
@@ -276,7 +268,6 @@ fn trash_takes_the_original_along_and_restore_brings_it_back() {
     assert_eq!(v.trash_items().unwrap()[0].kind, ItemKind::Doc);
     v.restore(&d.id).unwrap();
     assert_eq!(v.list_docs(&f).unwrap().len(), 1);
-    // a collision on restore renames both files consistently
     v.delete(&d.id).unwrap();
     let again = v.add_doc(&new(&f, &p)).unwrap();
     assert_eq!(again.md_path, "P/Docs/a.md");
@@ -308,7 +299,6 @@ fn external_files_become_queued_imports_on_rescan() {
     assert!(changes
         .iter()
         .any(|c| c.id == list[0].id && c.kind == StoreChangeKind::Created && !c.is_folder));
-    // idempotent
     assert!(v.rescan().unwrap().is_empty());
     assert_eq!(v.list_docs(&f).unwrap().len(), 1);
 }
@@ -329,7 +319,6 @@ fn folder_zip_round_trip_with_documents() {
         ErrorCode::AlreadyExists
     );
 
-    // into a second, empty vault
     let v2 = Vault::open(&t.path().join("vault2")).unwrap();
     let rep = v2.import_zip(&zip).unwrap();
     assert!(rep.files_copied >= 3);
@@ -348,12 +337,10 @@ fn folder_zip_round_trip_with_documents() {
         b"%PDF-1.4 body"
     );
 
-    // importing twice changes nothing and never overwrites
     let again = v2.import_zip(&zip).unwrap();
     assert_eq!(again.files_copied, 0);
     assert_eq!(v2.list_docs(&f2.id).unwrap().len(), 1);
 
-    // the same zip into the original vault: identical content is skipped
     let same = v.import_zip(&zip).unwrap();
     assert_eq!(same.files_copied, 0);
 }
@@ -409,7 +396,6 @@ fn duplicate_upload_is_detected_by_content_and_offers_open_copy_replace() {
     let a = src(&t, "contract.txt", b"Supplier delivers goods within ten days.");
     let first = v.add_doc(&new(&f, &a)).unwrap();
 
-    // same bytes under another file name: still a duplicate, reported with the existing document
     let renamed = src(
         &t,
         "contract-final.txt",
@@ -421,10 +407,8 @@ fn duplicate_upload_is_detected_by_content_and_offers_open_copy_replace() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].index, 0);
     assert_eq!(hits[0].existing.id, first.id);
-    // another folder is not a duplicate
     assert!(v.find_duplicates(&[new(&other, &renamed)]).unwrap().is_empty());
 
-    // default policy refuses and leaves nothing behind
     let e = v.add_doc(&new(&f, &renamed)).unwrap_err();
     assert_eq!(e.code, ErrorCode::DocDuplicate);
     assert_eq!(e.params.get("id"), Some(&first.id.to_string()));
@@ -436,7 +420,6 @@ fn duplicate_upload_is_detected_by_content_and_offers_open_copy_replace() {
     );
     v.add_doc(&new(&other, &renamed)).unwrap();
 
-    // copy: two documents
     let copy = v
         .add_doc(&NewDocument {
             on_duplicate: DupAction::Copy,
@@ -445,7 +428,6 @@ fn duplicate_upload_is_detected_by_content_and_offers_open_copy_replace() {
         .unwrap();
     assert_eq!(v.list_docs(&f).unwrap().len(), 2);
 
-    // replace: the old ones go to the trash, the new one stays
     let rep = v
         .add_doc(&NewDocument {
             on_duplicate: DupAction::Replace,

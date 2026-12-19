@@ -1,6 +1,3 @@
-//! Lowk store: vault of Markdown files, call/folder codecs, live journal
-//! with crash recovery, trash, watcher, `settings.toml`, prompt templates, documents (`Docs/`).
-//! No OS-specific code; builds on Linux.
 pub mod audio;
 pub mod call_codec;
 pub mod doc_codec;

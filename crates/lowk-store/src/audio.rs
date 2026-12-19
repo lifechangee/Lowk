@@ -1,10 +1,3 @@
-//! Saved call audio (setting `audio.keep_audio`): one 16 kHz mono 16-bit WAV per stream in
-//! `<vault>/.lowk/audio/<call id>/{me,system}.wav`.
-//!
-//! The sample index of a file IS the call time: `sample / 16000` seconds after the call's clock start.
-//! Stretches with no audio (microphone off, pause) are holes (a seek, so a sparse file where the
-//! filesystem allows it) and read back as silence, so timestamps of a re-transcription line up with
-//! the live transcript. A file left by a crash has a header with size 0: readers use the file length.
 use lowk_types::{Frame16k, Stream};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -14,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 pub const SAMPLE_RATE: u64 = 16_000;
 const HEADER: u64 = 44;
-/// Frames closer than this to the write position are contiguous (capture clock jitter).
 const JITTER_SAMPLES: u64 = 160;
 
 pub fn stream_file(s: Stream) -> &'static str {
@@ -30,8 +22,8 @@ fn header(data_bytes: u32) -> [u8; 44] {
     h[4..8].copy_from_slice(&data_bytes.saturating_add(36).to_le_bytes());
     h[8..16].copy_from_slice(b"WAVEfmt ");
     h[16..20].copy_from_slice(&16u32.to_le_bytes());
-    h[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
-    h[22..24].copy_from_slice(&1u16.to_le_bytes()); // mono
+    h[20..22].copy_from_slice(&1u16.to_le_bytes());
+    h[22..24].copy_from_slice(&1u16.to_le_bytes());
     h[24..28].copy_from_slice(&(SAMPLE_RATE as u32).to_le_bytes());
     h[28..32].copy_from_slice(&(SAMPLE_RATE as u32 * 2).to_le_bytes());
     h[32..34].copy_from_slice(&2u16.to_le_bytes());
@@ -41,10 +33,8 @@ fn header(data_bytes: u32) -> [u8; 44] {
     h
 }
 
-/// Appends samples at call-time positions.
 pub struct WavWriter {
     f: BufWriter<File>,
-    /// Next sample index to be written.
     pos: u64,
 }
 
@@ -61,7 +51,6 @@ impl WavWriter {
         })
     }
 
-    /// Writes `pcm` so that its first sample has index `at` (gaps become holes, overlaps are trimmed).
     pub fn write_at(&mut self, at: u64, pcm: &[f32]) -> std::io::Result<()> {
         let at = if at <= self.pos + JITTER_SAMPLES {
             self.pos
@@ -89,7 +78,6 @@ impl WavWriter {
         self.pos
     }
 
-    /// Patches the header sizes; the file ends exactly at the last written sample.
     pub fn finish(mut self) -> std::io::Result<u64> {
         self.f.flush()?;
         let bytes = (self.pos * 2).min(u32::MAX as u64) as u32;
@@ -102,7 +90,6 @@ impl WavWriter {
     }
 }
 
-/// Random-access reader of a stream file.
 pub struct WavReader {
     f: File,
     len: u64,
@@ -137,7 +124,6 @@ impl WavReader {
         self.len
     }
 
-    /// `n` samples from `start`, clipped at the end.
     pub fn read(&mut self, start: u64, n: usize) -> std::io::Result<Vec<f32>> {
         let start = start.min(self.len);
         let n = n.min((self.len - start) as usize);
@@ -150,7 +136,6 @@ impl WavReader {
     }
 }
 
-/// Where a saved stream lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamAudio {
     pub stream: Stream,
@@ -164,7 +149,6 @@ impl StreamAudio {
     }
 }
 
-/// The streams saved in `dir` (empty files do not count).
 pub fn list_audio(dir: &Path) -> Vec<StreamAudio> {
     [Stream::Me, Stream::System]
         .into_iter()
@@ -180,7 +164,6 @@ pub fn list_audio(dir: &Path) -> Vec<StreamAudio> {
         .collect()
 }
 
-/// Writes the frames of a running call. Cheap enough for the capture callback (buffered, no fsync).
 pub struct AudioKeeper {
     dir: PathBuf,
     t0_mono: u64,
@@ -218,7 +201,6 @@ impl AudioKeeper {
             }
         }
         if let Some(w) = g.get_mut(&f.stream) {
-            // a disk-full style error stops saving that stream, never the call
             if let Err(e) = w.write_at(at, &f.pcm) {
                 tracing::warn!(
                     ?e,
@@ -229,7 +211,6 @@ impl AudioKeeper {
         }
     }
 
-    /// Flushes and closes every stream file; true when any audio was saved.
     pub fn finish(&self) -> bool {
         let writers: Vec<WavWriter> = self.w.lock().drain().map(|(_, w)| w).collect();
         let mut any = false;
@@ -264,8 +245,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let k = AudioKeeper::create(d.path().join("a"), 1_000).unwrap();
         k.write(&frame(Stream::Me, 0, 320, 0.5));
-        k.write(&frame(Stream::Me, 20, 320, 0.5)); // contiguous
-                                                   // mic off for 2 s, then audio again at t = 2.04 s
+        k.write(&frame(Stream::Me, 20, 320, 0.5));
         k.write(&frame(Stream::Me, 2040, 320, -0.5));
         k.write(&frame(Stream::System, 0, 160, 0.25));
         assert!(k.finish());
@@ -285,7 +265,6 @@ mod tests {
             .unwrap()
             .iter()
             .all(|x| (x + 0.5).abs() < 1e-3));
-        // clipped at the end
         assert_eq!(r.read(me.samples - 5, 50).unwrap().len(), 5);
     }
 
@@ -296,7 +275,7 @@ mod tests {
         let mut w = WavWriter::create(&p).unwrap();
         w.write_at(0, &[0.1; 1000]).unwrap();
         w.flush().unwrap();
-        drop(w); // crash: header says 0 bytes
+        drop(w);
         let r = WavReader::open(&p).unwrap();
         assert_eq!(r.len_samples(), 1000);
     }

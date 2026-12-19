@@ -1,15 +1,3 @@
-//! Transcript revisions and the «re-transcribe recording» write path.
-//!
-//! The call `.md` always holds the CURRENT transcript. Before a re-transcription replaces it, the
-//! whole previous file is set aside as a revision under `<vault>/.lowk/revisions/<call id>/`:
-//!
-//! * `r<N>.md`   the complete previous call file (transcript, Q&A, notes, summary as they were);
-//! * `r<N>.json` `{ "kind": "live" | "retx", "at": "<RFC 3339>" }`.
-//!
-//! The current file carries `transcript_rev: <N>` (absent = 1, the live transcript), plus
-//! `retranscribed: <RFC 3339>` and `retranscribed_by: <engine>` after a re-transcription.
-//! Revision files are never deleted by Lowk (`restore` sets the old version back as a NEW revision
-//! number, so nothing is ever overwritten). The service directory is not indexed or synced as content.
 use crate::audio::{self, AudioKeeper, StreamAudio};
 use crate::call_codec::{self, Block, CallDoc, Speaker};
 use crate::util::err;
@@ -28,17 +16,14 @@ const ORDER: [&str; 5] = [
     "stt",
 ];
 
-/// One re-transcribed stretch of one stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetxChunk {
     pub stream: Stream,
     pub start_ms: u64,
     pub end_ms: u64,
-    /// `None` = the pass could not read this stretch: the live text stays.
     pub text: Option<String>,
 }
 
-/// The outcome of a pass, ready to be merged into a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetxResult {
     pub chunks: Vec<RetxChunk>,
@@ -51,7 +36,6 @@ struct RevMeta {
     at: String,
 }
 
-/// Current transcript revision of a parsed call (1 = live).
 pub fn transcript_rev(doc: &CallDoc) -> u32 {
     doc.fm
         .raw
@@ -78,7 +62,6 @@ fn set_rev(doc: &mut CallDoc, rev: u32, retx: Option<(&str, &str)>) {
     }
 }
 
-/// True when `at_s` (a turn's start second) lies inside a successfully re-transcribed stretch of `stream`.
 fn replaced(chunks: &[RetxChunk], stream: Stream, at_s: u32) -> bool {
     let mid = u64::from(at_s) * 1000 + 500;
     chunks.iter().any(|c| {
@@ -86,11 +69,7 @@ fn replaced(chunks: &[RetxChunk], stream: Stream, at_s: u32) -> bool {
     })
 }
 
-/// Merges the new text into the old blocks: Me/System turns inside re-transcribed stretches are
-/// replaced; everything else (Q&A, images, mic-off markers, unreadable stretches, uncovered live text,
-/// raw lines) stays. Blocks are ordered by time (markers first, then turns, then Q&A / images).
 pub fn merge_transcript(old: &[Block], chunks: &[RetxChunk]) -> Vec<Block> {
-    // (time, rank, seq, block)
     let mut v: Vec<(u32, u8, usize, Block)> = vec![];
     let mut last_t = 0u32;
     for (i, b) in old.iter().enumerate() {
@@ -156,23 +135,19 @@ impl Vault {
             .join(id.to_string())
     }
 
-    /// The saved streams of a call (empty = no audio kept).
     pub fn call_audio(&self, id: &Ulid) -> Vec<StreamAudio> {
         audio::list_audio(&self.audio_dir(id))
     }
 
-    /// A writer for the audio of a call that is being recorded (`t0_mono` = the session clock start).
     pub fn audio_keeper(&self, id: &Ulid, t0_mono: u64) -> Result<AudioKeeper> {
         Ok(AudioKeeper::create(self.audio_dir(id), t0_mono)?)
     }
 
-    /// Removes the saved audio and revisions of a call (permanent delete of the call).
     pub fn purge_call_files(&self, id: &Ulid) {
         let _ = fs::remove_dir_all(self.audio_dir(id));
         let _ = fs::remove_dir_all(self.revisions_dir(id));
     }
 
-    /// Revisions set aside for a call, oldest first.
     pub fn revisions(&self, id: &Ulid) -> Vec<RetxRevision> {
         let mut out = vec![];
         let Ok(rd) = fs::read_dir(self.revisions_dir(id)) else {
@@ -212,7 +187,6 @@ impl Vault {
             + 1
     }
 
-    /// Sets the previous file aside as revision `cur` (never overwrites an existing one).
     fn set_aside(&self, id: &Ulid, doc: &CallDoc, cur: u32, at: &str) -> Result<()> {
         let dir = self.revisions_dir(id);
         fs::create_dir_all(&dir)?;
@@ -238,8 +212,6 @@ impl Vault {
         Ok(())
     }
 
-    /// Writes a re-transcription as the call's new transcript revision; returns its number. The
-    /// previous file is kept as a revision first. Rejected while the call is being recorded.
     pub fn apply_retranscript(&self, id: &Ulid, res: &RetxResult, at: &str) -> Result<u32> {
         let mut out: Result<u32> = Err(err(ErrorCode::Unknown, "not applied"));
         self.update_call(id, |doc| {
@@ -256,8 +228,6 @@ impl Vault {
         out
     }
 
-    /// Brings revision `rev` back as the current transcript (under a new revision number; the file
-    /// being replaced is kept as a revision too). Returns the new number.
     pub fn restore_revision(&self, id: &Ulid, rev: u32, at: &str) -> Result<u32> {
         let md = fs::read_to_string(self.revisions_dir(id).join(format!("r{rev}.md")))
             .map_err(|_| err(ErrorCode::NotFound, format!("revision {rev}")))?;
@@ -400,7 +370,7 @@ mod tests {
                 start_ms: 29_000,
                 end_ms: 33_000,
                 text: None,
-            }, // unreadable
+            },
         ];
         let m = merge_transcript(&old, &chunks);
         let s: Vec<String> = m
@@ -454,20 +424,17 @@ mod tests {
         assert!(now.contains(&"40:конец".to_string()), "uncovered live text kept");
         assert!(!now.iter().any(|l| l.contains("привет всем")));
 
-        // the live version is on disk, complete
         let revs = v.revisions(&id);
         assert_eq!(revs.len(), 1);
         assert_eq!((revs[0].rev, revs[0].kind.as_str()), (1, "live"));
         let snap = fs::read_to_string(v.revisions_dir(&id).join("r1.md")).unwrap();
         assert!(snap.contains("привет всем") && snap.contains("сегодня тема лекции"));
 
-        // restore: live text is current again, as revision 3; the retx file is kept as r2
         let r3 = v.restore_revision(&id, 1, "2026-10-24T12:05:00+03:00").unwrap();
         assert_eq!(r3, 3);
         assert_eq!(blocks_text(&v, &id), live);
         let kinds: Vec<(u32, String)> = v.revisions(&id).iter().map(|r| (r.rev, r.kind.clone())).collect();
         assert_eq!(kinds, [(1, "live".to_string()), (2, "retx".to_string())]);
-        // and a second re-transcription still never overwrites anything
         assert_eq!(
             v.apply_retranscript(&id, &res, "2026-10-24T12:10:00+03:00")
                 .unwrap(),

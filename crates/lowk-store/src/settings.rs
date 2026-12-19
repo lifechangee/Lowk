@@ -1,6 +1,3 @@
-//! `settings.toml` in the app config dir (never in the vault): defaults for
-//! every key, unknown keys preserved, atomic writes, JSON-merge-patch updates
-//! and subscriptions.
 use crate::templates::TemplateSet;
 use crate::util::*;
 use lowk_types::*;
@@ -15,10 +12,8 @@ pub const SETTINGS_FILE: &str = "settings.toml";
 pub struct FileSettingsStore {
     path: PathBuf,
     cur: Mutex<Settings>,
-    /// The file as last read/written, as JSON: source of unknown keys.
     raw: Mutex<Value>,
     subs: Mutex<Vec<Sender<Settings>>>,
-    /// Set when the file existed but could not be parsed (it was backed up).
     warning: Mutex<Option<String>>,
 }
 
@@ -36,14 +31,9 @@ fn strip_nulls(v: &mut Value) {
     }
 }
 
-/// Copy keys present in `raw` but unknown to the typed output (recursively
-/// through objects) so hand-added or newer-version keys survive a rewrite.
 fn keep_unknown(typed: &mut Value, raw: &Value) {
     if let (Value::Object(t), Value::Object(r)) = (typed, raw) {
         for (k, rv) in r {
-            // `id` belongs to Target::App. Preserve unknown settings fields,
-            // but do not resurrect a stale app id from raw TOML for the unit
-            // `whole_system` variant.
             if k == "id" && t.get("kind").and_then(Value::as_str) == Some("whole_system") {
                 continue;
             }
@@ -67,9 +57,6 @@ fn migrate_hold_delay(settings: &mut Settings) -> bool {
 }
 
 impl FileSettingsStore {
-    /// Open `<config_dir>/settings.toml`; a missing file yields defaults (and is
-    /// written with the built-in templates), a corrupt one is backed up to
-    /// `settings.toml.bad` and replaced by defaults.
     pub fn open(config_dir: &Path) -> Result<Self> {
         fs::create_dir_all(config_dir)?;
         let path = config_dir.join(SETTINGS_FILE);
@@ -130,8 +117,6 @@ impl FileSettingsStore {
         match serde_json::from_value::<Settings>(raw.clone()) {
             Ok(s) => Ok((s, raw, None, visibility_migrated)),
             Err(original) => {
-                // Settings are a single typed struct, so recover the known
-                // optional source field independently and preserve all others.
                 let source = raw
                     .get_mut("audio")
                     .and_then(Value::as_object_mut)
@@ -176,12 +161,10 @@ impl FileSettingsStore {
         &self.path
     }
 
-    /// Reason the previous file was discarded at open time, if any.
     pub fn load_warning(&self) -> Option<String> {
         self.warning.lock().clone()
     }
 
-    /// Re-read the file after an external edit; notifies subscribers on change.
     pub fn reload(&self) -> Result<Settings> {
         let text = fs::read_to_string(&self.path)?;
         let (mut s, raw, parse_warning, visibility_migrated) = Self::parse(&text)?;
@@ -190,7 +173,6 @@ impl FileSettingsStore {
             *self.warning.lock() = Some(w.clone());
         }
         *self.raw.lock() = raw;
-        // S2: an externally restored old file (swapped screenshot binds) is repaired like on open.
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
@@ -216,7 +198,6 @@ impl FileSettingsStore {
         self.subs.lock().retain(|tx| tx.send(s.clone()).is_ok());
     }
 
-    /// Replace the prompt templates (e.g. after editing them in the UI).
     pub fn set_templates(&self, t: &TemplateSet) -> Result<Settings> {
         self.patch(t.to_patch())
     }

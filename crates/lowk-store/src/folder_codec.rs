@@ -1,12 +1,9 @@
-//! `_folder.md` codec (architecture section 4.3): frontmatter (id, title, tags,
-//! cloud policy, default template), `## Instructions`, `## Documents` list.
 use crate::fm::{self, Frontmatter};
 use lowk_types::{MicPreset, RetxPreset};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FPart {
     Instructions(String, String),
-    /// Heading as written, wikilink targets.
     Documents(String, Vec<String>),
     Other(String, String),
 }
@@ -18,12 +15,9 @@ pub struct FolderDoc {
     pub tags: Vec<String>,
     pub allow_cloud: bool,
     pub default_template: Option<String>,
-    /// `record_mic: on|off` in the frontmatter; absent = inherit the global setting.
     pub mic: MicPreset,
-    /// `retranscribe: on|off` in the frontmatter; absent = inherit `stt.retranscribe_after`.
     pub retx: RetxPreset,
     pub raw: Frontmatter,
-    /// Free text before the first section.
     pub intro: String,
     pub parts: Vec<FPart>,
 }

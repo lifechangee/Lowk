@@ -1,9 +1,3 @@
-//! Call `.md` codec (architecture section 4.2).
-//!
-//! `parse` is total: any text becomes a [`CallDoc`] and `render` writes it back.
-//! Rendering a parsed canonical file reproduces it byte for byte; hand edits
-//! are normalised (spacing) but never lost: unknown frontmatter keys, unknown
-//! sections and free text inside the transcript are preserved.
 use crate::fm::{self, Frontmatter};
 use lowk_types::fmt_offset;
 
@@ -21,9 +15,7 @@ pub struct QaBlock {
     pub template: String,
     pub model: String,
     pub range: String,
-    /// `origin=` attribute: where the question came from.
     pub origin: Option<lowk_types::QaOrigin>,
-    /// Header attributes this version does not know, kept in order.
     pub extra_attrs: Vec<(String, String)>,
     pub question: String,
     pub answer: String,
@@ -36,7 +28,6 @@ pub struct ImageBlock {
     pub at_s: u32,
     pub source: String,
     pub caption: String,
-    /// False for a bare `![[...]]` embed without the `lowk-image` callout.
     pub callout: bool,
 }
 
@@ -49,28 +40,21 @@ pub enum Block {
     },
     Qa(QaBlock),
     Image(ImageBlock),
-    /// `[00:12:34] *Микрофон выключен*`: a state-change line (single `*` italics, not a speaker turn).
     Marker {
         at_s: u32,
         text: String,
     },
-    /// «Зафиксировано» (Run): the pinned transcript excerpt, rendered as `[00:12:34] *Зафиксировано*` followed by
-    /// the excerpt as quoted lines (`> [00:11:40] Name: text`).
     Pin {
         at_s: u32,
         text: String,
     },
-    /// Anything we do not understand, preserved verbatim.
     Raw(String),
 }
 
-/// The marker text of a `Block::Pin` line.
 pub const PIN_MARKER: &str = "Зафиксировано";
 
-/// Document sections in file order. `Other` keeps user sections intact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Heading text as written, body.
     Summary(String, String),
     Transcript(String, Vec<Block>),
     Other(String, String),
@@ -93,10 +77,8 @@ pub struct CallFm {
     pub stt_mode: Option<String>,
     pub speaker_me: String,
     pub speaker_system: String,
-    /// Extra speakers `(key, label)`, room for diarization.
     pub speaker_extra: Vec<(String, String)>,
     pub audio: String,
-    /// Original frontmatter; unknown keys and key order come from here.
     pub raw: Frontmatter,
 }
 
@@ -128,9 +110,7 @@ impl CallFm {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallDoc {
     pub fm: CallFm,
-    /// The `# H1` line; falls back to the frontmatter title.
     pub heading: String,
-    /// Text between the H1 and the first `##` section.
     pub intro: String,
     pub parts: Vec<Part>,
 }
@@ -238,9 +218,6 @@ impl CallDoc {
     }
 }
 
-// ---------------------------------------------------------------------------
-// parse
-
 pub fn parse_ts(s: &str) -> Option<u32> {
     let mut it = s.split(':');
     let (h, m, sec) = (it.next()?, it.next()?, it.next()?);
@@ -258,7 +235,6 @@ fn fmt_ts(s: u32) -> String {
     fmt_offset(s as u64)
 }
 
-/// Parse a call document. Never fails.
 pub fn parse(md: &str) -> CallDoc {
     let md = fm::normalize_eol(md);
     let (front, body) = fm::split(&md);
@@ -299,7 +275,6 @@ pub fn parse(md: &str) -> CallDoc {
     cf.audio = get("audio").unwrap_or_else(|| "none".into());
     cf.raw = front;
 
-    // split body into H1 / intro / sections (fence-aware)
     let mut heading: Option<String> = None;
     let mut intro: Vec<&str> = vec![];
     let mut sections: Vec<(String, Vec<&str>)> = vec![];
@@ -380,7 +355,6 @@ fn parse_blocks(text: &str) -> Vec<Block> {
     let mut out: Vec<Block> = vec![];
     let mut i = 0;
     let mut prev_blank = true;
-    // Labels are resolved to Me/System by the caller via `resolve_speakers`.
     while i < lines.len() {
         let line = lines[i];
         if line.trim().is_empty() {
@@ -536,9 +510,6 @@ fn parse_qa(lines: &[&str]) -> QaBlock {
     q
 }
 
-// ---------------------------------------------------------------------------
-// render
-
 fn quote_lines(s: &str) -> String {
     s.lines()
         .map(|l| {
@@ -644,7 +615,6 @@ fn render_block(b: &Block, fm: &CallFm) -> String {
 fn render_frontmatter(f: &CallFm) -> Frontmatter {
     let mut out = f.raw.clone();
     let s = |v: &str| fm::quote(v);
-    // New keys land at their canonical position; existing keys keep theirs.
     const ORDER: [&str; 14] = [
         "lowk",
         "type",
@@ -717,8 +687,6 @@ fn render_frontmatter(f: &CallFm) -> Frontmatter {
     out
 }
 
-/// Resolve speaker labels (`Other(label)` straight from the parser) to Me/System
-/// using the frontmatter `speakers` table.
 fn resolve(doc: &mut CallDoc) {
     let (me, sys) = (doc.fm.speaker_me.clone(), doc.fm.speaker_system.clone());
     for p in &mut doc.parts {

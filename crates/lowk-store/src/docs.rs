@@ -1,8 +1,3 @@
-//! Documents in the vault: `<Folder>/Docs/<name>.<ext>` is the untouched original,
-//! `<name>.md` the converted Markdown (`type: doc` frontmatter, see `doc_codec`), optional
-//! `<name>.assets/`. Originals with an `.md` extension are stored as `<name>.md.orig` so they can
-//! never be mistaken for a document file. Everything is plain files: the vault opens in Obsidian,
-//! the index is derived, delete never hard-deletes (trash with the original and assets).
 use crate::doc_codec::{self, estimate_tokens, DocFm};
 use crate::util::*;
 use crate::vault::{FileRec, ItemKind, TrashItem, VaultInner, FOLDER_FILE};
@@ -16,7 +11,6 @@ use std::time::{Duration, SystemTime};
 
 pub const DOCS_SUBDIR: &str = "Docs";
 const ORIG_SUFFIX: &str = ".orig";
-/// External files younger than this are still being copied; adopted on a later rescan.
 const SETTLE: Duration = Duration::from_millis(1000);
 
 fn file_name(p: &Path) -> String {
@@ -25,7 +19,6 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Extension implied by the first bytes of a file with a missing or unknown extension.
 fn sniff_ext(p: &Path) -> Option<&'static str> {
     let mut head = [0u8; 1024];
     let n = fs::File::open(p).and_then(|mut f| f.read(&mut head)).ok()?;
@@ -45,7 +38,6 @@ fn stem_of(name: &str) -> String {
     name.strip_suffix(".md").unwrap_or(name).to_string()
 }
 
-/// Stored name of an original: `<stem>.<ext>`, or `<stem>.md.orig` for Markdown originals.
 fn stored_name(stem: &str, ext: &str) -> String {
     if ext.eq_ignore_ascii_case("md") {
         format!("{stem}.md{ORIG_SUFFIX}")
@@ -56,7 +48,6 @@ fn stored_name(stem: &str, ext: &str) -> String {
     }
 }
 
-/// Splits a stored original name into `(stem, ext)`; inverse of [`stored_name`].
 fn split_stored(name: &str) -> (String, String) {
     if let Some(s) = name.strip_suffix(&format!(".md{ORIG_SUFFIX}")) {
         return (s.to_string(), "md".into());
@@ -78,7 +69,6 @@ fn display_name(fm: &DocFm) -> String {
     }
 }
 
-/// Streams `src` to `dst` (temp file + rename), returning `(sha256 hex, bytes)`.
 fn copy_hashed(src: &Path, dst: &Path) -> Result<(String, u64)> {
     let tmp = dst.with_file_name(format!(".{}.{}.tmp", file_name(dst), Ulid::new()));
     let res = (|| -> std::io::Result<(String, u64)> {
@@ -128,7 +118,6 @@ fn now() -> String {
     fmt_rfc3339(::time::OffsetDateTime::now_utc())
 }
 
-/// First free stem such that `<stem>.md`, the stored original and `<stem>.assets` are all absent.
 fn unique_stem(dir: &Path, base: &str, ext: &str) -> String {
     (1..)
         .map(|n| {
@@ -208,7 +197,6 @@ impl VaultInner {
         })
     }
 
-    /// Reads, mutates and rewrites one document file; returns the new state.
     fn mutate_doc(
         &self,
         id: &DocId,
@@ -222,7 +210,6 @@ impl VaultInner {
         self.to_document(&rec, &d)
     }
 
-    /// Absolute paths of the converted Markdown and of the stored original.
     pub fn doc_paths(&self, id: &DocId) -> Result<(PathBuf, PathBuf)> {
         let rec = self.doc_rec(id)?;
         let (d, _) = self.load_doc(&rec)?;
@@ -241,7 +228,6 @@ impl VaultInner {
             if !want_deleted && rec.folder != *folder {
                 continue;
             }
-            // the Trash lists documents trashed on their own; those inside a trashed folder come back with it
             if want_deleted && !rec.rel.starts_with(&format!("{TRASH_DIR}/{}/", rec.id)) {
                 continue;
             }
@@ -264,8 +250,6 @@ impl VaultInner {
         self.to_document(&rec, &d)
     }
 
-    // ---- import ---------------------------------------------------------
-
     pub fn add_doc(&self, n: &NewDocument) -> Result<Document> {
         let _g = self.op_lock();
         let src = Path::new(&n.source_path);
@@ -284,7 +268,6 @@ impl VaultInner {
             .extension()
             .map(|e| e.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // the extension decides (any case); a missing or unknown one falls back to the file's magic bytes
         let (kind, ext) = match DocKind::from_extension(&ext) {
             Some(k) => (k, ext),
             None => match sniff_ext(src) {
@@ -325,17 +308,8 @@ impl VaultInner {
                 .with_detail(format!("{} is already in the folder", same[0].title)));
         }
         let id = Ulid::new();
-        let d = doc_codec::placeholder(
-            &id.to_string(),
-            &title,
-            kind,
-            &stored,
-            &imported,
-            &sha,
-            n.pin,
-            vec![],
-            &now(),
-        );
+        let mut d = doc_codec::placeholder(&id.to_string(), &title, kind, &stored, &imported, &sha, &now());
+        d.pinned = n.pin;
         let md_path = dir.join(format!("{stem}.md"));
         if let Err(e) = atomic_write(&md_path, doc_codec::render(&d, "").as_bytes()) {
             let _ = fs::remove_file(dir.join(&stored));
@@ -352,7 +326,6 @@ impl VaultInner {
         self.get_doc(&id)
     }
 
-    /// Live documents of `folder` whose original has this SHA-256.
     fn docs_with_sha(&self, folder: &FolderRef, sha: &str) -> Result<Vec<Document>> {
         Ok(self
             .list_docs(folder)?
@@ -361,8 +334,6 @@ impl VaultInner {
             .collect())
     }
 
-    /// For each file of an import batch: the document already in its folder with identical
-    /// content, if any (the UI asks open / copy / replace before importing).
     pub fn find_duplicates(&self, files: &[NewDocument]) -> Result<Vec<DuplicateHit>> {
         let mut out = vec![];
         for (i, n) in files.iter().enumerate() {
@@ -382,9 +353,6 @@ impl VaultInner {
         Ok(out)
     }
 
-    /// Files dropped into a `Docs/` directory from outside (Finder, sync, Obsidian) get a
-    /// `status: queued` placeholder next to them, exactly like an import. Called by `rescan`, so the
-    /// new documents show up as `Created` changes. Returns the adopted documents.
     pub(crate) fn adopt_external_docs_locked(&self) -> Result<Vec<DocId>> {
         let sc = self.scan()?;
         let mut adopted = vec![];
@@ -419,7 +387,6 @@ impl VaultInner {
                     .extension()
                     .map(|x| x.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                // `.md` files are notes, not originals; `.md.orig` has the extension `orig`
                 let Some(kind) = DocKind::from_extension(&ext).filter(|_| !ext.eq_ignore_ascii_case("md"))
                 else {
                     continue;
@@ -449,17 +416,7 @@ impl VaultInner {
                     .find(|s| !dir.join(format!("{s}.md")).exists())
                     .expect("unbounded range");
                 let id = Ulid::new();
-                let d = doc_codec::placeholder(
-                    &id.to_string(),
-                    &stem,
-                    kind,
-                    &name,
-                    &name,
-                    &sha,
-                    false,
-                    vec![],
-                    &now(),
-                );
+                let d = doc_codec::placeholder(&id.to_string(), &stem, kind, &name, &name, &sha, &now());
                 atomic_write(
                     &dir.join(format!("{md_stem}.md")),
                     doc_codec::render(&d, "").as_bytes(),
@@ -474,7 +431,6 @@ impl VaultInner {
         Ok(adopted)
     }
 
-    /// Keeps the `## Documents` list of a folder card (`[[Docs/<name>]]`) in step with the files.
     fn sync_card(&self, folder: &FolderRef) -> Result<()> {
         self.sync_card_locked(folder)
     }
@@ -505,8 +461,6 @@ impl VaultInner {
         Ok(())
     }
 
-    // ---- conversion results ---------------------------------------------
-
     pub fn set_doc_status(
         &self,
         id: &DocId,
@@ -525,7 +479,6 @@ impl VaultInner {
         })
     }
 
-    /// Stores a conversion result. An empty result is refused: documents are never empty.
     pub fn save_converted_doc(&self, id: &DocId, doc: &IngestedDoc) -> Result<Document> {
         let _g = self.op_lock();
         if doc.md.chars().all(|c| !c.is_alphanumeric()) {
@@ -551,7 +504,6 @@ impl VaultInner {
         Ok(self.load_doc(&rec)?.1)
     }
 
-    /// The user edited the Markdown in the app (re-index follows).
     pub fn save_doc_md(&self, id: &DocId, md: &str) -> Result<Document> {
         let _g = self.op_lock();
         self.mutate_doc(id, |d, body| {
@@ -577,7 +529,6 @@ impl VaultInner {
                 self.move_doc_locked(&rec, to)?;
             }
         }
-        // the move changed the path: look the record up again
         let rec = self.doc_rec(id)?;
         let (mut d, body) = self.load_doc(&rec)?;
         if let Some(t) = p.title.as_deref().map(str::trim) {
@@ -632,9 +583,6 @@ impl VaultInner {
         Ok(())
     }
 
-    // ---- trash ----------------------------------------------------------
-
-    /// Moves the Markdown, the original and the assets into `.lowk/trash/<id>/`.
     pub(crate) fn trash_doc_locked(&self, rec: &FileRec) -> Result<()> {
         let (d, _) = self.load_doc(rec)?;
         let md = self.root.join(&rec.rel);
@@ -672,7 +620,6 @@ impl VaultInner {
         self.resync()
     }
 
-    /// Restores a trashed document with its original and assets (name collision: numeric suffix).
     pub(crate) fn restore_doc_locked(&self, item: &TrashItem) -> Result<()> {
         let tdir = self.trash_root().join(item.id.to_string());
         let md_name = &item.names[0];
@@ -738,9 +685,6 @@ impl VaultInner {
         self.get_doc(id)
     }
 
-    // ---- budgets --------------------------------------------------------
-
-    /// Pinned-documents meter of a folder (`docs_pinned_usage`).
     pub fn pinned_usage(&self, folder: &FolderRef, budget_tokens: u32) -> Result<PinnedUsage> {
         let docs = self.list_docs(folder)?;
         let pinned: Vec<&Document> = docs.iter().filter(|d| d.pinned).collect();
@@ -756,10 +700,6 @@ impl VaultInner {
         })
     }
 
-    // ---- repair after merges --------------------------------------------
-
-    /// After an import merge, names may have received numeric suffixes independently
-    /// (`spec (2).md` next to `spec (2).pdf`): point `source:` at the sibling that exists.
     pub(crate) fn repair_doc_sources(&self) -> Result<usize> {
         let mut fixed = 0;
         for rec in self
@@ -806,7 +746,6 @@ fn unique_stored(dir: &Path, base: &str, ext: &str) -> String {
         .expect("unbounded range")
 }
 
-/// `page` | `slide` | `sheet`: what `<!-- p:N -->` counts for a converter (mirrors `lowk-ingest`).
 fn unit_of(converter: &str) -> &'static str {
     match converter {
         "pptx" | "keynote-pdf" => "slide",
