@@ -1,6 +1,8 @@
 # Lowk task runner. `just --list` for everything.
 set shell := ["bash", "-cu"]
 
+export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", if path_exists(justfile_directory() / "target.noindex") == "true" { justfile_directory() / "target.noindex" } else { justfile_directory() / "target" })
+
 default:
     @just --list
 
@@ -43,7 +45,7 @@ build: setup worker
       if ! command -v meson >/dev/null || ! command -v ninja >/dev/null; then uv tool install meson && uv tool install ninja; fi
       feat=(-- --features aec)
     fi
-    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "${CARGO_TARGET_DIR:-$root/target}"; fi
+    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "$root/target"; fi
     cargo tauri build "${cfg[@]}" --bundles app ${feat[@]+"${feat[@]}"}
     cd ../..
     if [ "$(uname -s)" = Darwin ]; then tools/sign-bundle.sh; fi
@@ -115,7 +117,7 @@ build-qa: setup worker
     feat=(--features aec,qa)
     export PATH="$HOME/.local/bin:$PATH"
     if ! command -v meson >/dev/null || ! command -v ninja >/dev/null; then uv tool install meson && uv tool install ninja; fi
-    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "${CARGO_TARGET_DIR:-$root/target}"; fi
+    if [ "$(uname -s)" = Darwin ]; then "$root/tools/mark-no-index.sh" "$root/target"; fi
     cargo tauri build --debug "${cfg[@]}" --bundles app -- "${feat[@]}"
     cd ../..
     tools/sign-bundle.sh target/debug/bundle/macos/Lowk.app
@@ -142,10 +144,10 @@ qa:
 # Unix hosts only: Windows cannot exec the sh fakes, and `lint` already runs clippy natively for the Windows target there.
 [unix]
 ci-cross:
-    mkdir -p target/fakebin && printf '#!/bin/sh\nexit 0\n' > target/fakebin/llvm-rc && chmod +x target/fakebin/llvm-rc
-    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in -out:*|-OUT:*|/out:*|/OUT:*) : > "${a#*:}"; exit 0;; esac; done\n: > "$2"\n' > target/fakebin/fake-ar && chmod +x target/fakebin/fake-ar
-    CC_x86_64_unknown_linux_gnu=true AR_x86_64_unknown_linux_gnu="$PWD/target/fakebin/fake-ar" cargo clippy --workspace --exclude lowk-app --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
-    CC_x86_64_pc_windows_msvc=true AR_x86_64_pc_windows_msvc="$PWD/target/fakebin/fake-ar" PATH="$PWD/target/fakebin:$PATH" cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+    mkdir -p "$CARGO_TARGET_DIR/fakebin" && printf '#!/bin/sh\nexit 0\n' > "$CARGO_TARGET_DIR/fakebin/llvm-rc" && chmod +x "$CARGO_TARGET_DIR/fakebin/llvm-rc"
+    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in -out:*|-OUT:*|/out:*|/OUT:*) : > "${a#*:}"; exit 0;; esac; done\n: > "$2"\n' > "$CARGO_TARGET_DIR/fakebin/fake-ar" && chmod +x "$CARGO_TARGET_DIR/fakebin/fake-ar"
+    CC_x86_64_unknown_linux_gnu=true AR_x86_64_unknown_linux_gnu="$CARGO_TARGET_DIR/fakebin/fake-ar" cargo clippy --workspace --exclude lowk-app --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+    CC_x86_64_pc_windows_msvc=true AR_x86_64_pc_windows_msvc="$CARGO_TARGET_DIR/fakebin/fake-ar" PATH="$CARGO_TARGET_DIR/fakebin:$PATH" cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 
 [windows]
 ci-cross:
