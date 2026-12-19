@@ -1,5 +1,3 @@
-//! The internal bus event. Each variant maps 1:1 to a Tauri event name in
-//! [`crate::events`]. The bus carries low-rate events only.
 use crate::*;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -13,33 +11,20 @@ pub enum AppEvent {
     Overlay(OverlayEvent),
     Stealth(StealthStatus),
     Bind(BindEvent),
-    Perm {
-        kind: PermKind,
-        state: PermState,
-    },
+    Perm { kind: PermKind, state: PermState },
     Queue(QueueState),
     Store(StoreChange),
     Level(AudioLevel),
-    /// «Мой ответ» text grew or its link closed.
     MyAnswer(QaUpdate),
-    /// An STT engine failed (isolated per stream).
     SttError(SttError),
-    /// The local speech engine is loading its model (true) / is ready (false). Audio captured
-    /// meanwhile is buffered and transcribed once it is.
     SttLoading(bool),
-    /// Model download / verification progress.
     EngineProgress(EngineProgress),
-    /// The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back.
     AudioNotice(AudioNotice),
     SttBehind(SttBehind),
     Notice(ErrorCode),
-    /// A document moved through ingest (`doc://progress`).
     Ingest(IngestProgress),
-    /// Index counters / semantic state changed (`index://status`).
     Index(IndexStatus),
-    /// Post-call summary streaming (`summary://event`).
     Summary(SummaryEvent),
-    /// Re-transcription of a saved recording (`retx://event`).
     Retx(RetxEvent),
 }
 
@@ -51,7 +36,6 @@ pub enum AudioNotice {
 }
 
 impl AppEvent {
-    /// Tauri event name for this variant (`Overlay` splits into mode/tone).
     pub fn name(&self) -> &'static str {
         use crate::events::*;
         match self {

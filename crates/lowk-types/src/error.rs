@@ -1,5 +1,3 @@
-//! Errors: a code plus params. Rust never ships user-facing prose; the UI
-//! translates `ErrorCode` (+ params). Display strings are English for logs.
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::BTreeMap;
@@ -101,34 +99,25 @@ pub enum ErrorCode {
     LlmBadResponse,
     #[error("archive is invalid")]
     ArchiveInvalid,
-    /// The folder is local-only (`allow_cloud = false`) and no local LLM is configured.
     #[error("folder is local-only and no local model is configured")]
     LocalOnlyBlocked,
-    /// The folder is local-only, so its screenshots never go to the cloud, and no local vision model is set.
     #[error("screenshots in a local-only folder need a local vision model")]
     ImageLocalOnly,
-    /// The provider refused the screenshots as too large even after a smaller downscale.
     #[error("screenshots are too large for the model")]
     ImageTooLarge,
-    /// The provider answered 403 (network / region block): the key itself is fine.
     #[error("the provider rejected the request from this network")]
     ProviderBlocked,
-    /// A sidecar died with an illegal-instruction fault: the CPU lacks an instruction set the build needs.
     #[error("the processor lacks a required instruction set")]
     CpuUnsupported,
-    /// The speech worker did not report ready in time.
     #[error("the speech engine did not become ready in time")]
     EngineLoadTimeout,
 }
 
-/// Serializable error crossing crate and IPC boundaries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AppError {
     pub code: ErrorCode,
-    /// Interpolation params for the UI translation (`{name}` placeholders).
     #[serde(default)]
     pub params: BTreeMap<String, String>,
-    /// English diagnostic detail for logs; never shown as-is, never secrets.
     #[serde(default)]
     pub detail: Option<String>,
 }

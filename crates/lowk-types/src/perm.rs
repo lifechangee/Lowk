@@ -1,4 +1,3 @@
-//! OS permissions.
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -18,8 +17,6 @@ pub enum PermState {
     Granted,
     Denied,
     NotDetermined,
-    /// No public preflight exists (e.g. macOS system audio): probe instead.
     Unknown,
-    /// The permission does not exist on this OS.
     NotApplicable,
 }

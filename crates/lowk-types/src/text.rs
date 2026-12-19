@@ -1,19 +1,11 @@
-//! Text hygiene shared by the STT, session and store crates (S1: «�» in saved calls).
-//!
-//! Every place that shortens or stores speech text goes through here, so a cut can never land
-//! inside a UTF-8 sequence or a grapheme cluster (emoji + ZWJ, combining marks), and a
-//! replacement character from a half-decoded token never reaches a call file.
 use unicode_segmentation::UnicodeSegmentation;
 
-/// U+FFFD: what lossy UTF-8 decoding leaves where bytes were cut or invalid.
 pub const REPLACEMENT: char = '\u{FFFD}';
 
-/// True when `s` contains a replacement character.
 pub fn has_replacement(s: &str) -> bool {
     s.contains(REPLACEMENT)
 }
 
-/// Longest prefix of `s` with at most `max` grapheme clusters (never splits a character).
 pub fn truncate_graphemes(s: &str, max: usize) -> &str {
     match s.grapheme_indices(true).nth(max) {
         Some((i, _)) => &s[..i],
@@ -21,8 +13,6 @@ pub fn truncate_graphemes(s: &str, max: usize) -> &str {
     }
 }
 
-/// Longest prefix of `s` that is at most `max_bytes` long and ends on a grapheme boundary.
-/// (The byte budget form: for protocols/limits that count bytes.)
 pub fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
@@ -37,7 +27,6 @@ pub fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-/// `truncate_graphemes` plus an ellipsis when something was cut.
 pub fn ellipsize(s: &str, max: usize) -> String {
     let t = truncate_graphemes(s, max);
     if t.len() == s.len() {
@@ -47,9 +36,6 @@ pub fn ellipsize(s: &str, max: usize) -> String {
     }
 }
 
-/// Speech text as the engine produced it, made safe to store and show: replacement characters
-/// and control characters are dropped (a char whose bytes were split by a token boundary cannot
-/// be recovered, but the word stays readable), runs of whitespace collapse to one space.
 pub fn clean_speech(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut space = false;
@@ -70,13 +56,8 @@ pub fn clean_speech(s: &str) -> String {
     out
 }
 
-// S3 (language drift): the script policy lives in `langpolicy` (shared with the STT worker).
 pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_foreign};
 
-/// An AI answer without its citation markers (`[3]`, `[1][2]`) and the blanks before them (and after them,
-/// at the start of a line or before punctuation). Backtick spans
-/// are left alone; `[` + 1-2 digits + `]` is the whole syntax (the overlay renders the markers, stored
-/// answers carry none).
 pub fn strip_citations(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -104,7 +85,6 @@ pub fn strip_citations(s: &str) -> String {
     out
 }
 
-/// Byte length of a `[12]` marker at the start of `s`.
 fn marker_len(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     if b.first() != Some(&b'[') {
@@ -118,8 +98,6 @@ fn marker_len(s: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
-    /// Deterministic generator over the alphabets that bit us: Cyrillic, Latin, emoji,
-    /// ZWJ sequences, combining marks, flags.
     fn corpus(seed: u64, n: usize) -> String {
         const POOL: &[&str] = &[
             "а",
@@ -162,7 +140,6 @@ mod tests {
         for seed in 0..400 {
             let s = corpus(seed, (seed % 40) as usize + 1);
             for max in 0..(s.len() + 2) {
-                // bytes: valid UTF-8 by construction of &str; also within budget, and on a cluster edge
                 let t = truncate_bytes(&s, max);
                 assert!(t.len() <= max.max(if s.len() <= max { s.len() } else { 0 }));
                 assert!(s.starts_with(t));
@@ -170,7 +147,6 @@ mod tests {
                     t.len() == s.len() || s.grapheme_indices(true).any(|(i, _)| i == t.len()),
                     "cut inside a grapheme: {s:?} @ {max} -> {t:?}"
                 );
-                // graphemes: exactly min(max, count) clusters
                 let g = truncate_graphemes(&s, max);
                 assert_eq!(g.graphemes(true).count(), max.min(s.graphemes(true).count()));
                 assert!(s.starts_with(g));
@@ -181,7 +157,7 @@ mod tests {
     #[test]
     fn cyrillic_and_emoji_examples() {
         let s = "Расскажи коротко 👨\u{200D}👩\u{200D}👧 ок";
-        assert_eq!(truncate_bytes(s, 11), "Расск"); // 5 letters = 10 bytes, the 6th would cross 11
+        assert_eq!(truncate_bytes(s, 11), "Расск");
         assert_eq!(truncate_bytes(s, 1), "");
         assert!(!has_replacement(truncate_bytes(s, 29)));
         let family = "👨\u{200D}👩\u{200D}👧";

@@ -1,10 +1,5 @@
-//! Windows `\\?\` (verbatim) path handling. `canonicalize` on Windows returns verbatim paths, which many
-//! APIs (Explorer reveal, WinRT `StorageFile`, shell, WebView asset URLs, prefix comparisons with
-//! user-supplied paths) reject or treat as different from the plain form.
 use std::path::{Path, PathBuf};
 
-/// Drops a leading `\\?\` (and maps `\\?\UNC\server\share` to `\\server\share`). Other paths pass through.
-/// Pure string handling: identical on every OS, so it is unit-tested everywhere.
 pub fn strip_verbatim(p: &str) -> String {
     if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -15,14 +10,11 @@ pub fn strip_verbatim(p: &str) -> String {
     }
 }
 
-/// `canonicalize` without the verbatim prefix (the app and worker manifests are `longPathAware`, so the plain
-/// form works beyond 260 characters too).
 pub fn canonicalize_plain(p: &Path) -> std::io::Result<PathBuf> {
     let c = p.canonicalize()?;
     Ok(simplified(&c))
 }
 
-/// [`strip_verbatim`] for a `Path`; non-UTF-8 paths are returned unchanged.
 pub fn simplified(p: &Path) -> PathBuf {
     match p.to_str() {
         Some(s) => PathBuf::from(strip_verbatim(s)),

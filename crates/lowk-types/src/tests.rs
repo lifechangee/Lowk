@@ -47,7 +47,6 @@ fn settings_defaults_reflect_brief() {
 
 #[test]
 fn settings_missing_hold_delay_uses_default_for_legacy_file() {
-    // Settings uses serde(default), so this is the same missing-field behavior as a TOML settings file.
     let value = serde_json::json!({});
     let s: Settings = serde_json::from_value(value).unwrap();
     assert_eq!(s.hold_delay_ms, 250);
@@ -67,7 +66,6 @@ fn default_binds_per_os() {
     assert_eq!(mac.len(), 10);
     assert!(mac.iter().all(|b| b.action != ActionId::CopyAnswer));
     assert!(win.iter().all(|b| b.action != ActionId::CopyAnswer));
-    // «Зафиксировать» is unbound by default (suggested on the hotkeys page)
     assert!(mac
         .iter()
         .chain(win.iter())
@@ -107,7 +105,6 @@ fn default_binds_per_os() {
             key: KeyCode::new("Enter")
         }
     );
-    // F7: panic is unbound by default; show/hide overlay is Cmd/Ctrl+\.
     assert!(default_binds(Os::Macos)
         .iter()
         .all(|b| b.action != ActionId::PanicHide));
@@ -161,7 +158,6 @@ fn overlay_visibility_has_pill_and_serializes_snake_case() {
 fn settings_roundtrip_json_and_partial_input() {
     let s = Settings::defaults_for(Os::Windows);
     roundtrip(&s);
-    // Partial / old file: missing keys take defaults, unknown keys are ignored.
     let p: Settings = serde_json::from_str(r#"{"overlay":{"opacity":30},"future_key":1}"#).unwrap();
     assert_eq!(p.overlay.opacity, 30);
     assert_eq!(p.overlay.visibility, OverlayVisibility::RecordingOnly);
@@ -378,7 +374,6 @@ fn s2_default_screenshot_is_all_monitors_on_s_and_area_on_a() {
 #[test]
 fn s2_migration_repairs_swapped_or_duplicated_screenshot_binds() {
     let mut s = Settings::defaults_for(Os::Macos);
-    // swapped
     for b in &mut s.binds {
         if let Trigger::Combo { key, .. } = &mut b.trigger {
             match b.action {
@@ -391,9 +386,7 @@ fn s2_migration_repairs_swapped_or_duplicated_screenshot_binds() {
     assert!(s.migrate_binds(Os::Macos));
     assert_eq!(bind_key(&s, ActionId::Screenshot).as_deref(), Some("KeyS"));
     assert_eq!(bind_key(&s, ActionId::ScreenshotArea).as_deref(), Some("KeyA"));
-    // already right: untouched, and idempotent
     assert!(!s.migrate_binds(Os::Macos));
-    // a deliberate custom bind is left alone
     for b in &mut s.binds {
         if b.action == ActionId::Screenshot {
             b.trigger = Trigger::Combo {
@@ -404,7 +397,6 @@ fn s2_migration_repairs_swapped_or_duplicated_screenshot_binds() {
     }
     assert!(!s.migrate_binds(Os::Macos));
     assert_eq!(bind_key(&s, ActionId::Screenshot).as_deref(), Some("KeyJ"));
-    // both on the same combo
     for b in &mut s.binds {
         if b.action == ActionId::Screenshot || b.action == ActionId::ScreenshotArea {
             b.trigger = Trigger::Combo {
@@ -430,7 +422,6 @@ fn template_bind_roundtrips_and_old_binds_still_load() {
     assert!(j.contains("\"template\":\"my-tpl\""), "{j}");
     assert_eq!(serde_json::from_str::<BindSpec>(&j).unwrap(), b);
     assert_eq!(b.ask_template(), Some("my-tpl"));
-    // a bind written by an older build has no template field
     let old: BindSpec =
         serde_json::from_str(r#"{"action":"ask_brief","trigger":{"kind":"modifier_only","mods":{}}}"#)
             .unwrap();
@@ -440,7 +431,6 @@ fn template_bind_roundtrips_and_old_binds_still_load() {
 
 #[test]
 fn m2_contracts_roundtrip() {
-    // events
     let src = test_support::fake_source(RefKind::Doc, "Spec.pdf");
     let ev = AppEvent::Llm(LlmEvent::Sources {
         req_id: Ulid::new(),
@@ -450,14 +440,12 @@ fn m2_contracts_roundtrip() {
     assert_eq!(ev.name(), events::LLM_SOURCES);
     let j = serde_json::to_string(&ev).unwrap();
     assert_eq!(serde_json::from_str::<AppEvent>(&j).unwrap(), ev);
-    // old settings.toml/json without the new groups still loads with defaults
     let old = serde_json::json!({ "ui": { "language": "en" } });
     let s: Settings = serde_json::from_value(old).unwrap();
     assert_eq!(s.embedder.mode, EmbedderMode::Local);
     assert_eq!(s.docs.pinned_budget_tokens, 6000);
     assert_eq!(s.llm.summary_model, DEFAULT_LLM_MODEL_PINNED);
     assert!(!s.onboarding.tour_done);
-    // documents
     assert_eq!(DocKind::from_extension("KEY"), Some(DocKind::Keynote));
     assert_eq!(DocKind::from_extension("rs"), None);
 }
@@ -486,7 +474,6 @@ fn mic_mode_migrates_from_the_old_bool_setting() {
     assert_eq!(load(serde_json::json!(false)).audio.record_mic, MicMode::Off);
     assert_eq!(load(serde_json::json!("auto")).audio.record_mic, MicMode::Auto);
     assert_eq!(load(serde_json::json!("off")).audio.record_mic, MicMode::Off);
-    // written back as a string
     let s = load(serde_json::json!(false));
     assert_eq!(serde_json::to_value(&s).unwrap()["audio"]["record_mic"], "off");
     let bad: Result<Settings, _> =
@@ -504,7 +491,6 @@ fn retranscribe_defaults_are_off_and_the_folder_preset_resolves_like_the_mic_one
         assert!(RetxPreset::On.resolve(global));
         assert!(!RetxPreset::Off.resolve(global));
     }
-    // an old settings file without the keys loads with the defaults
     let old: Settings = serde_json::from_value(serde_json::json!({ "stt": { "engine": "x" } })).unwrap();
     assert!(!old.stt.retranscribe_after && !old.stt.retranscribe_cloud);
 }
@@ -524,7 +510,6 @@ fn overlay_capture_visibility_default_is_hidden_and_old_files_read_as_hidden() {
             "the capture-visibility bind is unbound by default"
         );
     }
-    // a file written before the key existed (`[stealth]` with only the old keys, or no section at all)
     let old: Settings = serde_json::from_value(
         serde_json::json!({ "stealth": { "hide_main": true, "verify_interval_ms": 500 } }),
     )
@@ -557,7 +542,6 @@ fn mic_and_adaptive_scrim_defaults() {
 
 #[test]
 fn old_settings_file_migrates_to_gradient_off_and_mic_on() {
-    // A file written before both keys existed (and with a customised overlay section).
     let old = serde_json::json!({
         "schema_version": 1,
         "audio": { "aec": "off", "keep_audio": true },
@@ -572,7 +556,6 @@ fn old_settings_file_migrates_to_gradient_off_and_mic_on() {
         "existing users keep recording the microphone"
     );
     assert!(s.audio.keep_audio);
-    // an explicit opt-in survives a patch round trip
     let on = s
         .apply_patch(&SettingsPatch(
             serde_json::json!({ "overlay": { "adaptive_scrim": true } }),
@@ -587,14 +570,11 @@ fn new_call_source_is_explicit_then_last_used_then_default() {
         default_source: Some(Target::App("ktalk.exe".into())),
         ..AudioSettings::default()
     };
-    // nothing used yet: the default source setting
     assert_eq!(a.start_source(None), Some(Target::App("ktalk.exe".into())));
-    // an explicit choice always wins
     assert_eq!(
         a.start_source(Some(&Target::WholeSystem)),
         Some(Target::WholeSystem)
     );
-    // the last used source beats the default
     a.last_source = Some(Target::WholeSystem);
     assert_eq!(a.start_source(None), Some(Target::WholeSystem));
     assert_eq!(
@@ -657,7 +637,6 @@ fn mark_moment_default_migrates_only_when_free() {
             .find(|b| b.action == ActionId::MarkMoment)
             .unwrap();
         assert_eq!(mark.trigger, expected);
-        // Already saved bindings, including the previous default, are preserved.
         mark.trigger = Trigger::Combo {
             mods,
             key: KeyCode::new("KeyM"),
