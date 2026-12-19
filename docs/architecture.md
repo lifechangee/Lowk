@@ -109,3 +109,15 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - The run loop is retained twice: one reference for the tap thread, one for the stop closure, which releases it after joining.
 - Windows: a low-level hook whose callback exceeds the OS timeout is dropped silently; every poll interval the tracked modifiers are compared with the OS state and the hooks are re-installed on a mismatch, only while nothing is held (a key event lost between unhook and install would be a lost key-up), every 30 s and rate-limited on request.
 - The `ComboBackend` adapter lets the app shell register plain combos through Tauri without `lowk-input` depending on it; combos that need hold semantics go through the low-level hook.
+
+### lowk-audio
+
+- Real-time callbacks only copy into an SPSC ring (stack scratch, no allocation, no locks); one worker thread per stream (`audio-me`, `audio-sys`) resamples, re-frames to 20 ms and re-anchors frame times when they drift more than 30 ms. A frame can never end in the future and the sequence stays strictly increasing.
+- macOS tap: the aggregate device is tap-only, without the output device as a sub-device. With the sub-device the process opened IO on the speakers whenever anything played, and macOS treated it as a play-and-record session while the mic was open; capture must never be a playback client. The tap is private and unmuted so capture never changes what the user hears.
+- The rate the IOProc delivers is the aggregate device clock, not the tap format; trusting the tap format played everything at 2x speed when a Bluetooth headset switched profile. The supervisor restarts the mic when the device rate changes after start.
+- The HAL lag (`deliver - capture`) is trusted only up to `MAX_HAL_LAG_NS`; a stale `host_time` (device start, aggregate re-clock) once pushed every frame to about 0.
+- A Bluetooth default input is replaced by the built-in mic, so recording never forces the headset into the call profile.
+- The supervisor rebuilds the tap on a default-output change, a rate change, a target process-set change, and through a silent-tap watchdog (at least 2 s of exact zeros while the target is running output). A missing target is polled, never fatal. Our own helper processes (webview audio) stay excluded.
+- macOS has no public API for the System Audio Recording permission. The probe plays a quiet tone and taps it: creating the tap makes macOS show the real prompt, non-silent samples mean granted, all-zero buffers mean denied.
+- Windows: an app target uses process loopback on the root of the app's process tree (walk parents while the executable name matches); the whole system uses process loopback excluding our own PID (Windows 11 / Win10 20348+), older systems use endpoint loopback. Loopback delivers nothing while the app is silent, so the capture loop zero-fills by the wall clock to keep downstream time continuous.
+- Whether a call app holds the microphone is read from Core Audio process objects (macOS) or WASAPI capture sessions (Windows); our own stream never counts, so it cannot keep itself open.

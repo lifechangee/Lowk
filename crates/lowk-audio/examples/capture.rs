@@ -1,10 +1,3 @@
-//! Manual / scripted capture tool (replaces the spike CLI).
-//!   list [--installed]
-//!   mics
-//!   probe                          system-audio permission probe (plays a very quiet tone)
-//!   capture (--app ID|PID|NAME | --system) [--duration S] [--out DIR] [--no-mic] [--aec auto|on|off]
-//!   gen-tones DIR                  tone_440.wav / tone_880.wav (mono 48 kHz, 40 s) for isolation tests
-//!   analyze FILE.wav               level + Goertzel at 440/880 Hz
 use lowk_audio::{default_backend, AudioEvent, CaptureConfig, MIC_NONE};
 use lowk_types::AecMode;
 use lowk_types::{now_mono_ns, Frame16k, Stream, Target};
@@ -98,7 +91,6 @@ fn capture(a: &[String]) {
         let now = now_mono_ns();
         let i = (f.stream == Stream::System) as usize;
         let mut r = r2.lock().unwrap();
-        // age of the newest sample of this frame when it reaches the sink
         r.age_ms[i].push((now as f64 - (f.t_mono_ns as f64 + 20e6)) / 1e6);
         r.first_t[i].get_or_insert(f.t_mono_ns);
         r.pcm[i].extend_from_slice(&f.pcm);

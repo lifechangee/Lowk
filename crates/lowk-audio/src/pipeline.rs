@@ -1,13 +1,3 @@
-//! Platform independent half of the capture path:
-//! `RT callback -> SPSC ring -> worker (rubato -> 20 ms frames [-> AEC on Me]) -> FrameSink`.
-//!
-//! * The RT side only calls [`RingIn::push`] (copy + atomics, no allocation, no locks).
-//! * Each stream has one worker thread (`audio-me` / `audio-sys`). A rebuilt tap/mic simply
-//!   hands the worker a fresh ring consumer ([`WorkerHandle::attach`]); the worker, not the
-//!   backend, owns resampling state.
-//! * Frame timestamps are on the process-wide monotonic origin ([`lowk_types::now_mono_ns`]),
-//!   evenly spaced 20 ms apart and re-anchored whenever they drift > 30 ms from the
-//!   capture time implied by the ring (after drops or a tap rebuild).
 use crate::aec::AecLink;
 use crate::{AudioEvent, AudioEventSink, FrameSink};
 use audioadapter_buffers::direct::InterleavedSlice;
@@ -22,28 +12,18 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const OUT_RATE: u32 = 16_000;
-/// Samples per 20 ms frame at 16 kHz.
 pub const FRAME: usize = 320;
 const FRAME_NS: u64 = 20_000_000;
-/// Seconds of native-rate audio the ring can hold (worker stall tolerance).
 const RING_SECONDS: usize = 4;
 
-/// State shared between the RT producer, the worker and the supervisor.
 #[derive(Default)]
 pub struct StreamShared {
-    /// Native sample rate of the data currently in the ring (0 = nothing yet).
     pub rate: AtomicU32,
-    /// Monotonic ns at the end of the newest pushed sample.
     pub end_ns: AtomicU64,
-    /// Samples dropped because the ring was full.
     pub dropped: AtomicU64,
-    /// Consecutive ms of exactly-zero output (silent-tap detector).
     pub zero_ms: AtomicU64,
-    /// Max frame RMS (f32 bits, >= 0 so bit order == value order) since the last [`take_level`].
     level_bits: AtomicU32,
-    /// 20 ms frames delivered to the sink.
     pub frames: AtomicU64,
-    /// Total non-silent frames (probe / permission detection).
     pub loud_frames: AtomicU64,
 }
 
@@ -56,26 +36,22 @@ impl StreamShared {
     }
 }
 
-/// RT-side producer. `push` never allocates or blocks.
 pub struct RingIn {
     prod: HeapProd<f32>,
     shared: Arc<StreamShared>,
 }
 
 impl RingIn {
-    /// A fresh ring for `max_rate` Hz audio. The consumer goes to the worker.
     pub fn new(shared: Arc<StreamShared>, max_rate: u32) -> (Self, HeapCons<f32>) {
         let rb = HeapRb::<f32>::new(max_rate.max(16_000) as usize * RING_SECONDS);
         let (prod, cons) = rb.split();
         (Self { prod, shared }, cons)
     }
 
-    /// Samples queued in the ring (producer side view).
     pub fn backlog(&self) -> usize {
         self.prod.occupied_len()
     }
 
-    /// Mono f32 samples at `rate` Hz whose last sample was captured at `end_ns` (mono clock).
     pub fn push(&mut self, samples: &[f32], rate: u32, end_ns: MonoNs) {
         let n = self.prod.push_slice(samples);
         if n < samples.len() {
@@ -88,7 +64,6 @@ impl RingIn {
     }
 }
 
-/// Mono -> 16 kHz converter producing exactly [`FRAME`] samples per call.
 enum Conv {
     Pass,
     Fft(Box<Fft<f32>>),
@@ -103,7 +78,6 @@ impl Conv {
             .map(|f| Conv::Fft(Box::new(f)))
             .map_err(|e| format!("resampler {rate}->16000: {e}"))
     }
-    /// Native frames needed for the next output frame.
     fn need(&self) -> usize {
         match self {
             Conv::Pass => FRAME,
@@ -134,7 +108,6 @@ pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
-/// RMS (linear, 0..1) -> UI meter 0..1 on a -60..0 dBFS scale.
 pub fn level_to_meter(rms: f32) -> f32 {
     if rms <= 1e-6 {
         return 0.0;
@@ -142,7 +115,6 @@ pub fn level_to_meter(rms: f32) -> f32 {
     ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-/// Handle to a stream worker. Dropping it stops the thread.
 pub struct WorkerHandle {
     pub shared: Arc<StreamShared>,
     attach_tx: Sender<HeapCons<f32>>,
@@ -151,15 +123,12 @@ pub struct WorkerHandle {
 }
 
 impl WorkerHandle {
-    /// Replaces the ring the worker reads (after a rebuild). The old ring is dropped.
     pub fn attach(&self, cons: HeapCons<f32>) {
         let _ = self.attach_tx.send(cons);
     }
-    /// For other threads that need to hand the worker fresh rings (Windows capture loops).
     pub fn attach_sender(&self) -> Sender<HeapCons<f32>> {
         self.attach_tx.clone()
     }
-    /// A new ring wired to this worker.
     pub fn new_ring(&self, max_rate: u32) -> RingIn {
         let (p, c) = RingIn::new(self.shared.clone(), max_rate);
         self.attach(c);
@@ -176,8 +145,6 @@ impl Drop for WorkerHandle {
     }
 }
 
-/// Spawns the worker for one stream. `aec` is `Some` only for the Me stream (the
-/// processor) or the System stream (reference feeder), see [`AecLink`].
 pub fn spawn_worker(
     stream: Stream,
     sink: FrameSink,
@@ -227,7 +194,7 @@ fn worker_loop(
     while !stop.load(Ordering::Relaxed) {
         while let Ok(c) = attach_rx.try_recv() {
             cons = Some(c);
-            cur_rate = 0; // re-read the rate, restart timeline
+            cur_rate = 0;
             t_next = None;
         }
         let Some(c) = cons.as_mut() else {
@@ -247,7 +214,6 @@ fn worker_loop(
                     to = rate,
                     "sample rate changed, resampler rebuilt"
                 );
-                // Samples queued at the old rate are meaningless now.
                 c.clear();
             }
             match Conv::new(rate) {
@@ -286,14 +252,12 @@ fn worker_loop(
                 tracing::error!(?stream, "resample: {e}");
                 break;
             }
-            // capture time of the first native sample of this block
             let behind_ns = ((remaining + need) as u64).saturating_mul(1_000_000_000) / cur_rate as u64;
             let est = end_ns.saturating_sub(behind_ns);
             let t = match t_next {
                 Some(t) if t.abs_diff(est) <= 30_000_000 => t,
                 _ => est,
             };
-            // A frame cannot end in the future; keep the sequence strictly increasing.
             let t = t
                 .min(now_mono_ns().saturating_sub(FRAME_NS))
                 .max(last_t.map_or(0, |l| l + 1));
@@ -310,7 +274,6 @@ fn worker_loop(
             }
             if let Some(l) = aec.as_ref() {
                 if stream == Stream::Me && l.generation() != aec_gen {
-                    // mic reopened: fresh AEC3 state
                     aec_gen = l.generation();
                     proc = l.processor();
                 }
@@ -338,7 +301,6 @@ fn worker_loop(
     let _ = ev;
 }
 
-/// 10 Hz `Level` + `Dropped` reporter. Call [`Meter::tick`] every 100 ms.
 pub struct Meter {
     me: Option<Arc<StreamShared>>,
     sys: Option<Arc<StreamShared>>,
@@ -385,13 +347,11 @@ impl Meter {
     }
 }
 
-/// Helper for tests and the file backend: native-rate mono audio -> 16 kHz frames, offline.
 pub fn resample_all(input: &[f32], rate: u32) -> Result<Vec<f32>, String> {
     let mut conv = Conv::new(rate)?;
     let mut out = Vec::with_capacity(input.len() * OUT_RATE as usize / rate as usize + FRAME);
     let mut pos = 0;
     let mut frame = [0f32; FRAME];
-    // Pad so the tail is flushed through the resampler delay.
     let mut src = input.to_vec();
     src.extend(std::iter::repeat_n(0.0, rate as usize / 20));
     loop {
@@ -434,7 +394,7 @@ mod tests {
     fn meter_scale() {
         assert_eq!(level_to_meter(0.0), 0.0);
         assert!((level_to_meter(1.0) - 1.0).abs() < 1e-6);
-        assert!((level_to_meter(0.001) - 0.0).abs() < 1e-3); // -60 dB
+        assert!((level_to_meter(0.001) - 0.0).abs() < 1e-3);
         assert!(level_to_meter(0.1) > 0.6);
     }
 
@@ -474,7 +434,6 @@ mod tests {
         }
         let lvl = w.shared.take_level();
         assert!(lvl > 0.2, "level {lvl}");
-        // switch to 44.1 kHz mid-stream
         let y = sine(440.0, 44_100, 0.5, 0.5);
         for ch in y.chunks(441) {
             ring.push(ch, 44_100, now_mono_ns());
@@ -490,10 +449,6 @@ mod tests {
         assert!(fr.windows(2).all(|p| p[1].t_mono_ns > p[0].t_mono_ns));
     }
 
-    /// Device matrix (Bluetooth A2DP/HFP, built-in, USB): whatever rate the device really runs at
-    /// (16/24/44.1/48/96 kHz), `seconds of 16 kHz out == seconds in`, with the tone intact. A
-    /// session that declares a wrong rate (tap format 48 kHz on a 24 kHz aggregate) would fail this
-    /// by 2x. Also a mid-stream rate flip (headset profile switch) stays ordered and keeps time.
     #[test]
     fn device_matrix_rates_keep_duration_and_pitch() {
         for rate in [16_000u32, 24_000, 32_000, 44_100, 48_000, 96_000] {
@@ -550,7 +505,6 @@ mod tests {
         drop(w);
         let fr = got.lock().unwrap();
         let secs = fr.len() as f32 * 0.02;
-        // 5 x 0.5 s; each switch loses at most the queued tail (< 0.1 s)
         assert!(secs > 2.0 && secs < 2.7, "{secs}s");
         assert!(fr.windows(2).all(|p| p[1].t_mono_ns > p[0].t_mono_ns));
     }

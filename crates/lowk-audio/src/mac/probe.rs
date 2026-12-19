@@ -1,9 +1,3 @@
-//! System-audio permission probe (macOS has no public API for "System Audio Recording").
-//!
-//! We play a very quiet tone (cut as soon as the verdict is known) through a child `afplay` and tap exactly that process.
-//! Creating the tap is what makes macOS show the real TCC prompt. Non-silent samples while
-//! the child reports `IsRunningOutput` => granted; all-zero buffers while it plays (macOS
-//! hands out silence, not an error, when the permission is missing) or a tap error => denied.
 use super::tap::{start_tap, TapTarget};
 use crate::pipeline::{RingIn, StreamShared};
 use cidre::core_audio as ca;
@@ -48,7 +42,6 @@ fn run_probe() -> SystemAudioProbe {
 }
 
 fn probe_with(wav: &std::path::Path) -> SystemAudioProbe {
-    // Long enough to still be playing while a permission prompt is on screen.
     let Ok(mut child) = lowk_platform::process::command("/usr/bin/afplay")
         .args(["-v", "0.5"])
         .arg(wav)
@@ -63,10 +56,8 @@ fn probe_with(wav: &std::path::Path) -> SystemAudioProbe {
         let _ = c.kill();
         let _ = c.wait();
     };
-    // The process object only exists once the child touched Core Audio.
     let t0 = Instant::now();
     let obj = loop {
-        // Ok(0) = "no audio object yet" (success status, kAudioObjectUnknown): keep waiting.
         if let Ok(p) = ca::Process::with_pid(pid) {
             if p.0 .0 != 0 {
                 break Some(p);
@@ -83,7 +74,6 @@ fn probe_with(wav: &std::path::Path) -> SystemAudioProbe {
     };
     let shared = Arc::new(StreamShared::default());
     let (ring, mut cons) = RingIn::new(shared, 48_000);
-    // May block while the TCC prompt is shown.
     let tap = match start_tap(&TapTarget::Procs(vec![obj.0 .0]), ring) {
         Ok(t) => t,
         Err(e) => {
@@ -124,8 +114,6 @@ fn probe_with(wav: &std::path::Path) -> SystemAudioProbe {
     verdict
 }
 
-/// Runs the probe (blocking up to `timeout`; the user may be answering a prompt), updates the
-/// shared permission state and returns the verdict.
 pub fn probe_system_audio(timeout: Duration) -> SystemAudioProbe {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()

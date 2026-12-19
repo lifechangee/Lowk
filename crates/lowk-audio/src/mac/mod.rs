@@ -1,4 +1,3 @@
-//! macOS backend: Core Audio process taps and HAL input (via `cidre`).
 pub mod backend;
 pub mod devices;
 pub mod probe;

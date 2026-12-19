@@ -1,6 +1,3 @@
-//! Core Audio capture sessions: HAL input (mic) and process taps behind a private aggregate
-//! device. Ported from an earlier audio spike; the IOProc only mixes to mono and pushes
-//! into the SPSC ring (stack scratch, no allocation, no locks).
 use super::devices;
 use crate::pipeline::RingIn;
 use cidre::{arc, cat, cf, core_audio as ca, ns, os};
@@ -18,10 +15,6 @@ struct Ctx {
 const CHUNK: usize = 512;
 const MAX_BUFS: usize = 8;
 
-/// Capture time of a buffer's first sample on the process monotonic clock, from the HAL host
-/// times. The HAL lag (`deliver - capture`) is only trusted up to [`MAX_HAL_LAG_NS`]: a stale or
-/// garbage `host_time` (device start, aggregate re-clock) used to push every frame to ~0, which
-/// stamped lines `[00:00:00]` for the whole call (S6).
 pub(crate) fn capture_start_mono(deliver_mono: u64, deliver_host: u64, cap_host: u64) -> u64 {
     let lag = deliver_host.saturating_sub(cap_host);
     let lag = if lag > MAX_HAL_LAG_NS { 0 } else { lag };
@@ -43,7 +36,6 @@ extern "C" fn io_proc(
     if nb == 0 {
         return Default::default();
     }
-    // Capture time of the first sample on our monotonic clock.
     let deliver_host = ca::host_time_to_nanos(ca::current_host_time());
     let deliver_mono = now_mono_ns();
     let cap_host = if input_time.host_time != 0 {
@@ -53,7 +45,6 @@ extern "C" fn io_proc(
     };
     let first_mono = capture_start_mono(deliver_mono, deliver_host, cap_host);
 
-    // `buffers` is a flexible array: walk it by pointer.
     // SAFETY: Core Audio guarantees `number_buffers` valid AudioBuffer entries after the header.
     let base = unsafe {
         (input as *const _ as *const u8).add(std::mem::offset_of!(cat::AudioBufList<1>, buffers))
@@ -96,7 +87,6 @@ extern "C" fn io_proc(
             }
             *out = acc * inv;
         }
-        // a buffer cannot end after the moment it was delivered
         let end = (first_mono + ((done + len) as u64 * 1_000_000_000) / ctx.rate as u64).min(deliver_mono);
         ctx.ring.push(&scratch[..len], ctx.rate, end);
         done += len;
@@ -105,11 +95,8 @@ extern "C" fn io_proc(
 }
 
 extern "C" {
-    // CoreAudio.framework; cidre does not wrap it.
     fn AudioDeviceDestroyIOProcID(device: ca::Device, proc_id: ca::DeviceIoProcId) -> i32;
 }
-
-// ---------------------------------------------------------------- mic
 
 pub struct MicSession {
     started: Option<ca::hardware::StartedDevice<ca::Device>>,
@@ -123,14 +110,12 @@ pub struct MicSession {
 
 impl Drop for MicSession {
     fn drop(&mut self) {
-        // Stop first (blocks until the IOProc has returned), then unregister it.
         drop(self.started.take());
         // SAFETY: device and proc id come from `create_io_proc_id` below and are destroyed once.
         unsafe { AudioDeviceDestroyIOProcID(ca::Device(self.dev.0), self.proc_id) };
     }
 }
 
-/// `uid = None` -> current default input device.
 pub fn start_mic(uid: Option<&str>, ring: RingIn) -> Result<MicSession> {
     let dev = match uid {
         Some(u) => devices::device_by_uid(u)
@@ -164,37 +149,26 @@ pub fn start_mic(uid: Option<&str>, ring: RingIn) -> Result<MicSession> {
     })
 }
 
-// ---------------------------------------------------------------- tap
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TapTarget {
-    /// Everything except these process objects (our own process tree).
     System(Vec<u32>),
-    /// Mono mixdown of these Core Audio process objects.
     Procs(Vec<u32>),
 }
 
 pub struct TapSession {
-    // Drop order matters: stop the device (and destroy the aggregate) first, then the tap,
-    // then the context the IOProc pointed at.
     _started: ca::hardware::StartedDevice<ca::AggregateDevice>,
     _tap: ca::TapGuard,
     _ctx: Box<Ctx>,
-    /// Rate the IOProc really delivers: the aggregate device clock, NOT the tap format.
     pub rate: f64,
     pub out_uid: String,
     agg_obj: u32,
 }
 
 impl TapSession {
-    /// Output streams of the capture aggregate. Must be 0: a capture that can play is a playback
-    /// client of the speakers (regression B).
     pub fn output_streams(&self) -> usize {
         devices::output_stream_count(&ca::Device(ca::Obj(self.agg_obj)))
     }
 
-    /// Rate the aggregate delivers right now (changes when the output device renegotiates, e.g.
-    /// Bluetooth A2DP 48 kHz <-> HFP 24/16 kHz when a microphone opens).
     pub fn current_rate(&self) -> Option<f64> {
         ca::Device(ca::Obj(self.agg_obj))
             .actual_sample_rate()
@@ -203,9 +177,6 @@ impl TapSession {
     }
 }
 
-/// The rate of the buffers the aggregate IOProc delivers. The tap's own ASBD keeps saying the
-/// output device's nominal rate (48 kHz) while a Bluetooth headset in HFP runs the aggregate at
-/// 24/16 kHz; trusting the tap format played everything at 2x speed (AirPods bug).
 pub(crate) fn delivered_rate(agg_rate: Option<f64>, tap_rate: f64) -> f64 {
     match agg_rate {
         Some(r) if r.is_finite() && r >= 8_000.0 => r,
@@ -213,10 +184,6 @@ pub(crate) fn delivered_rate(agg_rate: Option<f64>, tap_rate: f64) -> f64 {
     }
 }
 
-/// Process object ids safe to hand to `CATapDescription`: drops `kAudioObjectUnknown` (0; the
-/// PID translation returns it with a *success* status for a process without an audio object),
-/// all-ones sentinels and duplicates, and, when the live process list is known, ids that no
-/// longer exist (a stale id makes `AudioHardwareCreateProcessTap` fail with `!obj`).
 pub fn sanitize_ids(raw: &[u32], live: Option<&[u32]>) -> Vec<u32> {
     let mut v: Vec<u32> = raw
         .iter()
@@ -228,8 +195,6 @@ pub fn sanitize_ids(raw: &[u32], live: Option<&[u32]>) -> Vec<u32> {
     v
 }
 
-/// Tap description for a target: private and explicitly CATapUnmuted so capture never changes
-/// what the user hears (whole-system and per-app, any output device).
 pub(crate) fn build_desc(target: &TapTarget, arr: &ns::Array<ns::Number>) -> arc::R<ca::TapDesc> {
     let mut desc = match target {
         TapTarget::System(_) => ca::TapDesc::with_mono_global_tap_excluding_processes(arr),
@@ -272,10 +237,6 @@ pub fn start_tap(target: &TapTarget, ring: RingIn) -> Result<TapSession> {
         &[tap.uid().map_err(|e| err("tap uid", e))?.as_type_ref()],
     );
     use ca::aggregate_device_keys as k;
-    // Tap-only aggregate (no output sub-device). With the output device as a sub-device our process
-    // opened IO on the speakers whenever anything played, which made macOS treat it as a
-    // PlayAndRecord / VoiceChat session (audiomxd: score 501) while the mic was open: capture must
-    // never be a playback client. `LOWK_TAP_MODE=sub` restores the old shape for A/B diagnosis.
     let tap_only = std::env::var("LOWK_TAP_MODE").map_or(true, |m| m != "sub");
     let uid_str = cf::Uuid::new().to_cf_string();
     let tap_list = cf::ArrayOf::from_slice(&[sub_tap.as_ref()]);
@@ -374,11 +335,9 @@ mod tests {
 
     #[test]
     fn delivered_rate_follows_the_aggregate_not_the_tap_format() {
-        // AirPods in HFP: tap says 48 kHz, aggregate runs at 24 kHz
         assert_eq!(delivered_rate(Some(24_000.0), 48_000.0), 24_000.0);
         assert_eq!(delivered_rate(Some(16_000.0), 48_000.0), 16_000.0);
         assert_eq!(delivered_rate(Some(44_100.0), 44_100.0), 44_100.0);
-        // unreadable / nonsense -> tap format
         assert_eq!(delivered_rate(None, 48_000.0), 48_000.0);
         assert_eq!(delivered_rate(Some(0.0), 48_000.0), 48_000.0);
         assert_eq!(delivered_rate(Some(f64::NAN), 44_100.0), 44_100.0);
@@ -412,13 +371,10 @@ mod mute_tests {
     }
 }
 
-/// Hardware tests (need the System Audio permission of the test runner; silent: nothing plays).
 #[cfg(test)]
 mod hw_tests {
     use super::*;
 
-    /// B: the capture aggregate has no output stream, and no Lowk aggregate survives a teardown,
-    /// also after repeated rebuilds (the watchdog loop seen in a bug report).
     #[test]
     #[ignore = "hardware: needs the System Audio permission; run with --ignored"]
     fn tap_has_no_output_streams_and_leaves_no_aggregate_behind() {
@@ -446,7 +402,6 @@ mod hw_tests {
     }
 }
 
-/// Audible QA helper (driven by tools/audio/no-mute.sh, opt-in): holds a real tap open.
 #[cfg(test)]
 mod audible_hold {
     use super::*;
@@ -466,7 +421,6 @@ mod audible_hold {
             _ => TapTarget::System(vec![]),
         };
         let (ring, _rx) = RingIn::new(Default::default(), 48_000);
-        // LOWK_HOLD_MIC=default: system default input (old behaviour); =auto: the app's policy.
         let _mic = std::env::var("LOWK_HOLD_MIC").ok().map(|m| {
             let uid = match (m.as_str(), devices::auto_mic_uid()) {
                 ("auto", devices::MicChoice::BuiltIn(b)) => Some(b),
@@ -485,17 +439,14 @@ mod s6_tests {
 
     #[test]
     fn s6_capture_time_ignores_garbage_host_times() {
-        // normal: buffer captured 20 ms before delivery
         assert_eq!(
             capture_start_mono(10_000_000_000, 500_000_000, 480_000_000),
             9_980_000_000
         );
-        // stale host time (device start, hours ago): never collapse to ~0
         assert_eq!(
             capture_start_mono(3_000_000_000, 90_000_000_000_000, 1),
             3_000_000_000
         );
-        // capture "in the future": no negative lag
         assert_eq!(capture_start_mono(5_000_000_000, 100, 200), 5_000_000_000);
     }
 }

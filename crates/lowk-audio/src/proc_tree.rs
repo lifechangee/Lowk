@@ -1,8 +1,3 @@
-//! Platform-neutral process-tree helper (unit-tested on every OS; used by the Windows backend).
-
-/// Root of an app's process tree: walk up while the parent runs the same executable name.
-/// `lookup(pid)` returns `(parent pid, exe name)` or `None` for an unknown / dead process.
-/// A guard bounds the walk so a pid-reuse cycle can never loop forever.
 #[cfg(any(windows, test))]
 pub fn tree_root(pid: u32, lookup: impl Fn(u32) -> Option<(Option<u32>, String)>) -> u32 {
     let mut cur = pid;

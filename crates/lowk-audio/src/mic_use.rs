@@ -1,26 +1,14 @@
-//! «Microphone: auto» detection: does the selected call app itself hold an input (capture) stream?
-//!
-//! * macOS: Core Audio process objects (`kAudioProcessPropertyIsRunningInput`), grouped by app.
-//! * Windows: WASAPI capture sessions (`IAudioSessionManager2`) on the capture endpoints, state Active.
-//!
-//! The decision itself ([`app_holds_input`]) and the hysteresis ([`Debounce`]) are pure and unit-tested
-//! on every OS; the OS probes only build the process rows. Lowk's own process (and anything it
-//! started) never counts, so our own microphone stream cannot keep itself open.
 use lowk_types::Target;
 use std::sync::Arc;
 
-/// One OS process as the detection sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcRow {
     pub pid: u32,
     pub parent: Option<u32>,
-    /// Everything the process may be selected by: bundle id, app path, exe path / name.
     pub keys: Vec<String>,
-    /// The process has an active input stream right now.
     pub holds_input: bool,
 }
 
-/// True when `pid` is `ancestor` or sits below it (walks at most 32 parent links; cycle-safe).
 fn within(rows: &[ProcRow], pid: u32, ancestor: u32) -> bool {
     let mut cur = pid;
     for _ in 0..32 {
@@ -47,9 +35,6 @@ fn spec_matches(row: &ProcRow, spec: &str) -> bool {
     })
 }
 
-/// Whether the app selected by `spec` (bundle id, exe path / name or pid, as in `Target::App`) holds an
-/// input stream: any process of the app or any process below it (helpers, the process tree) with an
-/// active capture stream. `own_pid` and everything below it is ignored.
 pub fn app_holds_input(rows: &[ProcRow], spec: &str, own_pid: u32) -> bool {
     let candidates: Vec<&ProcRow> = rows.iter().filter(|r| !within(rows, r.pid, own_pid)).collect();
     let seeds: Vec<u32> = candidates
@@ -62,14 +47,11 @@ pub fn app_holds_input(rows: &[ProcRow], spec: &str, own_pid: u32) -> bool {
         .any(|r| r.holds_input && seeds.iter().any(|s| within(rows, r.pid, *s)))
 }
 
-/// Hysteresis for the raw 1 Hz readings: the state turns on after the input has been held for `on_after_ms`
-/// and off after it has been released for `off_after_ms`.
 #[derive(Clone, Debug)]
 pub struct Debounce {
     on_after_ms: u64,
     off_after_ms: u64,
     current: bool,
-    /// When the raw reading started to differ from `current`.
     since: Option<u64>,
 }
 
@@ -85,7 +67,6 @@ impl Debounce {
     pub fn current(&self) -> bool {
         self.current
     }
-    /// Feeds one reading; returns the new state when it switched.
     pub fn update(&mut self, now_ms: u64, raw: bool) -> Option<bool> {
         if raw == self.current {
             self.since = None;
@@ -102,15 +83,11 @@ impl Debounce {
     }
 }
 
-/// Asks the OS whether an app holds the microphone.
 pub trait MicUseProbe: Send + Sync {
-    /// False where detection does not exist (other OSes, tests without a fake): auto then behaves like "on".
     fn supported(&self) -> bool;
-    /// `Some(held)` for an app target; `None` when this reading failed (the caller keeps the last state).
     fn app_holds_input(&self, target: &Target) -> Option<bool>;
 }
 
-/// No detection.
 pub struct NoMicUseProbe;
 impl MicUseProbe for NoMicUseProbe {
     fn supported(&self) -> bool {
@@ -121,17 +98,21 @@ impl MicUseProbe for NoMicUseProbe {
     }
 }
 
-/// The OS probe of this platform (unsupported elsewhere).
 pub fn default_probe() -> Arc<dyn MicUseProbe> {
     #[cfg(target_os = "macos")]
-    return Arc::new(MacProbe);
+    {
+        Arc::new(MacProbe)
+    }
     #[cfg(windows)]
-    return Arc::new(WinProbe);
-    #[allow(unreachable_code)]
-    Arc::new(NoMicUseProbe)
+    {
+        Arc::new(WinProbe)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        Arc::new(NoMicUseProbe)
+    }
 }
 
-/// A scripted probe for tests of dependants: the answer is set from outside.
 #[derive(Clone, Default)]
 pub struct FakeMicUseProbe(Arc<std::sync::Mutex<Option<bool>>>);
 impl FakeMicUseProbe {
@@ -220,13 +201,11 @@ mod tests {
 
     #[test]
     fn helper_processes_of_the_app_count() {
-        // Chromium style: the capture stream lives in a helper that has its own bundle id and is a child
         let rows = [
             row(10, Some(1), &["com.google.Chrome"], false),
             row(11, Some(10), &["com.google.Chrome.helper"], true),
         ];
         assert!(app_holds_input(&rows, "com.google.Chrome", OWN));
-        // the helper is also matched by the bundle-id prefix without any parent link
         let rows = [row(11, None, &["com.google.Chrome.helper.Renderer"], true)];
         assert!(app_holds_input(&rows, "com.google.Chrome", OWN));
     }
@@ -236,8 +215,8 @@ mod tests {
         let rows = [
             row(100, Some(4), &["c:\\apps\\tolk.exe", "tolk.exe"], false),
             row(101, Some(100), &["c:\\apps\\tolk.exe", "tolk.exe"], false),
-            row(102, Some(101), &["audiohost.exe"], true), // grandchild with another exe name
-            row(200, Some(4), &["chrome.exe"], true),      // somebody else holds the mic
+            row(102, Some(101), &["audiohost.exe"], true),
+            row(200, Some(4), &["chrome.exe"], true),
         ];
         assert!(app_holds_input(&rows, "c:\\apps\\tolk.exe", OWN));
         assert!(app_holds_input(&rows, "Tolk", OWN));
@@ -258,7 +237,6 @@ mod tests {
             !app_holds_input(&rows, "app.lowk", OWN),
             "selecting Lowk itself never counts"
         );
-        // a call app started by Lowk (child of our process) is not seen either
         let rows = [
             row(OWN, Some(1), &["app.lowk"], false),
             row(5, Some(OWN), &["x"], true),
@@ -281,14 +259,12 @@ mod tests {
         assert_eq!(d.update(900, true), None);
         assert_eq!(d.update(1000, true), Some(true), "held for 1 s: on");
         assert_eq!(d.update(2000, true), None);
-        // a short release does not switch off ...
         assert_eq!(d.update(3000, false), None);
         assert_eq!(d.update(5000, false), None);
         assert_eq!(d.update(5500, true), None, "held again: the off timer resets");
         assert_eq!(d.update(6000, false), None);
         assert_eq!(d.update(8999, false), None);
         assert_eq!(d.update(9000, false), Some(false), "released for 3 s: off");
-        // a blip shorter than 1 s never switches on
         assert_eq!(d.update(10_000, true), None);
         assert_eq!(d.update(10_500, false), None);
         assert_eq!(d.update(11_500, true), None);

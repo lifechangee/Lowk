@@ -1,6 +1,3 @@
-//! `FileAudioSource`: replays audio files (WAV, m4a/AAC, mp3) as the Me / System streams at
-//! real-time speed, through the same `Frame16k` contract as the live backends. Used by
-//! tests, the QA harness and the bake-off tooling.
 use crate::pipeline::{level_to_meter, resample_all, rms, FRAME};
 use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink};
 use lowk_types::{now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, Frame16k, Result, Stream};
@@ -9,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// Signals when every file has been played out completely.
 #[derive(Clone, Default)]
 pub struct FileDone(Arc<(Mutex<u32>, Condvar)>);
 
@@ -22,11 +18,9 @@ impl FileDone {
         *g = g.saturating_sub(1);
         self.0 .1.notify_all();
     }
-    /// True when all playback threads of the last `start` have finished.
     pub fn is_done(&self) -> bool {
         *self.0 .0.lock().unwrap() == 0
     }
-    /// Waits until done or `timeout`; returns `is_done()`.
     pub fn wait(&self, timeout: Duration) -> bool {
         let g = self.0 .0.lock().unwrap();
         let (g, _) = self.0 .1.wait_timeout_while(g, timeout, |n| *n > 0).unwrap();
@@ -37,7 +31,6 @@ impl FileDone {
 pub struct FileAudioSource {
     me: Option<PathBuf>,
     system: Option<PathBuf>,
-    /// 1.0 = real time, 0.0 = as fast as possible.
     speed: f64,
     done: FileDone,
 }
@@ -51,7 +44,6 @@ impl FileAudioSource {
             done: FileDone::default(),
         }
     }
-    /// Playback speed multiplier (0 = unthrottled, for unit tests).
     pub fn with_speed(mut self, speed: f64) -> Self {
         self.speed = speed;
         self
@@ -65,7 +57,6 @@ fn fmt_err(msg: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::FormatInvalid).with_detail(msg.to_string())
 }
 
-/// Decodes any supported file to mono f32 at its native rate.
 pub fn decode_mono(path: &Path) -> Result<(Vec<f32>, u32)> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::errors::Error as SErr;
@@ -128,7 +119,6 @@ pub fn decode_mono(path: &Path) -> Result<(Vec<f32>, u32)> {
     Ok((mono, rate))
 }
 
-/// Decodes any supported file to 16 kHz mono f32 (whole file).
 pub fn decode_16k(path: &Path) -> Result<Vec<f32>> {
     let (m, r) = decode_mono(path)?;
     resample_all(&m, r).map_err(fmt_err)
@@ -213,7 +203,6 @@ impl AudioBackend for FileAudioSource {
                     .expect("spawn file source"),
             );
         }
-        // 10 Hz levels until stopped.
         let (stop2, levels2) = (stop.clone(), levels);
         joins.push(
             std::thread::Builder::new()
