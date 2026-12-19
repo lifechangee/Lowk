@@ -1,7 +1,7 @@
 # Lowk task runner. `just --list` for everything.
 set shell := ["bash", "-cu"]
 
-export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", if os() == "macos" { justfile_directory() / "target.noindex" } else { justfile_directory() / "target" })
+export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", if path_exists(justfile_directory() / "target.noindex") == "true" { justfile_directory() / "target.noindex" } else { justfile_directory() / "target" })
 
 default:
     @just --list
