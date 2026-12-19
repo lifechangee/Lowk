@@ -402,3 +402,19 @@ mod tests {
         assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
     }
 }
+
+#[cfg(test)]
+mod net_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs network, downloads 310 MB"]
+    fn downloads_embeddinggemma_over_https() {
+        let st = ModelStore::new(std::env::temp_dir().join(format!("lowk-gemma-net-{}", std::process::id())));
+        let specs = gemma_assets();
+        st.install("e", &specs, &AtomicBool::new(false), &mut |_, _, _, _| {})
+            .unwrap();
+        assert!(st.verify("e", &specs));
+        let _ = std::fs::remove_dir_all(st.root());
+    }
+}

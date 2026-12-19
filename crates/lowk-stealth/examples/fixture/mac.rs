@@ -15,7 +15,7 @@
 //!   quit
 
 use lowk_stealth::*;
-use lowk_types::fakes::{CollectEventSink, FixedCursor};
+use lowk_types::test_support::{CollectEventSink, FixedCursor};
 use lowk_types::*;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;

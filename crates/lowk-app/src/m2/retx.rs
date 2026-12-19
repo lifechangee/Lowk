@@ -7,11 +7,12 @@
 //! Cloud engine: Deepgram's pre-recorded API, only when `stt.retranscribe_cloud` is on and the call's
 //! folder allows the cloud; the key comes from the existing store (`lowk_stt::cloud::resolve_key`).
 use super::{folder_allows_cloud, Services};
+use lowk_platform::download::ModelStore;
 use lowk_store::audio::{StreamAudio, WavReader};
 use lowk_store::retx::{RetxChunk, RetxResult};
 use lowk_stt::cloud::{resolve_key, Vendor};
+use lowk_stt::local;
 use lowk_stt::retx::{self, DeepgramBatch, Hooks, Outcome, PcmSource, Transcriber, WhisperBatch};
-use lowk_stt::{local, ModelStore};
 use lowk_types::*;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -374,7 +375,7 @@ mod tests {
     use super::*;
     use crate::m2::{Env, StaticKey};
     use lowk_store::{FileSettingsStore, Vault};
-    use lowk_types::fakes::CollectEventSink;
+    use lowk_types::test_support::CollectEventSink;
     use std::sync::atomic::AtomicUsize;
 
     struct FakeEngines {

@@ -532,7 +532,8 @@ mod tests {
     use super::*;
     use crate::backend::fake::FakeBackend;
     use crate::policy::WindowPolicy;
-    use lowk_types::fakes::{CollectEventSink, FixedCursor, InlineMainThread};
+    use lowk_types::fakes::InlineMainThread;
+    use lowk_types::test_support::{CollectEventSink, FixedCursor};
 
     fn setup() -> (Arc<OverlayCtl>, FakeBackend, Arc<CollectEventSink>) {
         let main: Arc<dyn MainThread> = Arc::new(InlineMainThread);

@@ -11,7 +11,7 @@ use lowk_llm::{
     estimate_text_tokens, estimate_tokens, BuildInput, BuiltTurn, ChatLedger, ImagePart, PromptBuilder,
     SYSTEM_PROMPT,
 };
-use lowk_types::fakes::fake_source;
+use lowk_types::test_support::fake_source;
 use lowk_types::{ChunkKind, ContextChunk, ContextPack, RefKind, Stream, TranscriptLine};
 
 const MODEL: &str = "deepseek/deepseek-v4.1-flash-1017";

@@ -14,7 +14,6 @@ pub mod ring;
 pub mod sidecar;
 
 pub use corrector::{CorrectionJob, CorrectionSink, Corrector, FakeCorrector, WhisperCorrector};
-pub use lowk_platform::download::{DownloadSpec, ModelStore};
 
 #[derive(Clone, Debug)]
 pub struct SttConfig {
@@ -298,7 +297,7 @@ impl SttEngineFactory for FakeEngineFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowk_types::fakes::arc_sink;
+    use lowk_types::test_support::arc_sink;
 
     #[test]
     fn fake_engine_emits_final_on_flush() {

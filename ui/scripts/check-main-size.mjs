@@ -31,7 +31,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const files = closure(dist);
   const total = [...files.values()].reduce((a, b) => a + b, 0);
   for (const [f, n] of files) console.log(`  ${(n / 1000).toFixed(2).padStart(7)} kB  ${f}`);
-  const leaked = readdirSync(join(dist, 'assets')).filter((f) => f.endsWith('.js') && readFileSync(join(dist, 'assets', f), 'utf8').includes('Быстрый созвон с подрядчиком'));
+  const leaked = readdirSync(join(dist, 'assets')).filter((f) => /mock|fixtures/i.test(f) || (f.endsWith('.js') && readFileSync(join(dist, 'assets', f), 'utf8').includes('Быстрый созвон с подрядчиком')));
   if (leaked.length) {
     console.error(`demo fixtures leaked into the production build: ${leaked.join(', ')}`);
     process.exit(1);

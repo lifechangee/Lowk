@@ -19,7 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 time = { workspace = true, features = ["parsing", "formatting"] }
 # HTTP(S): rustls with the pure-Rust graviola provider (same as lowk-stt; no C toolchain, no openssl).
-ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+ureq.workspace = true
 
 [dev-dependencies]
 sha2 = "0.11"

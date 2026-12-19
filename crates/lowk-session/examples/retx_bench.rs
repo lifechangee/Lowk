@@ -8,9 +8,10 @@
 //! The worker is found like in the app (`LOWK_STT_WORKER`). Live CER for the same clips comes from
 //! `stt_replay` (its "CER live" / "CER corrected" columns); `--fail-above <live mean>` exits 1 unless the
 //! re-transcription is at least as good as live (the acceptance check).
+use lowk_platform::download::ModelStore;
+use lowk_stt::local;
 use lowk_stt::retx::{self, Hooks, MemSource, Outcome, PcmSource, WhisperBatch};
 use lowk_stt::sidecar::SidecarSpec;
-use lowk_stt::{local, ModelStore};
 use lowk_types::Stream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

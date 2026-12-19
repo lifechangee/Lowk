@@ -8,11 +8,12 @@
 //!     [--engine nemotron-local|soniox|deepgram] [--scenarios 01,02] [--noise q,n] [--no-correct]
 //!     [--right 6] [--chunk-ms 160] [--hang-ms 480] [--langs ru,en] [--out report.md]
 use lowk_audio::{AudioBackend, AudioEventSink, CaptureConfig, CaptureHandle, FileAudioSource, FrameSink};
+use lowk_platform::download::ModelStore;
 use lowk_session::{MemCallStore, Session, SessionDeps};
 use lowk_stt::cloud::{CloudFactory, Vendor};
 use lowk_stt::local::{self, LocalTuning, NemotronFactory};
 use lowk_stt::sidecar::SidecarSpec;
-use lowk_stt::{ModelStore, WhisperCorrector};
+use lowk_stt::WhisperCorrector;
 use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
 use lowk_types::*;
 use std::collections::HashMap;

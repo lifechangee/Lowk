@@ -559,7 +559,7 @@ fn supervise(
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use lowk_types::fakes::arc_sink;
+    use lowk_types::test_support::arc_sink;
 
     #[test]
     fn backend_note_flags_cpu() {

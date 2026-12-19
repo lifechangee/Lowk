@@ -252,7 +252,7 @@ pub fn engine_status(st: State<'_, Shared>) -> Vec<EngineInfo> {
     // The live model comes with the Whisper correction model while background correction is on:
     // the install card must show the real total, not just the first download.
     if stt.background_correction {
-        if let Some(store) = lowk_stt::ModelStore::default_location() {
+        if let Some(store) = lowk_platform::download::ModelStore::default_location() {
             if !lowk_stt::local::whisper_installed(&store) {
                 let mb: u32 = lowk_stt::local::whisper_assets()
                     .iter()

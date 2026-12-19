@@ -776,11 +776,11 @@ struct SpyRetriever {
 impl Retriever for SpyRetriever {
     fn retrieve(&self, q: &RetrievalQuery) -> Result<Vec<ContextChunk>> {
         self.queries.lock().unwrap().push(q.clone());
-        lowk_types::fakes::FakeRetriever.retrieve(q)
+        lowk_types::test_support::FakeRetriever.retrieve(q)
     }
     fn retrieve_pack(&self, q: &RetrievalQuery) -> Result<ContextPack> {
         self.queries.lock().unwrap().push(q.clone());
-        lowk_types::fakes::FakeRetriever.retrieve_pack(q)
+        lowk_types::test_support::FakeRetriever.retrieve_pack(q)
     }
 }
 struct SpyHandle(Arc<SpyRetriever>);
@@ -1715,7 +1715,7 @@ impl lowk_stt::SttEngineFactory for SlowStopFactory {
             sink: None,
         }))
     }
-    fn assets(&self) -> Vec<lowk_stt::DownloadSpec> {
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
         vec![]
     }
 }

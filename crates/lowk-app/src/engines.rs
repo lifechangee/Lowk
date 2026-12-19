@@ -1,10 +1,11 @@
 //! Speech engines of the app: registry, background corrector, install flow with
 //! `engine://progress`, readiness check and diagnostics.
 use crate::state::AppState;
+use lowk_platform::download::ModelStore;
 use lowk_stt::cloud::{CloudFactory, Vendor};
 use lowk_stt::local::{self, NemotronFactory};
 use lowk_stt::sidecar::SidecarSpec;
-use lowk_stt::{Corrector, EngineRegistry, ModelStore, WhisperCorrector};
+use lowk_stt::{Corrector, EngineRegistry, WhisperCorrector};
 use lowk_types::EventSink as _;
 use lowk_types::*;
 use std::sync::atomic::{AtomicBool, Ordering};

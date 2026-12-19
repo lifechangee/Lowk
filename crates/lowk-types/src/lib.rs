@@ -4,8 +4,7 @@
 //! `specta::Type` derives. Changes are architect-gated: this
 //! crate is the seam that lets many engineers work in parallel.
 //!
-//! Rules: no business logic, no OS code, no `tauri` dependency. Small `Fake*` /
-//! `Noop*` helpers live in [`fakes`] so dependents can merge independently.
+//! Rules: no business logic, no OS code, no `tauri` dependency.
 
 pub mod bind;
 pub mod clock;
@@ -27,6 +26,8 @@ pub mod session;
 pub mod settings;
 pub mod store;
 pub mod stt;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod text;
 pub mod time;
 pub mod traits;

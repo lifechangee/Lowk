@@ -1,5 +1,6 @@
 use super::*;
 use crate::fakes::*;
+use crate::test_support::*;
 use std::sync::Arc;
 
 fn roundtrip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) {
@@ -440,7 +441,7 @@ fn template_bind_roundtrips_and_old_binds_still_load() {
 #[test]
 fn m2_contracts_roundtrip() {
     // events
-    let src = fakes::fake_source(RefKind::Doc, "Spec.pdf");
+    let src = test_support::fake_source(RefKind::Doc, "Spec.pdf");
     let ev = AppEvent::Llm(LlmEvent::Sources {
         req_id: Ulid::new(),
         sources: vec![src.clone()],

@@ -20,7 +20,7 @@ sha2 = "0.11"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 webpki-roots = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
-ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+ureq.workspace = true
 
 [dev-dependencies]
 lowk-platform = { workspace = true, features = ["test-support"] }

@@ -19,11 +19,12 @@ use lowk_audio::{
     AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, PipelineFileSource,
     PipelineOpts,
 };
+use lowk_platform::download::ModelStore;
 use lowk_session::{CallRecorder, CallStore, Session, SessionDeps};
 use lowk_store::{FileSettingsStore, Vault};
 use lowk_stt::local::{self, NemotronFactory};
 use lowk_stt::sidecar::SidecarSpec;
-use lowk_stt::{Corrector, ModelStore, WhisperCorrector};
+use lowk_stt::{Corrector, WhisperCorrector};
 use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
 use lowk_types::*;
 use std::collections::{HashMap, VecDeque};
