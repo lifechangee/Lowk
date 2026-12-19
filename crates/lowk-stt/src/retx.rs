@@ -1,19 +1,3 @@
-//! «Перераспознать запись»: a full-quality OFFLINE pass over saved call audio.
-//!
-//! The live transcript is a streaming compromise; for lectures the final text matters more. This
-//! module reads the saved 16 kHz streams (Me and System separately, so the speaker split is kept),
-//! cuts each into speech chunks, and runs every chunk through a [`Transcriber`]:
-//!
-//! * [`WhisperBatch`]: Whisper large-v3-turbo in the same sidecar worker the live correction uses
-//!   (`lowk-stt-worker correct`), at low priority, one chunk at a time;
-//! * [`DeepgramBatch`]: Deepgram's pre-recorded API (explicit opt-in, never for local-only folders).
-//!
-//! Chunking is an energy VAD (speech regions bridged over short pauses, packed up to ~22 s, never
-//! above 28 s, cut at the quietest point inside long speech, padded by 300 ms of context on both
-//! sides). The pass is paused between chunks while a recording runs, can be cancelled at any chunk
-//! boundary, and never writes anything itself: it returns [`Piece`]s the caller merges into a new
-//! transcript revision. Anything the engine cannot read (error, damaged text, a letter outside the
-//! call's languages, a repetition loop) comes back as `None` and the live text of that stretch stays.
 use crate::corrector::{connect, Conn};
 use crate::sidecar::{frame_bytes, pcm_i16, SidecarSpec, KIND_CONTROL, KIND_UTTERANCE};
 use lowk_types::*;
@@ -23,28 +7,20 @@ use std::time::{Duration, Instant};
 
 const FRAME_MS: u64 = 20;
 const SAMPLES_PER_FRAME: usize = 320;
-/// Chunks are packed up to this length ...
 pub const TARGET_CHUNK_MS: u64 = 22_000;
-/// ... and never exceed this (Whisper's window is 30 s).
 pub const MAX_CHUNK_MS: u64 = 28_000;
 const MIN_CHUNK_MS: u64 = 800;
 const MIN_SPEECH_MS: u64 = 200;
 const PAD_MS: u64 = 300;
-/// Pauses shorter than this do not split a speech region.
 const BRIDGE_MS: u64 = 700;
-/// Regions closer than this share a chunk (while it stays under the target).
 const JOIN_GAP_MS: u64 = 1_500;
-/// Consecutive failed chunks after which the pass gives up (a dead worker, a bad key).
 const MAX_CONSECUTIVE_ERRORS: u32 = 4;
 
-/// Random access to one stream's 16 kHz mono samples.
 pub trait PcmSource {
     fn len_samples(&self) -> u64;
-    /// `n` samples from `start`, clipped at the end.
     fn read(&mut self, start: u64, n: usize) -> Result<Vec<f32>>;
 }
 
-/// In-memory source (tests, the bench replay).
 pub struct MemSource(pub Vec<f32>);
 impl PcmSource for MemSource {
     fn len_samples(&self) -> u64 {
@@ -56,23 +32,17 @@ impl PcmSource for MemSource {
     }
 }
 
-/// Turns one chunk of audio into text.
 pub trait Transcriber {
-    /// Written to the transcript frontmatter (`retranscribed_by`).
     fn name(&self) -> String;
-    /// `lang` = the call's single language, `None` = detect.
     fn transcribe(&mut self, pcm: &[f32], lang: Option<&str>) -> Result<String>;
-    /// Frees what the engine holds (a worker's model memory); it loads again on the next call.
     fn release(&mut self) {}
 }
 
-/// One re-transcribed stretch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
     pub stream: Stream,
     pub start_ms: u64,
     pub end_ms: u64,
-    /// `None` = unreadable, keep the live text there.
     pub text: Option<String>,
 }
 
@@ -82,26 +52,17 @@ pub enum Outcome {
     Cancelled,
 }
 
-/// Callbacks of a running pass.
 pub struct Hooks<'a> {
     pub cancelled: &'a dyn Fn() -> bool,
-    /// True while a recording runs: the pass waits (and frees the engine).
     pub paused: &'a dyn Fn() -> bool,
-    /// `(done_ms, total_ms)` of audio processed.
     pub progress: &'a mut dyn FnMut(u64, u64),
     pub pause_changed: &'a mut dyn FnMut(bool),
-    /// How long to sleep between checks while paused.
     pub poll: Duration,
 }
 
-// ---------------------------------------------------------------------------------------
-// Chunking
-// ---------------------------------------------------------------------------------------
-
-/// RMS per 20 ms frame of a whole stream (read in blocks; checks `cancelled` between them).
 pub fn scan_rms(src: &mut dyn PcmSource, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
     let total = src.len_samples();
-    let block = SAMPLES_PER_FRAME * 500; // 10 s
+    let block = SAMPLES_PER_FRAME * 500;
     let mut out = Vec::with_capacity((total as usize) / SAMPLES_PER_FRAME + 1);
     let mut pos = 0u64;
     while pos < total {
@@ -120,7 +81,6 @@ pub fn scan_rms(src: &mut dyn PcmSource, cancelled: &dyn Fn() -> bool) -> Result
     Ok(Some(out))
 }
 
-/// Cuts a stream into `(start_ms, end_ms)` chunks from its per-frame RMS. Pure.
 pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
     let total_ms = rms.len() as u64 * FRAME_MS;
     let mut live: Vec<f32> = rms.iter().copied().filter(|x| *x > 1e-5).collect();
@@ -130,11 +90,8 @@ pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
     live.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let noise = live[live.len() / 5];
     let p95 = live[(live.len() * 95 / 100).min(live.len() - 1)];
-    // the noise floor estimate is the speech level itself when a recording is almost all speech,
-    // so the threshold is also capped relative to the loud end
     let thr = (noise * 3.0).max(0.08 * p95).min(0.2 * p95).max(0.002);
 
-    // speech regions, bridged over short pauses
     let bridge = (BRIDGE_MS / FRAME_MS) as usize;
     let mut regions: Vec<(u64, u64)> = vec![];
     let (mut start, mut last_active): (Option<usize>, usize) = (None, 0);
@@ -156,7 +113,6 @@ pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
     }
     regions.retain(|(s, e)| e - s >= MIN_SPEECH_MS);
 
-    // pack neighbours into chunks of about TARGET_CHUNK_MS
     let mut packed: Vec<(u64, u64)> = vec![];
     for (s, e) in regions {
         match packed.last_mut() {
@@ -165,7 +121,6 @@ pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
         }
     }
 
-    // cut over-long speech at the quietest frame of the last 8 s of the window
     let mut cut: Vec<(u64, u64)> = vec![];
     for (s, e) in packed {
         let mut cur = s;
@@ -182,7 +137,6 @@ pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
         cut.push((cur, e));
     }
 
-    // context padding without overlapping the neighbours
     let mut out: Vec<(u64, u64)> = Vec::with_capacity(cut.len());
     let mut prev_end = 0u64;
     for (i, (s, e)) in cut.iter().enumerate() {
@@ -198,12 +152,6 @@ pub fn plan_chunks(rms: &[f32]) -> Vec<(u64, u64)> {
     out
 }
 
-// ---------------------------------------------------------------------------------------
-// Text filter
-// ---------------------------------------------------------------------------------------
-
-/// The text of a chunk if it can be trusted: not damaged («�»), no letter outside the call's
-/// languages, no Whisper repetition loop, a plausible amount of speech for the audio length.
 pub fn filter_text(raw: &str, chunk_ms: u64, allowed: &[String]) -> Option<String> {
     if text::has_replacement(raw) {
         return None;
@@ -215,7 +163,6 @@ pub fn filter_text(raw: &str, chunk_ms: u64, allowed: &[String]) -> Option<Strin
     if !allowed.is_empty() && text::foreign_letter_count(&t, allowed) > 0 {
         return None;
     }
-    // more than ~40 characters a second is not speech
     if t.chars().count() as u64 * 1000 > chunk_ms.max(1_000) * 40 {
         return None;
     }
@@ -234,11 +181,6 @@ pub fn filter_text(raw: &str, chunk_ms: u64, allowed: &[String]) -> Option<Strin
     Some(t)
 }
 
-// ---------------------------------------------------------------------------------------
-// The pass
-// ---------------------------------------------------------------------------------------
-
-/// Runs the pass over `sources`. Returns the pieces in time order, or `Cancelled`.
 pub fn run(
     sources: &mut [(Stream, &mut dyn PcmSource)],
     tr: &mut dyn Transcriber,
@@ -309,11 +251,6 @@ pub fn run(
     Ok(Outcome::Done(pieces))
 }
 
-// ---------------------------------------------------------------------------------------
-// Local engine
-// ---------------------------------------------------------------------------------------
-
-/// Whisper in the sidecar worker (`lowk-stt-worker correct`), one chunk at a time.
 pub struct WhisperBatch {
     spec: SidecarSpec,
     conn: Option<Conn>,
@@ -323,7 +260,6 @@ pub struct WhisperBatch {
 
 impl WhisperBatch {
     pub fn new(mut spec: SidecarSpec) -> Self {
-        // an offline pass never competes with a live call: lowest priority
         spec.nice = spec.nice.max(19);
         Self {
             spec,
@@ -398,14 +334,6 @@ impl Drop for WhisperBatch {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Cloud engine
-// ---------------------------------------------------------------------------------------
-
-/// Which engine a pass uses. Cloud needs an explicit setting and a folder that allows the cloud:
-/// a local-only folder is REFUSED (`LocalOnlyBlocked`) for a manual run; the automatic run after a
-/// recording quietly uses the local engine instead (the user never asked for that call to leave
-/// the machine, and a local pass is always allowed).
 pub fn pick_backend(want_cloud: bool, folder_allows_cloud: bool, automatic: bool) -> Result<RetxBackend> {
     match (want_cloud, folder_allows_cloud) {
         (false, _) => Ok(RetxBackend::Local),
@@ -419,7 +347,6 @@ pub fn pick_backend(want_cloud: bool, folder_allows_cloud: bool, automatic: bool
 
 const DEEPGRAM_LISTEN: &str = "https://api.deepgram.com/v1/listen";
 
-/// `language=<one>` for a single call language, else `multi` (same rule as the live engine).
 pub fn deepgram_query(langs: &[String]) -> String {
     let lang = match langs {
         [one] => one.as_str(),
@@ -447,8 +374,6 @@ fn wav16(pcm: &[f32]) -> Vec<u8> {
     v
 }
 
-/// Deepgram Nova-3 pre-recorded API, one request per chunk. The key is held privately and sent
-/// only in the `Authorization` header; it is never logged or put in an error.
 pub struct DeepgramBatch {
     key: String,
     endpoint: String,
@@ -520,7 +445,6 @@ impl Transcriber for DeepgramBatch {
                         .unwrap_or("")
                         .to_owned());
                 }
-                // a rejected key is final; the message never contains the key
                 Err(ureq::Error::StatusCode(c @ (401 | 403))) => {
                     return Err(AppError::new(ErrorCode::ApiKeyMissing)
                         .with_detail(format!("deepgram rejected the key (HTTP {c})")));
@@ -546,7 +470,6 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    /// 20 ms RMS frames: `(seconds, level)` runs.
     fn rms(runs: &[(f32, f32)]) -> Vec<f32> {
         runs.iter()
             .flat_map(|(s, l)| std::iter::repeat_n(*l, (s * 50.0) as usize))
@@ -555,7 +478,6 @@ mod tests {
 
     #[test]
     fn chunks_follow_speech_pad_it_and_stay_under_the_cap() {
-        // 2 s quiet, 5 s speech, 0.4 s pause (bridged), 3 s speech, 6 s quiet, 40 s unbroken speech with one dip
         let r = rms(&[
             (2.0, 0.001),
             (5.0, 0.1),
@@ -569,18 +491,15 @@ mod tests {
         ]);
         let c = plan_chunks(&r);
         assert_eq!(c.len(), 3, "{c:?}");
-        // first chunk: speech 2.0..10.4 s plus 300 ms of context each side
         assert_eq!(c[0], (1_700, 10_700));
         for (s, e) in &c {
             assert!(e - s <= MAX_CHUNK_MS + 2 * PAD_MS, "{s}..{e}");
         }
-        // the long speech is cut at its quiet dip, not mid-word
         let dip_ms = (2.0 + 5.0 + 0.4 + 3.0 + 6.0 + 20.0) * 1000.0;
         assert!(
             ((c[1].1 as f32) - dip_ms).abs() < 700.0,
             "cut near the dip: {c:?}"
         );
-        // chunks never overlap
         assert!(c.windows(2).all(|w| w[0].1 <= w[1].0));
     }
 
@@ -635,7 +554,6 @@ mod tests {
         );
     }
 
-    /// Answers `f(len_of_pcm)` per call and records what it saw.
     struct Fake {
         calls: RefCell<Vec<(usize, Option<String>)>>,
         released: usize,
@@ -664,7 +582,6 @@ mod tests {
         }
     }
 
-    /// 40 s Me stream: speech at 1..6 s and 20..25 s; System: speech at 10..14 s.
     fn sources() -> (MemSource, MemSource) {
         let sig = |spans: &[(usize, usize)]| {
             let mut v = vec![0.0005f32; 40 * 16_000];
@@ -746,7 +663,7 @@ mod tests {
         let p = || false;
         let mut prog = |d: u64, _t: u64| {
             if d > 0 {
-                cancel.store(true, Ordering::SeqCst); // the user presses Cancel after the first chunk
+                cancel.store(true, Ordering::SeqCst);
             }
         };
         let mut pc = |_: bool| {};
@@ -765,7 +682,6 @@ mod tests {
         let polls = AtomicUsize::new(0);
         let mut tr = Fake::new(|_, _| Ok("ok".into()));
         let c = || false;
-        // a recording starts after the first chunk and lasts for 6 polls
         let p = || {
             if recording.load(Ordering::SeqCst) {
                 if polls.fetch_add(1, Ordering::SeqCst) >= 6 {
@@ -816,13 +732,11 @@ mod tests {
             [true, false, true]
         );
 
-        // four failures in a row = the engine is gone
         let (mut me, mut sys) = sources();
         let mut dead = Fake::new(|_, _| Err(AppError::new(ErrorCode::SttEngine)));
         let mut many = MemSource(vec![0.3; 16_000 * 4]);
         let _ = (&mut me, &mut sys);
         let mut srcs: Vec<(Stream, &mut dyn PcmSource)> = vec![(Stream::Me, &mut many)];
-        // one 4 s chunk only: below the abort threshold, so it is a piece with no text
         let Outcome::Done(v) =
             run(&mut srcs, &mut dead, &[], &mut hooks(&c, &p, &mut prog, &mut pc)).unwrap()
         else {
@@ -841,7 +755,6 @@ mod tests {
         assert_eq!(e.code, ErrorCode::SttEngine);
     }
 
-    /// One-shot HTTP server: returns the request head (lowercased) and replies with `body`.
     fn serve(status: u16, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/listen", l.local_addr().unwrap());

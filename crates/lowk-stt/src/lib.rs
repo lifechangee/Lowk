@@ -1,7 +1,3 @@
-//! Speech-to-text: engine traits, registry, sidecar host (local Nemotron via the ggml
-//! worker), cloud websocket adapters (Soniox, Deepgram), model downloads, background
-//! Whisper correction and latency diagnostics. Heavy runtimes live in the out-of-process
-//! worker (`workers/lowk-stt-worker`), so this crate builds and tests everywhere.
 use lowk_types::*;
 use std::sync::Arc;
 
@@ -32,28 +28,19 @@ pub struct BenchResult {
 pub trait SttEngine: Send {
     fn descriptor(&self) -> &EngineDescriptor;
     fn start(&mut self, cfg: &SttConfig, sink: Arc<dyn SttSink>) -> Result<()>;
-    /// Non-blocking; the engine owns its queue/thread/socket.
     fn push(&mut self, frame: &Frame16k) -> Result<()>;
-    /// Force-final the open utterance (asynchronous: the final arrives through the sink).
     fn flush(&mut self) -> Result<()>;
-    /// Blocks until the engine has delivered everything it still owes, then releases it.
     fn stop(&mut self) -> Result<()>;
     fn backlog_ms(&self) -> u32;
-    /// Algorithmic look-ahead of the model (on top of `emit_lag` in word-to-screen).
     fn lookahead_ms(&self) -> u32 {
         0
     }
-    /// Latency counters for the debug page.
     fn stats(&self) -> Option<StreamDiag> {
         None
     }
-    /// False while the engine is still loading its model (local sidecars: seconds on a cold
-    /// start). Audio pushed meanwhile is queued, not lost.
     fn is_ready(&self) -> bool {
         true
     }
-    /// Compute backend a local worker reported (`cpu`, `vulkan`, `metal`, ...); `None` for cloud engines
-    /// or before the worker is ready.
     fn backend(&self) -> Option<String> {
         None
     }
@@ -64,11 +51,9 @@ pub trait SttEngineFactory: Send + Sync {
     fn fitness(&self, hw: &HwInfo) -> Fitness;
     fn create(&self, stream: Stream) -> Result<Box<dyn SttEngine>>;
     fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec>;
-    /// Assets present in app data (always true for cloud / fake).
     fn installed(&self) -> bool {
         self.assets().is_empty()
     }
-    /// Downloads missing assets; progress per file.
     fn install(
         &self,
         _cancel: &std::sync::atomic::AtomicBool,
@@ -82,7 +67,6 @@ pub trait SttEngineFactory: Send + Sync {
     fn license_url(&self) -> String {
         String::new()
     }
-    /// False when the program that runs the engine cannot be found (local sidecars).
     fn runtime_available(&self) -> bool {
         true
     }
@@ -111,8 +95,6 @@ impl EngineRegistry {
             .create(stream)
     }
 
-    /// Engine the hardware check picks: the first local engine when the machine can run
-    /// one, otherwise the user's cloud vendor (or the first cloud engine).
     pub fn recommended(&self, rep: &HwReport, cloud_vendor: &str) -> Option<String> {
         let rec = lowk_platform::hw::recommend(rep);
         if rec.local() {
@@ -136,7 +118,6 @@ impl EngineRegistry {
             .map(|f| f.descriptor().id)
     }
 
-    /// Rows for the engine picker.
     pub fn infos(&self, rep: &HwReport, cloud_vendor: &str) -> Vec<EngineInfo> {
         let rec = self.recommended(rep, cloud_vendor);
         self.factories
@@ -183,9 +164,6 @@ fn fake_descriptor() -> EngineDescriptor {
     }
 }
 
-/// Emits a `Partial` every [`FAKE_PARTIAL_EVERY`] pushed frames (rev 0, 1, ...)
-/// and one `Final` (next rev) on `flush`; for contract tests.
-/// Frames between two partials of [`FakeEngine`].
 pub const FAKE_PARTIAL_EVERY: u64 = 10;
 
 pub struct FakeEngine {
@@ -275,8 +253,6 @@ impl SttEngine for FakeEngine {
     }
 }
 
-/// Factory for [`FakeEngine`] (id `fake`); lets sessions run before real
-/// backends exist.
 #[derive(Default)]
 pub struct FakeEngineFactory;
 impl SttEngineFactory for FakeEngineFactory {
@@ -341,7 +317,7 @@ mod tests {
             e.push(&f).unwrap();
         }
         e.flush().unwrap();
-        e.flush().unwrap(); // nothing open: no extra event
+        e.flush().unwrap();
         let evs = sink.events.lock().unwrap();
         let kinds: Vec<_> = evs.iter().map(|x| (x.utt, x.rev, x.kind)).collect();
         assert_eq!(
