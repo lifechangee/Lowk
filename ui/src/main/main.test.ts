@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { en, ru } from '../lib/i18n';
-import { mergePatch } from './api/mock';
+import { mergePatch } from './merge';
 import { ACTIONS_EXTRA, ACTIONS_PRIMARY, bindFor, bindWarnings, defaultBinds, formatTrigger, orphanTemplateBinds, templateSlot, triggerEquals, triggerFromKeyEvent, triggerFromMouse, withBind } from './binds';
 import { parse } from './router.svelte';
 import { greeting } from './fmt';

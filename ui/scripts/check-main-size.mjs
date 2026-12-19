@@ -2,7 +2,7 @@
 // (shared chunks) loads with it. This follows main.html -> entry -> its static imports (never `import()`), and checks
 // the gzip sum. Lazy screens (settings, call page, ...) are separate chunks and do not count; if the sum grows back,
 // move the new code behind `import()` (see src/main/lazy.ts) instead of raising the limit.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const files = closure(dist);
   const total = [...files.values()].reduce((a, b) => a + b, 0);
   for (const [f, n] of files) console.log(`  ${(n / 1000).toFixed(2).padStart(7)} kB  ${f}`);
+  const leaked = readdirSync(join(dist, 'assets')).filter((f) => f.endsWith('.js') && readFileSync(join(dist, 'assets', f), 'utf8').includes('Быстрый созвон с подрядчиком'));
+  if (leaked.length) {
+    console.error(`demo fixtures leaked into the production build: ${leaked.join(', ')}`);
+    process.exit(1);
+  }
   const kb = total / 1000;
   console.log(`main window first load (entry + static chunks, gzip): ${kb.toFixed(2)} kB of ${LIMIT_KB} kB`);
   if (kb > LIMIT_KB) {
