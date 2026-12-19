@@ -45,6 +45,8 @@ fn payload(ev: &AppEvent) -> Value {
         AppEvent::SttLoading(l) => json!({ "loading": l }),
         AppEvent::EngineProgress(e) => v(serde_json::to_value(e)),
         AppEvent::AudioNotice(k) => json!({ "kind": k }),
+        AppEvent::SttBehind(b) => v(serde_json::to_value(b)),
+        AppEvent::Notice(code) => json!({ "code": code }),
         AppEvent::Ingest(e) => v(serde_json::to_value(e)),
         AppEvent::Index(e) => v(serde_json::to_value(e)),
         AppEvent::Summary(e) => v(serde_json::to_value(e)),
@@ -58,7 +60,7 @@ fn targets(ev: &AppEvent) -> &'static [&'static str] {
     match ev {
         AppEvent::Overlay(_) => &[OVERLAY],
         AppEvent::Session(_) | AppEvent::Stealth(_) => &[OVERLAY, MAIN, PILL],
-        AppEvent::Bind(_) | AppEvent::Store(_) => &[MAIN],
+        AppEvent::Bind(_) | AppEvent::Store(_) | AppEvent::Notice(_) => &[MAIN],
         AppEvent::Ingest(_) | AppEvent::Index(_) | AppEvent::Summary(_) | AppEvent::Retx(_) => &[MAIN],
         _ => &[OVERLAY, MAIN],
     }

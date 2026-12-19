@@ -81,6 +81,8 @@ export class OverlayStore {
   sttLoading = $state(false);
   /** The captured app's audio is gone and could not be re-acquired (`audio://notice`); cleared when it returns. */
   audioLost = $state(false);
+  sttBehind = $state(0);
+  sttDropped = $state(false);
   answer = $state('');
   streaming = $state(false);
   cancelled = $state(false);

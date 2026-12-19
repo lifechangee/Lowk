@@ -31,6 +31,8 @@ pub enum AppEvent {
     EngineProgress(EngineProgress),
     /// The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back.
     AudioNotice(AudioNotice),
+    SttBehind(SttBehind),
+    Notice(ErrorCode),
     /// A document moved through ingest (`doc://progress`).
     Ingest(IngestProgress),
     /// Index counters / semantic state changed (`index://status`).
@@ -74,6 +76,8 @@ impl AppEvent {
             AppEvent::SttLoading(_) => STT_LOADING,
             AppEvent::EngineProgress(_) => ENGINE_PROGRESS,
             AppEvent::AudioNotice(_) => AUDIO_NOTICE,
+            AppEvent::SttBehind(_) => STT_BEHIND,
+            AppEvent::Notice(_) => APP_NOTICE,
             AppEvent::Ingest(_) => DOC_PROGRESS,
             AppEvent::Index(_) => INDEX_STATUS,
             AppEvent::Summary(_) => SUMMARY_EVENT,

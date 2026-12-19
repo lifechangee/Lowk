@@ -18,7 +18,7 @@
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{sync_channel, Receiver};
 use transcribe_cpp::{
     Backend, Model, ModelOptions, ParakeetStreamOptions, RunOptions, SessionOptions, StreamExtension,
     StreamOptions, WhisperRunOptions,
@@ -203,8 +203,10 @@ fn i16_to_f32(b: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+const READER_QUEUE_FRAMES: usize = 15_000;
+
 fn spawn_reader() -> Receiver<Msg> {
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(READER_QUEUE_FRAMES);
     std::thread::spawn(move || {
         let mut r = BufReader::with_capacity(1 << 16, std::io::stdin().lock());
         loop {

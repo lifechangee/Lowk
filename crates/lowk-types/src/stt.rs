@@ -259,6 +259,13 @@ pub struct StreamDiag {
     pub final_lag: Percentiles,
     pub backlog_ms: u32,
     pub restarts: u32,
+    pub dropped_frames: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SttBehind {
+    pub seconds: u32,
+    pub dropped: bool,
 }
 
 /// `stt_diagnostics` payload.

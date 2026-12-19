@@ -112,6 +112,9 @@
   </div>
   {/if}
   <span class="sp"></span>
+  {#if store.sttBehind > 0}
+    <span class="ping" class:warn={store.sttBehind >= 15} data-blk data-testid="stt-ping" role="status" aria-label={ot('overlay.pingTitle', lang, { n: store.sttBehind })} title={ot('overlay.pingTitle', lang, { n: store.sttBehind })}>{ot('overlay.pingShort', lang, { n: store.sttBehind })}</span>
+  {/if}
   {#if store.captureVisible}
     <!-- B8: the overlay is visible to screen capture (user setting): a persistent amber badge, in flow, never over controls -->
     <span class="cvis" data-blk data-testid="ov-capture-badge" role="status" aria-label={ot('overlay.captureVisible', lang)} title={`${ot('overlay.captureVisible', lang)}. ${ot('overlay.captureVisible.hint', lang)}`}><i></i><span class="lbl">{ot('overlay.captureVisible', lang)}</span></span>

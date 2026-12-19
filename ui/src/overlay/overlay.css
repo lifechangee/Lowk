@@ -132,6 +132,12 @@
   background: rgba(245, 165, 36, 0.16); border: 1px solid rgba(245, 165, 36, 0.7); color: var(--tx);
   font-size: 11px; line-height: 16px; font-weight: 600; text-shadow: none; white-space: nowrap;
 }
+.ping {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; flex: none;
+  background: var(--chip); border: 1px solid var(--chipbd); color: var(--tx);
+  font-size: 11px; line-height: 16px; font-weight: 600; text-shadow: none; white-space: nowrap;
+}
+.ping.warn { background: rgba(245, 165, 36, 0.16); border-color: rgba(245, 165, 36, 0.7); }
 .cvis.dot { padding: 2px 7px; gap: 0; }
 .cvis.dot .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cvis i { width: 6px; height: 6px; border-radius: 50%; background: #f5a524; flex: none; }

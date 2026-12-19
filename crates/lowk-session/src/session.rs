@@ -3,6 +3,7 @@
 use crate::bus::EventBus;
 use crate::deps::{AskPhases, CallRecorder, HintRequest, SessionDeps};
 use crate::echo::EchoGuard;
+use crate::lazy_engine::LazyEngine;
 use crate::qa::{ClosedAnswer, QaOutput, QaTracker};
 use crate::replay::{rebase, Pacer, ReplayItem, ReplayKind, ReplaySource};
 use crate::transcript::{Applied, TranscriptBuf};
@@ -20,6 +21,18 @@ use std::time::{Duration, Instant};
 const NS_PER_MS: u64 = 1_000_000;
 /// Journal -> `.md` cadence (call time).
 const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
+
+const BEHIND_POLL: Duration = Duration::from_secs(1);
+const BEHIND_SHOW_MS: u32 = 3_000;
+const BEHIND_HIDE_MS: u32 = 2_000;
+
+pub(crate) fn behind_state(prev: SttBehind, backlog_ms: u32, dropped: bool) -> SttBehind {
+    let limit = if prev.seconds > 0 { BEHIND_HIDE_MS } else { BEHIND_SHOW_MS };
+    SttBehind {
+        seconds: if backlog_ms >= limit { (backlog_ms + 500) / 1000 } else { 0 },
+        dropped: prev.dropped || dropped,
+    }
+}
 
 /// How much of the transcript «Зафиксировать» keeps.
 pub const PIN_WINDOW_S: u32 = 60;
@@ -94,6 +107,7 @@ struct Core {
     /// Start of the transcript range the next Q&A covers (call-relative ns base).
     range_from: MonoNs,
     last_materialize: MonoNs,
+    materialize_failing: bool,
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
     /// Folder of the call being recorded (retrieval scope, local-only policy).
@@ -142,6 +156,7 @@ impl Core {
             llm_cursor: 0,
             range_from: 0,
             last_materialize: 0,
+            materialize_failing: false,
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
             folder: FolderRef::Unsorted,
@@ -1093,7 +1108,18 @@ impl Inner {
 
         let mut engines = HashMap::new();
         for stream in [Stream::Me, Stream::System] {
-            let mut eng = self.deps.stt.create(&engine_id, stream)?;
+            let mut eng = if stream == Stream::Me && !self.mic_on.load(Ordering::SeqCst) {
+                let registry = self.deps.stt.clone();
+                let id = engine_id.clone();
+                let desc = registry
+                    .factory(&engine_id)
+                    .map(|f| f.descriptor())
+                    .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("no stt engine"))?;
+                Box::new(LazyEngine::new(desc, stream, Box::new(move || registry.create(&id, stream))))
+                    as Box<dyn SttEngine>
+            } else {
+                self.deps.stt.create(&engine_id, stream)?
+            };
             eng.start(
                 &SttConfig {
                     stream,
@@ -1106,7 +1132,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
-        self.watch_engine_loading(&engines);
+        self.watch_engines(&engines);
 
         // Background correction (engine #2): local engines only, never required.
         let local = self
@@ -1198,18 +1224,17 @@ impl Inner {
     }
 
     /// Publishes `AppEvent::SttLoading` while a local engine is still loading its model (a cold
-    /// start takes seconds). Captured audio is queued by the engine meanwhile, so nothing is lost
-    /// and the subtitles start the moment the model is up. Ends with the session.
-    fn watch_engine_loading(self: &Arc<Self>, engines: &Engines) {
-        if engines.values().all(|e| e.lock().unwrap().is_ready()) {
-            return;
-        }
+    /// start takes seconds) and `AppEvent::SttBehind` while the transcript trails the speech. Captured
+    /// audio is queued by the engine meanwhile, so nothing is lost. Ends with the session.
+    fn watch_engines(self: &Arc<Self>, engines: &Engines) {
         let me = Arc::downgrade(self);
         let engines = Arc::downgrade(engines);
         let spawned = std::thread::Builder::new()
             .name("lowk-stt-loading".into())
             .spawn(move || {
                 let mut shown = false;
+                let mut behind = SttBehind::default();
+                let mut checked: Option<Instant> = None;
                 loop {
                     let (Some(i), Some(es)) = (me.upgrade(), engines.upgrade()) else {
                         break;
@@ -1221,6 +1246,19 @@ impl Inner {
                         i.core().stt_loading = loading;
                         i.bus.emit(AppEvent::SttLoading(loading));
                     }
+                    if alive && checked.is_none_or(|t| t.elapsed() >= BEHIND_POLL) {
+                        checked = Some(Instant::now());
+                        let (backlog_ms, dropped) = es.values().fold((0, false), |(b, d), e| {
+                            let e = e.lock().unwrap();
+                            let lost = e.stats().is_some_and(|s| s.dropped_frames > 0);
+                            (b.max(e.backlog_ms()), d || lost)
+                        });
+                        let next = behind_state(behind, backlog_ms, dropped);
+                        if next != behind {
+                            behind = next;
+                            i.bus.emit(AppEvent::SttBehind(next));
+                        }
+                    }
                     if !alive {
                         break;
                     }
@@ -1229,7 +1267,7 @@ impl Inner {
                 }
             });
         if let Err(e) = spawned {
-            tracing::warn!(?e, "cannot watch engine loading");
+            tracing::warn!(?e, "cannot watch the speech engines");
         }
     }
 
@@ -1520,9 +1558,14 @@ impl Inner {
                 }
                 if ev.t_emit_ns >= c.last_materialize + MATERIALIZE_EVERY_NS {
                     c.last_materialize = ev.t_emit_ns;
-                    if let Some(r) = c.recorder.as_mut() {
-                        let _ = r.materialize();
+                    let failed = c.recorder.as_mut().and_then(|r| r.materialize().err());
+                    if let Some(err) = &failed {
+                        tracing::warn!(?err, "call file write failed");
                     }
+                    if failed.is_some() && !c.materialize_failing {
+                        out.events.push(AppEvent::Notice(ErrorCode::Io));
+                    }
+                    c.materialize_failing = failed.is_some();
                 }
             }
         }

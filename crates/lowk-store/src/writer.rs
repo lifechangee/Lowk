@@ -563,8 +563,8 @@ impl CallWriter {
     pub fn finish_at(mut self, ended: String) -> Result<CallMeta> {
         self.m.doc.fm.duration_s = diff_secs(&self.m.doc.fm.started, &ended).or(Some(0));
         self.m.doc.fm.ended = Some(ended.clone());
-        self.append(&Line::End { ended })?;
         self.materialize()?;
+        self.append(&Line::End { ended })?;
         self.done = true;
         let _ = fs::remove_file(&self.journal_path);
         self.v.live.lock().remove(&self.id);
@@ -845,6 +845,19 @@ mod segment_tests {
             "{text}"
         );
         assert!(recovered.duration_s.unwrap_or_default().abs_diff(5) <= 2);
+    }
+
+    #[test]
+    fn a_failed_final_write_leaves_the_journal_recoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::create_in(dir.path()).unwrap();
+        let writer = vault.begin_call(test_call()).unwrap();
+        let id = writer.id();
+        fs::remove_file(&writer.path).unwrap();
+        fs::create_dir_all(writer.path.join("blocker")).unwrap();
+        assert!(writer.finish_at("2026-11-04T13:05:00Z".into()).is_err());
+        let listed: Vec<Ulid> = vault.recoverable_calls().unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(listed, vec![id]);
     }
 
     fn recover_silent_tail(engine: &str) -> u64 {

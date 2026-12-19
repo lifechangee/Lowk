@@ -418,6 +418,7 @@ export function attachEvents(): void {
     const code = e.code ?? 'stt_engine';
     ui.notify(tm(`error.${code}` as Key));
   });
+  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key)));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   // go home even when the library reload fails (e.g. the vault is busy writing the just-ended call)
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });

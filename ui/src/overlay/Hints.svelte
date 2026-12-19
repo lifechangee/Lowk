@@ -23,6 +23,8 @@
   <div class="hints r2">
     {#if store.toast}
       <span class="toast" role="status" data-blk>{store.toast}</span>
+    {:else if store.sttDropped}
+      <span class="toast amber" role="alert" data-testid="stt-dropped" data-blk>{ot('overlay.sttDropped', lang)}</span>
     {:else if store.audioLost}
       <span class="toast amber" role="alert" data-testid="audio-lost" data-blk>{ot('overlay.audioLost', lang)}</span>
     {:else if store.mode === 'moving'}

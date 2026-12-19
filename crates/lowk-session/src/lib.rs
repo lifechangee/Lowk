@@ -4,6 +4,7 @@
 mod bus;
 mod deps;
 mod echo;
+mod lazy_engine;
 mod qa;
 mod replay;
 mod session;
