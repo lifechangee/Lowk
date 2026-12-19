@@ -1961,7 +1961,7 @@ impl lowk_stt::SttEngineFactory for CountingFactory {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         lowk_stt::FakeEngineFactory.create(stream)
     }
-    fn assets(&self) -> Vec<lowk_stt::DownloadSpec> {
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
         vec![]
     }
 }
@@ -2042,7 +2042,7 @@ impl lowk_stt::SttEngineFactory for BehindFactory {
     fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
         Ok(Box::new(Behind(lowk_stt::FakeEngine::new(stream), self.0)))
     }
-    fn assets(&self) -> Vec<lowk_stt::DownloadSpec> {
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
         vec![]
     }
 }
