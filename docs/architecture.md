@@ -128,3 +128,10 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - The in-repo worker fallback is compiled only with `debug_assertions` and can be turned off with `LOWK_NO_DEV_WORKER=1` (QA proves the bundled lookup that way). Dev API keys are honoured only in debug builds or with `LOWK_DEV_KEYS=1`.
 - Whisper correction (`corrector.rs`) never blocks the live stream: jobs are skipped when the queue is full, and a corrected text replaces the live one only when it is not damaged (letters outside the call's languages, empty or truncated text); otherwise the live text stays.
 - Re-transcription cuts audio with an energy VAD (regions bridged over short pauses, packed up to about 22 s and never beyond Whisper's 30 s window) and returns pieces the caller merges into a new transcript revision. A local-only folder refuses a manual cloud run; the automatic run after a recording uses the local engine instead. API keys travel only in the `Authorization` header and are never logged or put in an error.
+
+### lowk-index
+
+- The index is a rebuildable projection of the vault: it never reads the vault, the app feeds it `IndexItem`s. An unknown (newer or corrupt) schema is dropped and rebuilt.
+- Local-only policy: chunks of folders with `allow_cloud = false` are never embedded by a cloud embedder, and retrieval for such a folder never sends its query to one. The embedder id is stored with every vector; a change drops the vectors and re-embeds in the background while full-text search keeps working.
+- Chunks never cross a `lowk-image` / `lowk-qa` callout (those become their own chunks). The current call is excluded from retrieval (it is the live delta), and `qa` chunks are down-weighted.
+- The local embedder runs `llama-server --embedding` on a free loopback port and never goes through a proxy; its stderr tail goes to the log, never into the error shown to the user. Loading the model from a cold disk can take long, so the readiness wait is generous.

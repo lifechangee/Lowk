@@ -1,16 +1,7 @@
-//! Markdown (call transcripts and converted documents) -> chunks.
-//!
-//! * Transcript: windows of 100-300 tokens cut on turn boundaries (or a pause), one turn of
-//!   overlap, never across a `lowk-image` / `lowk-qa` callout (those become their own chunks).
-//! * Documents and user sections: by headings, 300-500 tokens, tables kept whole, `<!-- p:N -->`
-//!   markers become the page of the chunk.
-//! * Chunk ids are `blake3(file id, text, n-th duplicate)`: byte-stable across reindexes and not
-//!   shifted by an edit elsewhere in the file.
 use crate::text::estimate_tokens;
 use lowk_types::{ChunkKind, IndexItemKind};
 use std::collections::HashMap;
 
-/// Bump to force a re-chunk of everything.
 pub const CHUNKER_VER: u32 = 1;
 
 const SPEECH_MAX: u32 = 300;
@@ -27,9 +18,7 @@ pub struct Chunk {
     pub start_s: Option<u32>,
     pub page: Option<u32>,
     pub heading_path: Vec<String>,
-    /// Text shown to users and sent to the model (speech keeps `Label: ` prefixes).
     pub text: String,
-    /// Text that is stemmed into FTS (no speaker labels).
     pub index_text: String,
     pub n_tokens: u32,
 }
@@ -93,7 +82,6 @@ fn strip_frontmatter(md: &str) -> &str {
     t
 }
 
-/// `HH:MM:SS` (hours may exceed two digits) or `MM:SS`.
 pub fn parse_hms(s: &str) -> Option<u32> {
     let parts: Vec<&str> = s.trim().split(':').collect();
     let n: Vec<u32> = parts.iter().map(|p| p.parse().ok()).collect::<Option<_>>()?;
@@ -166,7 +154,6 @@ impl<'a> Parser<'a> {
         while i < lines.len() {
             let line = lines[i];
             let t = line.trim_end();
-            // --- structure that ends a paragraph
             if t.trim().is_empty() {
                 self.end_para(&mut para);
                 i += 1;
@@ -191,7 +178,6 @@ impl<'a> Parser<'a> {
                 if lvl > 1 || self.kind == IndexItemKind::Doc {
                     self.headings.push((lvl, h.to_string()));
                 } else if lvl == 1 {
-                    // `# Title` of a call repeats the title; keep it out of the path.
                 }
                 self.in_transcript = self.kind == IndexItemKind::Call && is_transcript_heading(h);
                 i += 1;
@@ -203,7 +189,6 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if let Some(rest) = t.trim_start().strip_prefix("> [!") {
-                // callout: header line + following `>` lines
                 self.end_para(&mut para);
                 let (ckind, attrs) = rest.split_once(']').unwrap_or((rest, ""));
                 let ckind = ckind.trim().to_lowercase();
@@ -225,7 +210,6 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 if self.in_transcript {
-                    // continuation of the previous turn (hand edits)
                     if let Some(last) = self.turns.last_mut() {
                         last.text.push(' ');
                         last.text.push_str(t.trim());
@@ -274,7 +258,6 @@ impl<'a> Parser<'a> {
             "lowk-qa" => ChunkKind::Qa,
             "lowk-image" => ChunkKind::Image,
             _ => {
-                // an ordinary callout is user text
                 for l in body {
                     self.add_para(l.clone());
                 }
@@ -301,7 +284,6 @@ impl<'a> Parser<'a> {
         if text.is_empty() {
             return;
         }
-        // an overlong monologue is cut into sentence groups
         for piece in split_long(&text, SPEECH_MAX) {
             let tokens = estimate_tokens(&piece) + estimate_tokens(&label);
             let pause = match (self.turns.last().and_then(|x| x.t), t) {
@@ -415,7 +397,6 @@ impl<'a> Parser<'a> {
             self.para_tokens += total;
             return;
         }
-        // keep the header (first two rows) on every part
         let head: Vec<&str> = rows.iter().take(2).copied().collect();
         let head_tk: u32 = head.iter().map(|r| estimate_tokens(r)).sum();
         self.flush_doc();
@@ -470,7 +451,6 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     Some((n, rest.trim()))
 }
 
-/// Splits `text` into pieces of at most `max` tokens, on sentence ends, then on words.
 fn split_long(text: &str, max: u32) -> Vec<String> {
     if estimate_tokens(text) <= max {
         return vec![text.to_string()];
@@ -550,7 +530,6 @@ mod tests {
         let img = ch.iter().find(|c| c.kind == ChunkKind::Image).unwrap();
         assert_eq!(img.start_s, Some(480));
         assert!(img.text.contains("Roadmap"));
-        // the last turn comes after the image and is its own window
         assert!(ch.last().unwrap().text.contains("Спасибо"));
     }
 

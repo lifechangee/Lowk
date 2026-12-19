@@ -1,5 +1,3 @@
-//! Cloud embeddings over an OpenAI-compatible `/embeddings` endpoint (OpenRouter by default).
-//! The key is passed in by the app (never read from the keychain here, never logged).
 use super::{truncate, Embedder};
 use lowk_types::{AppError, ErrorCode, Result};
 use std::time::Duration;
@@ -16,7 +14,6 @@ pub struct CloudEmbedder {
 }
 
 impl CloudEmbedder {
-    /// `dim` is the size stored in the index (leading values of the vector are kept).
     pub fn new(base_url: &str, api_key: &str, model: &str, dim: usize) -> Self {
         Self {
             base: base_url.trim_end_matches('/').to_string(),
@@ -129,8 +126,6 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
-            // Read the whole request (headers + body) before answering: replying early and
-            // closing made the client see a connection reset instead of the status (flaky test).
             let mut req = Vec::new();
             let mut buf = [0u8; 8192];
             loop {

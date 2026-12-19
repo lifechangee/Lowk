@@ -1,7 +1,3 @@
-//! Vector half of the index behind a trait. The shipped implementation is a flat in-memory
-//! scan over int8-quantised vectors (one scale per vector): 100k x 512 is 51 MB and a query
-//! is a few milliseconds, so no ANN structure is needed at this scale.
-//! `sqlite-vec` can be slotted in behind the same trait if the scale ever demands it.
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
@@ -11,15 +7,12 @@ pub trait VectorIndex: Send + Sync {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// `id` is the chunk rowid, `file` its file (for filtering). `blob` is an encoded vector.
     fn upsert(&mut self, id: i64, file: i64, blob: &[u8]);
     fn remove(&mut self, id: i64);
     fn clear(&mut self);
-    /// Top `k` by cosine (vectors are unit length), restricted to `allow` files when given.
     fn search(&self, query: &[f32], k: usize, allow: Option<&HashSet<i64>>) -> Vec<(i64, f32)>;
 }
 
-/// Unit-normalises and quantises: `dim` i8 values followed by the f32 LE scale.
 pub fn encode(v: &[f32]) -> Vec<u8> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
     let max = v.iter().fold(0f32, |m, x| m.max(x.abs())) / norm;
@@ -71,7 +64,6 @@ impl Ord for F {
 }
 
 impl FlatI8 {
-    /// `q` is the query quantised to i8 with scale `qs`.
     fn scan(
         &self,
         lo: usize,
@@ -89,7 +81,6 @@ impl FlatI8 {
                 }
             }
             let row = &self.data[s * self.dim..(s + 1) * self.dim];
-            // i8 x i8 -> i32: autovectorises to widening multiply-accumulate (NEON / AVX2)
             let acc: i32 = row
                 .iter()
                 .zip(q)

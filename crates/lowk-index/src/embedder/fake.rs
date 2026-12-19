@@ -1,6 +1,3 @@
-//! Deterministic embedder for tests and benchmarks: hashed bag of stems and stem bigrams.
-//! It has no semantics beyond word overlap; tests that need "semantic" behaviour use
-//! `with_synonyms` to fold listed words onto one concept.
 use super::Embedder;
 use crate::text::words;
 use lowk_types::Result;
@@ -22,13 +19,11 @@ impl HashEmbedder {
             id: format!("hash-test-{dim}"),
         }
     }
-    /// Behaves like a cloud embedder for policy tests (`is_cloud`), and records what it was asked.
     pub fn pretend_cloud(mut self) -> Self {
         self.cloud = true;
         self.id.push_str("-cloud");
         self
     }
-    /// Words (stems are taken) in one group map to the same concept: a poor man's semantics.
     pub fn with_synonyms(mut self, groups: &[&[&str]]) -> Self {
         for g in groups {
             let canon = crate::text::stem_text(g[0]);

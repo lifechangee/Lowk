@@ -1,5 +1,3 @@
-//! Downloads EmbeddingGemma 2 (SHA-256 pinned, resumable) into a models directory.
-//!   cargo run --release -p lowk-index --example install_model -- <models dir>
 use lowk_index::embedder::{gemma_assets, GEMMA_ENGINE_ID};
 use lowk_platform::download::ModelStore;
 use std::path::PathBuf;

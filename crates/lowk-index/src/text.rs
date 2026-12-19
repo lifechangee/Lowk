@@ -1,8 +1,3 @@
-//! Tokenisation, RU+EN stemming and token estimates.
-//!
-//! FTS5 has no Russian stemmer, so text is stemmed here (Snowball) and the stems are what the
-//! FTS table holds. Tokens are cut at script boundaries (`Redis7` -> `redis`, `7`), so mixed
-//! RU/EN speech ("что значит EBITDA") matches in either script.
 use rust_stemmers::{Algorithm, Stemmer};
 use std::sync::OnceLock;
 
@@ -37,7 +32,6 @@ fn en() -> &'static Stemmer {
     S.get_or_init(|| Stemmer::create(Algorithm::English))
 }
 
-/// One word of the input: byte range in the source, lower-cased stem.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     pub start: usize,
@@ -48,14 +42,12 @@ pub struct Word {
 fn stem_word(w: &str, s: Script) -> String {
     let lower = w.to_lowercase();
     match s {
-        // е and ё are written interchangeably
         Script::Cyr => ru().stem(&lower.replace('ё', "е")).into_owned(),
         Script::Lat => en().stem(&lower).into_owned(),
         _ => lower,
     }
 }
 
-/// Splits `text` into stemmed words with their byte offsets.
 pub fn words(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
     let push = |out: &mut Vec<Word>, start: usize, end: usize, s: Script| {
@@ -90,7 +82,6 @@ pub fn words(text: &str) -> Vec<Word> {
     out
 }
 
-/// Stemmed text for the FTS table.
 pub fn stem_text(text: &str) -> String {
     let mut s = String::with_capacity(text.len());
     for (i, x) in words(text).iter().enumerate() {
@@ -230,8 +221,6 @@ const STOP: &[&str] = &[
     "ещё",
 ];
 
-/// Stems of the content words of a query (stop words dropped unless nothing else is left),
-/// deduplicated, order kept.
 pub fn query_stems(text: &str) -> Vec<String> {
     let all = words(text);
     let mut keep: Vec<String> = vec![];
@@ -252,8 +241,6 @@ pub fn query_stems(text: &str) -> Vec<String> {
     }
 }
 
-/// Rough token count used for chunk sizes and budgets (Cyrillic costs about 2.5 chars per
-/// token, Latin about 4).
 pub fn estimate_tokens(text: &str) -> u32 {
     let mut cyr = 0f32;
     let mut other = 0f32;
@@ -269,7 +256,6 @@ pub fn estimate_tokens(text: &str) -> u32 {
     ((cyr / 2.5 + other / 4.0).ceil() as u32).max(1)
 }
 
-/// UTF-16 offset of byte index `b` in `s`.
 pub fn utf16_offset(s: &str, b: usize) -> u32 {
     s[..b].encode_utf16().count() as u32
 }

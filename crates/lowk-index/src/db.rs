@@ -1,5 +1,3 @@
-//! SQLite schema. The file is a rebuildable projection of the vault: deleting it loses nothing
-//! (the app re-feeds items after `known()` comes back empty).
 use lowk_types::{AppError, ErrorCode, FolderRef, Result, Ulid};
 use rusqlite::Connection;
 use std::path::Path;
@@ -36,8 +34,6 @@ fn set_wal_mode(c: &Connection) -> Result<()> {
     }
 }
 
-/// Creates or migrates the schema. An unknown (newer or corrupt) schema is dropped and
-/// recreated: the index is only a cache of the vault.
 pub fn migrate(c: &Connection) -> Result<()> {
     c.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
     let result = migrate_in_transaction(c);

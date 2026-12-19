@@ -1,5 +1,3 @@
-//! The index: ingestion of `IndexItem`s, the embedding queue and status. Search lives in
-//! `search.rs`, retrieval in `retrieve.rs`.
 use crate::chunker::{chunk_markdown, CHUNKER_VER};
 use crate::db::{self, db_err, folder_key};
 use crate::embedder::SharedEmbedder;
@@ -31,18 +29,15 @@ pub(crate) struct Inner {
     wake: (Mutex<bool>, Condvar),
     pub(crate) last_error: Mutex<Option<AppError>>,
     pub(crate) ready_cache: Mutex<Option<(u64, bool)>>,
-    /// RRF weights (FTS, vectors) and the cosine floor, as f32 bits.
     pub(crate) tuning: [std::sync::atomic::AtomicU32; 3],
 }
 
-/// SQLite-backed hybrid index. Cheap to clone (shared state).
 #[derive(Clone)]
 pub struct Index {
     pub(crate) inner: Arc<Inner>,
 }
 
 impl Index {
-    /// Opens (or creates) `index.db` at `path`.
     pub fn open(path: &Path) -> Result<Self> {
         let w = db::open(path)?;
         db::migrate(&w)?;
@@ -69,14 +64,10 @@ impl Index {
         })
     }
 
-    /// Called (from the embedding thread) when the status changes noticeably.
     pub fn on_status(&self, f: StatusFn) {
         *self.inner.on_status.lock() = Some(f);
     }
 
-    /// Installs the embedder. Vectors of another model are dropped (re-embedded in the
-    /// background); FTS keeps working meanwhile. `None` plus a state = `Off` / `ModelMissing` /
-    /// `Failed`.
     pub fn set_embedder(&self, e: Option<SharedEmbedder>, state_without: SemanticState) -> Result<()> {
         let inner = &self.inner;
         match &e {
@@ -124,7 +115,6 @@ impl Index {
         Ok(())
     }
 
-    /// Pauses background embedding (live STT on weak hardware).
     pub fn pause_embedding(&self, p: bool) {
         self.inner.paused.store(p, Ordering::Relaxed);
         if !p {
@@ -137,7 +127,6 @@ impl Index {
         self.inner.wake.1.notify_all();
     }
 
-    /// Starts the low-priority embedding thread; it ends when the last `Index` clone is dropped.
     pub fn start_background(&self) {
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
         std::thread::Builder::new()
@@ -146,18 +135,14 @@ impl Index {
             .ok();
     }
 
-    /// Embeds up to `max` pending chunks synchronously; returns how many were embedded.
-    /// (The background thread calls this in small batches; tests and benchmarks call it directly.)
     pub fn embed_pending(&self, max: usize) -> Result<usize> {
         self.inner.embed_batch(max, &mut 0)
     }
 
-    /// Chunks waiting for a vector (0 when there is no embedder).
     pub fn pending_vectors(&self) -> u32 {
         self.inner.counts().map(|c| c.pending_vecs).unwrap_or(0)
     }
 
-    /// Evaluation knob: RRF weights of the keyword and vector lists and the cosine floor.
     pub fn set_tuning(&self, w_fts: f32, w_vec: f32, min_cosine: f32) {
         for (a, v) in self.inner.tuning.iter().zip([w_fts, w_vec, min_cosine]) {
             a.store(v.to_bits(), Ordering::Relaxed);
@@ -190,7 +175,6 @@ fn background(weak: Weak<Inner>) {
                     tracing::warn!(code = ?e.code, "background embedding failed");
                     *inner.last_error.lock() = Some(e.clone());
                     *inner.override_state.lock() = Some(SemanticState::Failed { error: e });
-                    // the embedder stays installed; a later set_embedder clears the failure
                     inner.paused.store(true, Ordering::Relaxed);
                 }
             }
@@ -302,7 +286,6 @@ impl Inner {
         }
     }
 
-    /// Embeds the next `max` chunks after `cursor` (rowid order) that lack a vector.
     fn embed_batch(&self, max: usize, cursor: &mut i64) -> Result<usize> {
         let Some(emb) = self.embedder.read().clone() else {
             return Ok(0);
@@ -348,7 +331,6 @@ impl Inner {
         let mut w = self.w.lock();
         let tx = w.transaction().map_err(db_err)?;
         let mut flat = self.vecs.write();
-        // The embedder may have been swapped while we were encoding; discard in that case.
         if self.embedder.read().as_ref().map(|e| e.id()) != Some(emb.id()) {
             return Ok(0);
         }
@@ -368,8 +350,6 @@ impl Inner {
     }
 }
 
-/// Local-only policy: a cloud embedder never sees chunks of folders with `allow_cloud = 0`
-/// (nor of files whose folder is unknown to the index).
 pub(crate) fn cloud_policy_sql(cloud: bool) -> &'static str {
     if cloud {
         " AND EXISTS (SELECT 1 FROM folders fo WHERE fo.key=f.folder AND fo.allow_cloud=1)"
@@ -378,7 +358,6 @@ pub(crate) fn cloud_policy_sql(cloud: bool) -> &'static str {
     }
 }
 
-/// RFC 3339 or plain `YYYY-MM-DD` to epoch milliseconds.
 pub(crate) fn when_ms(s: &str) -> Option<i64> {
     use time::format_description::well_known::Rfc3339;
     use time::{Date, Month, OffsetDateTime};
@@ -405,8 +384,6 @@ impl SearchIndex for Index {
     fn reindex(&self, scope: ReindexScope) -> Result<()> {
         let w = self.inner.w.lock();
         match scope {
-            // Hashes are blanked, so `known()` makes the app re-feed; the old rows keep serving
-            // search until the new ones replace them (same chunk ids -> no churn).
             ReindexScope::All => {
                 w.execute("UPDATE files SET content_hash=''", [])
                     .map_err(db_err)?;
@@ -425,7 +402,6 @@ impl SearchIndex for Index {
                 )
                 .map_err(db_err)?;
                 self.inner.vecs.write().clear();
-                // simplest consistent state: reload this model's vectors lazily
             }
         }
         drop(w);
@@ -633,8 +609,6 @@ impl SearchIndex for Index {
 }
 
 impl Index {
-    /// Starts the local query embedder (worker process, model load) with a constant string, so the
-    /// first Ask does not pay for it. Never touches a cloud embedder; sends no user data.
     pub fn warm_query_embedder(&self) {
         let Some(emb) = self.inner.embedder.read().clone() else {
             return;

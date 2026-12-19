@@ -1,8 +1,3 @@
-//! Search latency on a synthetic year-scale vault.
-//!   cargo run --release -p lowk-index --example bench -- [chunks=100000] [queries=300] [dim=512]
-//! Zipfian RU/EN vocabulary, calls and documents spread over 40 folders, a deterministic fake
-//! embedder (the vector scan cost is what is measured; the real embedder adds one query
-//! encode, reported separately by the `embed_eval` example).
 use lowk_index::embedder::HashEmbedder;
 use lowk_index::Index;
 use lowk_types::*;
@@ -52,7 +47,6 @@ fn main() {
     let dim = args.get(2).copied().unwrap_or(512);
     let mut rng = Rng(0x9E3779B97F4A7C15);
     let words = vocab(&mut rng, 30_000);
-    // Zipf: P(rank r) ~ 1/r
     let cum: Vec<f64> = {
         let mut s = 0.0;
         words
