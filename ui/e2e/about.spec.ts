@@ -21,7 +21,7 @@ for (const lang of ['ru', 'en'] as const) {
       await expect(page.getByTestId('about-info')).toContainText('AGPL-3.0-or-later');
       const popup = page.waitForEvent('popup');
       await page.getByRole('button', { name: lang === 'ru' ? 'Открыть репозиторий' : 'Open repository' }).click();
-      expect((await popup).url()).toContain('github.com/lowk-app/lowk');
+      expect((await popup).url()).toContain('github.com/lifechangee/Lowk');
     });
 
     test('the privacy statement says no telemetry and lists models, cloud providers, local servers and update checks', async ({ page }) => {

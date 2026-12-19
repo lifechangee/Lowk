@@ -392,7 +392,7 @@ export class MockBackend implements Backend {
   }
   async dataDirMove(path: string | null): Promise<void> { this.#moveLeft = 4; this.#dataDir = path; await delay(); }
   async appAbout(): Promise<AboutInfo> {
-    return { version: '0.0.1', commit: 'a1b2c3d4e5f6', build_date: '2026-10-25', license: 'AGPL-3.0-or-later', source_url: 'https://github.com/lowk-app/lowk' };
+    return { version: '0.0.1', commit: 'a1b2c3d4e5f6', build_date: '2026-10-25', license: 'AGPL-3.0-or-later', source_url: 'https://github.com/lifechangee/Lowk' };
   }
   async licensesText(): Promise<string> {
     return '# Third-party components\n\n## Downloadable models\n\n| Model | Licence | Source |\n|---|---|---|\n| Nemotron 3.5 ASR Streaming 0.6B | OpenMDW-1.1 | <https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/main/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf> |\n' + Array.from({ length: 80 }, (_, i) => `| crate-${i} | 1.${i}.0 | MIT OR Apache-2.0 | <https://github.com/example/crate-${i}> |`).join('\n');

@@ -232,7 +232,7 @@ pub struct AboutInfo {
     pub source_url: String,
 }
 
-pub const SOURCE_URL: &str = "https://github.com/lowk-app/lowk";
+pub const SOURCE_URL: &str = "https://github.com/lifechangee/Lowk";
 
 pub fn about_info() -> AboutInfo {
     AboutInfo {

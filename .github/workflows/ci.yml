@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -38,6 +38,10 @@ jobs:
               - 'crates/lowk-types/**'
               - 'crates/lowk-stt/**'
               - 'crates/lowk-session/**'
+              - 'crates/lowk-llm/**'
+              - 'crates/lowk-index/**'
+              - 'crates/lowk-ingest/**'
+              - 'crates/lowk-store/**'
               - 'workers/**'
               - 'tools/build-worker.sh'
               - 'ui/**'
@@ -190,8 +194,6 @@ jobs:
           test -x "$APP/lowk-stt-worker" && test -x "$APP/lowk-embed-worker"
           "$APP/lowk-stt-worker" --version
 
-  # Windows: compile + clippy + tests that need no desktop. Runtime/stealth
-  # probe testing is deferred until PC access (see probe-win below).
   test-windows:
     needs: changes
     if: needs.changes.outputs.os == 'true' || github.event_name != 'pull_request'
@@ -220,11 +222,3 @@ jobs:
       - name: stt worker builds
         shell: bash
         run: cargo build --release --manifest-path workers/lowk-stt-worker/Cargo.toml --no-default-features
-
-  # Disabled: no Windows runtime test hardware is wired into CI yet (see docs/testing.md).
-  probe-win:
-    if: false
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - run: echo "stealth capture-probe, see tools/stealth-probe"
