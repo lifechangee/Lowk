@@ -72,3 +72,24 @@ Rules: real-time callbacks only copy into rings (no allocation, no locks); all w
 ## Testing
 
 See [testing.md](testing.md). Licensing: the project is AGPL-3.0-or-later; dependency licenses are checked by `cargo-deny` and a frontend license check in CI.
+
+## Design notes
+
+Rules that used to live as code comments. Each one exists because of a failure or an OS limit.
+
+### lowk-types
+
+- The local UTC offset is measured once at the start of `main`, before any thread exists (macOS and Linux only report it correctly while the process is single-threaded); later readers use the stored value (`clock.rs`).
+- `langpolicy.rs` is included by the STT worker through `#[path]`, so the language policy cannot drift between the app and the worker.
+- Text that is shortened or stored goes through `text.rs`, so a cut never splits a grapheme and a replacement character from a half-decoded token never reaches a call file.
+- On Windows `canonicalize` returns verbatim `\\?\` paths that many tools reject; `paths.rs` strips them.
+
+### lowk-platform
+
+- Downloads (`download.rs`): a stream that delivers nothing for `stall` is abandoned and resumed from the last byte on disk; a `206` answer is accepted only when its `Content-Range` starts exactly at the bytes already on disk (a `200` answer to a resume request once appended the whole file to a partial one); one destination is downloaded by one installer at a time (two writers corrupt the `.part` file); the body is read on its own thread so a silent connection can be abandoned.
+- Moving the data root (`migrate.rs`) is copy, verify, delete: old files are removed only after every file was copied and compared, so a failure or cancel leaves the previous location intact.
+- The uninstall purge is generated from the same path list as the app's writes (`dirs.rs` `Layout`), so it cannot forget a location. The vault is never deleted; a default vault folder is removed only when empty.
+- macOS system audio recording has no public status or request API. The verdict comes from a probe of the real tap: audio means granted, a failed tap means denied, digital silence means unknown (`perm/mod.rs`).
+- Every child process goes through `process.rs`: on Windows each child needs `CREATE_NO_WINDOW`, otherwise a console window flashes. `tests/no_raw_command.rs` forbids `Command::new` elsewhere.
+- Secrets (`secrets.rs`): a saved value is read back through the backend and a store that accepts a write but cannot return it fails the save; values never appear in logs, and `get` is Rust-only.
+- Proxy order: explicit setting, environment (`HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`), then OS settings. Loopback always bypasses the proxy; an invalid value is ignored so a typo cannot break all traffic.

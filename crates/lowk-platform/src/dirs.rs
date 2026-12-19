@@ -1,26 +1,12 @@
-//! Application directories and the data-root policy.
-//!
-//! Two roots:
-//! - `app_data` (`%APPDATA%\Lowk`, `~/Library/Application Support/Lowk`): small per-user state, `settings.toml`
-//!   and the pointer to the data root. Secrets live in the OS keychain.
-//! - `data_root`: large data (STT/embedder models, engines, logs). Windows default: `<install dir>\data` when
-//!   that is writable per-user, else `%LOCALAPPDATA%\Lowk`; macOS keeps `app_data` (bundles stay sealed). The user
-//!   can move it (Settings -> Storage); the choice is persisted in `<app_data>/data-root.txt`.
-//!
-//! Every path the app writes to is a method of [`Layout`]; the uninstall purge (`purge.rs`) is generated from the
-//! same list, so the two cannot drift.
 use directories::BaseDirs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-/// Tauri bundle identifier (`tauri.conf.json`); also the keychain service and the WebView2 profile folder name.
 pub const BUNDLE_ID: &str = "dev.lowk.app";
 const APP_DIR: &str = "Lowk";
 const POINTER_FILE: &str = "data-root.txt";
-/// Sub-folders of the data root.
 pub const ROOT_SUBDIRS: [&str; 3] = ["models", "engines", "logs"];
 
-/// All locations for one (app data, data root) pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub app_data: PathBuf,
@@ -52,7 +38,6 @@ impl Layout {
     pub fn prev_log_file(&self) -> PathBuf {
         self.logs().join("lowk.prev.log")
     }
-    /// Every file or folder the app creates, for tests and the purge coverage check.
     pub fn written_paths(&self) -> Vec<PathBuf> {
         vec![
             self.app_data.clone(),
@@ -75,12 +60,10 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Settings / pointer directory. `LOWK_DATA_DIR` isolates a whole profile (QA, tests).
 pub fn app_data() -> Option<PathBuf> {
     env_path("LOWK_DATA_DIR").or_else(|| BaseDirs::new().map(|d| d.data_dir().join(APP_DIR)))
 }
 
-/// `%LOCALAPPDATA%\Lowk` (Windows fallback data root; other platforms: `app_data`).
 pub fn local_fallback() -> Option<PathBuf> {
     if cfg!(windows) {
         BaseDirs::new().map(|d| d.data_local_dir().join(APP_DIR))
@@ -89,7 +72,6 @@ pub fn local_fallback() -> Option<PathBuf> {
     }
 }
 
-/// Can we create files in `dir` (creating it if needed)? Leaves nothing behind.
 pub fn dir_writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -100,7 +82,6 @@ pub fn dir_writable(dir: &Path) -> bool {
     ok
 }
 
-/// The default data root. Pure apart from the writability probe.
 pub fn default_root(app_data: &Path, exe_dir: Option<&Path>, local: Option<&Path>, windows: bool) -> PathBuf {
     if windows {
         if let Some(d) = exe_dir {
@@ -116,10 +97,8 @@ pub fn default_root(app_data: &Path, exe_dir: Option<&Path>, local: Option<&Path
     app_data.to_path_buf()
 }
 
-/// What `data_root` would be with nothing configured.
 pub fn default_data_root() -> Option<PathBuf> {
     let app = app_data()?;
-    // An isolated profile (LOWK_DATA_DIR) keeps everything inside it.
     if env_path("LOWK_DATA_DIR").is_some() {
         return Some(app);
     }
@@ -147,7 +126,6 @@ pub fn write_pointer(app_data: &Path, root: &Path) -> std::io::Result<()> {
 
 static ROOT: RwLock<Option<PathBuf>> = RwLock::new(None);
 
-/// The active data root (explicit `LOWK_DATA_ROOT`, else the persisted pointer, else the default).
 pub fn data_root() -> Option<PathBuf> {
     if let Some(p) = env_path("LOWK_DATA_ROOT") {
         return Some(p);
@@ -168,7 +146,6 @@ pub fn data_root() -> Option<PathBuf> {
     Some(r)
 }
 
-/// Makes `root` the data root for this and future runs.
 pub fn set_data_root(root: &Path) -> std::io::Result<()> {
     if let Some(app) = app_data() {
         write_pointer(&app, root)?;
@@ -179,14 +156,12 @@ pub fn set_data_root(root: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Switches the root for this process only (a background move is still running; nothing is persisted).
 pub fn use_root_for_now(root: &Path) {
     if let Ok(mut g) = ROOT.write() {
         *g = Some(root.to_path_buf());
     }
 }
 
-/// The current layout.
 pub fn layout() -> Option<Layout> {
     Some(Layout::new(app_data()?, data_root()?))
 }
@@ -203,7 +178,6 @@ pub fn logs() -> Option<PathBuf> {
     layout().map(|l| l.logs())
 }
 
-/// Default vault location `~/Documents/Lowk` (`None` on exotic setups).
 pub fn default_vault() -> Option<PathBuf> {
     directories::UserDirs::new().and_then(|d| d.document_dir().map(|p| p.join(APP_DIR)))
 }
@@ -242,7 +216,6 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let app = t.path().join("roaming/Lowk");
         let local = t.path().join("local/Lowk");
-        // a *file* where the install dir should be: `data` can never be created below it
         let exe = t.path().join("blocked");
         std::fs::write(&exe, b"x").unwrap();
         assert_eq!(default_root(&app, Some(&exe), Some(&local), true), local);

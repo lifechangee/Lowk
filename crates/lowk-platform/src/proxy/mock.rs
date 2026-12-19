@@ -1,6 +1,3 @@
-//! Local mock HTTP-CONNECT / SOCKS5 proxies for tests (no real network). Whatever target the client
-//! asks for, the tunnel goes to the fixed `backend` address, and the requested `host:port` is recorded
-//! so a test can assert that traffic really went through the proxy.
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +46,6 @@ impl MockProxy {
         }
     }
 
-    /// `http://127.0.0.1:port` or `socks5://127.0.0.1:port`.
     pub fn url(&self) -> String {
         match self.kind {
             Kind::HttpConnect => format!("http://{}", self.addr),
@@ -57,7 +53,6 @@ impl MockProxy {
         }
     }
 
-    /// Targets (`host:port`) the clients asked this proxy to reach.
     pub fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }

@@ -1,12 +1,9 @@
-//! Windows permission backends. Only the microphone privacy toggle exists.
-//! Compiles, unverified on real hardware.
 use lowk_types::{PermKind, PermState, Result};
 use windows::core::w;
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
 };
 
-/// `Some("Allow" | "Deny")` of the CapabilityAccessManager consent value.
 fn consent(root: HKEY) -> Option<String> {
     let mut buf = [0u16; 32];
     let mut len = (buf.len() * 2) as u32;
@@ -34,7 +31,6 @@ fn consent(root: HKEY) -> Option<String> {
 }
 
 fn mic_status() -> PermState {
-    // The machine-wide switch wins over the per-user one.
     for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
         if let Some(v) = consent(root) {
             if v.eq_ignore_ascii_case("Deny") {
@@ -42,7 +38,6 @@ fn mic_status() -> PermState {
             }
         }
     }
-    // "Allow" or value absent (desktop apps are allowed by default).
     PermState::Granted
 }
 
@@ -54,7 +49,6 @@ pub fn status(k: PermKind) -> PermState {
 }
 
 pub fn request(k: PermKind) -> Result<PermState> {
-    // Desktop apps get no OS prompt on Windows; the user flips the toggle.
     Ok(status(k))
 }
 

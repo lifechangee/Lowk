@@ -1,7 +1,3 @@
-//! API keys in the OS keychain (macOS Keychain / Windows Credential Manager).
-//! Service `dev.lowk.app`, account = provider id (`openrouter`, `stt-cloud`).
-//! Values never appear in logs or error details; `get` is Rust-only (never expose
-//! it over IPC).
 use keyring::Entry;
 use lowk_types::{AppError, ErrorCode, Result};
 use std::collections::HashMap;
@@ -11,12 +7,9 @@ use zeroize::Zeroizing;
 
 pub const SERVICE: &str = "dev.lowk.app";
 
-/// Where secrets physically live. The real one is the OS keychain; tests plug in fakes that model the
-/// Windows Credential Manager (UTF-16 blob, size cap) so the whole save -> status -> get chain is covered off-Windows.
 pub trait SecretBackend: Send + Sync {
     fn set(&self, provider: &str, value: &str) -> Result<()>;
     fn get(&self, provider: &str) -> Result<String>;
-    /// Deleting a missing secret is not an error.
     fn delete(&self, provider: &str) -> Result<()>;
 }
 
@@ -72,7 +65,6 @@ impl SecretBackend for Keyring {
 }
 
 fn map_err(e: keyring::Error) -> AppError {
-    // Display of keyring errors never contains the secret value.
     tracing::warn!(error = %e, "keychain operation failed");
     let code = match e {
         keyring::Error::NoEntry => ErrorCode::ApiKeyMissing,
@@ -81,9 +73,6 @@ fn map_err(e: keyring::Error) -> AppError {
     AppError::new(code)
 }
 
-/// What a pasted key may look like once cleaned: no surrounding whitespace, quotes or `Bearer `, and plain
-/// ASCII without inner whitespace (a key typed under the wrong keyboard layout or with a stray invisible
-/// character is rejected here instead of failing later as «key not set»).
 pub fn clean_key(raw: &str) -> Result<String> {
     let mut v = raw
         .trim()
@@ -103,14 +92,10 @@ pub fn clean_key(raw: &str) -> Result<String> {
     Ok(v.to_owned())
 }
 
-/// Per-run cache around a backend: each secret is read from the keychain at most once (every read can raise a
-/// macOS ACL prompt). Zeroized on drop/invalidation; updated by `set`, invalidated by `delete`.
 pub struct Secrets {
     backend: Box<dyn SecretBackend>,
     cache: Mutex<HashMap<String, Zeroizing<String>>>,
     reads: AtomicUsize,
-    /// Read the value back through the backend after writing it: a store that accepts a write but cannot
-    /// return it (Windows Credential Manager quirks) must fail the save, never report «saved».
     verify_write: bool,
 }
 
@@ -158,7 +143,6 @@ impl Secrets {
                 }
             }
         }
-        // We just wrote it: keep it in memory so the next use does not touch the keychain.
         self.cache()
             .insert(provider.to_owned(), Zeroizing::new(value.to_owned()));
         Ok(())
@@ -199,8 +183,6 @@ fn global() -> &'static Secrets {
     G.get_or_init(|| profile_secrets(std::env::var_os("LOWK_DATA_DIR").is_some()))
 }
 
-/// Values already held in memory (read or saved in this run). Never touches the keychain, so it
-/// cannot raise a prompt: the diagnostics export uses it to scrub exact secret values from the logs.
 pub fn cached_values() -> Vec<String> {
     global().cached_values()
 }
@@ -209,19 +191,15 @@ pub fn keychain_reads() -> usize {
     global().keychain_reads()
 }
 
-/// Stores a cleaned key (see [`clean_key`]).
 pub fn set(provider: &str, value: &str) -> Result<()> {
     global().set(provider, &clean_key(value)?)
 }
 
-/// Presence check (served from the cache once the secret was read or saved in this run).
 pub fn present(provider: &str) -> bool {
     get(provider).is_ok()
 }
 
-/// Rust-only: the value never reaches the WebView. Call from the main app process only.
 pub fn get(provider: &str) -> Result<String> {
-    // Debug/QA builds only: automated runs must never touch (or prompt for) the user's keychain.
     #[cfg(debug_assertions)]
     if std::env::var_os("LOWK_NO_KEYCHAIN").is_some() {
         return Err(AppError::new(ErrorCode::ApiKeyMissing));
@@ -229,7 +207,6 @@ pub fn get(provider: &str) -> Result<String> {
     global().get(provider)
 }
 
-/// Deleting a missing secret is not an error.
 pub fn delete(provider: &str) -> Result<()> {
     global().delete(provider)
 }
@@ -248,7 +225,7 @@ mod tests {
             secrets.get("openrouter").unwrap_err().code,
             ErrorCode::ApiKeyMissing
         );
-        assert_eq!(secrets.keychain_reads(), 1); // in-memory backend access, never the OS keychain
+        assert_eq!(secrets.keychain_reads(), 1);
         secrets.set("openrouter", "qa-only").unwrap();
         assert_eq!(secrets.get("openrouter").unwrap(), "qa-only");
         secrets.delete("openrouter").unwrap();
@@ -258,12 +235,9 @@ mod tests {
         );
     }
 
-    /// Models the Windows Credential Manager backend: target `user.service`, the secret is a UTF-16 blob
-    /// capped at 2560 bytes (a bigger write is refused), a missing credential reads as `NoEntry`.
     #[derive(Default, Clone)]
     struct WinStore {
         blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-        /// Accepts writes but never stores them (a broken persistence class).
         drop_writes: bool,
         reads: Arc<AtomicUsize>,
     }
@@ -320,7 +294,6 @@ mod tests {
         s.set("openrouter", "sk-or-v1-abcdef").unwrap();
         assert!(s.present("openrouter"));
         assert_eq!(s.get("openrouter").unwrap(), "sk-or-v1-abcdef");
-        // a second process / a restart reads the same value from the store itself
         let fresh = secrets(&store, true);
         assert_eq!(fresh.get("openrouter").unwrap(), "sk-or-v1-abcdef");
         assert_eq!(fresh.get("stt-cloud").unwrap_err().code, ErrorCode::ApiKeyMissing);
@@ -391,7 +364,6 @@ mod tests {
         assert!(clean_key("   ").is_err());
     }
 
-    /// Touches the real keychain; run with `cargo test -- --ignored`.
     #[test]
     #[ignore]
     fn roundtrip() {

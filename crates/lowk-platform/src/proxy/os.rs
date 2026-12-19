@@ -1,4 +1,3 @@
-//! OS proxy settings glue. The parsing lives in `parse` (pure, tested on every platform).
 use super::Config;
 
 #[cfg(windows)]
@@ -82,6 +81,7 @@ pub fn read() -> Option<Config> {
     for (k, v) in keys.into_iter().zip(values) {
         // SAFETY: keys of this dictionary are CFStrings; values are wrapped under the get rule.
         let key = unsafe { CFString::wrap_under_get_rule(k as *const _) }.to_string();
+        // SAFETY: same dictionary; the value is retained by the get rule.
         let val = unsafe { CFType::wrap_under_get_rule(v as *const _) };
         if let Some(n) = val.downcast::<CFNumber>().and_then(|n| n.to_i64()) {
             map.insert(key, MacVal::Num(n));

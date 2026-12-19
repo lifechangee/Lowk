@@ -1,5 +1,3 @@
-//! Hardware probe and the static local-vs-cloud recommendation.
-//! The recommendation is a pre-filter; the 5-10 s benchmark has the last word.
 use lowk_types::{GpuInfo, HwInfo, HwReport, Os, RecReason, Recommendation, SttTier};
 use sysinfo::{Disks, System};
 
@@ -45,27 +43,31 @@ pub fn probe_report() -> HwReport {
     }
 }
 
-/// "Apple M4 Pro" -> Some(4); "Intel(R) Core(TM) i5" -> None.
 pub fn apple_silicon_gen(chip: &str) -> Option<u8> {
     let rest = chip.strip_prefix("Apple M")?;
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
 }
 
-#[allow(unused_mut)]
+#[cfg(target_arch = "x86_64")]
 fn cpu_features() -> Vec<String> {
     let mut f: Vec<String> = Vec::new();
-    #[cfg(target_arch = "x86_64")]
-    {
-        macro_rules! chk { ($($n:tt),*) => { $( if std::is_x86_feature_detected!($n) { f.push($n.to_string()); } )* } }
-        chk!("sse4.2", "avx", "avx2", "fma", "avx512f", "avx512bw");
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        macro_rules! chk { ($($n:tt),*) => { $( if std::arch::is_aarch64_feature_detected!($n) { f.push($n.to_string()); } )* } }
-        chk!("neon", "dotprod", "fp16", "i8mm");
-    }
+    macro_rules! chk { ($($n:tt),*) => { $( if std::is_x86_feature_detected!($n) { f.push($n.to_string()); } )* } }
+    chk!("sse4.2", "avx", "avx2", "fma", "avx512f", "avx512bw");
     f
+}
+
+#[cfg(target_arch = "aarch64")]
+fn cpu_features() -> Vec<String> {
+    let mut f: Vec<String> = Vec::new();
+    macro_rules! chk { ($($n:tt),*) => { $( if std::arch::is_aarch64_feature_detected!($n) { f.push($n.to_string()); } )* } }
+    chk!("neon", "dotprod", "fp16", "i8mm");
+    f
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn cpu_features() -> Vec<String> {
+    Vec::new()
 }
 
 fn free_disk_gb() -> f32 {
@@ -78,13 +80,11 @@ fn free_disk_gb() -> f32 {
         .iter()
         .filter(|d| target.starts_with(d.mount_point()))
         .max_by_key(|d| d.mount_point().as_os_str().len())
-        // On macOS the data volume is mounted separately; fall back to "/".
         .or_else(|| disks.list().iter().find(|d| d.mount_point().as_os_str() == "/"))
         .map(|d| (d.available_space() as f64 / GIB) as f32)
         .unwrap_or(0.0)
 }
 
-/// Static recommendation. Tested against the two project machines.
 pub fn recommend(r: &HwReport) -> Recommendation {
     use RecReason::*;
     use SttTier::*;
@@ -100,7 +100,6 @@ pub fn recommend(r: &HwReport) -> Recommendation {
             Some(_) => rec(LocalLight, AppleSiliconLimited),
         };
     }
-    // Windows / Linux: best discrete GPU decides (NVIDIA CUDA, others via DirectML).
     let dedicated = r
         .info
         .gpus
@@ -162,7 +161,6 @@ mod os_impl {
         }
     }
 
-    /// Apple GPUs share system memory; report the unified pool as VRAM.
     pub fn gpus(chip: &str, total_mem: u64) -> Vec<GpuInfo> {
         if chip.starts_with("Apple") {
             vec![GpuInfo {
@@ -198,7 +196,6 @@ mod os_impl {
         }
     }
 
-    /// Adapters via DXGI; `DedicatedVideoMemory` is true VRAM for discrete GPUs.
     pub fn gpus(_chip: &str, _total_mem: u64) -> Vec<GpuInfo> {
         let mut out = Vec::new();
         // SAFETY: plain COM calls on interfaces we own.
@@ -248,7 +245,6 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// Test Mac: MacBook M4, 24 GB.
     fn m4_mac() -> HwReport {
         HwReport {
             info: HwInfo {
@@ -272,7 +268,6 @@ mod tests {
         }
     }
 
-    /// Test PC: i5-10400F, 16 GB, RTX 3060 12 GB.
     fn rtx_pc() -> HwReport {
         HwReport {
             info: HwInfo {

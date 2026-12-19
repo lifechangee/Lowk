@@ -1,5 +1,3 @@
-//! TCP dialer that honours the proxy configuration: direct, HTTP `CONNECT` tunnel or SOCKS5.
-//! Used for WebSockets (tungstenite wants a connected stream, TLS is layered on top by the caller).
 use super::{ProxyUrl, Scheme};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
@@ -20,7 +18,6 @@ fn direct(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
     Err(last)
 }
 
-/// Connects to `host:port` (a TLS target) honouring the resolved proxy for it.
 pub fn connect(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
     let proxy = super::current().and_then(|c| c.for_target(host, true));
     match proxy {
@@ -29,8 +26,6 @@ pub fn connect(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream
     }
 }
 
-/// Connects to `host:port` through `proxy`. The socket has read/write timeouts only during the
-/// handshake; they are cleared before returning.
 pub fn connect_via(proxy: &ProxyUrl, host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
     let mut s = direct(&proxy.host, proxy.port, timeout)
         .map_err(|e| err(format!("proxy {}: {e}", proxy.display())))?;
@@ -84,7 +79,6 @@ fn http_connect(s: &mut TcpStream, p: &ProxyUrl, host: &str, port: u16) -> io::R
     }
     req.push_str("\r\n");
     s.write_all(req.as_bytes())?;
-    // Read byte by byte up to the blank line: nothing of the tunnelled stream may be consumed.
     let mut head = Vec::new();
     let mut b = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {

@@ -1,4 +1,3 @@
-//! Unsupported OS (Linux CI): permissions do not exist.
 use lowk_types::{PermKind, PermState, Result};
 
 pub fn status(_k: PermKind) -> PermState {
