@@ -1,4 +1,3 @@
-//! Summary and the latency probe through `LlmService` against the mock server.
 use lowk_llm::mock::{MockServer, Reply};
 use lowk_llm::{probe_fastest_provider, CloudLlm, LlmConfig, ProbeOptions, ProviderKind};
 use lowk_types::{CallId, ErrorCode, LlmService, QaDigest, SummarizeInput};
@@ -63,7 +62,6 @@ fn summary_golden_ru_streams_and_parses() {
     assert_eq!(sum.model, "mock-model");
     assert!(sum.generated_at.contains('T'));
 
-    // golden prompt checks
     let j = s.chat_requests()[0].json();
     assert_eq!(j["model"], lowk_types::DEFAULT_LLM_MODEL_PINNED);
     assert_eq!(j["reasoning"]["enabled"], false);
@@ -91,7 +89,6 @@ const LECTURE_REPLY: &[&str] = &[
     "## Что спрашивали\n- Чем L1 отличается от L2?\n## Домашка / что выучить\n- Прочитать главу 4\n",
 ];
 
-/// A lecture is not a meeting: its own sections come through whole, with no empty «Решения / Задачи / Вопросы».
 #[test]
 fn summary_of_a_lecture_keeps_the_sections_the_model_chose() {
     let s = MockServer::scripted(vec![Reply::answer(LECTURE_REPLY)]);
@@ -116,7 +113,6 @@ fn summary_of_a_lecture_keeps_the_sections_the_model_chose() {
     assert!(sum.tasks.is_empty() && sum.questions.is_empty() && sum.decisions.is_empty());
     assert_eq!(sum.key_points, ["Шаг обучения решает всё"]);
     assert!(sum.md.starts_with("## Темы") && !sum.md.contains("нет"));
-    // the request offers the kinds and the lecture sections, not a fixed four-heading form
     let sys = s.chat_requests()[0].json()["messages"][0]["content"]
         .as_str()
         .unwrap()
@@ -128,7 +124,6 @@ fn summary_of_a_lecture_keeps_the_sections_the_model_chose() {
     );
 }
 
-/// The folder's instructions decide the structure when they ask for one.
 #[test]
 fn folder_instructions_override_the_automatic_sections() {
     let s = MockServer::scripted(vec![Reply::answer(&[
@@ -148,7 +143,6 @@ fn folder_instructions_override_the_automatic_sections() {
     assert!(user.contains("<folder>\nДелай резюме в два раздела"));
 }
 
-/// A transcript that contains a heading line cannot get a section into the summary by being echoed.
 #[test]
 fn a_heading_injected_through_the_transcript_is_not_a_section() {
     let s = MockServer::scripted(vec![Reply::answer(&[
@@ -320,7 +314,6 @@ fn probe_picks_fastest_provider() {
     assert!(s.requests().iter().any(|q| q
         .path
         .contains("models/deepseek/deepseek-v4.1-flash-1017/endpoints")));
-    // probing needs a key
     let mut c = cfg(&s);
     c.api_key = None;
     assert_eq!(
@@ -331,7 +324,6 @@ fn probe_picks_fastest_provider() {
     );
 }
 
-/// A 2 h Russian lecture (~22k words, RU with English terms), stamped like the vault's call files.
 fn lecture_2h() -> String {
     let mut s = String::new();
     let mut words = 0;
@@ -347,7 +339,7 @@ fn lecture_2h() -> String {
         );
         words += line.split_whitespace().count();
         s.push_str(&line);
-        t += 25; // ~ 3 words/s of lecture
+        t += 25;
         i += 1;
     }
     assert!(words > 15_000, "{words}");
@@ -360,7 +352,6 @@ fn long_responder(req: &lowk_llm::mock::RecordedRequest, i: usize) -> Reply {
         .unwrap_or("")
         .to_string();
     if sys.contains("Extract facts") {
-        // a verbose map answer so the notes force an extra merge level
         Reply::answer(&[&format!(
             "- факт {i}: {}",
             "термин pipeline и latency ".repeat(40)
@@ -377,7 +368,7 @@ fn two_hour_lecture_is_chunked_by_time_with_progress() {
     let tr = lecture_2h();
     let s = MockServer::start(long_responder);
     let mut c = cfg(&s);
-    c.summary_part_secs = 1200; // 20 min slices
+    c.summary_part_secs = 1200;
     let svc = CloudLlm::new(c);
     let (mut progress, mut streamed) = (vec![], String::new());
     let sum = svc
@@ -391,16 +382,13 @@ fn two_hour_lecture_is_chunked_by_time_with_progress() {
     let reqs = s.chat_requests();
     let maps: Vec<_> = reqs.iter().filter(|r| r.body.contains("Extract facts")).collect();
     assert_eq!(maps.len(), 6, "2 h / 20 min");
-    // every slice is labelled with its recording range and keeps the language/terms rules
     let first = maps[0].json()["messages"][0]["content"]
         .as_str()
         .unwrap()
         .to_string();
     assert!(first.contains("part 1 of 6 (00:00:00-00:20:00)") && first.contains("in Russian"));
     assert!(first.contains("English terms exactly as spoken"));
-    // each slice also reports what kind of recording it is, so the final call can pick fitting sections
     assert!(first.contains("Kind:") && first.contains("homework"));
-    // no map request exceeds the configured part size
     assert!(maps.iter().all(|r| r.body.chars().count() < 70_000));
     let last = reqs.last().unwrap().json();
     let sys = last["messages"][0]["content"].as_str().unwrap();
@@ -416,7 +404,6 @@ fn two_hour_lecture_is_chunked_by_time_with_progress() {
     );
     assert_eq!(streamed, RU_REPLY.concat(), "only the final reduce is streamed");
     assert_eq!(sum.key_points.len(), 2);
-    // progress is monotonic, ends on the final step, and never exceeds its total
     assert!(progress.windows(2).all(|w| w[1].0 == w[0].0 + 1));
     let (step, total) = *progress.last().unwrap();
     assert_eq!(step as usize, reqs.len());
@@ -428,7 +415,7 @@ fn huge_notes_are_merged_hierarchically_before_the_final_call() {
     let tr = lecture_2h();
     let s = MockServer::start(long_responder);
     let mut c = cfg(&s);
-    c.summary_part_secs = 600; // 12 slices of verbose notes (~1.1k chars each)
+    c.summary_part_secs = 600;
     c.summary_notes_chars = 4_000;
     let svc = CloudLlm::new(c);
     svc.summarize(&input(&tr), &mut |_| {}, &|| true).unwrap();
@@ -554,7 +541,6 @@ fn run_summary_prompt_lists_every_pin_and_the_result_sections() {
     ])]);
     let svc = CloudLlm::new(cfg(&s));
     let sum = svc.summarize(&run_input(), &mut |_| {}, &|| true).unwrap();
-    // decisions, tasks and questions survive the parse
     assert_eq!(sum.decisions, ["Берём вариант Б (зафиксировано 00:01:10)"]);
     assert_eq!(sum.tasks.len(), 2);
     assert_eq!(sum.tasks[1].who.as_deref(), Some("Аня"));

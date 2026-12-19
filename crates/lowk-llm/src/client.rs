@@ -1,8 +1,3 @@
-//! OpenAI-compatible streaming chat client (OpenRouter, Ollama, LM Studio, llama-server).
-//!
-//! Blocking and cancellable: a reader thread pumps the response body into a channel, the
-//! calling thread parses SSE, enforces timeouts and polls `should_continue`. Cancel = drop
-//! the connection. Retries happen only before the first content token.
 use crate::config::{ChatOptions, LlmConfig, ProviderKind};
 use crate::ledger::ChatLedger;
 use crate::sse::SseParser;
@@ -17,21 +12,16 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct StreamOutcome {
     pub text: String,
-    /// The model stopped because of the token limit (or the stream was cut after content).
     pub truncated: bool,
     pub usage: Option<LlmUsage>,
-    /// Model that actually answered (the fallback when the primary failed).
     pub model: String,
     pub connection_ms: Option<u64>,
     pub ttft_ms: Option<u64>,
 }
 
 pub trait ChatClient: Send + Sync {
-    /// Streams a completion; `on_delta` receives text deltas. Cancel by drop.
     fn stream(&self, ledger: &ChatLedger, on_delta: &mut dyn FnMut(&str)) -> Result<String>;
 
-    /// Streaming with options, cancellation and metadata. The default adapts `stream`, so
-    /// simple implementations (`FakeLlm`) need not change.
     fn stream_ex(
         &self,
         ledger: &ChatLedger,
@@ -50,8 +40,12 @@ pub trait ChatClient: Send + Sync {
     }
 }
 
-/// Answers with a fixed string, streamed in small pieces.
 pub struct FakeLlm(pub String);
+struct Attempt<'a> {
+    model: &'a str,
+    body: &'a str,
+}
+
 impl ChatClient for FakeLlm {
     fn stream(&self, _ledger: &ChatLedger, on_delta: &mut dyn FnMut(&str)) -> Result<String> {
         for w in self.0.split_inclusive(' ') {
@@ -63,22 +57,15 @@ impl ChatClient for FakeLlm {
 
 pub struct OpenAiClient {
     cfg: LlmConfig,
-    /// One agent per resolved proxy: rebuilt when the system proxy (or the manual override) changes.
     agent: lowk_platform::proxy::ProxyCache<ureq::Agent>,
-    /// Last moment this client finished talking to the network (warm-up, headers, end of a request).
     last_io: Mutex<Option<Instant>>,
 }
 
-/// How long ureq keeps an idle pooled connection (its default; set explicitly so the warm/cold
-/// estimate in the timing log follows the real configuration).
 pub(crate) const POOL_IDLE_AGE: Duration = Duration::from_secs(15);
 
-/// Failure of one attempt.
 struct Fail {
     err: AppError,
-    /// Worth another attempt on the same model.
     retry: bool,
-    /// Worth trying the fallback model.
     fallback: bool,
     retry_after: Option<Duration>,
 }
@@ -107,8 +94,6 @@ enum Msg {
     Err(String),
 }
 
-/// 401 is a bad / missing key; a 403 is a network or region block ("Access denied by security policy")
-/// unless its message says the credentials are the problem. Everything else is a provider error.
 pub(crate) fn status_error_code(status: u16, message: &str) -> ErrorCode {
     match status {
         401 => ErrorCode::ApiKeyMissing,
@@ -171,7 +156,6 @@ impl OpenAiClient {
         &self.cfg
     }
 
-    /// One completion with retries and the fallback model.
     pub fn complete(
         &self,
         ledger: &ChatLedger,
@@ -182,7 +166,6 @@ impl OpenAiClient {
         self.complete_kind("completion", ledger, opts, on_delta, should_continue)
     }
 
-    /// Completion with a privacy-safe operation label for its structured timing record.
     pub fn complete_kind(
         &self,
         kind: &str,
@@ -207,8 +190,6 @@ impl OpenAiClient {
             .0
     }
 
-    /// Like `complete_kind_chunks`, and also returns the timing record (for success, cancel and
-    /// error alike). The same record is logged as one `llm request finished` line.
     pub fn complete_timed(
         &self,
         kind: &str,
@@ -335,7 +316,14 @@ impl OpenAiClient {
             }
             let mut emitted = false;
             let attempt_started = Instant::now();
-            match self.attempt(model, &body, opts, on_delta, should_continue, &mut emitted, trace) {
+            match self.attempt(
+                Attempt { model, body: &body },
+                opts,
+                on_delta,
+                should_continue,
+                &mut emitted,
+                trace,
+            ) {
                 Ok(o) => return Ok(o),
                 Err(f) => {
                     tracing::info!(attempt = attempt + 1, model, code = ?f.err.code, elapsed_ms = attempt_started.elapsed().as_millis() as u64, "llm attempt failed");
@@ -356,7 +344,6 @@ impl OpenAiClient {
         }
     }
 
-    /// The request body: profile fields serialized, `messages` spliced in as stored bytes.
     pub(crate) fn build_body(&self, model: &str, ledger: &ChatLedger, opts: &ChatOptions) -> String {
         let head = Value::Object(self.cfg.profile_fields(model, opts)).to_string();
         debug_assert!(head.ends_with('}'));
@@ -419,9 +406,6 @@ impl OpenAiClient {
         res.map_err(|e| self.net_err(e))
     }
 
-    /// Opens (and pools) the TLS connection to the provider with one authenticated GET that
-    /// carries no user data, so the first real request skips DNS + TCP + TLS (~0.3-1 s cold).
-    /// Errors are returned for logging only; a failed warm-up changes nothing.
     pub fn warm(&self) -> Result<Duration> {
         let t0 = Instant::now();
         let path = match self.cfg.kind {
@@ -430,14 +414,11 @@ impl OpenAiClient {
         };
         let url = self.cfg.endpoint(&path);
         let mut resp = self.request(true, &url, None, &ChatOptions::default())?;
-        // drain the body so the connection returns to the pool
         let _ = resp.body_mut().read_to_vec();
         self.touch();
         Ok(t0.elapsed())
     }
 
-    /// Lists models advertised by a compatible provider. DeepSeek's documented model pair is
-    /// retained when `/models` is unavailable or returns no usable IDs.
     pub fn models(&self) -> Result<Vec<String>> {
         let result = self.get_json("models").and_then(|v| {
             v.get("data")
@@ -459,7 +440,6 @@ impl OpenAiClient {
         }
     }
 
-    /// GET a JSON document from the API (used by the latency probe).
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {
         let url = self.cfg.endpoint(path);
         let mut resp = self.request(true, &url, None, &ChatOptions::default())?;
@@ -495,11 +475,9 @@ impl OpenAiClient {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn attempt(
         &self,
-        model: &str,
-        body: &str,
+        Attempt { model, body }: Attempt<'_>,
         opts: &ChatOptions,
         on_delta: &mut dyn FnMut(&str),
         should_continue: &dyn Fn() -> bool,
@@ -536,7 +514,6 @@ impl OpenAiClient {
         state.connection_ms = Some(connection_ms);
 
         if is_json {
-            // A server that ignored `stream:true`.
             let text = resp
                 .body_mut()
                 .read_to_string()
@@ -558,7 +535,7 @@ impl OpenAiClient {
                     }
                     Ok(n) => {
                         if tx.send(Msg::Data(buf[..n].to_vec())).is_err() {
-                            break; // receiver dropped: cancelled
+                            break;
                         }
                     }
                     Err(e) => {
@@ -619,7 +596,6 @@ impl OpenAiClient {
                 }
             }
         }
-        // EOF without `[DONE]` and without a finish_reason is a cut stream (`truncated`).
         self.finish(state)
     }
 
@@ -648,7 +624,6 @@ impl OpenAiClient {
         })
     }
 
-    /// One SSE `data:` payload. Returns `true` at `[DONE]`.
     fn handle_data(
         &self,
         data: &str,
@@ -710,7 +685,6 @@ impl OpenAiClient {
             if let Some(fr) = ch.get("finish_reason").and_then(Value::as_str) {
                 state.finish_reason = Some(fr.to_string());
             }
-            // Only visible content; `reasoning` / `reasoning_content` deltas are dropped.
             let text = ch
                 .pointer("/delta/content")
                 .or_else(|| ch.pointer("/message/content"))

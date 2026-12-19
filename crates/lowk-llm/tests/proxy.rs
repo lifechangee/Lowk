@@ -1,5 +1,3 @@
-//! The LLM client honours the system / manual proxy: through an HTTP CONNECT and a SOCKS5 mock proxy
-//! (local, no real network), re-read per request; loopback servers are never proxied.
 use lowk_llm::mock::{MockServer, Reply};
 use lowk_llm::{ChatClient, ChatLedger, ChatOptions, LlmConfig, OpenAiClient, ProviderKind};
 use lowk_platform::proxy::{
@@ -23,7 +21,6 @@ fn llm_requests_go_through_the_proxy() {
     for kind in [Kind::HttpConnect, Kind::Socks5] {
         let p = MockProxy::start(kind, std::net::SocketAddr::from(([127, 0, 0, 1], backend.port())));
         assert!(proxy::set_manual(&p.url()));
-        // a non-loopback name: only the proxy can reach it
         let text = ask(&format!("http://openrouter.mock.test:{}/api/v1", backend.port())).unwrap();
         assert_eq!(text, "via proxy", "{kind:?}");
         assert_eq!(
@@ -31,12 +28,10 @@ fn llm_requests_go_through_the_proxy() {
             vec![format!("openrouter.mock.test:{}", backend.port())],
             "{kind:?}"
         );
-        // loopback (a local LLM server) is not proxied even with a proxy configured
         assert_eq!(ask(&backend.base_url()).unwrap(), "via proxy");
         assert_eq!(p.seen().len(), 1, "{kind:?}: loopback went direct");
     }
 
-    // The key check / connection check use the same resolution: typed proxy wins, status and latency come back.
     let p = MockProxy::start(
         Kind::HttpConnect,
         std::net::SocketAddr::from(([127, 0, 0, 1], backend.port())),

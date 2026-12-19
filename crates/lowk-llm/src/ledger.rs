@@ -1,15 +1,10 @@
-//! Append-only chat ledger: every message is stored as its final serialized JSON bytes and is
-//! never re-rendered, so the prompt-cache prefix of request n+1 is byte-identical to request n.
 use serde_json::json;
 
-/// One compaction of the ledger, kept for debugging (not sent to the model).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionEvent {
-    /// Messages replaced by the one summary / notice message.
     pub replaced: usize,
     pub tokens_before: usize,
     pub tokens_after: usize,
-    /// `true` = LLM summary; `false` = plain truncation (fallback or no summary model).
     pub summarized: bool,
 }
 
@@ -24,7 +19,6 @@ impl ChatLedger {
         Self::default()
     }
 
-    /// Appends an already serialized message object (`{"role":..,"content":..}`).
     pub fn append(&mut self, serialized: String) {
         self.messages.push(serialized);
     }
@@ -37,7 +31,6 @@ impl ChatLedger {
         self.append(json!({ "role": "user", "content": text }).to_string());
     }
 
-    /// The exact streamed text of an answer (history stays consistent after a cancel too).
     pub fn append_assistant(&mut self, text: &str) {
         self.append(json!({ "role": "assistant", "content": text }).to_string());
     }
@@ -46,7 +39,6 @@ impl ChatLedger {
         &self.messages
     }
 
-    /// Compactions applied to this conversation so far (oldest first).
     pub fn compactions(&self) -> &[CompactionEvent] {
         &self.compactions
     }
@@ -66,7 +58,6 @@ impl ChatLedger {
         self.messages.is_empty()
     }
 
-    /// `[m0,m1,...]` built by concatenation: the stored bytes go on the wire unchanged.
     pub fn to_json_array(&self) -> String {
         format!("[{}]", self.messages.join(","))
     }
@@ -87,7 +78,6 @@ mod tests {
         let after = l.to_json_array();
         assert!(after.starts_with(&before[..before.len() - 1]));
         assert_eq!(l.len(), 4);
-        // valid JSON
         let v: serde_json::Value = serde_json::from_str(&after).unwrap();
         assert_eq!(v[1]["content"], "привет \"мир\"");
     }

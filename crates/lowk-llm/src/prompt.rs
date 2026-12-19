@@ -1,13 +1,9 @@
-//! Ask-flow prompt layout: a static system prompt, then append-only user
-//! turns. Template text, folder context, retrieved chunks, transcript delta, typed text and
-//! «Мой ответ» all live in the *user* turn, so switching templates never rewrites the prefix.
 use crate::ledger::ChatLedger;
 use lowk_types::{
     ContextChunk, ContextPack, LlmEvent, RefKind, ReqId, SourceRef, Stream, TranscriptLine, Ulid,
 };
 use serde_json::json;
 
-/// Static: no template, no time, no per-call data (that would be a full cache miss).
 pub const SYSTEM_PROMPT: &str = "You are Lowk, a quiet live assistant for the user during a call or interview. \
 Lines marked Me are the user's own words; lines marked Other are the other side. \
 Never call anyone \"Me\" or \"Other\" in your answer: those are internal labels; address the user as \"you\" (ты/вы in Russian). \
@@ -22,65 +18,46 @@ document, end that sentence with the document's number in square brackets, like 
 that appear in the provided data; never cite the transcript or general knowledge; never invent a number; \
 do not add a list of sources at the end of the answer.";
 
-/// A cited document: the same kind and id (all chunks of one file, or the folder instructions).
 pub type DocKey = (RefKind, Ulid);
 
-/// Repeated after every template (last words before the context) because models obey the nearest instruction.
 pub const DIRECT_ANSWER_REMINDER: &str =
     "<policy>Answer directly now. Do not ask clarifying questions; if unsure, state one short assumption and answer.</policy>\n";
 
 #[derive(Clone, Debug)]
 pub struct ImagePart {
     pub caption: String,
-    /// `data:image/png;base64,...` or an https URL.
     pub data_url: String,
 }
 
 #[derive(Default)]
 pub struct BuildInput<'a> {
-    /// Template instruction text.
     pub instruction: &'a str,
     pub typed_text: Option<&'a str>,
-    /// Everything the user said into the mic since the last answer («Мой ответ»); only for
-    /// templates with `needs_my_answer`.
     pub my_answer: Option<&'a str>,
-    /// Retrieval result with folder instructions and pinned documents.
     pub pack: Option<&'a ContextPack>,
-    /// First turn of the call: send instructions and pinned documents (they then stay in the
-    /// prefix, later turns carry only new chunks).
     pub include_folder_context: bool,
-    /// Plain `Retriever::retrieve` chunks, when no pack is used.
     pub extra_chunks: &'a [ContextChunk],
-    /// Chunk ids already sent in this call: not resent, not listed as sources again.
     pub sent_chunk_ids: &'a [String],
-    /// Documents already numbered in this call: position + 1 is the citation number. Stable for the
-    /// whole call; new documents are appended after these.
     pub cite_docs: &'a [DocKey],
     pub transcript: &'a [TranscriptLine],
     pub images: &'a [ImagePart],
 }
 
-/// Sizes (chars of the text sent, not the text) of the sections of one built user turn, for the
-/// timing log and the prompt-size analysis.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PromptSizes {
     pub folder: usize,
     pub pinned: usize,
-    /// Template instruction plus the direct-answer reminder.
     pub template: usize,
     pub context: usize,
     pub transcript: usize,
     pub typed: usize,
     pub my_answer: usize,
-    /// Number of screenshots and the length of their `data:` URLs.
     pub images: usize,
     pub image_chars: usize,
-    /// The whole serialized user message.
     pub message: usize,
 }
 
 impl PromptSizes {
-    /// `(name, chars)` of the text sections, in prompt order.
     pub fn sections(&self) -> [(&'static str, usize); 7] {
         [
             ("folder", self.folder),
@@ -94,30 +71,22 @@ impl PromptSizes {
     }
 }
 
-/// Same rough estimate as the compaction budget (~3.5 chars per token; Cyrillic text is heavier,
-/// so this under-counts Russian by roughly a quarter).
 pub fn estimate_text_tokens(chars: usize) -> usize {
     chars * 2 / 7
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltTurn {
-    /// Final serialized user message: append it to the ledger as is.
     pub message: String,
-    /// What the answer is grounded on: deduplicated, stable order (instructions, pinned,
-    /// relevant by pack order).
     pub sources: Vec<SourceRef>,
     pub withheld: u32,
     pub pinned_dropped: u32,
-    /// Chunk ids this turn carries (add to the call's `sent` set).
     pub chunk_ids: Vec<String>,
-    /// `BuildInput::cite_docs` plus the documents this turn introduced (the call keeps it).
     pub cite_docs: Vec<DocKey>,
     pub sizes: PromptSizes,
 }
 
 impl BuiltTurn {
-    /// The `llm://sources` event, sent right after `Start`.
     pub fn sources_event(&self, req_id: ReqId) -> LlmEvent {
         LlmEvent::Sources {
             req_id,
@@ -128,7 +97,6 @@ impl BuiltTurn {
 }
 
 pub struct PromptBuilder {
-    /// Anthropic models need explicit `cache_control` on the stable prefix.
     cache_control: bool,
 }
 
@@ -148,7 +116,6 @@ impl PromptBuilder {
         }
     }
 
-    /// A fresh ledger holding only the system message.
     pub fn new_ledger(&self) -> ChatLedger {
         let mut l = ChatLedger::new();
         l.append(self.system_message());
@@ -268,7 +235,6 @@ impl PromptBuilder {
     }
 }
 
-/// The citation number of the document a source belongs to (a new document gets the next one).
 fn cite_number(cites: &mut Vec<DocKey>, s: &SourceRef) -> u32 {
     let key = (s.kind, s.id);
     let i = cites.iter().position(|k| *k == key).unwrap_or_else(|| {
@@ -308,7 +274,6 @@ fn attr(s: &str) -> String {
     s.replace('"', "'").replace(['<', '>', '\n'], " ")
 }
 
-/// Data must not be able to close our wrapper tags.
 fn esc(s: &str) -> String {
     let mut out = s.to_string();
     for tag in [
@@ -380,7 +345,6 @@ mod tests {
         assert!(content.contains("<folder n=\"1\">") && content.contains("<pinned>"));
         assert!(content.contains("<\\/context>"), "data cannot close our tags");
         assert_eq!(t.chunk_ids, ["i", "p1", "r1", "r2"]);
-        // second turn: nothing new is resent
         let t2 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack),
@@ -431,8 +395,6 @@ mod tests {
         assert!(l.messages()[1].contains("[00:01:05] Other: Что такое EBITDA?"));
     }
 
-    /// Regression: ⌘↵ sometimes answered with «уточните…». Golden: the policy is in the static system
-    /// prompt AND right after the template of every turn, whatever the template says.
     #[test]
     fn never_asks_clarifying_questions_for_any_template() {
         for needle in [
@@ -502,7 +464,6 @@ mod tests {
         assert_eq!(cites, [Some(1), Some(2), Some(2), Some(3)]);
         assert_eq!(t1.cite_docs.len(), 3);
 
-        // turn 2 carries a new document only; turn 3 brings a chunk of the first one back
         let pack2 = ContextPack {
             relevant: vec![cdoc.clone()],
             ..Default::default()

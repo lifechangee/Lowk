@@ -1,32 +1,19 @@
-//! Compaction of the per-call conversation. The ledger is append-only (byte-stable prefix for
-//! provider prompt caches); when it outgrows the budget, the oldest exchanges are replaced by ONE
-//! "earlier in this call" message in a single big step, so the cache is rebuilt rarely.
-//!
-//! Layout kept: `[system, first user turn (folder context), <summary>, last N turns verbatim...]`.
-//! The summary sits in an assistant message right after the first user turn, so roles still alternate.
-//! Pure logic: the summary call goes through `ChatClient` (a stub in tests).
 use crate::client::ChatClient;
 use crate::ledger::{ChatLedger, CompactionEvent};
 use lowk_types::{AppError, ErrorCode, Result};
 use serde_json::Value;
 
-/// Messages 0 (system) and 1 (first user turn with the folder context) are never compacted.
 const HEAD: usize = 2;
-/// Cap on the transcript handed to the summariser (chars); the oldest part is cut first.
 const MAX_TRANSCRIPT_CHARS: usize = 120_000;
 
 #[derive(Clone, Debug)]
 pub struct CompactPolicy {
-    /// Above this the ledger is compacted in the background after an answer (~60% of the window).
     pub soft_tokens: usize,
-    /// Above this (with the new turn) compaction happens inline before the request (~85%).
     pub hard_tokens: usize,
-    /// Newest user turns kept verbatim.
     pub keep_recent_turns: usize,
 }
 
 impl CompactPolicy {
-    /// 60% soft / 85% hard of the model window.
     pub fn for_window(window_tokens: usize) -> Self {
         Self {
             soft_tokens: window_tokens * 60 / 100,
@@ -39,21 +26,16 @@ impl CompactPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompactNeed {
     None,
-    /// Compact after the answer, in the background.
     Soft,
-    /// Compact before sending: the request would not fit.
     Hard,
 }
 
-/// Rough token estimate (no tokenizer): ~3.5 chars per token, images counted by a flat charge
-/// instead of their base64 length.
 pub fn estimate_tokens(ledger: &ChatLedger) -> usize {
     ledger.messages().iter().map(|m| estimate_message_tokens(m)).sum()
 }
 
 pub fn estimate_message_tokens(serialized: &str) -> usize {
     let mut chars = serialized.chars().count();
-    // base64 screenshots: charge ~1000 tokens each instead of the data-URL length
     let mut rest = serialized;
     while let Some(i) = rest.find("data:image/") {
         let tail = &rest[i..];
@@ -77,14 +59,12 @@ impl CompactPolicy {
     }
 }
 
-/// Which messages get replaced: `[HEAD, upto)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompactPlan {
     pub upto: usize,
 }
 
 impl CompactPlan {
-    /// `None` when there is nothing older than the last `keep_recent_turns` user turns to fold.
     pub fn new(ledger: &ChatLedger, keep_recent_turns: usize) -> Option<Self> {
         let msgs = ledger.messages();
         let users: Vec<usize> = (HEAD..msgs.len()).filter(|&i| role(&msgs[i]) == "user").collect();
@@ -93,11 +73,9 @@ impl CompactPlan {
             return None;
         }
         let upto = users[users.len() - keep];
-        // something beyond a lone previous summary must be folded
         (upto > HEAD).then_some(Self { upto })
     }
 
-    /// Summary of `[HEAD, upto)` through `client`.
     pub fn summarize(&self, ledger: &ChatLedger, client: &dyn ChatClient, max_tokens: u32) -> Result<String> {
         let transcript = transcript_of(&ledger.messages()[HEAD..self.upto]);
         let mut l = ChatLedger::new();
@@ -122,8 +100,6 @@ impl CompactPlan {
         Ok(t)
     }
 
-    /// New ledger: head, one replacement message, the rest verbatim. `summary = None` = truncation.
-    /// Messages appended to `ledger` after the plan was made are kept (they lie after `upto`).
     pub fn apply(&self, ledger: &ChatLedger, summary: Option<&str>) -> ChatLedger {
         let msgs = ledger.messages();
         let replaced = self.upto - HEAD;
@@ -147,7 +123,6 @@ impl CompactPlan {
         ChatLedger::from_parts(new.messages().to_vec(), ev)
     }
 
-    /// Still valid for `ledger` (it grew only by appending after the snapshot `base`).
     pub fn still_applies(&self, base: &ChatLedger, ledger: &ChatLedger) -> bool {
         let (a, b) = (base.messages(), ledger.messages());
         b.len() >= a.len()
@@ -157,7 +132,6 @@ impl CompactPlan {
     }
 }
 
-/// Summary (or truncation when it fails / is absent) in one call; never fails.
 pub fn compact_ledger(
     ledger: &ChatLedger,
     policy: &CompactPolicy,
@@ -175,7 +149,6 @@ fn role(m: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Plain text of a message; images become a marker.
 fn content_text(v: &Value) -> String {
     match v.get("content") {
         Some(Value::String(s)) => s.clone(),
@@ -262,7 +235,6 @@ mod tests {
     fn compaction_keeps_head_and_recent_turns_verbatim_and_prefix_stable_until_then() {
         let mut l = convo(8);
         let before = l.to_json_array();
-        // appending never touches the prefix
         l.append_user("q+");
         assert!(l.to_json_array().starts_with(&before[..before.len() - 1]));
         let old = l.clone();
@@ -275,13 +247,11 @@ mod tests {
         let (a, b) = (old.messages(), c.messages());
         assert_eq!(a[..2], b[..2], "system + folder context turn unchanged");
         assert!(b[2].contains("SUMMARY TEXT") && b[2].contains("assistant"));
-        // last 4 user turns (and their answers) verbatim
         assert_eq!(a[a.len() - 7..], b[b.len() - 7..]);
         assert_eq!(c.len(), 3 + 7);
         assert_eq!(c.compactions().len(), 1);
         let ev = &c.compactions()[0];
         assert!(ev.summarized && ev.tokens_after < ev.tokens_before);
-        // after the compaction the new prefix is append-only again
         let mut c2 = c.clone();
         let p = c2.to_json_array();
         c2.append_assistant("a+");

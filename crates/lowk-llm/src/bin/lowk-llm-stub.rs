@@ -1,6 +1,3 @@
-//! Offline OpenAI-compatible stub for `just qa-bundle`: point `llm.base_url` at it.
-//! `lowk-llm-stub [--port N]` prints `LISTENING http://127.0.0.1:PORT/api/v1` and serves
-//! canned streamed answers (summary, plain chat) until killed. QA tooling only.
 use lowk_llm::mock::{MockServer, Reply};
 
 const SUMMARY_RU: &[&str] = &[
@@ -14,7 +11,6 @@ const SUMMARY_EN: &[&str] = &[
     "## Questions to me\n- **When is the release?** → My answer: Friday\n",
 ];
 
-/// A lecture gets its own sections instead of a meeting's (the transcript of the QA clip says «лекция» / «lecture»).
 const SUMMARY_LECTURE_RU: &[&str] = &[
     "## Темы\n- Бюджет\n- Сроки релиза\n",
     "## Ключевые мысли\n- Релиз сдвигается на неделю\n## Термины и определения\n- **Релиз** — выпуск версии\n",
@@ -38,7 +34,6 @@ fn main() {
         }
         let body = req.body.as_str();
         if body.contains("post-call summaries") {
-            // the user message (not the instructions, which name every kind of call) tells what was recorded
             let user = req.json()["messages"][1]["content"]
                 .as_str()
                 .unwrap_or("")

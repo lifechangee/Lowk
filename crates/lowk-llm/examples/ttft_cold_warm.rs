@@ -1,9 +1,3 @@
-//! Cold vs warm first-Ask TTFT with the real key:
-//! `OPENROUTER_API_KEY=... cargo run --release -p lowk-llm --example ttft_cold_warm [N]`.
-//! Each trial builds a FRESH client (new connection pool, as at app start). "cold" sends the Ask
-//! straight away; "warm" calls `OpenAiClient::warm()` first (as the app does at start / when a
-//! recording starts) and then sends the same kind of Ask. Tiny prompts, a few cents at most.
-//! The key is read from the environment and never printed.
 use lowk_llm::*;
 use lowk_types::*;
 use std::time::Instant;

@@ -1,7 +1,3 @@
-//! Tolerant Server-Sent Events parser: any chunking of the byte stream, `\n` / `\r\n` / `\r`
-//! line ends, comments (`: keep-alive`), multi-line `data:`, a leading BOM, invalid UTF-8
-//! (replaced, never a panic).
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SseEvent {
     pub event: Option<String>,
@@ -22,7 +18,6 @@ impl SseParser {
         Self::default()
     }
 
-    /// Feeds bytes, returns the events completed by them.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
         self.buf.extend_from_slice(bytes);
         if !self.started && self.buf.len() >= 3 {
@@ -38,7 +33,7 @@ impl SseParser {
             let b = self.buf[i];
             if b == b'\n' || b == b'\r' {
                 if b == b'\r' && i + 1 == self.buf.len() {
-                    break; // maybe "\r\n" split across chunks: wait for the next byte
+                    break;
                 }
                 let line = String::from_utf8_lossy(&self.buf[start..i]).into_owned();
                 i += if b == b'\r' && self.buf.get(i + 1) == Some(&b'\n') {
@@ -58,7 +53,6 @@ impl SseParser {
         out
     }
 
-    /// End of stream: flushes a trailing line and a pending event without its blank line.
     pub fn finish(&mut self) -> Vec<SseEvent> {
         let mut out = Vec::new();
         if !self.buf.is_empty() {
@@ -97,7 +91,7 @@ impl SseParser {
                 self.has_data = true;
             }
             "event" => self.event = Some(value.to_string()),
-            _ => {} // id, retry and unknown fields are irrelevant here
+            _ => {}
         }
         None
     }

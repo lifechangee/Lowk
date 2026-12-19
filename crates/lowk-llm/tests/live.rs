@@ -1,6 +1,3 @@
-//! Opt-in live smoke test against OpenRouter:
-//! `LOWK_LLM_LIVE=1 OPENROUTER_API_KEY=... cargo test -p lowk-llm --test live -- --nocapture`.
-//! Costs a fraction of a cent. Never prints the key.
 use lowk_llm::{CloudLlm, LlmConfig, ProviderKind};
 use lowk_types::{CallId, LlmService, SummarizeInput};
 
@@ -13,7 +10,6 @@ fn live_summary() {
         return;
     }
     let key = std::env::var("OPENROUTER_API_KEY").ok().or_else(|| {
-        // Fallback: a local key file (~/.lowk-test-keys) (KEY=value lines). Never printed.
         let home = std::env::var("HOME").ok()?;
         let text = std::fs::read_to_string(format!("{home}/.lowk-test-keys")).ok()?;
         text.lines()

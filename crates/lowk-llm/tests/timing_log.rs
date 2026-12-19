@@ -1,5 +1,3 @@
-//! Timing log of LLM requests. Its own test binary: tracing caches call-site interest process-wide, so
-//! a capturing subscriber next to tests that run without one misses events.
 use lowk_llm::mock::{MockServer, Reply};
 use lowk_llm::{ChatLedger, ChatOptions, LlmConfig, OpenAiClient, ProviderKind};
 use lowk_types::ErrorCode;
@@ -64,7 +62,6 @@ fn request_timing_fields_are_logged_for_success_fallback_and_cancel() {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let subscriber = LogCapture(lines.clone());
     tracing::subscriber::with_default(subscriber, || {
-        // other tests in this binary may have run with no subscriber, caching the call sites as disabled
         tracing::callsite::rebuild_interest_cache();
         let success = MockServer::scripted(vec![Reply::answer(&["ok"])]);
         let client = OpenAiClient::new(cfg(&success));
@@ -123,7 +120,6 @@ fn finished_lines(all: &str) -> Vec<&str> {
         .collect()
 }
 
-/// `name=123` from a captured line.
 fn field(line: &str, name: &str) -> u64 {
     let pat = format!("{name}=");
     let at = line
@@ -173,11 +169,9 @@ fn timing_record_is_monotonic_split_and_free_of_text() {
     assert!(t.prompt_chars > 0 && t.est_prompt_tokens > 0 && t.body_bytes > t.prompt_chars);
     assert_eq!(t.output_chars, "one two three".len());
     assert!(t.usage.is_some(), "the stub reports usage");
-    // the first request opens the connection, the second one comes right after it on the same client
     assert_eq!(t.pool, lowk_llm::PoolState::Cold);
     assert_eq!(second.1.pool, lowk_llm::PoolState::Warm);
     assert!(second.0.is_ok());
-    // one finished line per request, with the split fields and no prompt / answer text / key
     let lines = finished_lines(&all);
     assert_eq!(lines.len(), 2, "{all}");
     for k in [
@@ -238,7 +232,6 @@ fn timing_record_for_cancel_after_the_first_token() {
 
 #[test]
 fn timing_record_for_errors_and_retries() {
-    // a hard error: no token, no retry
     let server = MockServer::scripted(vec![Reply::json(500, "{}")]);
     let mut c = cfg(&server);
     c.max_retries = 0;
@@ -255,7 +248,6 @@ fn timing_record_for_errors_and_retries() {
     assert!(t.headers_ms.unwrap() <= t.total_ms);
     assert_eq!(finished_lines(&all).len(), 1, "{all}");
 
-    // a retry before the first token: the lost time is reported as retry_ms
     let server = MockServer::scripted(vec![Reply::json(503, "{}"), Reply::answer(&["ok"])]);
     let client = OpenAiClient::new(cfg(&server));
     let ((res, t), all) = captured(|| {
@@ -272,7 +264,6 @@ fn timing_record_for_errors_and_retries() {
     assert_eq!(lines.len(), 1, "{all}");
     assert!(field(lines[0], "retry_ms") >= 10);
 
-    // no key at all: nothing is sent, the line says so
     let server = MockServer::start(|_, _| Reply::answer(&["unused"]));
     let mut c = cfg(&server);
     c.api_key = None;
