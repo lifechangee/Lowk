@@ -1,7 +1,3 @@
-//! Replay / demo feed: a scripted, deterministic RU/EN call with partials,
-//! finals (code-switching), two AI hints and the user's «Мой ответ».
-//! The script is pure data on a virtual timeline (ms from call start); the
-//! session rebases it onto the monotonic clock when it plays it.
 use lowk_types::{MonoNs, Stream, SttEvent, SttKind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -9,21 +5,10 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayKind {
-    /// Timestamps inside are virtual (ns from call start).
     Stt(SttEvent),
-    /// The user pressed Ask; `qa` is the script-local question number.
-    HintStart {
-        qa: u32,
-        question: String,
-    },
-    HintDelta {
-        qa: u32,
-        text: String,
-    },
-    HintDone {
-        qa: u32,
-        answer: String,
-    },
+    HintStart { qa: u32, question: String },
+    HintDelta { qa: u32, text: String },
+    HintDone { qa: u32, answer: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,7 +22,6 @@ pub struct ReplayScript {
     items: Vec<ReplayItem>,
 }
 
-/// Adds `t0` to every timestamp of a virtual-time event.
 pub fn rebase(ev: &SttEvent, t0: MonoNs) -> SttEvent {
     let mut e = ev.clone();
     e.t_start_ns += t0;
@@ -51,7 +35,6 @@ struct Utt {
     start_ms: u64,
     text: &'static str,
     ms_per_word: u64,
-    /// (word index, wrong text) shown in partials only; the final is correct.
     mishear: Option<(usize, &'static str)>,
     lang: &'static str,
 }
@@ -66,7 +49,6 @@ impl ReplayScript {
         self.items.last().map_or(0, |i| i.at_ms)
     }
 
-    /// The built-in demo: a RU interview with English terms, ~60 s.
     pub fn demo() -> Self {
         use Stream::{Me, System};
         let utts = [
@@ -132,7 +114,6 @@ impl ReplayScript {
                 end + 180,
             ));
         }
-        // Hints: Ask is pressed shortly after the question's final.
         for (qa, ask_ms, question, answer) in [
             (
                 1u32,
@@ -155,7 +136,6 @@ impl ReplayScript {
             }
             items.push(ReplayItem { at_ms: t, kind: ReplayKind::HintDone { qa, answer: answer.into() } });
         }
-        // Stable sort keeps generation order for equal timestamps.
         items.sort_by_key(|i| i.at_ms);
         Self { items }
     }
@@ -187,16 +167,12 @@ fn stt_item(
     }
 }
 
-/// How fast a script is played.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DemoPace {
-    /// 1.0 = real time.
     Realtime(f32),
-    /// No sleeping (tests).
     Instant,
 }
 
-/// Sleeps on the virtual timeline; honours cancel and pause.
 #[derive(Clone)]
 pub struct Pacer {
     pub cancel: Arc<AtomicBool>,
@@ -205,7 +181,6 @@ pub struct Pacer {
 }
 
 impl Pacer {
-    /// Advance virtual time by `ms`. Returns false when cancelled.
     fn advance(&self, ms: u64) -> bool {
         let mut left = match self.pace {
             DemoPace::Instant => 0.0,
@@ -244,8 +219,6 @@ impl ReplaySource {
         &self.script
     }
 
-    /// Plays every item in order, calling `out`. Returns true if it ran to the
-    /// end, false if cancelled.
     pub fn run(&self, pacer: &Pacer, out: &mut dyn FnMut(&ReplayItem)) -> bool {
         let mut now = 0;
         for item in self.script.items() {
@@ -303,13 +276,11 @@ mod tests {
         assert!(stt
             .iter()
             .any(|e| e.text.contains("EBITDA") && e.kind == SttKind::Final));
-        // Code-switching: Latin and Cyrillic in the same final.
         assert!(stt.iter().any(|e| e.kind == SttKind::Final
             && e.text.chars().any(|c| c.is_ascii_alphabetic())
             && e.text
                 .chars()
                 .any(|c| ('а'..='я').contains(&c.to_ascii_lowercase()))));
-        // Revisions are monotonic per utterance and every utterance ends in one final.
         for st in [Stream::Me, Stream::System] {
             let max = stt
                 .iter()
@@ -324,11 +295,9 @@ mod tests {
                 assert_eq!(revs.iter().filter(|e| e.kind == SttKind::Final).count(), 1);
             }
         }
-        // The misheard partial is corrected by the final.
         assert!(stt
             .iter()
             .any(|e| e.kind == SttKind::Partial && e.text.contains("ибитда")));
-        // A hint follows each ask.
         let dones = s
             .items()
             .iter()

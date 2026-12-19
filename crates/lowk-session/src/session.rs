@@ -1,5 +1,3 @@
-//! The `Session` coordinator and its state machine
-//! (Idle -> Starting -> Recording <-> Paused -> Stopping -> Idle).
 use crate::bus::EventBus;
 use crate::deps::{AskPhases, CallRecorder, HintRequest, SessionDeps};
 use crate::echo::EchoGuard;
@@ -19,13 +17,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const NS_PER_MS: u64 = 1_000_000;
-/// Journal -> `.md` cadence (call time).
 const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
-/// How much of the transcript «Зафиксировать» keeps.
 pub const PIN_WINDOW_S: u32 = 60;
 
-/// The transcript marker for a microphone switch, in the UI language (Russian unless English is chosen).
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     match (lang, on) {
         (UiLanguage::En, true) => "Microphone on",
@@ -35,16 +30,12 @@ pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     }
 }
 
-/// A request to change the microphone of the running call.
 #[derive(Clone, Copy)]
 enum MicReq {
-    /// The user's choice (button, bind, settings).
     Mode(MicMode),
-    /// The auto poller saw the call app start / stop holding the microphone.
     Detected { on: bool, gen: u64 },
 }
 
-/// Allowed phase transitions.
 pub fn phase_allowed(from: SessionPhase, to: SessionPhase) -> bool {
     use SessionPhase::*;
     matches!(
@@ -66,9 +57,7 @@ type SharedEngine = Arc<Mutex<Box<dyn SttEngine>>>;
 type Engines = Arc<HashMap<Stream, SharedEngine>>;
 type Rings = Arc<HashMap<Stream, Mutex<PcmRing>>>;
 
-/// Seconds of audio kept per stream for background correction.
 const RING_SECONDS: u32 = 90;
-/// How long `stop` waits for outstanding corrections before keeping the live text.
 const CORRECTION_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
 struct Core {
@@ -76,14 +65,11 @@ struct Core {
     clock: Option<SessionClock>,
     transcript: TranscriptBuf,
     qa: QaTracker,
-    /// S4: drops Me speech that is only the speakers' echo of System speech.
     echo: EchoGuard,
     recorder: Option<Box<dyn CallRecorder>>,
     saved_shots: HashMap<u64, String>,
     capture: Option<Box<dyn CaptureHandle>>,
     engines: Option<Engines>,
-    /// Background correction (local engines): audio rings, the worker, and finals whose
-    /// journal write waits for the corrected text.
     rings: Option<Rings>,
     corrector: Option<Arc<dyn Corrector>>,
     corr_lang: Option<String>,
@@ -92,27 +78,29 @@ struct Core {
     last_diag: Option<SttDiagnostics>,
     threads: Vec<JoinHandle<()>>,
     demo_thread: Option<JoinHandle<()>>,
-    /// First transcript seq not yet sent to the LLM.
     llm_cursor: u64,
-    /// Start of the transcript range the next Q&A covers (call-relative ns base).
     range_from: MonoNs,
     last_materialize: MonoNs,
     materialize_failing: bool,
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
-    /// Folder of the call being recorded (retrieval scope, local-only policy).
     folder: FolderRef,
-    /// Chunk ids already sent to the model in this call, and whether a first Ask succeeded.
     sent_chunks: Vec<String>,
-    /// Documents numbered for citations in this call, in order of first appearance (number = index + 1).
     cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
     last_meta: Option<CallMeta>,
     stt_errors: Vec<SttError>,
-    /// A local engine is still loading its model (mirrors `AppEvent::SttLoading`).
     stt_loading: bool,
-    /// The system source of this call (what «auto» watches for microphone use).
     mic_target: Option<Target>,
+}
+
+struct QaOutcome<'a> {
+    template: &'a str,
+    model: &'a str,
+    answer: String,
+    truncated: bool,
+    usage: Option<LlmUsage>,
+    images: Vec<SentImage>,
 }
 
 impl Core {
@@ -171,8 +159,6 @@ impl Core {
         out.events.push(AppEvent::Session(self.state.clone()));
     }
 
-    /// Stores the screenshots an answer was asked about next to the call and links them to the Q&A
-    /// (`source=ask:<qa id>`, the question as caption). A failed write is logged, never fatal.
     fn record_images(&mut self, qa_id: &QaId, at_s: u32, question: &str, images: &[SentImage]) {
         let caption: String = question.chars().take(200).collect();
         for im in images {
@@ -205,7 +191,6 @@ impl Core {
         }
     }
 
-    /// Journals closed answers and returns the updates to publish.
     fn absorb_qa(&mut self, o: QaOutput, out: &mut Out) {
         let clock = self.clock;
         for ClosedAnswer {
@@ -225,7 +210,6 @@ impl Core {
     }
 }
 
-/// Things to publish after the core lock is released.
 #[derive(Default)]
 struct Out {
     events: Vec<AppEvent>,
@@ -240,13 +224,9 @@ struct Inner {
     qa_subs: Mutex<Vec<Sender<QaUpdate>>>,
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
-    /// Microphone gate: while false, Me frames are dropped before STT and correction (system audio is untouched).
     mic_on: Arc<AtomicBool>,
-    /// Generation of the auto-microphone poller: bumped on every call start and mode change, which retires
-    /// the previous poller thread.
     mic_gen: AtomicU64,
     demo_done: AtomicBool,
-    /// Cancel flag of the Ask being generated.
     ask_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -320,21 +300,18 @@ impl Session {
         }
     }
 
-    /// Bus events (state, stt segments, llm stream, levels).
     pub fn subscribe(&self) -> Receiver<AppEvent> {
         self.inner.bus.subscribe()
     }
     pub fn add_sink(&self, sink: Arc<dyn EventSink>) {
         self.inner.bus.add_sink(sink)
     }
-    /// «Мой ответ» updates (text so far / closed); also published as `AppEvent::MyAnswer`.
     pub fn subscribe_qa(&self) -> Receiver<QaUpdate> {
         let (tx, rx) = channel();
         self.inner.qa_subs.lock().unwrap().push(tx);
         rx
     }
 
-    /// Pre-connects the LLM provider (TLS) for Asks in `folder`. Blocking; call from a thread.
     pub fn warm_hints(&self, folder: &FolderRef) {
         self.inner.deps.hints.warm(folder);
     }
@@ -353,13 +330,11 @@ impl Session {
         }
     }
 
-    /// Feeds an STT event as if an engine emitted it (tests, dev tools).
     #[doc(hidden)]
     pub fn inject_stt(&self, ev: SttEvent) {
         self.inner.ingest(ev);
     }
 
-    /// Like [`Session::inject_stt`] but through the live-engine path (echo guard, correction).
     #[doc(hidden)]
     pub fn inject_engine_stt(&self, ev: SttEvent) {
         self.inner.ingest_inner(ev, true);
@@ -374,7 +349,6 @@ impl Session {
     pub fn last_call_meta(&self) -> Option<CallMeta> {
         self.inner.core().last_meta.clone()
     }
-    /// Latency percentiles per stream (live while recording, last values afterwards).
     pub fn stt_diagnostics(&self) -> Option<SttDiagnostics> {
         let engines = self.inner.core().engines.clone();
         if let Some(e) = engines {
@@ -382,7 +356,6 @@ impl Session {
         }
         self.inner.core().last_diag.clone()
     }
-    /// True while a local engine is still loading its model.
     pub fn stt_loading(&self) -> bool {
         self.inner.core().stt_loading
     }
@@ -390,7 +363,6 @@ impl Session {
         self.inner.core().stt_errors.clone()
     }
 
-    /// Blocks until the demo script has played to the end (or was cancelled).
     pub fn wait_demo(&self) {
         let h = self.inner.core().demo_thread.take();
         if let Some(h) = h {
@@ -401,7 +373,6 @@ impl Session {
         self.inner.demo_done.load(Ordering::SeqCst)
     }
 
-    /// Save newly captured screenshots immediately while keeping them queued for Ask.
     pub fn record_screenshots(&self, images: &[QueuedImage]) {
         let mut c = self.inner.core();
         if !matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
@@ -432,7 +403,6 @@ impl Session {
         }
     }
 
-    /// Mark the current call position. Returns false when no call is active.
     pub fn mark_moment(&self) -> bool {
         let mut c = self.inner.core();
         if !matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
@@ -448,8 +418,6 @@ impl Session {
         true
     }
 
-    /// «Зафиксировать»: keeps the last [`PIN_WINDOW_S`] seconds of the transcript in the call (no LLM here; the
-    /// result after Stop classifies it). Returns false when no call is active.
     pub fn pin_moment(&self) -> bool {
         let mut c = self.inner.core();
         if !matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
@@ -515,11 +483,9 @@ impl Session {
             c.state.demo = o.demo;
             c.state.scenario = o.scenario;
             c.state.call = None;
-            // New call: the folder preset (inherit = the global setting) decides whether the microphone starts on.
             let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
             let mode = (inner.deps.folder_mic)(&folder).resolve(settings.audio.record_mic);
             let target = settings.audio.start_source(o.system.as_ref());
-            // auto starts with the microphone closed; without detection it records like "on"
             let unsupported = mode == MicMode::Auto && !inner.auto_supported(&target, o.demo);
             let mic_on = match mode {
                 MicMode::On => true,
@@ -616,18 +582,10 @@ impl Session {
         Ok(call_id)
     }
 
-    /// Turns the microphone on/off during a recording without stopping it: the capture backend releases (or
-    /// reopens) the input device, Me frames are dropped before STT meanwhile, the system stream keeps running,
-    /// AEC is bypassed while off, the open Me utterance is flushed, and a marker line
-    /// («Микрофон выключен/включён») lands in the call at the current call time. A no-op when already in that state.
-    /// A manual switch leaves «auto» (the choice becomes plain on / off).
     pub fn set_mic_enabled(&self, on: bool) -> Result<()> {
         self.set_mic_mode(if on { MicMode::On } else { MicMode::Off })
     }
 
-    /// Chooses the microphone mode of the running call. `Auto` records the microphone only while the selected
-    /// call app holds an input stream (polled ~1 Hz with hysteresis); with a whole-system source or without OS
-    /// support it behaves like `On` and `SessionState::mic_auto_unsupported` says so.
     pub fn set_mic_mode(&self, mode: MicMode) -> Result<()> {
         self.inner.change_mic(MicReq::Mode(mode))
     }
@@ -656,14 +614,11 @@ impl Session {
             }
         }
         inner.flush(out);
-        // The Stopping event is what hides the overlay (see `visibility::apply`): everything below is
-        // finalization that must never keep the window on screen.
         tracing::info!(
             ms = ms(t0),
             "call stop: Stopping announced (the overlay hides now)"
         );
 
-        // Stop sources first (engines flush their open utterance -> finals).
         inner.cancel.store(true, Ordering::SeqCst);
         inner.teardown(t0);
         let (demo, threads) = {
@@ -674,7 +629,6 @@ impl Session {
             let _ = h.join();
         }
         tracing::info!(ms = ms(t0), "call stop: worker threads joined");
-        // Screenshots queued during this call must not leak into the next one.
         inner.deps.shots.clear();
         inner.core().saved_shots.clear();
 
@@ -704,14 +658,12 @@ impl Session {
         res.map(|_| ())
     }
 
-    /// Stops the Ask being generated (the overlay shows no error for a cancel).
     pub fn cancel_ask(&self) {
         if let Some(f) = self.inner.ask_cancel.lock().unwrap().as_ref() {
             f.store(true, Ordering::SeqCst);
         }
     }
 
-    /// Explicitly finishes the current «Мой ответ» collection.
     pub fn qa_done(&self) -> Result<()> {
         let mut out = Out::default();
         {
@@ -726,8 +678,6 @@ impl Session {
         Ok(())
     }
 
-    /// Ask the AI. Returns the new Q&A id at once; the answer streams as
-    /// `AppEvent::Llm` events from a worker thread.
     pub fn ask(&self, req: AskRequest) -> Result<QaId> {
         let asked_at = Instant::now();
         let inner = self.inner.clone();
@@ -774,7 +724,6 @@ impl Session {
                         delta
                             .iter()
                             .rev()
-                            // the line still being spoken counts: Ask never waits for a final
                             .find(|l| !sys_only || l.stream == Stream::System)
                             .map(|l| l.text.clone())
                     };
@@ -827,7 +776,6 @@ impl Session {
                     drop(c);
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
                 };
-                // Local-only policy and key checks come first: a refused Ask retrieves and sends nothing.
                 let t_pre = Instant::now();
                 let cloud = match me.deps.hints.preflight(&folder) {
                     Ok(c) => c,
@@ -835,15 +783,11 @@ impl Session {
                 };
                 let preflight_ms = t_pre.elapsed().as_millis() as u64;
                 let t_shots = Instant::now();
-                // Screenshots of the queue go with this Ask (after the policy checks: a refused Ask leaves
-                // the queue untouched). A vision template with an empty queue grabs the active display once.
                 let mut images = me.deps.shots.peek();
                 if images.is_empty() && template.vision {
                     images = me.deps.shots.capture_if_empty();
                 }
                 let shots_ms = t_shots.elapsed().as_millis() as u64;
-                // Nothing typed and nothing said since the last Ask: the Q&A (and the image caption) still
-                // records what was asked, so the callout is never an empty question.
                 if question.trim().is_empty() && !images.is_empty() {
                     let label = match settings.ui.language {
                         UiLanguage::En => "(screenshot)",
@@ -930,7 +874,6 @@ impl Session {
                             c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
                             c.cite_docs = out.cite_docs.clone();
                         }
-                        // A cancelled Ask keeps the queue (nothing was really asked).
                         let images = if hint_req.cancelled.load(Ordering::SeqCst) {
                             vec![]
                         } else {
@@ -943,12 +886,14 @@ impl Session {
                         me.qa_finish(
                             qa_id,
                             req_id,
-                            &template.id,
-                            &me.deps.hints.model(),
-                            out.answer,
-                            out.truncated,
-                            out.usage,
-                            images,
+                            QaOutcome {
+                                template: &template.id,
+                                model: &me.deps.hints.model(),
+                                answer: out.answer,
+                                truncated: out.truncated,
+                                usage: out.usage,
+                                images,
+                            },
                             now_mono_ns(),
                             hint_req.cancelled.load(Ordering::SeqCst),
                         )
@@ -999,7 +944,6 @@ impl Inner {
         Ok(())
     }
 
-    /// Persists the source of this call so the next «new call» preselects it.
     fn remember_source(&self, settings: &Settings, used: Option<&Target>) {
         let Some(used) = used else { return };
         if settings.audio.last_source.as_ref() == Some(used) {
@@ -1013,7 +957,6 @@ impl Inner {
         }
     }
 
-    /// Opens the call, engines and capture (or just the call for demo).
     fn setup(self: &Arc<Self>, o: &StartOpts, settings: &Settings) -> Result<CallId> {
         let clock = self.core().clock.expect("clock set in start");
         let wall = clock.t0_wall_ms;
@@ -1042,8 +985,6 @@ impl Inner {
         } else {
             settings.stt.engine.clone()
         };
-        // Languages of this call: the picked set (or the remembered / default one), limited to what the
-        // engine decodes. Drives decoder hints, the foreign-letter guard, Whisper correction and the frontmatter.
         let engine_langs: Vec<String> = if o.demo {
             vec![]
         } else {
@@ -1089,7 +1030,6 @@ impl Inner {
 
         let (id, rec) = self.deps.store.begin_call(new_call)?;
         self.core().recorder = Some(rec);
-        // `audio.keep_audio`: the call's frames are saved next to the transcript (re-transcription input).
         let keep: Option<crate::deps::AudioTap> = if settings.audio.keep_audio {
             self.core().recorder.as_mut().and_then(|r| r.keep_audio(clock))
         } else {
@@ -1127,7 +1067,6 @@ impl Inner {
         self.core().engines = Some(engines.clone());
         engine_watch::spawn(self, &engines);
 
-        // Background correction (engine #2): local engines only, never required.
         let local = self
             .deps
             .stt
@@ -1164,7 +1103,6 @@ impl Inner {
             if paused.load(Ordering::Relaxed) {
                 return;
             }
-            // Microphone off: the Me stream goes nowhere (no STT, no correction ring); System is untouched.
             if f.stream == Stream::Me && !mic_on.load(Ordering::Relaxed) {
                 return;
             }
@@ -1206,7 +1144,6 @@ impl Inner {
                 system,
                 mic,
                 aec: settings.audio.aec,
-                // mic off at call start: the backend never opens the input device
                 mic_on: self.mic_on.load(Ordering::SeqCst),
             },
             frame_sink,
@@ -1216,14 +1153,10 @@ impl Inner {
         Ok(id)
     }
 
-    /// Stops capture, then flushes and stops the engines. The recorder stays
-    /// in place so the final utterances they emit are still journaled.
-    /// Auto needs an app target and OS support (demo / replay calls have no capture to watch).
     fn auto_supported(&self, target: &Option<Target>, demo: bool) -> bool {
         !demo && matches!(target, Some(Target::App(_))) && self.deps.mic_probe.supported()
     }
 
-    /// Applies a microphone request (manual mode or an auto-poller reading) to the running call.
     fn change_mic(self: &Arc<Self>, req: MicReq) -> Result<()> {
         let lang = self.deps.settings.get().ui.language;
         let mut out = Out::default();
@@ -1257,8 +1190,6 @@ impl Inner {
             let mut flush_me = false;
             if let Some(on) = want_on {
                 if c.state.mic_on != on {
-                    // Open / release the input device itself (OS mic indicator) before the state flips; a
-                    // failed open leaves everything as it was. Demo / replay calls have no capture handle.
                     if let Some(cap) = c.capture.as_ref() {
                         cap.set_mic(on)?;
                     }
@@ -1278,7 +1209,6 @@ impl Inner {
                 }
             }
             if !matches!(req, MicReq::Detected { .. }) {
-                // every manual choice retires the previous poller; a supported auto starts a new one
                 let gen = self.mic_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 if mode == MicMode::Auto && !unsupported {
                     spawn_auto = Some((gen, c.state.mic_on));
@@ -1292,7 +1222,6 @@ impl Inner {
             (c.engines.clone(), flush_me)
         };
         if flush_me {
-            // the half-spoken Me utterance ends here instead of waiting for audio that will not come
             if let Some(e) = engines.as_ref().and_then(|e| e.get(&Stream::Me)) {
                 let _ = e.lock().unwrap().flush();
             }
@@ -1304,8 +1233,6 @@ impl Inner {
         Ok(())
     }
 
-    /// Polls whether the call app holds an input stream and follows it with hysteresis. Ends when the
-    /// generation changes (a manual choice, a new call) or the call is over.
     fn spawn_mic_auto(self: &Arc<Self>, gen: u64, initial: bool) {
         let weak = self.weak.clone();
         let cfg = self.deps.mic_auto;
@@ -1328,7 +1255,6 @@ impl Inner {
                     {
                         break;
                     }
-                    // a failed reading keeps the last state
                     let Some(raw) = inner.deps.mic_probe.app_holds_input(&target) else {
                         continue;
                     };
@@ -1370,7 +1296,6 @@ impl Inner {
                 }
             });
         }
-        // Give outstanding corrections a moment, then keep whatever live text is left.
         let corr = self.core().corrector.take();
         if let Some(corr) = corr {
             corr.stop(CORRECTION_GRACE);
@@ -1390,7 +1315,6 @@ impl Inner {
         }
     }
 
-    /// Latency counters of the engines, kept after the session ends.
     fn snapshot_diag(&self, engines: &Engines) {
         let mut streams = vec![];
         let (mut id, mut look) = (String::new(), 0);
@@ -1399,7 +1323,6 @@ impl Inner {
             let e = e.lock().unwrap();
             id = e.descriptor().id.clone();
             look = look.max(e.lookahead_ms());
-            // A CPU stream wins: it is the one that explains lag.
             if let Some(b) = e.backend() {
                 if backend
                     .as_deref()
@@ -1430,15 +1353,11 @@ impl Inner {
         });
     }
 
-    /// An STT event from the demo feed (rebased) or a test.
     fn ingest(&self, ev: SttEvent) {
         self.ingest_inner(ev, false);
     }
 
-    /// An STT event; `from_engine` finals of local engines are journaled immediately
-    /// and also queued for optional background correction.
     fn ingest_inner(&self, mut ev: SttEvent, from_engine: bool) {
-        // S1: one choke point for every engine (and the demo feed): no «�», no control characters.
         ev.text = lowk_types::text::clean_speech(&ev.text);
         if ev.text.is_empty() {
             return;
@@ -1524,7 +1443,6 @@ impl Inner {
             let (stream, utt) = (job.stream, job.utt);
             let sink: Arc<dyn CorrectionSink> = Arc::new(SessionSink(self.weak.clone()));
             if !corr.submit(job, sink, backlog) {
-                // skipped under load: the live text is final
                 self.apply_correction(stream, utt, None, None, "skipped", None);
             }
         }
@@ -1537,7 +1455,6 @@ impl Inner {
             .unwrap_or(0)
     }
 
-    /// A corrected text for an already-final utterance (or `None`: keep the live text).
     fn apply_correction(
         &self,
         stream: Stream,
@@ -1590,8 +1507,6 @@ impl Inner {
         let mut out = Out::default();
         {
             let mut c = self.core();
-            // The link opens at Ask time, not when the hint finishes: the user starts answering
-            // while the hint streams, and that speech belongs to «Мой ответ».
             if c.state.scenario == Some(Scenario::Assist) {
                 let o = c.qa.arm(qa_id, question.to_owned(), String::new(), armed_at);
                 c.absorb_qa(o, &mut out);
@@ -1605,21 +1520,22 @@ impl Inner {
         self.flush(out);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn qa_finish(
         &self,
         qa_id: QaId,
         req_id: ReqId,
-        template: &str,
-        model: &str,
-        answer: String,
-        truncated: bool,
-        usage: Option<LlmUsage>,
-        images: Vec<SentImage>,
+        outcome: QaOutcome<'_>,
         armed_at: MonoNs,
         cancelled: bool,
     ) {
-        // Stored answers (call file, search, Q&A journal) carry no `[n]` markers: they only mean something live.
+        let QaOutcome {
+            template,
+            model,
+            answer,
+            truncated,
+            usage,
+            images,
+        } = outcome;
         let answer = lowk_types::text::strip_citations(&answer);
         let mut out = Out::default();
         {
@@ -1698,12 +1614,14 @@ impl Inner {
                 self.qa_finish(
                     q,
                     r,
-                    "brief",
-                    "demo",
-                    answer.clone(),
-                    false,
-                    None,
-                    vec![],
+                    QaOutcome {
+                        template: "brief",
+                        model: "demo",
+                        answer: answer.clone(),
+                        truncated: false,
+                        usage: None,
+                        images: vec![],
+                    },
                     t0 + item.at_ms * NS_PER_MS,
                     false,
                 );
@@ -1718,8 +1636,6 @@ impl Inner {
 fn last_source_patch(used: &Target) -> Option<SettingsPatch> {
     let mut value = serde_json::to_value(used).ok()?;
     if matches!(used, Target::WholeSystem) {
-        // Merge-patch treats null as deletion, preventing a former App id
-        // from surviving when the selected source is WholeSystem.
         value
             .as_object_mut()?
             .insert("id".into(), serde_json::Value::Null);
@@ -1729,7 +1645,6 @@ fn last_source_patch(used: &Target) -> Option<SettingsPatch> {
     ))
 }
 
-/// Diagnostics for measuring AEC alone: `LOWK_ECHO_GUARD=off` bypasses the transcript-level guard.
 fn echo_guard_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var("LOWK_ECHO_GUARD").is_ok_and(|v| v == "off"))
@@ -1752,7 +1667,6 @@ fn rfc3339(wall_ms: i64) -> String {
 fn default_title(wall_ms: i64, demo: bool) -> String {
     let utc = ::time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(wall_ms) * 1_000_000)
         .unwrap_or(::time::OffsetDateTime::UNIX_EPOCH);
-    // the offset measured at startup: macOS/Linux refuse to report it once the process has threads
     let offset = lowk_types::clock::local_offset_secs()
         .and_then(|s| ::time::UtcOffset::from_whole_seconds(s).ok())
         .or_else(|| ::time::UtcOffset::local_offset_at(utc).ok())
@@ -1793,7 +1707,7 @@ mod targeted_tests {
 
     #[test]
     fn default_title_uses_the_supplied_local_offset() {
-        let wall_ms = 1_793_730_180_000; // 2026-11-03 18:23 UTC
+        let wall_ms = 1_793_730_180_000;
         let offset = ::time::UtcOffset::from_hms(3, 0, 0).unwrap();
         assert_eq!(default_title_at(wall_ms, false, offset), "Call 2026-11-03 21:23");
         assert_eq!(default_title_at(wall_ms, true, offset), "Demo 2026-11-03 21:23");

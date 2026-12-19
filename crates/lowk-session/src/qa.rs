@@ -1,12 +1,8 @@
-//! Q&A link tracking. An answer starts on Ask, collects Me speech, and closes
-//! on the next Ask, explicit Done, or call end. Its duration limit is a cap,
-//! not an automatic close timer.
 use lowk_types::{CloseReason, MonoNs, MyAnswerState, QaId, QaRecord, QaUpdate, Stream, SttEvent, SttKind};
 
 const ANSWER_LIMIT_NS: u64 = 180_000_000_000;
 const ANSWER_LIMIT_CHARS: usize = 2_000;
 
-/// Returned for the session to journal (`CallEntry::MyAnswer`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosedAnswer {
     pub qa_id: QaId,
@@ -23,12 +19,10 @@ pub struct QaOutput {
 
 pub struct QaTracker {
     records: Vec<QaRecord>,
-    /// Index into `records` of the current answer record, including a capped answer awaiting close.
     open: Option<usize>,
     partial: String,
     mic_on: bool,
     started_at: MonoNs,
-    /// Utterance ids let background corrections replace the corresponding Me final.
     segments: Vec<(usize, u64, String)>,
     last_partial_emit: MonoNs,
     limited: bool,
@@ -67,7 +61,6 @@ impl QaTracker {
         self.records.iter().find(|r| &r.qa_id == qa)
     }
 
-    /// «Мой ответ» text for `qa` (also valid after the link closed).
     pub fn my_answer(&self, qa: &QaId) -> Option<&str> {
         self.get(qa).map(|r| r.my_answer.as_str())
     }
@@ -89,7 +82,6 @@ impl QaTracker {
         }
     }
 
-    /// Arm the record at the instant Ask is pressed; collection overlaps hint generation.
     pub fn arm(&mut self, qa_id: QaId, question: String, hint: String, armed_at: MonoNs) -> QaOutput {
         let mut out = self.close_at(CloseReason::NextAsk, armed_at);
         self.records.push(QaRecord {
@@ -118,14 +110,12 @@ impl QaTracker {
         out
     }
 
-    /// The hint of an already armed link finished streaming.
     pub fn set_hint(&mut self, qa: &QaId, hint: String) {
         if let Some(r) = self.records.iter_mut().find(|r| &r.qa_id == qa) {
             r.hint = hint;
         }
     }
 
-    /// The Ask failed: forget the link so a hint-less record never reaches the journal.
     pub fn discard(&mut self, qa: &QaId) {
         if let Some(i) = self.records.iter().position(|r| &r.qa_id == qa) {
             if self.records[i].my_answer.is_empty() {
@@ -145,12 +135,10 @@ impl QaTracker {
         if self.limited {
             return out;
         }
-        // Only the user's own finals count; System speech never touches the link.
         if ev.stream != Stream::Me || !self.mic_on {
             return out;
         }
         let text = ev.text.trim();
-        // Speech that ended before the hint was armed is not an answer to it.
         if text.is_empty() || ev.t_audio_end_ns <= self.records[i].armed_at {
             return out;
         }
@@ -307,7 +295,6 @@ mod tests {
     fn collects_me_finals_and_ignores_system_speech() {
         let mut t = QaTracker::default();
         t.arm(qa(1), "q".into(), "hint".into(), 10 * S);
-        // Me speech before arming is ignored.
         t.on_stt(&fin(Stream::Me, 5, 9, "старое"));
         let o = t.on_stt(&fin(Stream::System, 11, 12, "угу"));
         assert!(o.closed.is_empty() && t.open_qa().is_some());
@@ -315,11 +302,9 @@ mod tests {
         assert_eq!(o1.updates[0].text, "Это прибыль");
         let o2 = t.on_stt(&fin(Stream::Me, 16, 18, "до налогов."));
         assert_eq!(o2.updates[0].text, "Это прибыль до налогов.");
-        // F14: a long interviewer utterance does NOT close the link...
         let o3 = t.on_stt(&fin(Stream::System, 22, 40, "Теперь следующий вопрос."));
         assert!(o3.closed.is_empty() && o3.updates.is_empty());
         assert_eq!(t.open_qa(), Some(qa(1)));
-        // ...and the user's later speech keeps accumulating.
         let o4 = t.on_stt(&fin(Stream::Me, 41, 42, "и ещё."));
         assert_eq!(o4.updates[0].text, "Это прибыль до налогов. и ещё.");
     }
@@ -329,7 +314,6 @@ mod tests {
         let mut t = QaTracker::default();
         t.arm(qa(1), "q".into(), "h".into(), 0);
         t.on_stt(&fin(Stream::Me, 1, 2, "раз"));
-        // At the three minute cap the record stops accepting speech.
         let o = t.on_stt(&fin(Stream::Me, 7200, 7201, "два"));
         assert_eq!(o.updates[0].state, MyAnswerState::Limit);
         assert_eq!(o.updates[0].text, "раз");
@@ -343,7 +327,6 @@ mod tests {
         t.on_stt(&fin(Stream::Me, 1, 2, "ответ один"));
         let o = t.close(CloseReason::NextAsk);
         assert_eq!(o.closed[0].reason, CloseReason::NextAsk);
-        // Arming while another is open closes it too.
         t.arm(qa(2), "q2".into(), "h2".into(), 10 * S);
         t.on_stt(&fin(Stream::Me, 11, 12, "ответ два"));
         let o = t.arm(qa(3), "q3".into(), "h3".into(), 20 * S);

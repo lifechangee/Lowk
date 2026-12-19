@@ -1,5 +1,3 @@
-//! Low-rate event bus. Subscribers get their own unbounded channel (a slow
-//! consumer never blocks the producer; it resyncs from `Session::snapshot`).
 use lowk_types::{AppEvent, EventSink};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -17,8 +15,6 @@ impl EventBus {
         rx
     }
 
-    /// Callback-style consumer (the `UiEmitter` in `lowk-app`). Called on the
-    /// emitting thread, so it must not block or call back into the session.
     pub fn add_sink(&self, sink: Arc<dyn EventSink>) {
         self.sinks.lock().unwrap().push(sink);
     }

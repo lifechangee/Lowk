@@ -1,12 +1,3 @@
-#![allow(clippy::type_complexity, clippy::too_many_arguments)]
-//! Replays recordings through the full session path (file audio source -> frame sink ->
-//! engine sidecar -> transcript -> bus -> call journal) and reports word-to-screen latency
-//! and CER against the reference text. No audio is ever played: file sources only.
-//!
-//! cargo run --release -p lowk-session --example stt_replay -- \
-//!     --audio fixtures/stt --models <dir with the engine's model folders> \
-//!     [--engine nemotron-local|soniox|deepgram] [--scenarios 01,02] [--noise q,n] [--no-correct]
-//!     [--right 6] [--chunk-ms 160] [--hang-ms 480] [--langs ru,en] [--out report.md]
 use lowk_audio::{AudioBackend, AudioEventSink, CaptureConfig, CaptureHandle, FileAudioSource, FrameSink};
 use lowk_platform::download::ModelStore;
 use lowk_session::{MemCallStore, Session, SessionDeps};
@@ -21,7 +12,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-static PROBES: Mutex<Vec<(Vec<f64>, usize, usize, usize)>> = Mutex::new(Vec::new());
+type Probe = (Vec<f64>, usize, usize, usize);
+type FrameLog = Arc<Mutex<HashMap<Stream, Vec<(u64, f32)>>>>;
+type AskLog = Arc<Mutex<Vec<(u64, Vec<TranscriptLine>)>>>;
+type Pt = (f64, f64, usize, f64);
+
+struct Clip {
+    me: Option<PathBuf>,
+    them: Option<PathBuf>,
+    refs: [Option<String>; 2],
+}
+
+static PROBES: Mutex<Vec<Probe>> = Mutex::new(Vec::new());
 
 fn arg(k: &str) -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
@@ -31,11 +33,9 @@ fn flag(k: &str) -> bool {
     std::env::args().any(|x| x == k)
 }
 
-/// Wraps a backend to record when the first frame of each stream was captured and the
-/// frame energies (to estimate when words were spoken).
 struct Tap {
     inner: FileAudioSource,
-    frames: Arc<Mutex<HashMap<Stream, Vec<(u64, f32)>>>>,
+    frames: FrameLog,
 }
 impl AudioBackend for Tap {
     fn list_apps(&self) -> Result<Vec<AudioApp>> {
@@ -65,8 +65,7 @@ impl AudioBackend for Tap {
     }
 }
 
-/// `--probe-ask`: records what each Ask would send (the transcript delta) and when.
-struct ProbeHints(Arc<Mutex<Vec<(u64, Vec<TranscriptLine>)>>>);
+struct ProbeHints(AskLog);
 impl lowk_session::HintGenerator for ProbeHints {
     fn generate(&self, req: &lowk_session::HintRequest, _on: &mut dyn FnMut(&str)) -> Result<String> {
         self.0.lock().unwrap().push((now_mono_ns(), req.delta.clone()));
@@ -114,7 +113,6 @@ fn pct(v: &mut [f64], q: f64) -> f64 {
     v[(((v.len() as f64) * q).ceil() as usize).clamp(1, v.len()) - 1]
 }
 
-/// Time (ns) at which `frac` (0..1) of the speech-active duration has elapsed.
 fn active_time(frames: &[(u64, f32)], frac: f64) -> u64 {
     let mut rms: Vec<f32> = frames.iter().map(|f| f.1).collect();
     rms.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -133,7 +131,6 @@ struct ClipResult {
     live_cer: f64,
     final_cer: f64,
     lags_ms: Vec<f64>,
-    /// (word position 0..1, utterance speech seconds, words in utterance, lag ms) for the estimator audit
     pts: Vec<(f64, f64, usize, f64)>,
     live: String,
     fin: String,
@@ -146,11 +143,10 @@ fn run_pair(
     corrector: Option<Arc<dyn lowk_stt::Corrector>>,
     langs: Vec<String>,
     correct: bool,
-    me: Option<PathBuf>,
-    them: Option<PathBuf>,
-    refs: [Option<String>; 2],
+    clip: Clip,
     tag: &str,
 ) -> Vec<ClipResult> {
+    let Clip { me, them, refs } = clip;
     let frames = Arc::new(Mutex::new(HashMap::new()));
     let mut settings = Settings::default();
     settings.stt.engine = engine.to_owned();
@@ -171,13 +167,12 @@ fn run_pair(
     deps.corrector = if correct { corrector } else { None };
     deps.store = Arc::new(MemCallStore::default());
     let probe = flag("--probe-ask");
-    let asks_seen: Arc<Mutex<Vec<(u64, Vec<TranscriptLine>)>>> = Arc::default();
+    let asks_seen: AskLog = Arc::default();
     if probe {
         deps.hints = Arc::new(ProbeHints(asks_seen.clone()));
     }
     let session = Arc::new(Session::new(deps));
     let rx = session.subscribe();
-    // Ask probe: ask() every 2.3 s; records how long the call took (lock + snapshot) and when.
     let ask_log: Arc<Mutex<Vec<(u64, f64)>>> = Arc::default();
     let pstop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let prober = probe.then(|| {
@@ -199,7 +194,6 @@ fn run_pair(
         })
     });
 
-    // collect bus events with their arrival time (stand-in for "on screen")
     let evs: Arc<Mutex<Vec<(u64, SttEvent)>>> = Arc::default();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (e2, s2) = (evs.clone(), stop.clone());
@@ -229,7 +223,7 @@ fn run_pair(
     if let Some(h) = prober {
         let _ = h.join();
     }
-    std::thread::sleep(Duration::from_millis(1500)); // let the last partials surface
+    std::thread::sleep(Duration::from_millis(1500));
     session.stop().expect("stop");
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     collector.join().unwrap();
@@ -246,7 +240,6 @@ fn run_pair(
         let durs: Vec<f64> = lg.iter().map(|x| x.1).collect();
         let (mut open, mut contained, mut earlier) = (0, 0, 0);
         for (ai, (t_ask, delta)) in asks.iter().enumerate() {
-            // the newest partial per stream that was open (no later final) 10 ms before the ask
             for st in [Stream::Me, Stream::System] {
                 let before: Vec<&(u64, SttEvent)> = evs
                     .iter()
@@ -266,7 +259,6 @@ fn run_pair(
                             && last.text.starts_with(l.text.trim_end_matches(['.', '?', '!']))
                     })
                 }) {
-                    // not a miss: an earlier Ask already carried this utterance (llm cursor)
                     earlier += 1;
                 }
             }
@@ -287,7 +279,6 @@ fn run_pair(
             continue;
         };
         let mine: Vec<&(u64, SttEvent)> = evs.iter().filter(|(_, e)| e.stream == stream).collect();
-        // live text = engine finals (rev as emitted); final text = latest final per utterance
         let mut live: HashMap<u64, (u32, String)> = HashMap::new();
         let mut fin: HashMap<u64, (u32, String)> = HashMap::new();
         for (_, e) in &mine {
@@ -309,9 +300,6 @@ fn run_pair(
         };
         let (live_t, fin_t) = (join(&live), join(&fin));
 
-        // word-to-screen: first time word j of an utterance was on the bus vs its estimated
-        // spoken end (words spread over the speech-active frames of that utterance's span,
-        // by character count; +-0.3 s, no forced aligner)
         let fr = frames.get(&stream).cloned().unwrap_or_default();
         let mut utts: Vec<u64> = live.keys().copied().collect();
         utts.sort_unstable();
@@ -412,7 +400,6 @@ fn main() {
     let worker = local::find_worker().expect("lowk-stt-worker not found (set LOWK_STT_WORKER)");
     let store = ModelStore::new(models.clone());
     if flag("--install") {
-        // exercises the real downloader: resume, SHA-256 pin, progress
         let nf = NemotronFactory {
             store: store.clone(),
             worker: Some(worker.clone()),
@@ -487,9 +474,11 @@ fn main() {
                 corrector.clone(),
                 langs.clone(),
                 correct,
-                me.clone(),
-                them.clone(),
-                [me.as_ref().and_then(rd), them.as_ref().and_then(rd)],
+                Clip {
+                    me: me.clone(),
+                    them: them.clone(),
+                    refs: [me.as_ref().and_then(rd), them.as_ref().and_then(rd)],
+                },
                 &format!("{n}_{q}"),
             );
             results.extend(r);
@@ -527,11 +516,9 @@ fn main() {
         mean(&live_c),
         mean(&fin_c)
     );
-    // Estimator audit: the char-proportional spread of words over speech-active frames is exact
-    // at the utterance end (pos 1.0) and loose in the middle; split the lags accordingly.
     {
-        let pts: Vec<&(f64, f64, usize, f64)> = results.iter().flat_map(|r| r.pts.iter()).collect();
-        let bucket = |name: &str, f: &dyn Fn(&(f64, f64, usize, f64)) -> bool, md: &mut String| {
+        let pts: Vec<&Pt> = results.iter().flat_map(|r| r.pts.iter()).collect();
+        let bucket = |name: &str, f: &dyn Fn(&Pt) -> bool, md: &mut String| {
             let mut v: Vec<f64> = pts.iter().filter(|p| f(p)).map(|p| p.3).collect();
             *md += &format!(
                 "| {name} | {} | {:.0} | {:.0} | {:.0} |\n",
