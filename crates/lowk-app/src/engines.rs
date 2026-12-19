@@ -31,8 +31,6 @@ pub fn registry() -> EngineRegistry {
     reg
 }
 
-/// Whisper large-v3-turbo corrector, built on `start` so a model installed after the app launched and
-/// the user's current vocabulary hints are picked up; inert while the worker or the model is missing.
 pub struct LazyCorrector {
     settings: Arc<dyn SettingsStore>,
     built: parking_lot::Mutex<Option<(String, Arc<dyn Corrector>)>>,

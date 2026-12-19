@@ -24,7 +24,6 @@ const QUEUE_FRAMES: usize = 1000;
 const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
 const STOP_SLACK: Duration = Duration::from_secs(3);
 
-/// How long a stopping worker may keep transcribing its backlog before it is cut off.
 pub fn stop_grace(backlog_ms: u32) -> Duration {
     (Duration::from_millis(u64::from(backlog_ms) * 3 / 2) + Duration::from_secs(5)).min(MAX_STOP_GRACE)
 }
@@ -228,7 +227,6 @@ impl SidecarEngine {
         self
     }
 
-    /// Overrides how long `stop` waits for the supervisor before killing the worker.
     pub fn with_stop_deadline(mut self, d: Duration) -> Self {
         self.stop_deadline = Some(d);
         self

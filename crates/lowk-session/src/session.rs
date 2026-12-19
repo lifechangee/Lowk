@@ -1235,8 +1235,6 @@ impl Inner {
     }
 
     /// Publishes `AppEvent::SttLoading` while a local engine is still loading its model (a cold
-    /// start takes seconds) and `AppEvent::SttBehind` while the transcript trails the speech. Captured
-    /// audio is queued by the engine meanwhile, so nothing is lost. Ends with the session.
     fn watch_engines(self: &Arc<Self>, engines: &Engines) {
         let me = Arc::downgrade(self);
         let engines = Arc::downgrade(engines);
