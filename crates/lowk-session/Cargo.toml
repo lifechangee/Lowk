@@ -17,6 +17,7 @@ time = { workspace = true, features = ["formatting", "local-offset"] }
 tracing.workspace = true
 
 [dev-dependencies]
+lowk-platform.workspace = true
 lowk-types = { workspace = true, features = ["test-support"] }
 
 [lints]

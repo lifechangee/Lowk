@@ -3,8 +3,6 @@
 //! Every type that crosses a crate or IPC boundary lives here, with `serde` and
 //! `specta::Type` derives. Changes are architect-gated: this
 //! crate is the seam that lets many engineers work in parallel.
-//!
-//! Rules: no business logic, no OS code, no `tauri` dependency.
 
 pub mod bind;
 pub mod clock;

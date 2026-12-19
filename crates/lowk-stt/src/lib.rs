@@ -63,7 +63,7 @@ pub trait SttEngineFactory: Send + Sync {
     fn descriptor(&self) -> EngineDescriptor;
     fn fitness(&self, hw: &HwInfo) -> Fitness;
     fn create(&self, stream: Stream) -> Result<Box<dyn SttEngine>>;
-    fn assets(&self) -> Vec<DownloadSpec>;
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec>;
     /// Assets present in app data (always true for cloud / fake).
     fn installed(&self) -> bool {
         self.assets().is_empty()
@@ -289,7 +289,7 @@ impl SttEngineFactory for FakeEngineFactory {
     fn create(&self, stream: Stream) -> Result<Box<dyn SttEngine>> {
         Ok(Box::new(FakeEngine::new(stream)))
     }
-    fn assets(&self) -> Vec<DownloadSpec> {
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
         vec![]
     }
 }
@@ -388,7 +388,7 @@ mod tests {
         fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
             Err(AppError::new(ErrorCode::NotImplemented))
         }
-        fn assets(&self) -> Vec<DownloadSpec> {
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
             vec![]
         }
     }
