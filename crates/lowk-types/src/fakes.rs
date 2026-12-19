@@ -71,7 +71,6 @@ mod test_support {
         }
     }
 
-    /// Collects STT events and errors (tests).
     #[derive(Default)]
     pub struct CollectSttSink {
         pub events: Mutex<Vec<SttEvent>>,
@@ -86,7 +85,6 @@ mod test_support {
         }
     }
 
-    /// Collects bus events (tests).
     #[derive(Default)]
     pub struct CollectEventSink(pub Mutex<Vec<AppEvent>>);
     impl EventSink for CollectEventSink {
@@ -99,7 +97,6 @@ mod test_support {
         Arc::new(CollectSttSink::default())
     }
 
-    /// Source label used by the fake retriever and search.
     pub fn fake_source(kind: RefKind, title: &str) -> SourceRef {
         SourceRef {
             kind,
@@ -115,8 +112,6 @@ mod test_support {
         }
     }
 
-    /// Retriever that returns one instructions chunk, one pinned doc and one relevant chunk, so the
-    /// Ask flow and the sources UI can be exercised.
     #[derive(Default, Clone, Copy)]
     pub struct FakeRetriever;
     impl Retriever for FakeRetriever {
