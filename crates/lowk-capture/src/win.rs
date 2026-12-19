@@ -1,7 +1,3 @@
-//! Windows screenshots: GDI `BitBlt` per monitor. Our own windows are excluded by flipping
-//! their display affinity to `WDA_EXCLUDEFROMCAPTURE` for the duration of the grab (the
-//! overlay and pill already carry it permanently). Compile-checked from other hosts; the
-//! runtime is verified on a Windows machine later.
 use crate::DisplayShot;
 use lowk_types::{AppError, CaptureMonitors, ErrorCode, Rect, Result};
 use windows::core::BOOL;
@@ -20,14 +16,15 @@ fn fail(what: &str) -> AppError {
     AppError::new(ErrorCode::Unknown).with_detail(format!("screenshot: {what}"))
 }
 
+// SAFETY: called by `EnumDisplayMonitors` with the callback data passed in `capture_displays`.
 unsafe extern "system" fn collect(_m: HMONITOR, _dc: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
     // SAFETY: `data` is the `&mut Vec<RECT>` passed below; `r` is valid for the call.
     let v = unsafe { &mut *(data.0 as *mut Vec<RECT>) };
+    // SAFETY: `r` points to the monitor rectangle for the duration of the call.
     v.push(unsafe { *r });
     BOOL(1)
 }
 
-/// Excludes `own` windows (raw HWND values) from the grab, restores their affinity afterwards.
 pub fn capture_displays(
     max_edge: u32,
     own: &[isize],
@@ -37,7 +34,6 @@ pub fn capture_displays(
     with_own_excluded(own, || grab_all(max_edge, mode, mouse, own))
 }
 
-/// A rectangle of the virtual desktop (physical pixels).
 pub fn capture_area(rect: Rect, max_edge: u32, own: &[isize]) -> Result<DisplayShot> {
     let r = RECT {
         left: rect.x.round() as i32,
@@ -71,7 +67,6 @@ fn with_own_excluded<T>(own: &[isize], f: impl FnOnce() -> Result<T>) -> Result<
     r
 }
 
-/// The foreground window of another app (not one of ours), as a rect.
 fn focused_window(own: &[isize]) -> Option<Rect> {
     // SAFETY: plain queries; the out pointer is valid.
     unsafe {

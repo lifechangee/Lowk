@@ -1,19 +1,11 @@
-//! macOS capture over ScreenCaptureKit. One-shot `SCScreenshotManager` grabs for screenshots and the polled
-//! fallback of the tone sampler; for the adaptive scrim also a continuous `SCStream` of the region under the overlay
-//! ([`SckStream`], alive only while the scrim is on and the overlay visible; dropping it stops it).
-//! Needs Screen Recording; callers gate on `lowk-platform::perm` first.
 use lowk_types::{AppError, ErrorCode, Rect, RegionSampler, RegionStream, Result, ScreenGrab};
 use screencapturekit::prelude::*;
 use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
 
-/// QA only: the title of one of OUR windows that the tone sampler must still see (a backdrop window drawn by the qa
-/// build itself). Never set outside the `qa` feature, so normal builds exclude every window of the process.
 static KEEP_TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// Trace of the last tone-sampler grab (the sampler loop swallows errors; QA reads this).
 static LAST: std::sync::Mutex<Option<crate::geometry::GrabDiag>> = std::sync::Mutex::new(None);
 
-/// JSON of the last sampler grab, `null` before the first.
 pub fn last_grab_json() -> String {
     LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -29,16 +21,11 @@ fn fail(what: &str, e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::PermScreenRecording).with_detail(format!("{what}: {e}"))
 }
 
-/// Grab `rect` (global top-left points) as RGBA8, `out` pixels when given
-/// (nearest-neighbour fit), else at native size. `exclude_own` removes every
-/// window of this process from the picture.
 fn grab(rect: Rect, out: Option<(u32, u32)>, exclude_own: bool) -> Result<(Vec<u8>, u32, u32)> {
     grab_with(rect, out, exclude_own, false)
 }
 
 thread_local! {
-    /// The tone sampler runs at ~4 Hz; enumerating shareable content on every frame costs more than the
-    /// capture itself, so the sampler thread reuses it for `CONTENT_TTL` (windows of ours come and go).
     static CONTENT: std::cell::RefCell<Option<(std::time::Instant, SCShareableContent)>> = const { std::cell::RefCell::new(None) };
 }
 const CONTENT_TTL: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -62,9 +49,6 @@ fn content(cached: bool) -> Result<SCShareableContent> {
     Ok(c)
 }
 
-/// The tone sampler asks ScreenCaptureKit for this many times the output size and box-averages down: a 24x18 request
-/// for a 600x384 pt window is a ~25x reduction that SCK may answer with garbage/black, and nearest-neighbour picking
-/// of 432 source pixels is noisy.
 const OVERSAMPLE: u32 = 8;
 
 fn grab_with(
@@ -112,7 +96,6 @@ fn grab_inner(
             }
         })
         .collect();
-    // Pure geometry (unit-tested): display with most of the window, source rect relative to it, proportional placement.
     let (nat_w, nat_h) = out.unwrap_or((rect.w.max(1.0) as u32, rect.h.max(1.0) as u32));
     let plan = crate::geometry::plan(&rect, &frames, nat_w, nat_h)
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("no display"))?;
@@ -144,12 +127,9 @@ fn grab_inner(
         .map_err(|e| fail("filter", e))?;
     let src = CGRect::new(plan.src.x, plan.src.y, plan.src.w, plan.src.h);
     let (cw, ch) = (plan.cap_w, plan.cap_h);
-    // The sampler first asks for an oversampled image; if that comes back entirely black (SCK answering a tiny/odd
-    // request with an empty frame) it asks once more at the plain size before believing it.
     let scales: &[u32] = if cached { &[OVERSAMPLE, 1] } else { &[1] };
     let mut px = Vec::new();
     for (n, &ss) in scales.iter().enumerate() {
-        // Same aspect as the source rect, else SCK letterboxes with black and the bottom tone rows come out dimmed.
         let (rw, rh) = crate::geometry::request_px(plan.src.w, plan.src.h, cw, ch, ss);
         diag.requested_px = (rw, rh);
         let cfg = SCStreamConfiguration::new()
@@ -161,7 +141,6 @@ fn grab_inner(
         let (iw, ih) = (img.width() as u32, img.height() as u32);
         let mut raw = img.rgba_data().map_err(|e| fail("pixels", e))?;
         if raw.len() != (iw * ih * 4) as usize {
-            // Row-padded buffer: the stride is whatever divides evenly.
             let bpr = if ih > 0 { raw.len() / ih as usize } else { 0 };
             raw = crate::geometry::unpad_rows(&raw, iw as usize, ih as usize, bpr).ok_or_else(|| {
                 AppError::new(ErrorCode::Unknown).with_detail(format!(
@@ -184,7 +163,6 @@ fn grab_inner(
     diag.out_px = (plan.out_w, plan.out_h);
     diag.mean_rgb = crate::geometry::mean_rgb(&px);
     match out {
-        // The tone sampler (cached) builds partly / fully off-screen cells from on-screen pixels only.
         Some(_) if cached => Ok((
             crate::geometry::compose_cells(&plan, &px, crate::frames::TONE_COLS, crate::frames::TONE_ROWS),
             plan.out_w,
@@ -195,8 +173,6 @@ fn grab_inner(
     }
 }
 
-/// Adaptive-tone sampler: our own windows are excluded explicitly (not relying
-/// on `sharingType`), so the overlay never samples itself.
 #[derive(Default, Clone, Copy)]
 pub struct SckSampler;
 
@@ -216,10 +192,6 @@ impl RegionSampler for SckSampler {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Continuous capture (thin glue: all pixel work is `frames::FrameProcessor`, unit-tested without an OS)
-// ---------------------------------------------------------------------------------------------------------------
-
 use crate::frames::{FrameProcessor, StreamGeometry};
 use screencapturekit::cm::{CMSampleBufferExt, CMSampleBufferSCExt, SCFrameStatus};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -237,9 +209,7 @@ struct StreamShared {
 }
 
 impl StreamShared {
-    /// Called on an SCK dispatch queue for every sample buffer.
     fn on_sample(&self, sb: &CMSampleBuffer) {
-        // Idle / blank / suspended frames carry no new pixels.
         if matches!(
             sb.frame_status(),
             Some(
@@ -262,15 +232,11 @@ impl StreamShared {
         // SAFETY: the buffer is locked for reading for the lifetime of `guard`; it holds `ih` rows of `stride` bytes.
         let bytes = unsafe { std::slice::from_raw_parts(base, stride * ih) };
         let geo = self.geo.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let bmp = self.proc.lock().unwrap_or_else(|e| e.into_inner()).process(
-            &geo,
-            bytes,
-            stride,
-            iw as u32,
-            ih as u32,
-            crate::frames::TONE_COLS,
-            crate::frames::TONE_ROWS,
-        );
+        let bmp = self
+            .proc
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .process(&geo, bytes, stride, iw as u32, ih as u32);
         drop(guard);
         if let Some(b) = bmp {
             self.processed.fetch_add(1, Ordering::Relaxed);
@@ -280,9 +246,6 @@ impl StreamShared {
     }
 }
 
-/// One `SCStream` over the region under the overlay: own app excluded, small output at the source aspect,
-/// `minimumFrameInterval` 40 ms, only changed frames reach the sampler. Follows the overlay with
-/// `updateConfiguration` (sourceRect / size) and `updateContentFilter` (other display); never recreated.
 pub struct SckStream {
     stream: SCStream,
     shared: Arc<StreamShared>,
@@ -294,7 +257,6 @@ pub struct SckStream {
 }
 
 const CONTENT_REFRESH: Duration = Duration::from_secs(5);
-/// QA only (a kept own window can appear later): the filter is rebuilt this often while `KEEP_TITLE` is set.
 const FILTER_REFRESH: Duration = Duration::from_millis(1500);
 
 fn display_frames(c: &SCShareableContent) -> Vec<Rect> {
@@ -312,8 +274,6 @@ fn display_frames(c: &SCShareableContent) -> Vec<Rect> {
         .collect()
 }
 
-/// Display `display` without any window of this app (windows created later are excluded too). QA: the window
-/// titled `KEEP_TITLE` stays visible.
 fn stream_filter(c: &SCShareableContent, display: usize) -> Result<SCContentFilter> {
     let displays = c.displays();
     let d = displays
@@ -346,19 +306,16 @@ fn stream_config(g: &StreamGeometry) -> SCStreamConfiguration {
         .with_width(c.width)
         .with_height(c.height)
         .with_source_rect(CGRect::new(c.src[0], c.src[1], c.src[2], c.src[3]))
-        // The request has the source aspect (`request_px`): fit = plain scale, no crop, no letterbox.
         .with_scales_to_fit(true)
         .with_shows_cursor(false)
         .with_queue_depth(3)
         .with_minimum_frame_interval(&CMTime::new(crate::frames::MIN_FRAME_INTERVAL_MS, 1000));
-    // sRGB values, not the display's Display P3 ones (the old screenshot path was colour-managed to sRGB).
     let _ = cfg.set_color_space_name(crate::frames::STREAM_COLOR_SPACE);
     let _ = cfg.set_preserves_aspect_ratio(true);
     cfg
 }
 
 impl SckStream {
-    /// Creates and starts the stream for `rect` (global top-left points), output bitmap `w` x `h`.
     pub fn start(rect: Rect, w: u32, h: u32) -> Result<Self> {
         let content = SCShareableContent::get().map_err(|e| fail("shareable content", e))?;
         let geo = StreamGeometry::new(&rect, &display_frames(&content), w, h)
@@ -416,12 +373,10 @@ impl RegionStream for SckStream {
         if new == self.geo && !refresh_filter {
             return Ok(());
         }
-        // The pixels in flight were rendered for the old geometry: publish the new one first, forget old content.
         *self.shared.geo.lock().unwrap_or_else(|e| e.into_inner()) = new.clone();
         {
             let mut p = self.shared.proc.lock().unwrap_or_else(|e| e.into_inner());
             p.reset();
-            // frames already in flight show the old region: ignore them
             p.hold_until(Instant::now() + Duration::from_millis(crate::frames::RETARGET_SETTLE_MS));
         }
         if new.plan.display != self.geo.plan.display || refresh_filter {
@@ -467,12 +422,10 @@ impl RegionStream for SckStream {
 
 impl Drop for SckStream {
     fn drop(&mut self) {
-        // Completely stopped: no frames, no recording indicator.
         let _ = self.stream.stop_capture();
     }
 }
 
-/// QA: `rect` (global top-left points) as the person sees it (nothing excluded) at `scale` pixels per point.
 pub fn grab_scaled(rect: Rect, scale: f64) -> Result<(Vec<u8>, u32, u32)> {
     let (w, h) = (
         ((rect.w * scale).round() as u32).max(1),
@@ -481,7 +434,6 @@ pub fn grab_scaled(rect: Rect, scale: f64) -> Result<(Vec<u8>, u32, u32)> {
     grab(rect, Some((w, h)), false)
 }
 
-/// What a normal capturer sees (no exclusion): the stealth self-test pixel layer.
 #[derive(Default, Clone, Copy)]
 pub struct SckGrab;
 
@@ -491,7 +443,6 @@ impl ScreenGrab for SckGrab {
     }
 }
 
-/// The focused window of another app (frontmost, on screen, normal layer), global top-left points.
 fn focused_window(content: &SCShareableContent) -> Option<Rect> {
     let own = std::process::id() as i32;
     content
@@ -510,8 +461,6 @@ fn focused_window(content: &SCShareableContent) -> Option<Rect> {
         })
 }
 
-/// G7: the displays picked by `mode` (`select_displays`), our own windows (main, overlay, pill)
-/// excluded explicitly by `grab`. The long edge is capped at `max_edge` pixels (never upscaled).
 pub fn capture_displays(
     max_edge: u32,
     mode: lowk_types::CaptureMonitors,
@@ -558,7 +507,6 @@ fn shot_of(r: Rect, max_edge: u32) -> Result<crate::DisplayShot> {
     })
 }
 
-/// A region of the screen (global top-left points), our windows excluded.
 pub fn capture_rect(r: Rect, max_edge: u32) -> Result<crate::DisplayShot> {
     shot_of(r, max_edge)
 }

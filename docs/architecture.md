@@ -92,4 +92,11 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - macOS system audio recording has no public status or request API. The verdict comes from a probe of the real tap: audio means granted, a failed tap means denied, digital silence means unknown (`perm/mod.rs`).
 - Every child process goes through `process.rs`: on Windows each child needs `CREATE_NO_WINDOW`, otherwise a console window flashes. `tests/no_raw_command.rs` forbids `Command::new` elsewhere.
 - Secrets (`secrets.rs`): a saved value is read back through the backend and a store that accepts a write but cannot return it fails the save; values never appear in logs, and `get` is Rust-only.
-- Proxy order: explicit setting, environment (`HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`), then OS settings. Loopback always bypasses the proxy; an invalid value is ignored so a typo cannot break all traffic.
+- Proxy order: manual override (Settings, Network), environment (`HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`), then OS settings. Loopback always bypasses the proxy; an invalid value is ignored so a typo cannot break all traffic. OS settings are re-read on every call, so toggling a VPN takes effect without a restart.
+
+### lowk-capture
+
+- The tone grid (12 x 8) maps cell (col, row) to the same fractional box of the overlay window, so the grab keeps that proportion: when the window hangs over a display edge only the visible part is captured, and off-screen cells repeat the nearest on-screen pixels (never black). The grid size must equal `lowk-stealth::tone::GRID_COLS/ROWS` (asserted in `lowk-app`).
+- After the overlay moves or resizes, frames still in flight were rendered for the old geometry and have the right aspect, so only time tells them apart: frames are dropped for a short hold after every geometry change (`frames.rs`).
+- ScreenCaptureKit is asked for a pixel size large enough that the answer is at least the output grid, without black bars (the bug that once made the bottom row 0.56 of the truth); the polled one-shot grab is the fallback of the continuous stream.
+- macOS excludes every window of the process from capture through `sharingType`; on Windows the capture flips display affinity of the app's own windows for the grab and restores it afterwards.

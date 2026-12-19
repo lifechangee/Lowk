@@ -1,34 +1,17 @@
-//! Pure frame -> tone-bitmap pipeline of the continuous capture (no OS calls, unit-tested everywhere). The macOS
-//! `SCStream` glue in `mac.rs` only hands over the locked pixel buffer (BGRA, row stride) and applies the geometry
-//! below to the stream configuration.
-//!
-//! frame (BGRA, padded rows) -> unpad -> RGBA -> box-average to the visible part -> content gate ->
-//! `compose_cells` (off-screen parts rebuilt from on-screen pixels) -> the `SAMPLE_W x SAMPLE_H` bitmap of the tone grid.
 use crate::geometry::{self, GrabPlan};
 use lowk_types::Rect;
 
-/// Tone grid of the bitmap (must equal `lowk-stealth::tone::GRID_COLS/ROWS`; asserted in `lowk-app`).
 pub const TONE_COLS: usize = 12;
 pub const TONE_ROWS: usize = 8;
-/// The stream renders this many times the visible part's size (a ~6x reduction for the default overlay, far from
-/// the 25x that SCK answered with garbage); `box_down` averages the rest.
 pub const STREAM_OVERSAMPLE: u32 = 2;
-/// `minimumFrameInterval` of the stream: at most 25 frames per second reach us (SCK sends none while nothing changes).
 pub const MIN_FRAME_INTERVAL_MS: i64 = 40;
 
-/// After a reconfiguration SCK still delivers frames rendered for the OLD `sourceRect` (queue depth 3 x 40 ms plus
-/// the async `updateConfiguration`); they have the right aspect, so only time can tell them apart. Frames are dropped
-/// for this long after the geometry changed.
 pub const RETARGET_SETTLE_MS: u64 = 200;
-/// Colour space the stream is asked to deliver (`kCGColorSpaceSRGB`): without it SCK hands out the display's own
-/// (Display P3) values and pure sRGB backdrops read shifted (yellow 240,220,40 -> 236,221,83).
 pub const STREAM_COLOR_SPACE: &str = "kCGColorSpaceSRGB";
 
-/// Everything a stream configuration + frame conversion needs for one overlay position.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamGeometry {
     pub plan: GrabPlan,
-    /// Pixels to request from SCK (`width`/`height` of the configuration), source aspect.
     pub req: (u32, u32),
 }
 
@@ -38,8 +21,6 @@ impl StreamGeometry {
         let req = geometry::request_px(plan.src.w, plan.src.h, plan.cap_w, plan.cap_h, STREAM_OVERSAMPLE);
         Some(Self { plan, req })
     }
-    /// The numbers handed to `SCStreamConfiguration`: output pixels, then `sourceRect` in display-local points
-    /// (top-left origin).
     pub fn config_spec(&self) -> ConfigSpec {
         ConfigSpec {
             width: self.req.0,
@@ -47,12 +28,9 @@ impl StreamGeometry {
             src: [self.plan.src.x, self.plan.src.y, self.plan.src.w, self.plan.src.h],
         }
     }
-    /// Same stream configuration (so a `retarget` needs no `update_configuration`)?
     pub fn same_config(&self, o: &Self) -> bool {
         self.plan.display == o.plan.display && self.req == o.req && self.plan.src == o.plan.src
     }
-    /// Is a delivered frame of `w` x `h` px one that was rendered for this geometry (right aspect), not a stale one
-    /// from before the last reconfiguration?
     pub fn accepts(&self, w: u32, h: u32) -> bool {
         if w == 0 || h == 0 || self.req.1 == 0 {
             return false;
@@ -65,16 +43,13 @@ impl StreamGeometry {
     }
 }
 
-/// Pure view of the stream configuration (see [`StreamGeometry::config_spec`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConfigSpec {
     pub width: u32,
     pub height: u32,
-    /// `[x, y, w, h]` in points relative to the display's top-left.
     pub src: [f64; 4],
 }
 
-/// Converts frames to tone bitmaps and drops those whose content did not change.
 #[derive(Default)]
 pub struct FrameProcessor {
     last: Option<u64>,
@@ -82,19 +57,14 @@ pub struct FrameProcessor {
 }
 
 impl FrameProcessor {
-    /// Forget the last content (after a retarget the same pixels mean something else).
     pub fn reset(&mut self) {
         self.last = None;
     }
 
-    /// Drop every frame until `until` (frames in flight were rendered for the previous geometry).
     pub fn hold_until(&mut self, until: std::time::Instant) {
         self.hold_until = Some(until);
     }
 
-    /// `bgra`: `ih` rows `stride` bytes apart, `iw` pixels of 4 bytes each. `None` = not a usable frame
-    /// (wrong aspect, short buffer) or the content equals the previous frame's.
-    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
         geo: &StreamGeometry,
@@ -102,8 +72,6 @@ impl FrameProcessor {
         stride: usize,
         iw: u32,
         ih: u32,
-        cols: usize,
-        rows: usize,
     ) -> Option<Vec<u8>> {
         if self.hold_until.is_some_and(|t| std::time::Instant::now() < t) {
             return None;
@@ -123,7 +91,7 @@ impl FrameProcessor {
             return None;
         }
         self.last = Some(id);
-        Some(geometry::compose_cells(&geo.plan, &cap, cols, rows))
+        Some(geometry::compose_cells(&geo.plan, &cap, TONE_COLS, TONE_ROWS))
     }
 }
 
@@ -144,7 +112,6 @@ mod tests {
     fn disp() -> Vec<Rect> {
         vec![r(0.0, 0.0, 1440.0, 900.0)]
     }
-    /// BGRA frame `w` x `h` with `stride` bytes per row; left half `l` (RGB), right half `rt`.
     fn frame(w: usize, h: usize, stride: usize, l: [u8; 3], rt: [u8; 3]) -> Vec<u8> {
         let mut v = vec![0u8; stride * h];
         for y in 0..h {
@@ -181,8 +148,6 @@ mod tests {
                     stride,
                     w as u32,
                     h as u32,
-                    12,
-                    8,
                 )
                 .unwrap();
             assert_eq!(bmp.len(), 48 * 32 * 4);
@@ -202,16 +167,16 @@ mod tests {
         let (w, h) = (g.req.0 as usize, g.req.1 as usize);
         let mut p = FrameProcessor::default();
         let a = frame(w, h, w * 4, [0, 0, 0], [255, 255, 255]);
-        assert!(p.process(&g, &a, w * 4, w as u32, h as u32, 12, 8).is_some());
+        assert!(p.process(&g, &a, w * 4, w as u32, h as u32).is_some());
         assert!(
-            p.process(&g, &a, w * 4, w as u32, h as u32, 12, 8).is_none(),
+            p.process(&g, &a, w * 4, w as u32, h as u32).is_none(),
             "identical frame"
         );
         let b = frame(w, h, w * 4, [255, 255, 255], [0, 0, 0]);
-        assert!(p.process(&g, &b, w * 4, w as u32, h as u32, 12, 8).is_some());
+        assert!(p.process(&g, &b, w * 4, w as u32, h as u32).is_some());
         p.reset();
         assert!(
-            p.process(&g, &b, w * 4, w as u32, h as u32, 12, 8).is_some(),
+            p.process(&g, &b, w * 4, w as u32, h as u32).is_some(),
             "after a retarget"
         );
     }
@@ -230,8 +195,6 @@ mod tests {
                 w * 4,
                 w as u32,
                 h as u32,
-                12,
-                8
             )
             .is_none());
     }
@@ -246,7 +209,6 @@ mod tests {
 
     #[test]
     fn overlay_over_the_screen_edge_gets_no_black_from_beyond_the_display() {
-        // 200 pt of 600 hang over the left edge; the visible part is all white
         let g = StreamGeometry::new(&r(-200.0, 100.0, 600.0, 384.0), &disp(), 48, 32).unwrap();
         let (w, h) = (g.req.0 as usize, g.req.1 as usize);
         let mut p = FrameProcessor::default();
@@ -257,8 +219,6 @@ mod tests {
                 w * 4,
                 w as u32,
                 h as u32,
-                12,
-                8,
             )
             .unwrap();
         assert!(
@@ -274,7 +234,7 @@ mod tests {
         for (l, rt) in [([240, 220, 40], [200, 30, 30]), ([10, 20, 90], [30, 140, 60])] {
             let stride = w * 4 + 48;
             let bmp = FrameProcessor::default()
-                .process(&g, &frame(w, h, stride, l, rt), stride, w as u32, h as u32, 12, 8)
+                .process(&g, &frame(w, h, stride, l, rt), stride, w as u32, h as u32)
                 .unwrap();
             assert_eq!(&bmp[..4], &[l[0], l[1], l[2], 255], "BGRA -> RGBA, alpha kept");
             let i = 47 * 4;
@@ -290,21 +250,19 @@ mod tests {
         let f = frame(w, h, w * 4, [1, 2, 3], [4, 5, 6]);
         let mut p = FrameProcessor::default();
         p.hold_until(std::time::Instant::now() + std::time::Duration::from_secs(3600));
-        assert!(p.process(&g, &f, w * 4, w as u32, h as u32, 12, 8).is_none());
+        assert!(p.process(&g, &f, w * 4, w as u32, h as u32).is_none());
         p.hold_until(std::time::Instant::now());
-        assert!(p.process(&g, &f, w * 4, w as u32, h as u32, 12, 8).is_some());
+        assert!(p.process(&g, &f, w * 4, w as u32, h as u32).is_some());
     }
 
     #[test]
     fn config_maps_overlay_and_display_to_display_local_points_and_source_aspect() {
-        // second display to the right of the first, origin (1440, 0); overlay on it at global (1540, 120)
         let ds = vec![r(0.0, 0.0, 1440.0, 900.0), r(1440.0, 0.0, 1920.0, 1080.0)];
         let g = StreamGeometry::new(&r(1540.0, 120.0, 600.0, 384.0), &ds, 48, 32).unwrap();
         let c = g.config_spec();
         assert_eq!(g.plan.display, 1);
         assert_eq!(c.src, [100.0, 120.0, 600.0, 384.0], "display-local, top-left");
         assert!((c.width as f64 / c.height as f64 - 600.0 / 384.0).abs() < 0.03);
-        // hanging over the left edge of display 0: only the visible part is requested
         let g = StreamGeometry::new(&r(-200.0, 100.0, 600.0, 384.0), &ds[..1], 48, 32).unwrap();
         let c = g.config_spec();
         assert_eq!(c.src, [0.0, 100.0, 400.0, 384.0]);
@@ -313,8 +271,6 @@ mod tests {
 
     #[test]
     fn stream_pixels_land_in_the_right_cells_including_the_off_screen_corner() {
-        // overlay hangs 200 pt over the LEFT edge: the first cells are off-screen. The visible part is navy on top,
-        // red at the bottom; off-screen cells must repeat the nearest on-screen pixels, never black.
         let g = StreamGeometry::new(&r(-200.0, 100.0, 600.0, 384.0), &disp(), 48, 32).unwrap();
         let (w, h) = (g.req.0 as usize, g.req.1 as usize);
         let mut v = vec![0u8; w * h * 4];
@@ -325,7 +281,7 @@ mod tests {
             }
         }
         let bmp = FrameProcessor::default()
-            .process(&g, &v, w * 4, w as u32, h as u32, 12, 8)
+            .process(&g, &v, w * 4, w as u32, h as u32)
             .unwrap();
         let px = |x: usize, y: usize| bmp[(y * 48 + x) * 4..][..3].to_vec();
         for x in [0usize, 10, 47] {
