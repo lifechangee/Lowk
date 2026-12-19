@@ -1,7 +1,3 @@
-//! Low-level keyboard/mouse backend: owns the native hook thread (CGEventTap /
-//! WH_*_LL) and the shared [`Engine`]. The hook is started lazily, only while
-//! some bind (or a record session) needs it, so the Input Monitoring prompt
-//! is never triggered by plain-combo setups.
 use crate::engine::Engine;
 use crate::keys::is_known_code;
 use crate::platform::{self, HookError, HookHandle, HookInfo, PermSnapshot};
@@ -50,8 +46,6 @@ impl LowLevelBackend {
         }
     }
 
-    /// Forget every held key/modifier and end running holds (their `Up` events are emitted): the
-    /// screenshot area window eats key-ups, so a modifier hold could otherwise stay «down» for good.
     pub fn reset_holds(&self) {
         self.engine.on_raw(crate::matcher::Raw::Reset);
     }
@@ -60,7 +54,6 @@ impl LowLevelBackend {
         self.engine.set_hold_delay(delay);
     }
 
-    /// Capability of the running hook, if any.
     pub fn hook_info(&self) -> Option<HookInfo> {
         self.hook.as_ref().and_then(|(h, info)| match h.live() {
             Some(live) => live.current(),
@@ -86,7 +79,7 @@ impl LowLevelBackend {
             if !upgradable {
                 return Ok(info);
             }
-            self.hook = None; // restart as an active tap
+            self.hook = None;
         }
         match platform::start(self.engine.clone(), want_swallow) {
             Ok((h, info)) => {
@@ -107,7 +100,6 @@ impl LowLevelBackend {
         }
     }
 
-    /// Apply binds; one status per input bind, same order.
     pub fn apply(&mut self, binds: &[BindSpec]) -> Vec<BindStatus> {
         let valid: Vec<&BindSpec> = binds.iter().filter(|b| unsupported_reason(b).is_none()).collect();
         self.engine
@@ -139,9 +131,6 @@ impl LowLevelBackend {
             .collect()
     }
 
-    /// Capture the next combo / modifier-only / mouse button. Binds are suspended
-    /// meanwhile and the captured input is swallowed. Needs the hook (Input
-    /// Monitoring on macOS).
     pub fn start_record(&mut self) -> Result<Receiver<Trigger>> {
         match self.ensure_hook(false) {
             Ok(_) => Ok(self.engine.start_record()),

@@ -5,7 +5,7 @@
 //! (`2.`, `3.1.`, `a)`, `-`) on a line of its own with its own number.
 
 /// One recognised text box; `y` is the vertical centre (larger = higher on the page), as in Vision.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) struct Obs {
     pub x: f64,
     pub y: f64,
@@ -15,7 +15,7 @@ pub(crate) struct Obs {
 
 /// Boxes to lines in reading order: rows by vertical centre (tolerant of boxes of different
 /// heights), left to right inside a row.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn layout(mut obs: Vec<Obs>) -> Vec<String> {
     obs.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal));
     let mut rows: Vec<(f64, f64, Vec<Obs>)> = vec![]; // (centre, height, boxes)

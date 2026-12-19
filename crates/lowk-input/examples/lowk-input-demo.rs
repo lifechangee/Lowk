@@ -1,8 +1,3 @@
-//! Prints bind events. Usage:
-//!   cargo run -p lowk-input --example lowk-input-demo -- [--record] [--secs N]
-//! Binds the OS default binds plus mouse Back/Forward through the low-level hook
-//! (no combo adapter here, so combos go through the hook too). On macOS this needs
-//! Input Monitoring; without it the demo prints which binds are degraded.
 use lowk_types::{default_binds, ActionId, BindSpec, InputBackend, Mods, MouseBtn, Os, Trigger};
 use std::time::{Duration, Instant};
 

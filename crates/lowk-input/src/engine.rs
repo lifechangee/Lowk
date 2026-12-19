@@ -1,6 +1,3 @@
-//! Shared core between a native hook thread and the control side: owns the
-//! matcher, stamps events, and implements record mode. Hook callbacks call
-//! [`Engine::on_raw`] only; it never blocks on anything but a short mutex.
 use crate::matcher::{Fire, Matcher, Raw};
 use lowk_types::{now_mono_ns, BindEvent, BindSpec, KeyCode, Mods, MouseBtn, Trigger};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -12,7 +9,6 @@ struct Recorder {
     mods: Mods,
     peak: Mods,
     key_used: bool,
-    /// Releases of captured inputs to swallow once.
     swallow_up_keys: Vec<&'static str>,
     swallow_up_mouse: Vec<MouseBtn>,
 }
@@ -102,7 +98,6 @@ impl Engine {
         );
     }
 
-    /// Capture the next trigger. Binds are suspended while recording.
     pub fn start_record(&self) -> Receiver<Trigger> {
         let (tx, rx) = channel();
         let mut g = self.lock();
@@ -129,14 +124,11 @@ impl Engine {
         self.lock().recorder.is_some()
     }
 
-    /// What the matcher believes is held: (non-modifier keys, mouse buttons). Health check input.
     pub fn held(&self) -> (Vec<&'static str>, u32) {
         let g = self.lock();
         (g.matcher.held_keys(), g.matcher.mouse_held())
     }
 
-    /// Release keys whose key-up never reached the hook (each gets a normal `Up` through the matcher),
-    /// and, when `mouse`, the mouse buttons too. A stuck key silences every modifier-only bind.
     pub fn release_stale(&self, keys: &[&'static str], mouse: bool) {
         for &code in keys {
             self.on_raw(Raw::Key {
@@ -151,19 +143,16 @@ impl Engine {
         }
     }
 
-    /// See [`Matcher::set_baseline_mods`].
     pub fn baseline_mods(&self, m: Mods) {
         self.lock().matcher.set_baseline_mods(m);
         self.core.wake.notify_one();
     }
 
-    /// Feed one native event. Returns true when the native event must be swallowed.
     pub fn on_raw(&self, raw: Raw) -> bool {
         let mut guard = self.lock();
         let g = &mut *guard;
         if let Some(rec) = g.recorder.as_mut() {
             let (swallow, done) = Self::record_step(rec, raw);
-            // Keep matcher modifier state in sync; binds stay suspended (events dropped).
             match raw {
                 Raw::Mods(m) => g.matcher.set_baseline_mods(m),
                 Raw::Reset => {
@@ -199,7 +188,6 @@ impl Engine {
                 }
             )
         {
-            // Key content is never logged; this only proves the key reached the matcher.
             tracing::debug!("input: key down reached the matcher, no bind matched");
         }
         self.emit(out.events);
@@ -315,8 +303,6 @@ fn mask_alt_hold(out: &crate::matcher::Outcome) {
     let _ = out;
 }
 
-/// One-shot swallow of the releases belonging to a just-recorded key/button, so
-/// the target app never sees an orphan key-up/mouse-up.
 fn take_pending(p: &mut (Vec<&'static str>, Vec<MouseBtn>), raw: &Raw) -> Option<bool> {
     match *raw {
         Raw::Key {
@@ -403,7 +389,6 @@ mod tests {
             }
         );
         assert!(!e.is_recording());
-        // release of the recorded key is swallowed once, then normal
         let up = Raw::Key {
             code: "KeyJ",
             down: false,
@@ -464,8 +449,6 @@ mod tests {
 
     #[test]
     fn releasing_a_key_whose_up_was_lost_revives_modifier_only_binds() {
-        // The macOS regression: one lost key-up left a key «down» in the matcher for good, so Control /
-        // Option alone never fired again while OS-registered combos kept working.
         let (e, rx) = engine();
         e.set_binds(vec![BindSpec {
             action: ActionId::ClickHold,
@@ -477,7 +460,7 @@ mod tests {
             code: "Tab",
             down: true,
             repeat: false,
-        }); // its up never arrives
+        });
         e.on_raw(Raw::Mods(Mods::CTRL));
         e.on_raw(Raw::Mods(Mods::NONE));
         assert!(rx.try_recv().is_err(), "silenced by the phantom key");

@@ -1,5 +1,3 @@
-//! Native hook backends. Each platform exposes the same small API; the rest of
-//! the crate is platform independent.
 use crate::engine::Engine;
 use lowk_types::PermKind;
 use std::sync::Arc;
@@ -19,10 +17,8 @@ mod other;
 #[cfg(not(any(target_os = "macos", windows)))]
 use other as imp;
 
-/// What the running hook can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HookInfo {
-    /// Events can be swallowed (active tap / WH_*_LL). False = listen-only.
     pub swallow_capable: bool,
 }
 
@@ -33,23 +29,19 @@ pub enum HookError {
     Unsupported,
 }
 
-/// Permission snapshot. `None` = not applicable on this OS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PermSnapshot {
     pub input_monitoring: Option<bool>,
     pub accessibility: Option<bool>,
 }
 
-/// What the running hook can do RIGHT NOW. The macOS supervisor re-creates the tap on its own and the
-/// new tap may be listen-only (Accessibility lost) or absent (Input Monitoring revoked); it publishes
-/// that here so status and reports do not keep claiming what was true at start.
 #[derive(Debug)]
 pub struct LiveInfo {
     running: std::sync::atomic::AtomicBool,
     swallow: std::sync::atomic::AtomicBool,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 impl LiveInfo {
     pub(crate) fn new(running: bool, swallow: bool) -> Self {
         use std::sync::atomic::AtomicBool;
@@ -63,7 +55,9 @@ impl LiveInfo {
         self.running.store(running, SeqCst);
         self.swallow.store(swallow, SeqCst);
     }
-    /// `None`: the hook thread is alive but has no working tap at the moment.
+}
+
+impl LiveInfo {
     pub fn current(&self) -> Option<HookInfo> {
         use std::sync::atomic::Ordering::SeqCst;
         self.running.load(SeqCst).then(|| HookInfo {
@@ -72,14 +66,13 @@ impl LiveInfo {
     }
 }
 
-/// Owns a hook thread; dropping it stops the thread.
 pub struct HookHandle {
     stop: Option<Box<dyn FnOnce() + Send>>,
     live: Option<std::sync::Arc<LiveInfo>>,
 }
 
 impl HookHandle {
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn new(stop: Box<dyn FnOnce() + Send>) -> Self {
         Self {
             stop: Some(stop),
@@ -87,13 +80,12 @@ impl HookHandle {
         }
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn with_live(mut self, live: std::sync::Arc<LiveInfo>) -> Self {
         self.live = Some(live);
         self
     }
 
-    /// Live capability, when the backend publishes it.
     pub fn live(&self) -> Option<std::sync::Arc<LiveInfo>> {
         self.live.clone()
     }
@@ -107,8 +99,6 @@ impl Drop for HookHandle {
     }
 }
 
-/// Start the keyboard+mouse hook thread feeding `engine`.
-/// `want_swallow`: at least one bind swallows events (macOS: needs an active tap).
 pub fn start(engine: Arc<Engine>, want_swallow: bool) -> Result<(HookHandle, HookInfo), HookError> {
     imp::start(engine, want_swallow)
 }
@@ -117,12 +107,10 @@ pub fn permissions() -> PermSnapshot {
     imp::permissions()
 }
 
-/// macOS: shows the Input Monitoring prompt once. Elsewhere: true.
 pub fn request_input_monitoring() -> bool {
     imp::request_input_monitoring()
 }
 
-/// macOS: prompts for Accessibility (needed to swallow events). Elsewhere: true.
 pub fn request_accessibility() -> bool {
     imp::request_accessibility()
 }
@@ -131,11 +119,7 @@ pub fn cursor_position() -> (f64, f64) {
     imp::cursor_position()
 }
 
-/// Pure: bring the tracked modifier slots in line with what the OS reports (`actual`), leaving
-/// `skip` (the slot of the key being processed) alone. A lost key-up (hook timeout, focus
-/// change, secure desktop) otherwise leaves a modifier «stuck down» and every exact-mod bind dies.
-/// Returns true when something changed.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) fn reconcile_mods(tracked: &mut [bool; 8], actual: [bool; 8], skip: Option<usize>) -> bool {
     let mut changed = false;
     for i in 0..8 {
@@ -147,24 +131,12 @@ pub(crate) fn reconcile_mods(tracked: &mut [bool; 8], actual: [bool; 8], skip: O
     changed
 }
 
-/// Pure health decision for the Windows hook thread: a modifier whose OS state disagrees with what the
-/// hook delivered for a whole poll interval means a key event never reached us (Windows silently drops a
-/// low-level hook whose callback exceeded the timeout), so the hook must be re-installed.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) fn hook_dropped(tracked: &[bool; 8], actual: &[bool; 8]) -> bool {
     tracked != actual
 }
 
-/// Pure: which tracked keys/buttons are «stuck down» because their key-up never reached the hook
-/// (a hook timeout, an elevated or secure window in front, an injected key-up we ignore, a focus
-/// change at the wrong moment). A stuck non-modifier key silences EVERY modifier-only bind (click-hold,
-/// move-hold: they only fire while no other key is down) until the same key is pressed and released
-/// again, which is why toggling the overlay (a key combo) «repaired» the binds.
-///
-/// `suspects` carries the candidates of the previous check: unless `immediate`, a key must look released
-/// on two checks in a row (a key pressed this very instant may not be in the OS state yet). Returns the
-/// ones to release now.
-#[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn confirm_stale<T: Copy + PartialEq>(
     suspects: &mut Vec<T>,
     tracked: &[T],
@@ -181,18 +153,12 @@ pub(crate) fn confirm_stale<T: Copy + PartialEq>(
     release
 }
 
-/// How often the Windows hooks are re-registered while idle, and the shortest gap after a request
-/// (an overlay mode change). Windows removes a low-level hook silently when a callback was too slow and
-/// never tells the owner; a hook cannot be probed without injecting input, so it is simply put in again.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) const REHOOK_PERIODIC: std::time::Duration = std::time::Duration::from_secs(30);
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) const REHOOK_MIN_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Pure: re-register the hooks now? Only while nothing is held (a key event lost in the instant between
-/// unhook and install would be a lost key-up), every `REHOOK_PERIODIC`, or after a request once
-/// `REHOOK_MIN_GAP` has passed.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) fn rehook_due(since_last: std::time::Duration, idle: bool, requested: bool) -> bool {
     idle && (since_last >= REHOOK_PERIODIC || (requested && since_last >= REHOOK_MIN_GAP))
 }
@@ -200,8 +166,6 @@ pub(crate) fn rehook_due(since_last: std::time::Duration, idle: bool, requested:
 static RESYNC_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static REHOOK_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The overlay mode changed (interactive on / off): bring the hook's key state in line with the OS now and
-/// re-register the hooks at the next idle moment. Cheap and safe to call often; a no-op off Windows.
 pub fn request_resync() {
     use std::sync::atomic::Ordering::SeqCst;
     RESYNC_REQ.store(true, SeqCst);
@@ -209,15 +173,15 @@ pub fn request_resync() {
     imp::wake();
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn take_resync() -> bool {
     RESYNC_REQ.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(crate) fn rehook_requested() -> bool {
     REHOOK_REQ.load(std::sync::atomic::Ordering::SeqCst)
 }
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(crate) fn clear_rehook_request() {
     REHOOK_REQ.store(false, std::sync::atomic::Ordering::SeqCst)
 }
@@ -230,7 +194,7 @@ mod tests {
     #[test]
     fn a_key_whose_up_was_lost_is_released_after_two_looks() {
         let mut sus: Vec<u16> = vec![];
-        let tracked = [0x49u16, 0x41]; // I and A believed down; the OS says only A is
+        let tracked = [0x49u16, 0x41];
         let os = |k: u16| k == 0x41;
         assert!(
             confirm_stale(&mut sus, &tracked, os, false).is_empty(),
@@ -238,7 +202,6 @@ mod tests {
         );
         assert_eq!(confirm_stale(&mut sus, &tracked, os, false), vec![0x49]);
         assert!(sus.is_empty());
-        // a key the OS still reports down is never released
         assert!(confirm_stale(&mut sus, &[0x41], os, true).is_empty());
     }
     #[test]
@@ -246,7 +209,6 @@ mod tests {
         let mut sus: Vec<u16> = vec![];
         let tracked = [0x49u16];
         assert!(confirm_stale(&mut sus, &tracked, |_| false, false).is_empty());
-        // the next look finds it down again (released and pressed anew): suspicion is dropped
         assert!(confirm_stale(&mut sus, &tracked, |_| true, false).is_empty());
         assert!(sus.is_empty());
         assert!(confirm_stale(&mut sus, &tracked, |_| false, false).is_empty());
@@ -280,7 +242,7 @@ mod tests {
 
     #[test]
     fn stuck_modifier_is_released() {
-        let mut t = [false, false, true, false, false, false, false, false]; // lctrl «stuck»
+        let mut t = [false, false, true, false, false, false, false, false];
         assert!(reconcile_mods(&mut t, [false; 8], None));
         assert_eq!(t, [false; 8]);
     }

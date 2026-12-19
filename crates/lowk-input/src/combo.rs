@@ -1,7 +1,3 @@
-//! Combo backend adapter. `lowk-input` cannot depend on Tauri, so the app shell
-//! implements [`ComboRegistrar`] over `tauri-plugin-global-shortcut` (Carbon
-//! `RegisterEventHotKey` / `RegisterHotKey`, no permission) and feeds its
-//! pressed/released callbacks into [`ComboEvents`].
 use lowk_types::{
     now_mono_ns, ActionId, BindEvent, BindReport, BindSpec, BindStatus, BindStatusEntry, InputBackend,
     KeyCode, Mods, Phase, Result, Trigger,
@@ -9,9 +5,7 @@ use lowk_types::{
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 
-/// Implemented by `lowk-app` over the Tauri global-shortcut plugin.
 pub trait ComboRegistrar: Send {
-    /// Register one plain combo. Err = the OS or another app already owns it.
     fn register(
         &mut self,
         action: ActionId,
@@ -19,11 +13,9 @@ pub trait ComboRegistrar: Send {
         mods: Mods,
         key: &KeyCode,
     ) -> std::result::Result<(), String>;
-    /// Drop every registration made through this registrar.
     fn unregister_all(&mut self);
 }
 
-/// Clonable handle the shell calls from its shortcut handler.
 #[derive(Clone)]
 pub struct ComboEvents {
     tx: Sender<BindEvent>,
@@ -53,7 +45,6 @@ pub struct ComboBackend {
 }
 
 impl ComboBackend {
-    /// Standalone backend with its own event channel.
     pub fn new(registrar: Box<dyn ComboRegistrar>) -> Self {
         let (tx, rx) = channel();
         Self {
@@ -63,7 +54,6 @@ impl ComboBackend {
         }
     }
 
-    /// Backend that reports into an existing channel (used by `InputManager`).
     pub fn with_sender(registrar: Box<dyn ComboRegistrar>, tx: Sender<BindEvent>) -> Self {
         Self {
             registrar,
@@ -72,7 +62,6 @@ impl ComboBackend {
         }
     }
 
-    /// Handle for the shell's shortcut callback.
     pub fn events_handle(&self) -> ComboEvents {
         self.events.clone()
     }
@@ -124,7 +113,6 @@ pub(crate) mod fake {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    /// Test registrar: records registrations, can refuse chosen actions.
     #[derive(Clone, Default)]
     pub struct FakeRegistrar {
         pub registered: Arc<Mutex<Vec<(ActionId, Mods, String)>>>,
@@ -150,9 +138,6 @@ pub(crate) mod fake {
     }
 }
 
-/// Regression: ⌘⇧S opened the area selection (`ScreenshotArea`). A user's real `settings.toml` binds
-/// `screenshot` to ⌘⇧S and `screenshot_area` to ⌘⇧A; every layer from the file to the registered shortcut and
-/// the low-level matcher must keep that mapping.
 #[cfg(test)]
 mod custom_binds {
     use super::fake::FakeRegistrar;
@@ -235,7 +220,6 @@ mod custom_binds {
             fired(m.handle(key("KeyA", false))),
             vec![(ActionId::ScreenshotArea, Phase::Up)]
         );
-        // the physical key codes behind them (macOS kVK / Windows VK) name the same keys
         assert_eq!(crate::keys::from_mac_vk(1), "KeyS");
         assert_eq!(crate::keys::from_mac_vk(0), "KeyA");
         assert_eq!(crate::keys::from_win_vk(0x53), "KeyS");

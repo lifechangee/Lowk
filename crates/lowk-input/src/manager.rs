@@ -1,10 +1,3 @@
-//! `InputManager`: the one object the app holds. Routes each bind to the best
-//! backend, merges events into one channel, produces the `BindReport`.
-//!
-//! Routing: plain `Combo` without swallow -> combo adapter (no permission) when
-//! the shell provided one; everything else (and combos the adapter refused) ->
-//! low-level hook. A hook failure never panics: affected binds are reported
-//! `Degraded(permission)` / `Failed` and everything else keeps working.
 use crate::combo::{ComboBackend, ComboEvents, ComboRegistrar};
 use crate::conflicts::{analyze, ConflictKind};
 use crate::cursor::SystemCursor;
@@ -18,18 +11,13 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// What works right now; shown in Settings and onboarding.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputStatus {
     pub combo_adapter: bool,
-    /// Low-level hook thread is running.
     pub hook_running: bool,
-    /// Running hook can swallow events.
     pub can_swallow: bool,
     pub permissions: PermSnapshot,
-    /// Binds that still work although the hook is unavailable (combos via the adapter).
     pub working_without_hook: Vec<ActionId>,
-    /// Binds that need the hook and are therefore not working.
     pub needs_hook: Vec<ActionId>,
 }
 
@@ -42,7 +30,6 @@ pub struct InputManager {
 }
 
 impl InputManager {
-    /// `registrar`: the shell's global-shortcut adapter, `None` when unavailable.
     pub fn new(registrar: Option<Box<dyn ComboRegistrar>>) -> Self {
         Self::with_os(Os::current(), registrar)
     }
@@ -58,18 +45,14 @@ impl InputManager {
         }
     }
 
-    /// Handle the shell's shortcut callback must call (`pressed`/`released`).
     pub fn combo_events(&self) -> Option<ComboEvents> {
         self.combo.as_ref().map(|c| c.events_handle())
     }
 
-    /// End every running hold and clear the key state (call when a Lowk window that grabbed the keyboard closes).
     pub fn reset_holds(&self) {
         self.low.reset_holds();
     }
 
-    /// The status computed at the last `set_binds`, with the hook's current state (the macOS tap may have
-    /// been re-created as listen-only, or be waiting for a permission, since then).
     pub fn status(&self) -> InputStatus {
         let mut st = self.status.clone();
         let info = self.low.hook_info();
@@ -82,12 +65,10 @@ impl InputManager {
         Arc::new(SystemCursor)
     }
 
-    /// macOS: show the Input Monitoring prompt (no-op elsewhere). Call from onboarding.
     pub fn request_input_monitoring(&self) -> bool {
         crate::platform::request_input_monitoring()
     }
 
-    /// Start capturing the next combo / modifier-only / mouse button for the settings UI.
     pub fn record_start(&mut self) -> Result<Receiver<Trigger>> {
         self.low.start_record()
     }
@@ -106,7 +87,6 @@ impl InputBackend for InputManager {
         let mut status: Vec<Option<BindStatus>> = vec![None; binds.len()];
         let mut os_note: Vec<Option<&'static str>> = vec![None; binds.len()];
 
-        // 1. conflicts: duplicates are skipped, OS-reserved ones still registered.
         let mut skip = vec![false; binds.len()];
         for c in analyze(self.os, binds) {
             match c.kind {
@@ -118,7 +98,6 @@ impl InputBackend for InputManager {
             }
         }
 
-        // 2. route.
         let mut via_low: Vec<usize> = Vec::new();
         if let Some(c) = self.combo.as_mut() {
             c.clear();
@@ -131,7 +110,7 @@ impl InputBackend for InputManager {
             match (plain, self.combo.as_mut()) {
                 (true, Some(c)) => match c.register_one(b) {
                     Ok(()) => status[i] = Some(BindStatus::Active),
-                    Err(_) => via_low.push(i), // taken/refused: try the hook
+                    Err(_) => via_low.push(i),
                 },
                 _ => via_low.push(i),
             }
@@ -142,14 +121,12 @@ impl InputBackend for InputManager {
             status[i] = Some(s);
         }
 
-        // 3. OS-conflict note overrides Active (still registered, UI shows warning).
         for (i, note) in os_note.iter().enumerate() {
             if let (Some(n), Some(BindStatus::Active)) = (note, &status[i]) {
                 status[i] = Some(BindStatus::Conflict((*n).to_owned()));
             }
         }
 
-        // 4. status summary.
         let info = self.low.hook_info();
         let mut st = InputStatus {
             combo_adapter: self.combo.is_some(),
@@ -199,9 +176,6 @@ mod tests {
     use crate::combo::fake::FakeRegistrar;
     use lowk_types::{default_binds, Phase};
 
-    /// These tests start the real OS input hook (CGEventTap on macOS). From an unbundled test binary
-    /// that can raise the Input Monitoring prompt, and it traps on a headless runner, so they run only
-    /// on request: `LOWK_REAL_HOOK_TESTS=1`. Elsewhere the hook is harmless and they always run.
     fn no_desktop() -> bool {
         cfg!(target_os = "macos") && std::env::var("LOWK_REAL_HOOK_TESTS").as_deref() != Ok("1")
     }
@@ -221,7 +195,6 @@ mod tests {
             .iter()
             .find(|e| e.action == ActionId::MoveHold)
             .unwrap();
-        // MoveHold goes to the hook: Active, Degraded(InputMonitoring) or Failed, never a combo.
         assert!(!matches!(mv.status, BindStatus::Conflict(_)));
         assert!(m.status().combo_adapter);
         for e in rep
@@ -242,7 +215,7 @@ mod tests {
         reg.refuse.lock().unwrap().push(ActionId::AskBrief);
         let mut m = InputManager::with_os(Os::Windows, Some(Box::new(reg)));
         let mut binds = default_binds(Os::Windows);
-        binds.push(binds[1].clone()); // same action twice
+        binds.push(binds[1].clone());
         let rep = m.set_binds(&binds).unwrap();
         assert!(matches!(
             rep.entries.last().unwrap().status,

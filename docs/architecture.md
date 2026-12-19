@@ -100,3 +100,12 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - After the overlay moves or resizes, frames still in flight were rendered for the old geometry and have the right aspect, so only time tells them apart: frames are dropped for a short hold after every geometry change (`frames.rs`).
 - ScreenCaptureKit is asked for a pixel size large enough that the answer is at least the output grid, without black bars (the bug that once made the bottom row 0.56 of the truth); the polled one-shot grab is the fallback of the continuous stream.
 - macOS excludes every window of the process from capture through `sharingType`; on Windows the capture flips display affinity of the app's own windows for the grab and restores it afterwards.
+
+### lowk-input
+
+- Binds match by physical key (macOS kVK, Windows VK, W3C `code` names in `keys.rs`), never by the character the active layout prints. Hooks never log key content.
+- A lost key-up (hook timeout, secure desktop, a focus change at the wrong moment) leaves a key "down" in the matcher; a stuck non-modifier key silences every modifier-only bind. Stuck keys are released after two consecutive looks (at once after a mode change) by comparing with the OS key state (`confirm_stale`). A regression test pins the case where one lost key-up stopped Ctrl/Option alone from ever firing.
+- macOS: an event tap can stop delivering without notice (after sleep and wake, a session change, a slow callback). The tap thread drives its run loop in one-second slices so every slice is a health check (`health.rs`: pure recovery state machine over the `TapOs` trait); the time asleep is the difference of `mach_continuous_time` and `mach_absolute_time`. A panic in the health check is treated as a lost tap, and a panic never unwinds through the C frame.
+- The run loop is retained twice: one reference for the tap thread, one for the stop closure, which releases it after joining.
+- Windows: a low-level hook whose callback exceeds the OS timeout is dropped silently; every poll interval the tracked modifiers are compared with the OS state and the hooks are re-installed on a mismatch, only while nothing is held (a key event lost between unhook and install would be a lost key-up), every 30 s and rate-limited on request.
+- The `ComboBackend` adapter lets the app shell register plain combos through Tauri without `lowk-input` depending on it; combos that need hold semantics go through the low-level hook.

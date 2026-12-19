@@ -1,30 +1,22 @@
-//! Platform independent bind state machine. Backends translate native events
-//! into [`Raw`]; the matcher decides which binds fire and whether the native
-//! event must be swallowed. Pure and unit-tested.
 use lowk_types::{ActionId, BindSpec, Mods, MouseBtn, Phase, Trigger};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// Normalised native input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Raw {
-    /// Non-modifier key. `code` is the W3C name or `"Unknown"`.
     Key {
         code: &'static str,
         down: bool,
         repeat: bool,
     },
-    /// Complete current modifier state.
     Mods(Mods),
     Mouse {
         button: MouseBtn,
         down: bool,
     },
-    /// Hook was disabled/re-enabled: forget held state, release everything.
     Reset,
 }
 
-/// One bind firing (`template` is set for `ActionId::AskTemplate`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fire {
     pub action: ActionId,
@@ -46,7 +38,6 @@ impl Fire {
 pub struct Outcome {
     pub swallow: bool,
     pub events: Vec<Fire>,
-    /// A modifier-only hold started while Alt was down.
     pub mask_alt: bool,
 }
 
@@ -76,9 +67,6 @@ struct PendingMods {
 }
 
 impl Matcher {
-    /// Modifier-only binds that hold for the modifier state `m`: those whose mods equal `m`; when
-    /// none does, a `MoveHold` bind wins if `m` is fully explained by modifier-only binds (G6:
-    /// holding Ctrl for click-through-off and then Alt must start the move, not drop both).
     fn wanted_mod_only(&self, m: Mods) -> Vec<usize> {
         let only = |i: &usize| matches!(self.binds[*i].trigger, Trigger::ModifierOnly { .. });
         let mods_of = |i: usize| match &self.binds[i].trigger {
@@ -119,7 +107,6 @@ impl Matcher {
         vec![]
     }
 
-    /// Replace the table; returns `Up` events for anything held under the old one.
     pub fn set_binds(&mut self, binds: Vec<BindSpec>) -> Vec<Fire> {
         let out = self.release_all();
         self.binds = binds;
@@ -138,8 +125,6 @@ impl Matcher {
         out
     }
 
-    /// Adopt the OS modifier state without firing anything: a modifier already held when the hook was
-    /// (re)created is not a press. The next release and fresh press behave normally.
     pub fn set_baseline_mods(&mut self, m: Mods) {
         if m != self.mods {
             self.cancel_pending("mods changed");
@@ -147,17 +132,14 @@ impl Matcher {
         self.mods = m;
     }
 
-    /// Keys the matcher believes are down (for the health check; never logged).
     pub fn held_keys(&self) -> Vec<&'static str> {
         self.keys_down.iter().copied().collect()
     }
 
-    /// Count of mouse buttons believed down.
     pub fn mouse_held(&self) -> u32 {
         self.mouse_down
     }
 
-    /// A mouse-up never reached us: forget the count and end binds held by a button.
     pub fn release_stale_mouse(&mut self) -> Vec<Fire> {
         let mut out = Outcome::default();
         self.mouse_down = 0;
@@ -223,8 +205,6 @@ impl Matcher {
         self.active.iter().any(|(i, _)| *i == idx)
     }
 
-    /// End actives for which `pred` holds, pushing `Up`. When `swallow_up`, a
-    /// swallowing bind also swallows the release.
     fn end(&mut self, out: &mut Outcome, swallow_up: bool, pred: impl Fn(&BindSpec, Held) -> bool) {
         let binds = &self.binds;
         self.active.retain(|&(i, h)| {
@@ -257,7 +237,6 @@ impl Matcher {
             } => {
                 self.cancel_pending("key");
                 if repeat {
-                    // Keep swallowing auto-repeat of a swallowed combo; no event.
                     out.swallow = self
                         .active
                         .iter()
@@ -265,7 +244,6 @@ impl Matcher {
                     return out;
                 }
                 self.keys_down.insert(code);
-                // A real key while a modifier-only bind is held (Alt+Tab) cancels it.
                 self.end(&mut out, false, |_, h| h == Held::Mods);
                 for i in 0..self.binds.len() {
                     if let Trigger::Combo { mods, key } = &self.binds[i].trigger {
@@ -289,7 +267,6 @@ impl Matcher {
                 }
                 self.mods = m;
                 let wanted = self.wanted_mod_only(m);
-                // A hold already fired proves intent: escalating it (Ctrl-hold, then +Alt) switches at once.
                 let holding = self.active.iter().any(|(_, h)| *h == Held::Mods);
                 if self.pending_mods.is_some() && self.pending_mods.as_ref().is_some_and(|p| p.mods != m) {
                     self.cancel_pending(if m == Mods::NONE {
@@ -520,7 +497,6 @@ mod tests {
         }
     }
 
-    /// G6: Ctrl alone = ClickHold; Alt added = the move wins; Alt released = ClickHold again.
     #[test]
     fn move_wins_over_click_hold() {
         let mut x = m(vec![alt_hold(), ctrl_hold()]);
@@ -549,7 +525,6 @@ mod tests {
         );
         let o = x.handle(Raw::Mods(Mods::NONE));
         assert_eq!(o.events, vec![fire(ActionId::ClickHold, Phase::Up)]);
-        // Alt first, then Ctrl: the move keeps running.
         x.handle(Raw::Mods(Mods::ALT));
         let o = x.handle(Raw::Mods(both));
         assert!(o.events.is_empty(), "{:?}", o.events);
@@ -613,14 +588,9 @@ mod tests {
         assert_eq!(x.set_binds(vec![]), vec![fire(ActionId::MoveHold, Phase::Up)]);
     }
 
-    /// Owner's Windows test: after the overlay was toggled the hold binds (Ctrl = click-hold) were dead until
-    /// the toggle combo was pressed again. A key whose key-up never arrived stays «down» in the matcher, and
-    /// a modifier-only bind fires only while no other key is down. The platform layer now releases such a
-    /// key (it compares with the OS), which is just a normal key-up for the matcher.
     #[test]
     fn a_lost_key_up_blocks_modifier_only_binds_until_it_is_released() {
         let mut x = m(vec![ctrl_hold(), alt_hold()]);
-        // Ctrl+Shift+I toggles the overlay; the key-up of I is lost
         x.handle(Raw::Mods(Mods::CTRL));
         x.handle(Raw::Mods(Mods {
             ctrl: true,
@@ -629,13 +599,11 @@ mod tests {
         }));
         x.handle(kd("KeyI"));
         x.handle(Raw::Mods(Mods::NONE));
-        // the stuck state: no hold binds fire
         let o = x.handle(Raw::Mods(Mods::CTRL));
         assert!(o.events.is_empty(), "stuck: {o:?}");
         x.handle(Raw::Mods(Mods::NONE));
         assert!(x.handle(Raw::Mods(Mods::ALT)).events.is_empty());
         x.handle(Raw::Mods(Mods::NONE));
-        // the made-up key-up repairs it
         x.handle(ku("KeyI"));
         let o = x.handle(Raw::Mods(Mods::CTRL));
         assert_eq!(o.events, vec![fire(ActionId::ClickHold, Phase::Down)]);
@@ -644,7 +612,6 @@ mod tests {
         assert_eq!(o.events, vec![fire(ActionId::MoveHold, Phase::Down)]);
     }
 
-    /// Same for a mouse button whose release was lost (side buttons).
     #[test]
     fn a_lost_mouse_up_blocks_modifier_only_binds_until_it_is_released() {
         let mut x = m(vec![ctrl_hold()]);

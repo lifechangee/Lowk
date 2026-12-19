@@ -1,37 +1,15 @@
-//! Pure recovery state machine for the macOS event tap (the OS calls are abstracted into [`TapOs`]
-//! so it runs headless in tests).
-//!
-//! Why it exists: a CGEventTap can stop delivering without telling us. macOS sends
-//! `kCGEventTapDisabledBy*` only for timeouts and user input; after sleep/wake, a session change or a
-//! revoked-and-regranted permission the mach port is invalidated, the run loop has no source left and
-//! `CFRunLoopRun` returns, so the tap thread used to exit silently while the binds kept reporting
-//! «Active». Modifier-only binds (they only exist through the tap) then died for good while combos,
-//! which go through the OS shortcut API, kept working.
-//!
-//! Only targeted recoveries are done here. There is deliberately no periodic «replace the tap while
-//! idle» (the Windows workaround for hooks the OS drops silently): an idle snapshot does not exclude a
-//! key arriving a moment later, and no macOS evidence says a healthy tap needs it.
 use std::time::Duration;
 
-/// Time the machine spent asleep between two ticks at least this long means a wake.
 pub(crate) const WAKE_GAP: Duration = Duration::from_secs(5);
-/// Longest wait between attempts to create the tap while that keeps failing.
 pub(crate) const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
-/// Why the tap is being re-created. Logged at INFO with every recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reason {
-    /// The run loop returned on its own (no source left: the port was invalidated).
     LoopEnded,
-    /// `CFMachPortIsValid` is false.
     PortInvalid,
-    /// The machine was asleep.
     Wake,
-    /// Re-enabling did not take: the tap stays disabled.
     TapDisabled,
-    /// The OS reports modifiers the tap never delivered for two ticks in a row.
     ModsDiverged,
-    /// The previous attempt to create the tap failed.
     Retry,
 }
 
@@ -48,16 +26,12 @@ impl Reason {
     }
 }
 
-/// One health sample. Everything the state machine needs, nothing OS specific.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Probe {
-    /// Time spent asleep since the previous tick: `mach_continuous_time` (counts during sleep) minus
-    /// `mach_absolute_time` (stops). Wall-clock changes and scheduling stalls do not show up here.
     pub slept: Duration,
     pub loop_ended: bool,
     pub port_valid: bool,
     pub tap_enabled: bool,
-    /// Packed modifiers delivered by the tap vs reported by the OS.
     pub mods_tracked: u8,
     pub mods_actual: u8,
 }
@@ -65,7 +39,6 @@ pub(crate) struct Probe {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Ok,
-    /// Call `CGEventTapEnable(true)`; no state is lost.
     Reenable,
     Recreate(Reason),
 }
@@ -77,8 +50,6 @@ pub(crate) struct TapHealth {
 }
 
 impl TapHealth {
-    /// Decide the next step. Hard failures recreate at once (the tap is gone, nothing to lose); soft
-    /// signals need to repeat on a second tick.
     pub(crate) fn step(&mut self, p: &Probe) -> Step {
         if p.loop_ended {
             return self.recreate(Reason::LoopEnded);
@@ -97,7 +68,6 @@ impl TapHealth {
             return Step::Reenable;
         }
         self.reenabled = false;
-        // A disagreement that lasts two ticks means events are not reaching us.
         if p.mods_tracked != p.mods_actual {
             if self.mods_suspect {
                 return self.recreate(Reason::ModsDiverged);
@@ -115,28 +85,17 @@ impl TapHealth {
     }
 }
 
-/// Delay before the next attempt after `failures` failed creations in a row (1, 2, 4 ... 30 s).
 pub(crate) fn backoff(failures: u32) -> Duration {
     Duration::from_secs(1u64 << failures.min(5)).min(BACKOFF_MAX)
 }
 
-/// What the supervisor needs from the OS. The macOS backend implements it with CoreGraphics calls; the
-/// tests with a fake.
 pub(crate) trait TapOs {
-    /// Input Monitoring is granted (creating a tap without it would raise the system prompt again).
     fn permitted(&self) -> bool;
-    /// Create the tap, attach it to the run loop and set the modifier baseline from the OS (a modifier
-    /// held across a recovery does not fire its bind; the next fresh press does). False when refused.
     fn create(&mut self) -> bool;
-    /// Tear the tap down (safe when none exists).
     fn destroy(&mut self);
     fn enable(&mut self);
-    /// Release everything the matcher believes is held (the tap lost events).
     fn reset_held(&mut self);
-    /// Sample the OS: port, enabled flag, modifier state.
     fn sample(&mut self) -> OsSample;
-    /// Release keys/buttons whose up was lost (two looks, or at once after a mode change). Only called
-    /// while healthy.
     fn release_stale(&mut self, immediate: bool);
 }
 
@@ -148,16 +107,12 @@ pub(crate) struct OsSample {
     pub mods_actual: u8,
 }
 
-/// What a tick did; the supervisor already logged at INFO.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tick {
     Quiet,
     Reenabled,
     Recreated(Reason),
-    /// Creating failed; the next attempt is not before `retry_in` from now.
-    CreateFailed {
-        retry_in: Duration,
-    },
+    CreateFailed { retry_in: Duration },
 }
 
 pub(crate) struct Supervisor<O: TapOs> {
@@ -169,7 +124,6 @@ pub(crate) struct Supervisor<O: TapOs> {
 }
 
 impl<O: TapOs> Supervisor<O> {
-    /// The tap has just been created successfully.
     pub(crate) fn started(os: O) -> Self {
         Self {
             os,
@@ -184,8 +138,6 @@ impl<O: TapOs> Supervisor<O> {
         self.up
     }
 
-    /// One health check. `now`: monotonic time of the supervisor; `slept`: time asleep since the last
-    /// tick; `loop_ended`: the run loop returned because it had no source left.
     pub(crate) fn tick(&mut self, now: Duration, slept: Duration, loop_ended: bool) -> Tick {
         if !self.up {
             if now < self.retry_at {
@@ -281,7 +233,6 @@ mod tests {
 
     #[test]
     fn a_run_loop_that_ended_on_its_own_is_recreated() {
-        // The reported bug: the tap thread used to exit here and never come back.
         let mut h = TapHealth::default();
         let p = Probe {
             loop_ended: true,
@@ -494,7 +445,6 @@ mod tests {
         assert!(!s.os.calls.contains(&"create") && !s.os.calls.contains(&"destroy"));
     }
 
-    /// A fake OS over a real engine: `os_mods` is what the hardware says, `tracked` what the callback saw.
     struct EngineOs {
         engine: Arc<Engine>,
         os_mods: Arc<Mutex<Mods>>,
@@ -546,19 +496,16 @@ mod tests {
             os_mods: os_mods.clone(),
             tracked: Mods::NONE,
         });
-        // Control goes down and the hold starts.
         *os_mods.lock().unwrap() = Mods::CTRL;
         s.os.tracked = Mods::CTRL;
         engine.on_raw(Raw::Mods(Mods::CTRL));
         assert_eq!(rx.try_recv().unwrap().phase, Phase::Down);
-        // The machine wakes with Control still held: one recovery, the hold ends.
         assert_eq!(s.tick(S(1), S(3600), false), Tick::Recreated(Reason::Wake));
         assert_eq!(rx.try_recv().unwrap().phase, Phase::Up);
         for t in 2..12 {
             assert_eq!(s.tick(S(t), S(0), false), Tick::Quiet, "no repeated rebuilds");
         }
         assert!(rx.try_recv().is_err(), "the held modifier does not fire again");
-        // Release (the callback sees it), then a fresh press fires exactly once.
         *os_mods.lock().unwrap() = Mods::NONE;
         s.os.tracked = Mods::NONE;
         engine.on_raw(Raw::Mods(Mods::NONE));

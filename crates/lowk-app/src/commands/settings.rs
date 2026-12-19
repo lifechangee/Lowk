@@ -149,7 +149,7 @@ pub fn relaunch(app: &tauri::AppHandle) {
 
 /// `explorer.exe` argument that selects `p` (or opens it when it is a folder). Windows quoting: the
 /// whole `/select,"..."` is passed raw so Cyrillic / spaces survive; `"` cannot occur in a path.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 fn explorer_arg(p: &std::path::Path) -> String {
     let s = p.display().to_string().replace('/', "\\").replace('"', "");
     if p.is_dir() {

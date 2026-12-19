@@ -37,21 +37,20 @@ use std::time::{Duration, Instant};
 /// A native window handle that may cross threads. The handle is only
 /// dereferenced on the main thread, by the backend.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub struct RawWindow(RawWindowHandle);
 
 // SAFETY: the handle is an opaque pointer/integer; the crate only uses it on
 // the main thread, where the owning toolkit guarantees the window is alive
 // (windows are permanent: the overlay is never destroyed).
 unsafe impl Send for RawWindow {}
+// SAFETY: same invariant as `Send` above; the handle is never dereferenced off the main thread.
 unsafe impl Sync for RawWindow {}
 
 impl RawWindow {
     pub fn new(h: RawWindowHandle) -> Self {
         Self(h)
     }
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-    pub(crate) fn handle(&self) -> RawWindowHandle {
+    pub fn handle(&self) -> RawWindowHandle {
         self.0
     }
 }
