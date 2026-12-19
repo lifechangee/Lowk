@@ -62,7 +62,7 @@ impl RetxEngines for SystemRetxEngines {
                     "--threads".into(),
                     "4".into(),
                 ];
-                let prompt = crate::engines::vocab_prompt(&vocab);
+                let prompt = crate::engines::vocab_prompt(vocab);
                 if !prompt.trim().is_empty() {
                     args.push("--prompt".into());
                     args.push(prompt);
