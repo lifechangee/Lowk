@@ -218,7 +218,7 @@ impl SidecarEngine {
 }
 
 pub fn worker_lang(langs: &[LangTag]) -> String {
-    lowk_types::langpolicy::decoder_lang(langs)
+    lowk_types::langselect::decoder_lang(langs)
 }
 
 impl SttEngine for SidecarEngine {

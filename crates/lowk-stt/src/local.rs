@@ -122,7 +122,7 @@ pub fn nemotron_descriptor() -> EngineDescriptor {
         id: NEMOTRON_ID.into(),
         name: "NVIDIA Nemotron 3.5 ASR Streaming (local)".into(),
         kind: EngineKind::Local,
-        languages: lowk_types::langpolicy::engine_codes(),
+        languages: lowk_types::langselect::engine_codes(),
         streaming: StreamingMode::Native,
         size_mb: nemotron_assets().iter().map(DownloadSpec::size_mb).sum(),
         license: "OpenMDW-1.1".into(),

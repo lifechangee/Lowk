@@ -999,7 +999,7 @@ impl Inner {
             .languages
             .as_deref()
             .or((!remembered.is_empty()).then_some(remembered.as_slice()));
-        let langs = lowk_types::langpolicy::resolve(requested, &settings.stt.languages, &engine_langs);
+        let langs = lowk_types::langselect::resolve(requested, &settings.stt.languages, &engine_langs);
         self.core().allowed_langs = langs.clone();
         let new_call = NewCall {
             title: o.title.clone().unwrap_or_else(|| default_title(wall, o.demo)),

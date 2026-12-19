@@ -7,6 +7,7 @@ pub mod fakes;
 pub mod hw;
 pub mod ids;
 pub mod langpolicy;
+pub mod langselect;
 pub mod llm;
 pub mod overlay;
 pub mod paths;

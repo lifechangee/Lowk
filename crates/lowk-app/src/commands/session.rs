@@ -133,7 +133,7 @@ pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionSt
     let langs = opts.languages.clone();
     let state = start(&st, opts)?;
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
-        let l = lowk_types::langpolicy::normalize(&l);
+        let l = lowk_types::langselect::normalize(&l);
         if l != st.settings.get().stt.last_languages {
             let _ = st.settings.patch(SettingsPatch(
                 serde_json::json!({ "stt": { "last_languages": l } }),

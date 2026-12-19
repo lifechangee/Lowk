@@ -1,20 +1,3 @@
-//! Lowk STT worker: local Nemotron streaming (with Silero VAD segmentation) and Whisper
-//! utterance correction on the ggml runtime (transcribe.cpp). Speaks the sidecar protocol
-//! of `lowk-stt::sidecar` over stdio.
-//!
-//! stdin frames : `[kind: u8][len: u32 LE][payload]`
-//!   kind 1 audio     : `t_mono_ns: u64 LE` + i16 LE mono 16 kHz samples
-//!   kind 2 control   : JSON `{"op":"flush"}` | `{"op":"stop"}`
-//!   kind 3 utterance : `id: u64 LE`, `lang_len: u8`, lang bytes, i16 LE samples (correct mode)
-//! stdout lines : JSON objects with an `ev` field (`ready`, `stt`, `ack`, `corr`, `error`).
-//!
-//! usage: lowk-stt-worker stream  --model X.gguf --vad V.gguf [--lang auto|ru-RU] [--right 6]
-//!                                [--chunk-ms 160] [--hang-ms 480] [--max-utt-s 25]
-//!        lowk-stt-worker correct --model W.gguf [--threads N]
-//!        lowk-stt-worker warm    --model X.gguf [--vad V.gguf]   (load, warm up, exit: fills the OS
-//!                                file cache and the GPU pipeline cache before the first call)
-//!        lowk-stt-worker --version
-//! QA only: `LOWK_QA_LOAD_DELAY_MS` delays the `ready` event of `stream` (simulates a cold load).
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
@@ -33,7 +16,6 @@ enum Msg {
     Utt { id: u64, lang: String, pcm: Vec<f32> },
 }
 
-/// S1: drops U+FFFD (a token boundary inside a multi-byte letter) and control characters.
 fn clean(s: &str) -> String {
     s.chars()
         .filter(|c| *c != '\u{FFFD}' && (!c.is_control() || c.is_whitespace()))
@@ -43,7 +25,6 @@ fn clean(s: &str) -> String {
         .join(" ")
 }
 
-// Match the locale pieces recognized by the pinned decoder; retain the last tag.
 fn parse_locale_tags(raw: &str) -> (String, Option<String>) {
     let mut output = String::new();
     let mut lang = None;
@@ -70,9 +51,7 @@ fn parse_locale_tags(raw: &str) -> (String, Option<String>) {
     (output, lang)
 }
 
-// The language/script policy is the very file the app uses (std only), so the two cannot drift.
 #[path = "../../../crates/lowk-types/src/langpolicy.rs"]
-#[allow(dead_code)]
 mod langpolicy;
 use langpolicy::strip_foreign;
 
@@ -84,7 +63,6 @@ fn needs_language_rescue(tag: Option<&str>, allowed: &[String], forced: bool) ->
 
 const RESCUE_MAX_DIST: f64 = 0.30;
 
-// Compare lowercase characters after removing punctuation and collapsing whitespace.
 fn normalized_distance(original: &str, candidate: &str) -> f64 {
     fn normalize(s: &str) -> Vec<char> {
         let mut result = Vec::new();
@@ -127,7 +105,6 @@ fn use_rescue_candidate(original: &str, candidate: &str, allowed: &[String]) -> 
     foreign_count(original, allowed) > 0 || normalized_distance(original, candidate) <= RESCUE_MAX_DIST
 }
 
-// Only Latin and Cyrillic have a script preference; ties and other scripts use selection order.
 fn pick_rescue(original: &str, candidates: &[(String, String)], allowed: &[String]) -> Option<usize> {
     let (mut latin, mut cyrillic, mut other) = (0, 0, 0);
     for c in original.chars().filter(|c| c.is_alphabetic()) {
@@ -164,12 +141,10 @@ fn foreign_count(s: &str, allowed: &[String]) -> usize {
     langpolicy::foreign_letter_count(s, allowed)
 }
 
-/// Ukrainian letters are looked up as Russian ones only when Russian is allowed and Ukrainian is not.
 fn map_to_russian(allowed: &[String]) -> bool {
     allowed.iter().any(|a| a == "ru") && !allowed.iter().any(|a| a == "uk" || a == "be")
 }
 
-/// Cheap Russian look-alike for text shown while an utterance is still running.
 fn to_russian_letters(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -265,7 +240,6 @@ enum Ev {
     Stop,
 }
 
-/// Re-chunks 20 ms frames into `n` sample blocks.
 struct Chunker {
     n: usize,
     buf: Vec<f32>,
@@ -326,8 +300,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(25)
         * 1_000_000_000;
-    // S3: languages the user speaks. Auto language detection drifts into Ukrainian on Russian speech;
-    // when Russian is allowed and Ukrainian is not, such an utterance is decoded again with the ru-RU prompt.
     let allowed: Vec<String> = arg(a, "--allowed")
         .map(|v| {
             v.split(',')
@@ -336,12 +308,9 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
                 .collect()
         })
         .unwrap_or_default();
-    // Prompts for the re-decode, in order of preference, for the allowed languages we have one for.
     let rescue_langs: Vec<&str> = langpolicy::rescue_tags(&allowed, 4);
-    // The guard also runs with a single-language hint: a hint is only a prompt, the model still writes
-    // Cyrillic on Russian speech under `en-US` (measured: 163 foreign letters on 20 recordings).
     let guard = !allowed.is_empty();
-    let rescue_ru = guard; // keep the audio of the utterance for a possible re-decode
+    let rescue_ru = guard;
     let thr: f32 = arg(a, "--vad-threshold")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.5);
@@ -357,7 +326,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
     let mut asr_s = asr.session()?;
     let mut vad_s = vad.vad_session()?;
     let run = RunOptions {
-        // no hint = the model's auto language slot
         language: if lang == "auto" { None } else { Some(lang) },
         ..Default::default()
     };
@@ -367,7 +335,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
         })),
         ..Default::default()
     };
-    // Warm-up: compiles the Metal pipelines so the first utterance is not billed for it.
     {
         let mut s = asr_s.stream(&run, &so)?;
         let z = vec![0.0f32; 2560];
@@ -410,7 +377,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
             }
             continue;
         }
-        // ---- an utterance starts ----
         utt += 1;
         let mut rev = 0u32;
         let t_start = preroll.front().map_or(c.t0, |p| p.t0);
@@ -483,7 +449,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
                     }
                     todo.push_back(c);
                     if silent >= hang {
-                        // feed the trailing silence too, then close
                         while let Some(c) = todo.pop_front() {
                             t_end = c.t1;
                             if rescue_ru && !kept.iter().any(|k| k.t0 == c.t0) {
@@ -507,8 +472,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
         }
         stream.finalize()?;
         let mut t = clean(&stream.text().full);
-        // raw_text is available in the pinned binding even with filtering enabled, so the
-        // ordinary streaming text and its token projection stay exactly as before.
         let (_, detected) = parse_locale_tags(&stream.snapshot().raw_text);
         let mut detected = if let Some(forced) = run.language.as_deref() {
             Some((forced.split('-').next().unwrap_or(forced).to_owned(), "forced"))
@@ -516,7 +479,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
             detected.map(|l| (l, "tag"))
         };
         drop(stream);
-        // An untagged utterance keeps today's behaviour: only the foreign-letter guard applies.
         if guard
             && needs_language_rescue(
                 detected.as_ref().map(|(l, _)| l.as_str()),
@@ -555,8 +517,6 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
             }
         }
         if guard && foreign_count(&t, &allowed) > 0 {
-            // S3: drifted into letters outside the user's languages: decode the same audio again with each
-            // allowed language's prompt and keep the cleanest text; whatever is still foreign is dropped.
             let mut best = (foreign_count(&t, &allowed), t.clone());
             for l in &rescue_langs {
                 let o = RunOptions {
@@ -654,12 +614,10 @@ fn run_correct(a: &[String]) -> Result<(), BoxErr> {
     Ok(())
 }
 
-/// Loads the model(s) once and exits.
 fn run_warm(a: &[String]) -> Result<(), BoxErr> {
     let model = arg(a, "--model").ok_or("--model")?;
     let asr = Model::load(&model)?;
     if arg(a, "--vad").is_some() {
-        // same warm-up as `stream`: compiles the GPU pipelines
         let right: i32 = arg(a, "--right").and_then(|s| s.parse().ok()).unwrap_or(3);
         let mut s = asr.session()?;
         let run = RunOptions::default();
@@ -719,7 +677,6 @@ mod tests {
         assert!(map_to_russian(&ruen));
         assert!(!map_to_russian(&["ru".into(), "uk".into()]));
         assert!(!map_to_russian(&["en".into()]));
-        // en-only: Cyrillic is foreign, German umlauts are not wanted, Polish selected allows ł
         assert_eq!(foreign_count("Привет hello", &["en".into()]), 6);
         assert_eq!(foreign_count("Bułżą", &["pl".into(), "en".into()]), 0);
     }
