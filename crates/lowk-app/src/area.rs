@@ -1,8 +1,3 @@
-//! Area screenshots (ScreenshotArea bind): a pre-created, hidden, stealth `area` window is moved over the
-//! display under the pointer and shown (`AreaCtl`: excluded from sharing and from our own grabs, takes the
-//! mouse and keys without activating the app, gives focus back on close). The page only reports the
-//! dragged rectangle in window pixels; the geometry (clamp, points -> pixels per display, negative
-//! origins) is `lowk_capture::area`, and the grab goes into the same queue as a normal screenshot.
 use crate::state::AppState;
 use lowk_capture::area::{self as geo, AreaDisplay};
 use lowk_input::SystemCursor;
@@ -14,7 +9,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const AREA_LABEL: &str = lowk_stealth::AREA;
-/// A selection nobody finishes closes itself, so a stuck page can never hold the screen.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(45);
 
 struct Open {
@@ -24,7 +18,6 @@ struct Open {
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 static GEN: AtomicU64 = AtomicU64::new(1);
 
-/// The displays as the selection window covers them (Tauri reports physical pixels per monitor).
 fn displays(app: &AppHandle) -> Vec<AreaDisplay> {
     app.available_monitors()
         .unwrap_or_default()
@@ -71,8 +64,6 @@ pub(crate) fn lang(st: &AppState) -> &'static str {
 }
 
 fn place(w: &tauri::WebviewWindow, d: &AreaDisplay) {
-    // macOS: global points, converted by the window's own screen. Windows: physical pixels (a logical size would
-    // use the DPI of the monitor the window was on before), position set again after the size (DPI change).
     #[cfg(windows)]
     {
         use tauri::{PhysicalPosition, PhysicalSize};
@@ -90,11 +81,9 @@ fn place(w: &tauri::WebviewWindow, d: &AreaDisplay) {
         let _ = w.set_position(LogicalPosition::new(d.points.x, d.points.y));
         let _ = w.set_size(LogicalSize::new(d.points.w, d.points.h));
     }
-    // The system cursor stays a plain arrow: any shape change is composited into screen shares. The page draws its own crosshair.
     let _ = w.set_cursor_icon(tauri::CursorIcon::Default);
 }
 
-/// The bind: show the selection over the display under the pointer. A second press while it is open does nothing.
 pub fn open(st: &Arc<AppState>) -> Result<()> {
     #[cfg(target_os = "macos")]
     if lowk_platform::perm::status(PermKind::ScreenRecording) != PermState::Granted {
@@ -138,22 +127,18 @@ pub fn open(st: &Arc<AppState>) -> Result<()> {
 }
 
 fn close(st: &AppState) {
-    // The selection window ate the key-ups: end any modifier hold (Ctrl click-hold, Alt move-hold) instead of leaving it stuck.
     st.input.lock().reset_holds();
     if let Some(a) = st.stealth.get().and_then(|s| s.area.as_ref()) {
         a.close();
     }
 }
 
-/// Esc, right-click, a click without a drag, the timeout: close without a grab.
 pub fn cancel(st: &AppState) {
     if OPEN.lock().take().is_some() {
         close(st);
     }
 }
 
-/// Release / Enter: `local` is the dragged rectangle in window pixels. Closes the window first (focus goes back
-/// to the app that had it), then grabs exactly that rectangle into the screenshot queue.
 pub fn confirm(st: &Arc<AppState>, local: Rect) -> Result<()> {
     let Some(open) = OPEN.lock().take() else {
         return Ok(());

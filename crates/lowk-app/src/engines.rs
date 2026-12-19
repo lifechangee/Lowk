@@ -1,5 +1,3 @@
-//! Speech engines of the app: registry, background corrector, install flow with
-//! `engine://progress`, readiness check and diagnostics.
 use crate::state::AppState;
 use lowk_platform::download::ModelStore;
 use lowk_stt::cloud::{CloudFactory, Vendor};
@@ -11,7 +9,6 @@ use lowk_types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// The model download in flight.
 pub struct ActiveInstall {
     pub engine: String,
     pub cancel: Arc<AtomicBool>,
@@ -120,7 +117,6 @@ impl Corrector for LazyCorrector {
     }
 }
 
-/// Percentage of memory still free (macOS `kern.memorystatus_level`); 100 where unknown.
 fn free_memory_pct() -> u32 {
     #[cfg(target_os = "macos")]
     {
@@ -136,11 +132,8 @@ fn free_memory_pct() -> u32 {
     100
 }
 
-/// Below this much free memory (percent) the background warm-up is cancelled / not started.
 const WARM_MIN_FREE_PCT: u32 = 25;
 
-/// Runs one `warm` worker at background priority; kills it when memory gets tight or the
-/// app is quitting. Returns false when cancelled.
 fn run_warm(exe: &std::path::Path, args: Vec<String>, stop: &AtomicBool) -> bool {
     let spec = SidecarSpec {
         exe: exe.to_path_buf(),
@@ -151,7 +144,6 @@ fn run_warm(exe: &std::path::Path, args: Vec<String>, stop: &AtomicBool) -> bool
         return true;
     };
     lowk_stt::sidecar::drain_stderr(&mut child, "warm");
-    // stdout is tiny (one line); dropping the pipe is fine
     let t0 = std::time::Instant::now();
     loop {
         match child.try_wait() {
@@ -171,10 +163,6 @@ fn run_warm(exe: &std::path::Path, args: Vec<String>, stop: &AtomicBool) -> bool
 }
 
 impl AppState {
-    /// Cold-start fix: shortly after launch, load the installed local engine once at background
-    /// priority so the model sits in the OS file cache and the GPU pipelines are compiled; the
-    /// first Record then starts in well under a second instead of up to ~15 s. Memory-friendly
-    /// (the process exits right after loading) and cancelled under memory pressure.
     pub fn spawn_engine_warmup(self: &Arc<Self>) {
         if std::env::var_os("LOWK_NO_WARMUP").is_some() {
             return;
@@ -189,7 +177,7 @@ impl AppState {
                     return;
                 }
                 if st.session.state().phase != SessionPhase::Idle {
-                    return; // a call is starting: its own workers load the model
+                    return;
                 }
                 if free_memory_pct() < WARM_MIN_FREE_PCT {
                     tracing::info!("engine warm-up skipped: memory pressure");
@@ -238,7 +226,6 @@ impl AppState {
     }
 }
 
-/// `AudioBackend` over the boxed per-OS backend (the session wants a sized `Mutex<dyn _>`).
 pub struct DynBackend(pub Box<dyn lowk_audio::AudioBackend>);
 impl lowk_audio::AudioBackend for DynBackend {
     fn list_apps(&self) -> Result<Vec<AudioApp>> {
@@ -258,11 +245,8 @@ impl lowk_audio::AudioBackend for DynBackend {
 }
 
 impl AppState {
-    /// The engine a new call would use: the user's choice, else the hardware check's pick.
     pub fn effective_engine(&self) -> Option<String> {
         let s = self.settings.get().stt;
-        // A stored id that is not a registered engine (an old onboarding wrote a placeholder)
-        // means «auto», never «nothing»: otherwise every call silently had no engine.
         if !s.engine.is_empty() && self.engines.factory(&s.engine).is_some() {
             return Some(s.engine);
         }
@@ -270,8 +254,6 @@ impl AppState {
             .recommended(&lowk_platform::hw::probe_report(), &s.cloud_vendor)
     }
 
-    /// Resets a stored engine id that is not a registered engine to «auto» (empty). Old
-    /// onboarding builds wrote the placeholder `whisper-large-v3-turbo`, so no call ever found an engine.
     pub fn heal_engine_setting(&self) {
         let cur = self.settings.get().stt.engine;
         if !cur.is_empty() && self.engines.factory(&cur).is_none() {
@@ -282,7 +264,6 @@ impl AppState {
         }
     }
 
-    /// True when a real call can start now (assets present, worker found / key available).
     pub fn engine_ready(&self) -> bool {
         let Some(id) = self.effective_engine() else {
             return false;
@@ -301,18 +282,10 @@ impl AppState {
         f.installed() && local::find_worker().is_some()
     }
 
-    /// Downloads an engine's assets (and the Whisper correction model for local engines),
-    /// emitting `engine://progress`. Blocks; run it off the UI thread.
-    ///
-    /// One download at a time. A second request (another window, the prompt of a call that could not
-    /// start, a double click) does not start a second writer on the same files: it waits for the
-    /// running one and returns Ok when the engine is installed afterwards.
     pub fn install_engine(&self, id: &str) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut g = self.install.lock();
-            // Keep the generation we joined: if its owner is cancelled, a waiter must
-            // observe that terminal outcome instead of becoming a fresh installer.
             let joined_cancel = g.as_ref().map(|active| active.cancel.clone());
             while g.is_some() {
                 tracing::info!(engine = id, "model download already running; waiting for it");
@@ -339,9 +312,6 @@ impl AppState {
         }
         let em = self.emitter.clone();
         let engine = id.to_owned();
-        // One progress figure for everything this install downloads (the live model, Silero and, with
-        // background correction on, the Whisper model): the grand total is known up front, `done` is
-        // cumulative and never goes down. The UI shows these numbers as they are.
         let with_whisper = self.whisper_pending(id);
         let mut specs = self.engines.factory(id).map(|f| f.assets()).unwrap_or_default();
         if with_whisper {
@@ -380,7 +350,6 @@ impl AppState {
                 phase: InstallPhase::Failed,
                 done_bytes: done,
                 total_bytes: total,
-                // the UI maps the machine-readable reason (checksum / cancelled / network) to text
                 message: Some(format!(
                     "{e} {}",
                     e.params.get("reason").map_or("", String::as_str)
@@ -390,14 +359,12 @@ impl AppState {
         res
     }
 
-    /// The Whisper correction model comes with the live model while background correction is on.
     fn whisper_pending(&self, id: &str) -> bool {
         id == local::NEMOTRON_ID
             && self.settings.get().stt.background_correction
             && ModelStore::default_location().is_some_and(|s| !local::whisper_installed(&s))
     }
 
-    /// The running download's last progress for `engine`, if it is the one in flight.
     pub fn install_progress(&self, engine: &str) -> Option<EngineProgress> {
         self.install
             .lock()

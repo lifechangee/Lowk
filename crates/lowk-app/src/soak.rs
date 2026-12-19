@@ -1,18 +1,3 @@
-//! Long-session soak, headless and silent: `lowk --selfcheck-soak` (run by `just soak`, never by `just ci`).
-//!
-//! A looped, concatenated set of the Russian bench recordings (`fixtures/stt`, our own
-//! recordings and synthesized clips, nothing downloaded) is fed as the System stream through the
-//! real capture ring -> session -> local STT sidecar (+ Whisper correction) -> transcript ->
-//! vault `.md` -> search index, for `--hours` of audio, in real time (`--speed 1`) or faster.
-//! Nothing is played, no permission is needed. The run measures, every `--sample-secs`:
-//!
-//! * RSS of the app process and of its worker children (no growth trend),
-//! * word-to-screen latency (the estimator of `stt_replay`, windowed over the run: no drift),
-//! * ring overruns / dropped audio, worker restarts, engine backlog,
-//! * transcript completeness (words fed vs words recognised per window, silent gaps, bus vs `.md`),
-//! * the call `.md` size and the time the search index needs to take the growing file in.
-//!
-//! The report is Markdown (`--report`), the raw series CSV (`--csv`).
 use crate::m2::{Env, Services, StaticKey};
 use lowk_audio::file::decode_16k;
 use lowk_audio::{
@@ -35,10 +20,6 @@ use std::time::{Duration, Instant};
 
 const GAP_S: f32 = 2.0;
 
-// ---------------------------------------------------------------------------------------------
-// input: concatenated clips + layout
-// ---------------------------------------------------------------------------------------------
-
 struct Clip {
     name: String,
     start_s: f32,
@@ -46,7 +27,6 @@ struct Clip {
     words: usize,
 }
 
-/// Normalised words (lowercase, ё -> е, letters and digits only), as the replay's CER does.
 fn norm_words(s: &str) -> Vec<String> {
     s.to_lowercase()
         .replace('ё', "е")
@@ -66,8 +46,8 @@ fn write_wav16(path: &Path, pcm: &[f32]) -> std::io::Result<()> {
     f.write_all(&(36 + data).to_le_bytes())?;
     f.write_all(b"WAVEfmt ")?;
     f.write_all(&16u32.to_le_bytes())?;
-    f.write_all(&1u16.to_le_bytes())?; // PCM
-    f.write_all(&1u16.to_le_bytes())?; // mono
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
     f.write_all(&16_000u32.to_le_bytes())?;
     f.write_all(&32_000u32.to_le_bytes())?;
     f.write_all(&2u16.to_le_bytes())?;
@@ -80,7 +60,6 @@ fn write_wav16(path: &Path, pcm: &[f32]) -> std::io::Result<()> {
     f.flush()
 }
 
-/// Every clip with a reference text next to it, in a stable order, joined with short silences.
 fn build_base(dir: &Path, out: &Path) -> Result<(Vec<Clip>, f32), String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -109,13 +88,8 @@ fn build_base(dir: &Path, out: &Path) -> Result<(Vec<Clip>, f32), String> {
     Ok((clips, pcm.len() as f32 / 16_000.0))
 }
 
-// ---------------------------------------------------------------------------------------------
-// measuring backend: wraps the pipeline source, sees every frame and every audio event
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Default)]
 struct Tap {
-    /// (t_mono_ns, rms) of the newest ~25 min of frames (for the word-timing estimate).
     frames: Mutex<VecDeque<(u64, f32)>>,
     first_ns: AtomicU64,
     n_frames: AtomicU64,
@@ -168,10 +142,6 @@ impl AudioBackend for TapBackend {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// vault call store that counts what the session wrote
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Default)]
 struct Written {
     finals: AtomicU64,
@@ -216,15 +186,9 @@ impl CallStore for SoakStore {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// event collector: online word-to-screen lags, per-utterance word counts (bounded memory)
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Default)]
 struct Stats {
-    /// (arrival t rel. s, lag ms) per word
     lags: Vec<(f32, f32)>,
-    /// utt -> (t_audio_end rel. s, words of the newest final revision)
     utts: HashMap<u64, (f32, usize)>,
     live_done: HashMap<u64, ()>,
     partials: u64,
@@ -254,11 +218,6 @@ fn pct(v: &[f32], q: f64) -> f32 {
     s[(((s.len() as f64) * q).ceil() as usize).clamp(1, s.len()) - 1]
 }
 
-// ---------------------------------------------------------------------------------------------
-// process memory
-// ---------------------------------------------------------------------------------------------
-
-/// (own RSS MB, RSS MB of all descendants) via `ps`; `None` where `ps` is not available.
 fn rss_mb() -> Option<(f64, f64)> {
     let out = lowk_platform::process::command("ps")
         .args(["-A", "-o", "pid=,ppid=,rss="])
@@ -296,7 +255,6 @@ fn rss_mb() -> Option<(f64, f64)> {
     Some((kb(&|p| p == me), kb(&|p| p != me && family.contains(&p))))
 }
 
-/// 1-minute load average of the machine (contention from other work shows up here); NaN if unknown.
 fn load1() -> f64 {
     if let Ok(t) = std::fs::read_to_string("/proc/loadavg") {
         return t
@@ -326,10 +284,6 @@ fn median(v: &mut [f32]) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
 }
-
-// ---------------------------------------------------------------------------------------------
-// run
-// ---------------------------------------------------------------------------------------------
 
 struct Sample {
     t_s: f64,
@@ -379,7 +333,6 @@ fn win_stats(lags: &[(f32, f32)], lo: f32, hi: f32) -> (usize, f32, f32) {
     (v.len(), pct(&v, 0.5), pct(&v, 0.95))
 }
 
-/// Least-squares slope of y over x (per x unit).
 fn slope(pts: &[(f64, f64)]) -> f64 {
     let n = pts.len() as f64;
     if pts.len() < 3 {
@@ -420,7 +373,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         o.speed
     );
 
-    // services: vault + index (the real ones)
     let data = tmp.join("data");
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let settings = Arc::new(FileSettingsStore::open(&data).map_err(|e| format!("{e:?}"))?);
@@ -439,7 +391,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     let vault = Vault::open(&tmp.join("vault")).map_err(|e| format!("{e:?}"))?;
     let svc = Services::start(env, vault.clone()).map_err(|e| format!("{e:?}"))?;
 
-    // session on the real engines
     let mut s = Settings::default();
     s.stt.engine = local::NEMOTRON_ID.into();
     s.stt.languages = vec!["ru".into(), "en".into()];
@@ -504,7 +455,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     let collector = {
         let (stats, stop, tap) = (stats.clone(), stop.clone(), tap.clone());
         std::thread::spawn(move || {
-            // per utterance: arrival time of the first partial that had > j words
             let mut seen: HashMap<u64, Vec<u64>> = HashMap::new();
             loop {
                 let ev = match rx.recv_timeout(Duration::from_millis(50)) {
@@ -523,7 +473,7 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
                         st.utts.insert(ev.utt, (rel(ev.t_audio_end_ns), words.len()));
                         if st.live_done.insert(ev.utt, ()).is_some() {
                             st.rev_finals += 1;
-                            continue; // a corrected revision: counted, not a "live" lag
+                            continue;
                         }
                         st.finals += 1;
                         let mut sn = seen.remove(&ev.utt).unwrap_or_default();
@@ -574,7 +524,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         })
         .map_err(|e| format!("session start: {e:?}"))?;
 
-    // sampler + index probes on this thread until the audio is fed
     let mut samples: Vec<Sample> = vec![];
     let mut probes: Vec<IndexProbe> = vec![];
     let mut last_probe = Instant::now();
@@ -684,7 +633,7 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         }
     }
     let fed = done.is_done();
-    std::thread::sleep(Duration::from_secs(10)); // last partials and corrections
+    std::thread::sleep(Duration::from_secs(10));
     take(&mut samples, &mut last_win);
     let errs = session.stt_errors();
     let diag = session.stt_diagnostics();
@@ -695,7 +644,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     let audio_s = tap.n_frames.load(Ordering::Relaxed) as f64 * 0.02;
     index_probe(&mut probes, audio_s);
 
-    // ---- the written file ----
     let md = vault
         .read_call(&call)
         .map(|c| c.md)
@@ -713,7 +661,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     let bus_words: usize = st.utts.values().map(|u| u.1).sum();
     let nonempty_utts = st.utts.values().filter(|u| u.1 > 0).count();
 
-    // completeness per 10-minute window: words fed (reference) vs words recognised
     let win_s = 600.0f32;
     let n_win = (audio_s as f32 / win_s).ceil() as usize;
     let mut fed_w = vec![0usize; n_win.max(1)];
@@ -723,7 +670,7 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         for c in &clips {
             let start = l as f32 * base_s + c.start_s;
             if start + c.dur_s > audio_s as f32 - 5.0 {
-                break 'outer; // the tail not fed (yet) is not "expected"
+                break 'outer;
             }
             fed_w[((start / win_s) as usize).min(n_win - 1)] += c.words;
         }
@@ -736,7 +683,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     let max_gap = ends.windows(2).map(|w| w[1] - w[0]).fold(0.0f32, f32::max);
     let longest_clip = clips.iter().map(|c| c.dur_s).fold(0.0f32, f32::max);
 
-    // ---- verdicts ----
     type Pts = Vec<(f64, f64)>;
     let (rss_pts, lag_pts): (Pts, Pts) = (
         samples
@@ -759,7 +705,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         .as_ref()
         .map_or(0, |d| d.streams.iter().map(|s| s.restarts).sum::<u32>());
     let dropped = tap.dropped_samples.load(Ordering::Relaxed);
-    // complete windows only (the last one is partial), unless the run is shorter than one window
     let complete = if n_win > 1 { n_win - 1 } else { n_win };
     let min_ratio = (0..complete)
         .filter(|&i| fed_w[i] > 0)
@@ -791,7 +736,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
             half_b.is_nan() || half_a.is_nan() || half_b <= half_a + 300.0, format!("1st half {half_a:.0} ms, 2nd half {half_b:.0} ms; window p50 trend {lag_slope:.0} ms/h (informational); machine load avg per window in the table")),
     ];
 
-    // ---- report ----
     let mut r = String::new();
     r += &format!(
         "# Soak run\n\n- audio fed: **{audio_s:.0} s ({:.2} h)** as the System stream, looped from {} bench clips ({base_s:.0} s loop, {ref_words} reference words/loop), speed x{}\n- wall time: {wall_s:.0} s; correction (Whisper): {}; engine: {}\n- ring: real capture pipeline (48 kHz ring -> resampler -> frames); AEC off (no Me stream)\n\n",
@@ -901,8 +845,6 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
     Ok(checks.iter().all(|c| c.1))
 }
 
-/// `lowk --selfcheck-soak --audio <fixtures/stt> --models <dir> [--hours 2] [--speed 1]
-/// [--no-correct] [--sample-secs 60] [--probe-mins 20] [--report f.md] [--csv f.csv] [--keep]`.
 pub fn main(args: &[String]) -> i32 {
     let arg = |k: &str| {
         args.iter()

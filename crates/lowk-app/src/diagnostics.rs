@@ -1,9 +1,3 @@
-//! Diagnostics export («Save diagnostics») and the panic hook.
-//!
-//! The zip holds what a bug report needs and nothing personal: logs, versions, OS and hardware
-//! summary, engine status and the settings. Everything goes through the redaction below first:
-//! API keys (by shape and by exact value from the secret store), `Authorization` headers, the home
-//! directory, every absolute path in the settings and the user's prompt templates. The vault is never read.
 use lowk_types::*;
 use regex::{Captures, Regex};
 use serde_json::{json, Value};
@@ -13,7 +7,6 @@ use std::sync::OnceLock;
 
 pub const REDACTED: &str = "[redacted]";
 
-/// Everything the export is built from (collected by the command; plain data so it can be tested).
 pub struct Report {
     pub version: String,
     pub commit: String,
@@ -23,11 +16,8 @@ pub struct Report {
     pub settings: Value,
     pub log: Option<String>,
     pub prev_log: Option<String>,
-    /// The user's home directory (replaced by `~` everywhere).
     pub home: String,
-    /// Values currently held in the secret store (removed verbatim from every text).
     pub secrets: Vec<String>,
-    /// Seconds since the Unix epoch.
     pub created: u64,
 }
 
@@ -53,7 +43,6 @@ fn patterns() -> &'static Patterns {
     })
 }
 
-/// Removes secrets from free text (logs, JSON strings).
 pub fn redact_text(s: &str, home: &str, secrets: &[String]) -> String {
     let mut out = s.to_string();
     for v in secrets.iter().filter(|v| v.trim().len() >= 4) {
@@ -71,7 +60,6 @@ pub fn redact_text(s: &str, home: &str, secrets: &[String]) -> String {
     scrub_home(&out, home)
 }
 
-/// `/Users/ivan/Documents` -> `~/Documents` (also with backslashes and forward slashes on Windows).
 fn scrub_home(s: &str, home: &str) -> String {
     let home = home.trim_end_matches(['/', '\\']);
     if home.len() < 3 {
@@ -108,15 +96,12 @@ fn secret_key(k: &str) -> bool {
     .any(|w| k.contains(w))
 }
 
-/// Settings with all secrets and personal paths removed. Structure and values (booleans, numbers, ids,
-/// model names) stay, because that is what makes a bug report reproducible.
 pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
     fn walk(k: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
         match v {
             Value::Object(m) => Value::Object(
                 m.iter()
                     .map(|(k2, v2)| {
-                        // user-written prompt templates are personal text: keep only how many there are
                         if k2 == "templates" {
                             let n = v2.as_array().map_or(0, Vec::len);
                             return (k2.clone(), json!({ "count": n, "content": REDACTED }));
@@ -145,7 +130,6 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
     walk("", v, home, secrets)
 }
 
-/// Writes the zip to `dest` (via a temp file, so a failure never leaves a half-written archive).
 pub fn write_zip(dest: &Path, r: &Report) -> Result<u64> {
     let tmp = dest.with_extension("zip.part");
     let res = write_zip_inner(&tmp, r);
@@ -206,13 +190,10 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     Ok(())
 }
 
-/// Text written to the log when the app panics.
 pub fn panic_report(thread: &str, message: &str, location: &str, backtrace: &str) -> String {
     format!("PANIC in thread '{thread}' at {location}: {message}\nbacktrace:\n{backtrace}\n")
 }
 
-/// Panic hook: the message and a backtrace go to `lowk.log` (and stderr through the default hook)
-/// before the process exits; a bundle has no terminal, so without this a crash leaves no trace.
 pub fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -279,7 +260,6 @@ mod tests {
             .collect()
     }
 
-    /// The export never contains key-like strings, the secret store values, the home directory or vault content.
     #[test]
     fn export_has_no_keys_secrets_or_vault_content() {
         let dir = tempfile::tempdir().unwrap();
@@ -349,7 +329,6 @@ mod tests {
             assert!(!all.contains(bad), "export leaks {bad:?}:\n{all}");
         }
         assert!(!all.contains("Bearer abc") && !all.contains(&format!("Bearer {FAKE_OR_KEY}")));
-        // still useful: versions, hardware, non-secret settings
         let manifest = &files.iter().find(|(n, _)| n == "manifest.json").unwrap().1;
         assert!(manifest.contains("0.0.1") && manifest.contains("abc123") && manifest.contains("26.0"));
         assert!(all.contains("acme/some-model"));

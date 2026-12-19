@@ -1,5 +1,3 @@
-//! THIRD_PARTY.md is generated from `tools/licenses/components.json`; the model rows there must match
-//! what the app actually downloads (file, licence, licence link, source URL), and the file must ship.
 use serde_json::Value;
 
 fn components() -> Value {
@@ -9,7 +7,6 @@ fn components() -> Value {
 
 #[test]
 fn model_licences_match_the_download_registry() {
-    // (file, licence, licence link, source URL)
     let mut specs: Vec<(String, String, String, String)> = vec![];
     for s in lowk_stt::local::nemotron_assets()
         .into_iter()

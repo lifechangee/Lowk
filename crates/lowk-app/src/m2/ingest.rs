@@ -1,6 +1,3 @@
-//! Document import queue: a small worker pool converts files (`lowk-ingest`), stores the Markdown
-//! (`lowk-store`), and hands the result to the index feed. Progress, cancel, retry, and crash
-//! recovery (documents left `Queued` / `Converting` are queued again at start).
 use super::{Job, Services};
 use lowk_ingest::{Ingestor, Limits};
 use lowk_types::*;
@@ -32,7 +29,6 @@ impl Queue {
         )
     }
 
-    /// Queues a document once (a second request while it is queued or running is ignored).
     pub(crate) fn enqueue(&self, id: DocId) {
         if self.in_flight.lock().insert(id) {
             let _ = self.tx.send(id);
@@ -57,7 +53,6 @@ pub(crate) fn spawn_workers(svc: Weak<Services>, rx: Receiver<DocId>) {
         std::thread::Builder::new()
             .name(format!("lowk-ingest-{n}"))
             .spawn(move || loop {
-                // the lock is held while waiting: exactly one idle worker takes the next job
                 let id = {
                     let g = rx.lock();
                     match g.recv() {
@@ -94,7 +89,6 @@ impl Services {
         }));
     }
 
-    /// After a crash: documents that never finished converting start again.
     pub(crate) fn recover_ingest(&self) {
         let Ok(folders) = self.vault.folders() else { return };
         for f in folders.iter().filter(|f| f.id != FolderRef::Trash) {
@@ -144,7 +138,7 @@ impl Services {
 
     pub fn cancel_doc(&self, id: &DocId) -> Result<()> {
         if self.ingest.cancel(id) {
-            return Ok(()); // the worker marks it cancelled
+            return Ok(());
         }
         let d = self.vault.get_doc(id)?;
         if d.status == IngestStatus::Queued {
@@ -164,7 +158,7 @@ impl Services {
     fn convert_doc(&self, id: DocId) {
         let Ok(doc) = self.vault.get_doc(&id) else { return };
         if doc.deleted || !matches!(doc.status, IngestStatus::Queued | IngestStatus::Converting) {
-            return; // cancelled or removed while it waited
+            return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.ingest.cancels.lock().insert(id, cancel.clone());

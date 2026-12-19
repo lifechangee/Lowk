@@ -1,14 +1,3 @@
-//! Headless end-to-end check of the documents pipeline, run by `lowk --selfcheck-m2` (the bundle's own
-//! binary, so `just qa-bundle` exercises the bundled sidecar, OCR and index) and by `cargo test`.
-//! It builds a throw-away vault in a temp dir, and uses the same `Services` the app uses:
-//!
-//! ingest PDF + XLSX (+ DOCX, PPTX, CSV, MD; scanned PDF with `ocr`) -> search finds them ->
-//! index rebuild from the vault -> semantic search (when a model file is given) -> local-only
-//! folders never reach the cloud (LLM, embeddings, retrieval) -> Ask flow with sources against a
-//! stub OpenAI-compatible server (and, with `live`, the real OpenRouter) -> summary ->
-//! folder export / import round trip.
-//!
-//! The stub server is `lowk_llm::mock`; nothing here runs unless the flag is passed.
 use super::hints::LlmHints;
 use super::{Env, Services, StaticKey};
 use lowk_llm::mock::{MockServer, Reply};
@@ -24,15 +13,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Default, Clone)]
 pub struct Options {
-    /// `fixtures/ingest`.
     pub fixtures: PathBuf,
-    /// A local embedder model file (the pinned EmbeddingGemma GGUF); `None` skips the semantic checks.
     pub model: Option<PathBuf>,
-    /// The scanned PDF needs a platform OCR engine (macOS Vision, Windows OCR).
     pub ocr: bool,
-    /// The bundle must carry `lowk-embed-worker`; a dev/test run without it skips that check.
     pub require_worker: bool,
-    /// One real OpenRouter ask with the key from `OPENROUTER_API_KEY` (tiny prompt).
     pub live_key: Option<String>,
 }
 
@@ -144,8 +128,6 @@ fn wait_ready(svc: &Services, id: &DocId, secs: u64) -> Option<Document> {
     })
 }
 
-/// Stub of OpenRouter: chat streams a fixed answer, embeddings return a deterministic vector per
-/// input; every request is recorded by the server.
 fn stub(answer: &'static [&'static str]) -> MockServer {
     MockServer::start(move |req, _| {
         if req.path.ends_with("/embeddings") {
@@ -257,7 +239,6 @@ fn patch(c: &Ctx, v: serde_json::Value) {
     c.settings.patch(SettingsPatch(v)).expect("settings patch");
 }
 
-/// Runs every check; returns them in order. Prints `CHECK ...` lines as it goes.
 pub fn run_checks(o: &Options) -> Vec<Check> {
     let mut r = Run { checks: vec![] };
     let tmp = std::env::temp_dir().join(format!("lowk-selfcheck-{}", std::process::id()));
@@ -265,10 +246,8 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     std::fs::create_dir_all(&tmp).expect("temp dir");
     let models = ModelStore::new(tmp.join("models"));
     let ctx = make_ctx(&tmp, Some("sk-or-selfcheck".into()), models.clone());
-    // semantic checks use the supplied model; otherwise the embedder stays "model missing"
     patch(&ctx, serde_json::json!({ "embedder": { "mode": "local" } }));
 
-    // ---- 1. the sidecar ----------------------------------------------------------------
     match ctx.env.worker() {
         Some(w) => {
             let ok = lowk_platform::process::command(&w)
@@ -296,7 +275,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     );
     let private = new_folder(&vault, "Private", false, "Секретный проект: только локально.");
 
-    // ---- 2. ingest ----------------------------------------------------------------------
     let mut files = vec![
         "text.pdf",
         "sample.xlsx",
@@ -364,7 +342,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         );
     }
 
-    // ---- 3. search ----------------------------------------------------------------------
     let find = |svc: &Services, text: &str| svc.index.search(&q(text, SearchMode::Keyword)).expect("search");
     let pdf_id = ready.get("text.pdf").map(|d| d.id);
     let hit = find(&svc, "Поставщик обязуется передать товар");
@@ -420,7 +397,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         );
     }
 
-    // ---- 4. a call in the vault is searchable, summary ------------------------------
     let call = {
         let started = "2026-10-21T10:00:00+00:00".to_string();
         let mut w = vault
@@ -492,7 +468,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     });
     r.add(found.is_some(), "a finished call is indexed incrementally", "");
 
-    // ---- 5. the index rebuilds from the vault ----------------------------------------------
     let before: Vec<String> = find(&svc, "Поставщик обязуется передать товар")
         .hits
         .iter()
@@ -517,7 +492,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         format!("{} chunks", before.len()),
     );
 
-    // ---- 6. semantic search (real embedder) -------------------------------------------------
     match &o.model {
         None => r.skip("semantic search (embedder)", "no model file given"),
         Some(src) => {
@@ -538,7 +512,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
                     t0.elapsed().as_millis()
                 ),
             );
-            // no shared stems with the document text: only meaning connects them
             let res = svc
                 .index
                 .search(&q("условия оплаты по контракту на поставку", SearchMode::Hybrid))
@@ -556,7 +529,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         }
     }
 
-    // ---- 7. Ask flow against a stub: sources, template, language, key, pin -------------------
     let srv = stub(&["Ответ: ", "по документу ", "оплата 1 250 000 руб."]);
     patch(
         &ctx,
@@ -651,7 +623,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     } else {
         r.add(false, "ask reached the stub", "no chat request");
     }
-    // no key -> refused with ApiKeyMissing before anything is sent
     let nokey = make_ctx(&tmp.join("nokey"), None, models.clone());
     patch(
         &nokey,
@@ -664,7 +635,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         "",
     );
 
-    // ---- 8. local-only folders never reach the cloud ----------------------------------------
     let secret_doc = import(&svc, &private, &o.fixtures, "sample.txt", true).expect("import private");
     let secret_ready = wait_ready(&svc, &secret_doc.id, 60);
     r.add(
@@ -697,12 +667,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         "retrieval withholds a local-only folder from a cloud provider",
         format!("withheld={}", cloud_pack.withheld),
     );
-    // cloud embeddings: chunks of the private folder are never sent
     patch(
         &ctx,
         serde_json::json!({ "embedder": { "mode": "cloud", "cloud_model": "stub/embed" } }),
     );
-    svc.apply_embedder(); // the app's settings watcher does this on a change
+    svc.apply_embedder();
     let embedded = wait(Duration::from_secs(60), || {
         (svc.index.status().semantic == SemanticState::Ready).then_some(())
     });
@@ -717,7 +686,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         "cloud embeddings skip local-only folders",
         format!("{} bytes sent", emb_bodies.len()),
     );
-    // a configured local LLM serves the local-only folder
     patch(
         &ctx,
         serde_json::json!({ "llm": { "local_base_url": srv.base_url(), "local_model": "gemma-local" } }),
@@ -742,7 +710,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         serde_json::json!({ "llm": { "local_base_url": "", "local_model": "" }, "embedder": { "mode": "off" } }),
     );
 
-    // ---- 9. summary (stub) ------------------------------------------------------------
     ctx.sink.0.lock().clear();
     match svc.summarize(call.id) {
         Ok(()) => {
@@ -772,7 +739,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         Err(e) => r.add(false, "summary starts", e.to_string()),
     }
     let blocked = {
-        // a call in the local-only folder: the summary is refused before anything is sent
         let mut w = vault
             .begin_call_with_clock(
                 NewCall {
@@ -820,7 +786,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         "",
     );
 
-    // ---- 10. export / import round trip ---------------------------------------------------------
     let zip = tmp.join("acme.zip");
     let FolderRef::User(did) = &docs else {
         unreachable!()
@@ -849,7 +814,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         Err(e) => r.add(false, "folder export/import round trip", e.to_string()),
     }
 
-    // ---- 11. live OpenRouter (opt-in, tiny prompt) --------------------------------------------------
     match &o.live_key {
         None => r.skip("live ask (OpenRouter)", "no key given"),
         Some(k) => {
@@ -893,8 +857,6 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     r.checks
 }
 
-/// `lowk --selfcheck-m2 --fixtures DIR [--model GGUF] [--ocr] [--require-worker] [--live]`.
-/// Exit code 0 = no failed check. The live key comes from the environment (`OPENROUTER_API_KEY`).
 pub fn main(args: &[String]) -> i32 {
     let arg = |k: &str| {
         args.iter()
@@ -927,8 +889,6 @@ pub fn main(args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
-    /// The whole pipeline offline (no model, no OCR, no live key). The semantic and OCR checks run
-    /// from `just qa-bundle` against the bundle.
     #[test]
     fn offline_pipeline_has_no_failed_check() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ingest");
@@ -941,7 +901,6 @@ mod tests {
         assert!(checks.iter().filter(|c| c.verdict == Verdict::Pass).count() >= 25);
     }
 
-    /// QA review M2: duplicate upload, a document deleted outside the app (Finder), RU/EN stemming.
     #[test]
     fn duplicate_external_delete_and_stemming() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ingest");
@@ -964,7 +923,6 @@ mod tests {
             wait_ready(&svc, &d.id, 60).unwrap();
         }
         let a = import(&svc, &f, &fixtures, "text.pdf", false).unwrap();
-        // the same file again is refused by default (content hash), and goes in only as an explicit copy
         let e = import(&svc, &f, &fixtures, "text.pdf", false).unwrap_err();
         assert_eq!(e.code, ErrorCode::DocDuplicate);
         let b = svc
@@ -987,14 +945,12 @@ mod tests {
             docs.iter().map(|d| d.title.clone()).collect::<Vec<_>>()
         );
         let kw = |t: &str| svc.index.search(&q(t, SearchMode::Keyword)).unwrap();
-        // RU morphology and RU/EN code-switch
         assert!(
             !kw("поставщик обязуется передать товары").hits.is_empty(),
             "RU stemming"
         );
         assert!(!kw("квазар supply").hits.is_empty(), "code-switch");
         assert!(kw("zzzqqq незнакомое").hits.is_empty(), "no garbage hits");
-        // delete outside the app: both files of the doc vanish, then a rescan (the watcher does this)
         let (md, orig) = vault.doc_paths(&a.id).unwrap();
         let _ = std::fs::remove_file(&md);
         let _ = std::fs::remove_file(&orig);
@@ -1027,9 +983,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// Regression: a PDF with an UPPERCASE extension, a Cyrillic name and a space failed with «unknown
-    /// error». Kind comes from the extension case-insensitively and the whole path is UTF-8 safe;
-    /// every failure reaches the UI as a specific code. `LOWK_PROBE_FILE` runs the same path on a real file.
     #[test]
     fn uppercase_cyrillic_pdf_name_imports() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ingest");

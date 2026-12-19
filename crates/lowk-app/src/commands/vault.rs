@@ -1,4 +1,3 @@
-//! vault, folders, calls (thin glue over `lowk-store`).
 use crate::state::{AppState, Shared};
 use lowk_store::call_codec::{self, Block, Speaker};
 use lowk_store::{FolderPatch, Vault};
@@ -7,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::State;
 
-/// The open vault, opening the configured one on first use.
 fn vault(st: &AppState) -> Result<Vault> {
     if let Some(v) = st.vault.read().clone() {
         return Ok(v);
@@ -26,7 +24,6 @@ pub fn vault_open(st: State<'_, Shared>, path: Option<String>) -> Result<VaultIn
     st.open_vault(path)
 }
 
-/// Calls a crash or kill left unfinished and this launch finished; returned once, then the list is empty.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn recovered_take(st: State<'_, Shared>) -> Vec<RecoveredCall> {
@@ -84,11 +81,8 @@ pub fn folder_create(st: State<'_, Shared>, folder: NewFolder) -> Result<FolderM
 pub struct FolderUpdate {
     pub title: Option<String>,
     pub allow_cloud: Option<bool>,
-    /// Empty string clears the folder's default template.
     pub default_template: Option<String>,
-    /// «Record microphone» preset of the folder.
     pub mic: Option<MicPreset>,
-    /// «Re-transcribe after recording» preset of the folder.
     pub retx: Option<RetxPreset>,
     pub instructions: Option<String>,
 }
@@ -113,8 +107,6 @@ pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Re
     Ok(meta)
 }
 
-/// Moves the folder and everything in it to the Trash (restorable); never hard-deletes. Refuses while a
-/// call is being recorded in it. The calls and documents inside are re-indexed (they are trashed now).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn folder_delete(st: State<'_, Shared>, id: Ulid) -> Result<()> {
@@ -128,7 +120,6 @@ pub fn folder_delete(st: State<'_, Shared>, id: Ulid) -> Result<()> {
     Ok(())
 }
 
-/// Brings a trashed folder back with its calls and documents.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn folder_restore(st: State<'_, Shared>, id: Ulid) -> Result<()> {
@@ -141,7 +132,6 @@ pub fn folder_restore(st: State<'_, Shared>, id: Ulid) -> Result<()> {
     Ok(())
 }
 
-/// Folders in the Trash with their contents.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn trash_folders(st: State<'_, Shared>) -> Result<Vec<TrashedFolder>> {
@@ -168,7 +158,6 @@ pub fn call_list(
     }
 }
 
-/// Ids of calls that already have a non-empty summary.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn call_summarized(st: State<'_, Shared>) -> Result<Vec<Ulid>> {
@@ -198,11 +187,9 @@ pub struct QaItem {
     pub question: String,
     pub question_stream: Stream,
     pub answer: String,
-    /// Display name of the prompt template.
     pub template: String,
     pub my_answer: Option<String>,
     pub my_answer_at_s: Option<u32>,
-    /// Where the question came from; `None` for calls saved before it was recorded.
     pub origin: Option<QaOrigin>,
 }
 
@@ -213,7 +200,6 @@ pub struct ShotItem {
     pub rel_path: String,
     pub title: String,
     pub caption: String,
-    /// `manual` | `auto`.
     pub source: String,
 }
 
@@ -225,7 +211,6 @@ pub struct CallDetail {
     pub transcript: Vec<Utterance>,
     pub qa: Vec<QaItem>,
     pub shots: Vec<ShotItem>,
-    /// Scenario active when the call ended (front-matter); decides the result tab.
     pub scenario: Option<Scenario>,
     pub keep_audio: bool,
     pub model: String,
@@ -262,7 +247,6 @@ fn detail(meta: CallMeta, md: &str, templates: &[Template], lang_ru: bool) -> Ca
                 text: text.clone(),
                 marker: true,
             }),
-            // «Зафиксировано»: a marker line in the transcript, the excerpt itself goes to the result
             Block::Pin { at_s, .. } => d.transcript.push(Utterance {
                 at_s: *at_s,
                 speaker: Stream::System,
@@ -328,8 +312,6 @@ pub fn call_get(st: State<'_, Shared>, id: Ulid) -> Result<CallDetail> {
     Ok(detail(call.meta, &call.md, &s.templates, ru))
 }
 
-// Check lexical paths as well as canonical paths: an image must be listed verbatim,
-// and neither traversal nor a symlink may escape the call directory or vault.
 fn image_path_allowed(
     root: &std::path::Path,
     parent: &std::path::Path,
@@ -427,7 +409,6 @@ mod image_tests {
     }
 }
 
-/// The raw `.md` (editor and export).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn call_get_md(st: State<'_, Shared>, id: Ulid) -> Result<String> {
@@ -450,7 +431,6 @@ pub fn call_move(st: State<'_, Shared>, id: Ulid, to: FolderRef) -> Result<CallM
     Ok(m)
 }
 
-/// Moves to the Trash (restorable).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn call_delete(st: State<'_, Shared>, id: Ulid) -> Result<()> {
@@ -475,22 +455,18 @@ pub fn call_rename(st: State<'_, Shared>, id: Ulid, title: String) -> Result<Cal
     Ok(m)
 }
 
-/// The only hard delete («Очистить корзину»). Returns the number of items removed.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn trash_empty(st: State<'_, Shared>) -> Result<u32> {
     Ok(vault(&st)?.empty_trash()? as u32)
 }
 
-/// «Delete forever» for one item in the Trash: also removes its saved audio and transcript revisions.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn trash_delete_forever(st: State<'_, Shared>, id: Ulid) -> Result<()> {
     vault(&st)?.delete_forever(&id)
 }
 
-/// `*.zip` writes a zip (Obsidian opens the unzipped result as is); anything else copies the vault to
-/// a new directory.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn export_vault(st: State<'_, Shared>, dest: String, include_service: bool) -> Result<u32> {
@@ -512,8 +488,6 @@ pub struct ImportSummary {
     pub folders_merged: u32,
 }
 
-/// A zip (folder or vault export) or a vault directory is merged into the open vault; the index
-/// catches up by itself (imports are not reported by the watcher, so a reconcile is requested).
 pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportSummary> {
     let v = vault(st)?;
     let r = if src.is_file() {
@@ -524,7 +498,6 @@ pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportS
     if let Ok(svc) = st.svc() {
         svc.request_reconcile();
     }
-    // tell the UI to reload its lists
     st.emit(AppEvent::Store(StoreChange {
         kind: StoreChangeKind::Updated,
         id: Ulid::new(),

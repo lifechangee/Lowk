@@ -1,7 +1,3 @@
-//! Window creation and lifecycle. The overlay (and the pill) are created
-//! hidden at startup, protected through `lowk-stealth` before their first show,
-//! and never destroyed. The main window is created on demand and destroyed on
-//! close (frees the WebView); the Dock icon exists only while it is open.
 use crate::state::Shared;
 use lowk_stealth::{RawWindow, AREA, MAIN, OVERLAY, PILL};
 use lowk_types::*;
@@ -10,7 +6,6 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 
 pub const OVERLAY_SIZE: (f64, f64) = (600.0, 384.0);
 
-/// Probe mode (`LOWK_PROBE=1`, debug builds): solid sentinel pages for tools/stealth-probe.
 fn page(name: &str) -> String {
     #[cfg(debug_assertions)]
     if crate::probe::enabled() {
@@ -30,8 +25,6 @@ fn err(e: tauri::Error) -> AppError {
     AppError::new(ErrorCode::Unknown).with_detail(e.to_string())
 }
 
-/// Hidden, transparent, content-protected from birth (flags are re-applied and
-/// read back by the stealth guard before the first show).
 pub fn build_overlay(app: &AppHandle) -> Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App(page("overlay.html").into()))
         .title("Lowk Overlay")
@@ -47,7 +40,6 @@ pub fn build_overlay(app: &AppHandle) -> Result<WebviewWindow> {
         .focused(false)
         .visible_on_all_workspaces(true)
         .content_protected(true)
-        // Holding Ctrl (click-hold bind) makes every wheel event a zoom gesture in WebView2; the page scrolls itself.
         .zoom_hotkeys_enabled(false)
         .build()
         .map_err(err)
@@ -72,8 +64,6 @@ pub fn build_pill(app: &AppHandle) -> Result<WebviewWindow> {
         .map_err(err)
 }
 
-/// The area-selection window: hidden, transparent, stealth from birth; `area::open` moves it over a display
-/// and shows it, so the selection appears without a page load.
 pub fn build_area(app: &AppHandle) -> Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, AREA, WebviewUrl::App("area.html".into()))
         .title("Lowk Area")
@@ -94,7 +84,6 @@ pub fn build_area(app: &AppHandle) -> Result<WebviewWindow> {
         .map_err(err)
 }
 
-/// Pill window size for an edge: a strip along the edge.
 pub fn pill_size(edge: PillEdge) -> (f64, f64) {
     match edge {
         PillEdge::Left | PillEdge::Right => (22.0, 88.0),
@@ -102,7 +91,6 @@ pub fn pill_size(edge: PillEdge) -> (f64, f64) {
     }
 }
 
-/// Show (create when needed) and focus the main window. Safe from any thread.
 pub fn open_main(app: &AppHandle) {
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -119,7 +107,6 @@ fn open_main_inner(app: &AppHandle) -> Result<()> {
         let _ = w.set_focus();
         return Ok(());
     }
-    // The Dock icon appears with the main window.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let w = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App(page("main.html").into()))
@@ -143,7 +130,6 @@ fn open_main_inner(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-/// Global window events (all windows).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     let label = window.label();
@@ -163,7 +149,6 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             }
         }
         WindowEvent::CloseRequested { .. } if label == MAIN => {
-            // Forget the native handle before the window dies.
             if let Some(st) = app.try_state::<Shared>() {
                 if let Ok(s) = st.stealth() {
                     s.unregister_main();
@@ -203,7 +188,6 @@ fn forward_to_stealth(app: &AppHandle, label: &str, event: &WindowEvent) {
         return;
     };
     let Ok(s) = st.stealth() else { return };
-    // The main window changes constantly (drag, resize); only focus matters to the guard.
     if label == MAIN && !matches!(kind, K::Focused(_)) {
         return;
     }

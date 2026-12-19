@@ -1,6 +1,3 @@
-//! Screen sampling for the adaptive tone and the stealth self-test.
-//! macOS: ScreenCaptureKit one-shots (gated on Screen Recording so the sampler
-//! never triggers the system prompt). Windows: stub (GDI sampler later).
 use lowk_types::{PermKind, PermState, Rect, RegionSampler, Result, ScreenGrab};
 use std::sync::Arc;
 
@@ -31,7 +28,6 @@ impl RegionSampler for Gated {
     }
 }
 
-// The capture crate builds the tone bitmap for the same grid the analysis uses.
 const _: () = assert!(lowk_capture::frames::TONE_COLS == lowk_stealth::tone::GRID_COLS);
 const _: () = assert!(lowk_capture::frames::TONE_ROWS == lowk_stealth::tone::GRID_ROWS);
 
@@ -61,7 +57,6 @@ struct Unsupported;
 #[cfg(not(target_os = "macos"))]
 impl RegionSampler for Unsupported {
     fn grab_region(&self, _r: Rect, _w: u32, _h: u32) -> Result<Vec<u8>> {
-        // M0: the tone stays at its last / default value until the GDI sampler lands.
         let _ = (PermKind::ScreenRecording, PermState::Granted);
         Err(lowk_types::AppError::new(lowk_types::ErrorCode::Unsupported))
     }

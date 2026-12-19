@@ -1,6 +1,3 @@
-//! Command modules: one file per domain. This list is append-only, one line per
-//! command; the same names are mirrored in `build.rs` (`COMMANDS`) so Tauri
-//! generates `allow-<command>` permissions.
 pub mod ai;
 pub mod capture;
 pub mod docs;

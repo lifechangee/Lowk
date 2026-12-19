@@ -1,4 +1,3 @@
-//! `CallStore` / `CallRecorder` over `lowk-store` (the session never sees the vault).
 use lowk_session::{CallRecorder, CallStore};
 use lowk_store::{CallWriter, Vault};
 use lowk_types::*;
@@ -14,7 +13,6 @@ struct Recorder {
     w: CallWriter,
     emitter: Arc<crate::emitter::UiEmitter>,
     vault: Vault,
-    /// `audio.keep_audio`: the call's frames go to `<vault>/.lowk/audio/<id>/`.
     keeper: Option<Arc<lowk_store::audio::AudioKeeper>>,
 }
 
@@ -50,7 +48,6 @@ impl CallRecorder for Recorder {
         let kept = self.keeper.as_ref().is_some_and(|k| k.finish());
         let mut meta = self.w.finish()?;
         if kept {
-            // the frontmatter records that audio exists (`audio: wav`); the files are the source of truth
             match self.vault.update_call(&id, |d| d.fm.audio = "wav".into()) {
                 Ok(m) => meta = m,
                 Err(e) => tracing::warn!(?e, "cannot mark the call as having audio"),

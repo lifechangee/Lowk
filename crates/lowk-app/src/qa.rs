@@ -1,21 +1,3 @@
-//! QA control channel (cargo feature `qa`, debug builds only). A localhost-only, token-protected
-//! HTTP endpoint that drives the REAL app for `tools/qa` (navigate, run JS in a window and read the
-//! result back, overlay mode/opacity/text size, demo session, capture-exclusion lift) on top of the
-//! stealth-probe command set. It is never compiled into release builds: `lib.rs` has a
-//! `compile_error!` for `qa` without `debug_assertions`, and `tools/qa/check-no-qa-release.sh` runs in CI.
-//!
-//! Protocol: `POST /cmd` with header `X-Lowk-Qa-Token: <token>` and the command line as the body; the
-//! response body is the result text. Port/token: `LOWK_QA_PORT` (default random) and `LOWK_QA_TOKEN`
-//! (default random) are written to `$LOWK_DATA_DIR/qa.json`.
-//!
-//!   nav <hash>                      main window: location.hash = hash (opens the window if needed)
-//!   eval <main|overlay|pill> <js>   evaluate an expression (promises awaited); JSON result
-//!   win <main|overlay|pill>         JSON: visible, position, size, scale
-//!   pid                             the app's process id (for the capture tools)
-//!   opacity <0..90> | font <px>     overlay settings (live)
-//!   lang <ru|en>                    UI language
-//!   mode <passive|interactive|moving>  overlay mode (moving = hold-to-move down)
-//!   ... everything in probe.rs (overlay-show, demo-start, exclusion off, overlay-move, ...)
 use crate::state::Shared;
 use lowk_types::SettingsStore as _;
 use std::io::{Read, Write};
@@ -53,7 +35,6 @@ pub fn spawn(st: Shared) {
         .spawn(move || {
             for conn in listener.incoming().flatten() {
                 let (st, token) = (st.clone(), token.clone());
-                // One thread per request: `eval` waits on the webview, other requests must not queue behind it.
                 std::thread::spawn(move || handle(conn, &st, &token));
             }
         })
@@ -109,7 +90,6 @@ fn handle(mut c: TcpStream, st: &Shared, token: &str) {
                 .map(|(_, v)| v.trim().to_string())
         })
     };
-    // Anti DNS-rebinding + auth.
     let host_ok = header("host").is_some_and(|h| h.starts_with("127.0.0.1:") || h.starts_with("localhost:"));
     if !host_ok || header("x-lowk-qa-token").as_deref() != Some(token) {
         return reply(c, "403 Forbidden", "forbidden");
@@ -166,7 +146,6 @@ fn run(st: &Shared, line: &str) -> String {
                 )
             }
         },
-        // G6: feed a bind event through the real dispatcher: `bind <action_snake_case> <down|up>`.
         "bind" => {
             let mut it = rest.split_whitespace();
             let (Some(a), Some(p)) = (it.next(), it.next()) else {
@@ -191,7 +170,6 @@ fn run(st: &Shared, line: &str) -> String {
             );
             "ok".into()
         }
-        // G6: overlay mode + the native click-through flag.
         "hover-state" => match st.stealth() {
             Ok(s) => format!(
                 "{{\"mode\":\"{}\",\"ignores_mouse\":{}}}",
@@ -204,7 +182,6 @@ fn run(st: &Shared, line: &str) -> String {
             ),
             Err(e) => e.to_string(),
         },
-        // G2: the pill's frame and the remembered positions.
         "pill-state" => match st.stealth() {
             Ok(s) => {
                 let f = s.pill.as_ref().map(|p| p.frame());
@@ -217,7 +194,6 @@ fn run(st: &Shared, line: &str) -> String {
             }
             Err(e) => e.to_string(),
         },
-        // G7: same path as the screenshot bind; replies with `[[w,h,png_bytes],..]` of the queue.
         "screenshot" => match crate::commands::capture::capture_into_queue(st) {
             Ok(_) => {
                 serde_json::to_string(&crate::commands::capture::queue_png_sizes(st)).unwrap_or_default()
@@ -231,8 +207,6 @@ fn run(st: &Shared, line: &str) -> String {
             crate::commands::capture::clear_queue(st);
             "ok".into()
         }
-        // O6: replay utterances `<from> <to>` (one per ~4 s of a call) through the real event bus: partials, final,
-        // every 7th long, every 5th the user's own («Я»); ids start over at 80 (engine restart).
         "stt-replay" => {
             let mut it = rest.split_whitespace().filter_map(|x| x.parse::<u32>().ok());
             let (from, to) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
@@ -289,7 +263,6 @@ fn run(st: &Shared, line: &str) -> String {
             }
             last
         }
-        // O7: stream a long answer (`<lines>` numbered paragraphs) as an LLM request would.
         "llm-replay" => {
             let n: u32 = rest.parse().unwrap_or(30);
             let req = lowk_types::Ulid::new();
@@ -311,8 +284,6 @@ fn run(st: &Shared, line: &str) -> String {
             }));
             "ok".into()
         }
-        // Adaptive-tone e2e: `region-png X Y W H SCALE /path.png` writes the screen region as the person sees it
-        // (exclusion must have been lifted with `exclusion off`). Done in-process so no helper needs its own TCC grant.
         "region-png" => {
             let v: Vec<&str> = rest.split_whitespace().collect();
             let n = |i: usize| v.get(i).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
@@ -342,9 +313,6 @@ fn run(st: &Shared, line: &str) -> String {
                 "error: macOS only".into()
             }
         }
-        // Tone e2e backdrop: a borderless window of THIS process (so no helper app and no extra permission) that paints
-        // known colour regions behind the overlay. `backdrop-info` -> primary display in points; `backdrop-set <json>`
-        // with [{x,y,w,h,c:[r,g,b]}] in global top-left points; `backdrop-close`.
         "backdrop-info" => backdrop_info(st),
         "backdrop-set" => backdrop_set(st, rest),
         "backdrop-close" => {
@@ -397,9 +365,6 @@ fn wait_window(st: &Shared, label: &str) -> Option<tauri::WebviewWindow> {
     None
 }
 
-/// Runs `expr` in the window and returns its JSON-serialised value. `Window::eval` has no return
-/// channel (and the CSP forbids calling out), so the page parks the result in its own URL fragment
-/// with `history.replaceState` (no hashchange, no navigation) and we read it back via `url()`.
 fn eval(st: &Shared, label: &str, expr: &str) -> String {
     let Some(w) = st.app.get_webview_window(label) else {
         return format!("{{\"ok\":false,\"v\":\"no window {label}\"}}");
@@ -493,7 +458,6 @@ fn backdrop_set(st: &Shared, json: &str) -> String {
     let g = |k: &str| info[k].as_f64().unwrap_or(0.0);
     let (ox, oy, w, h) = (g("x"), g("y"), g("w"), g("h"));
     if st.app.get_webview_window(BACKDROP).is_none() {
-        // The sampler excludes every window of this process except this one: it must see the backdrop like a normal app's window.
         #[cfg(target_os = "macos")]
         lowk_capture::keep_window_titled(Some("lowk-qa-backdrop".into()));
         let (tx, rx) = std::sync::mpsc::channel();

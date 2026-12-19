@@ -1,14 +1,3 @@
-//! Auto-update: policy, state and the background loop.
-//!
-//! Updates come from the GitHub Releases `latest.json` of the project (one stable channel). The updater
-//! plugin is only initialised when `plugins.updater.pubkey` in `tauri.conf.json` is a real minisign public
-//! key; with a missing or placeholder key nothing here ever touches the network (`Block::NoKey`).
-//!
-//! Policy: an automatic check runs at most once a day, only when `updates.check_daily` is on and never
-//! while a recording is in progress; the package is downloaded only after the user asks (or with
-//! `updates.auto_install`); installing and relaunching never happen during a recording, a requested
-//! restart simply waits until it has ended. Every package is verified against the public key before it
-//! is installed; a bad signature is reported and the package is dropped.
 use crate::state::Shared;
 use lowk_types::{SessionPhase, SettingsPatch, SettingsStore, UpdateSettings};
 use parking_lot::Mutex;
@@ -19,11 +8,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-/// The single update source: the latest stable GitHub Release.
 pub const ENDPOINT: &str = "https://github.com/lifechangee/Lowk/releases/latest/download/latest.json";
-/// Automatic checks are at least this far apart.
 pub const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
-/// Release notes shown in the notice are cut to this many characters.
 const NOTES_MAX: usize = 400;
 const TICK: std::time::Duration = std::time::Duration::from_secs(45);
 
@@ -41,9 +27,7 @@ pub enum UpdatePhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateErrorKind {
-    /// Offline, server unreachable, no release found.
     Network,
-    /// The package does not match the public key: it is never installed.
     Signature,
     Other,
 }
@@ -51,14 +35,12 @@ pub enum UpdateErrorKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct UpdateInfo {
     pub version: String,
-    /// Excerpt of the release notes.
     pub notes: Option<String>,
     pub date: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct UpdateStatus {
-    /// False when this build has no update signing key: the updater is off and makes no requests.
     pub enabled: bool,
     pub current: String,
     pub phase: UpdatePhase,
@@ -66,21 +48,17 @@ pub struct UpdateStatus {
     pub downloaded: u64,
     pub total: Option<u64>,
     pub error: Option<UpdateErrorKind>,
-    /// A restart was requested while recording; it happens as soon as the recording ends.
     pub restart_pending: bool,
-    /// The last user action was refused because a recording is running.
     pub blocked_by_recording: bool,
     pub last_checked: Option<String>,
 }
 
-/// Why a check does not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
     NoKey,
     Disabled,
     Recording,
     TooSoon,
-    /// A download or a ready package is already there.
     Busy,
 }
 
@@ -88,12 +66,10 @@ pub struct CheckCtx<'a> {
     pub settings: &'a UpdateSettings,
     pub recording: bool,
     pub key_ok: bool,
-    /// The user pressed «Проверить сейчас» (skips the daily throttle and the toggle).
     pub manual: bool,
     pub now: OffsetDateTime,
 }
 
-/// May a check run now? Pure; the single place the policy lives.
 pub fn gate(c: &CheckCtx) -> Result<(), Block> {
     if !c.key_ok {
         return Err(Block::NoKey);
@@ -119,19 +95,14 @@ fn parse_time(s: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(s, &Rfc3339).ok()
 }
 
-/// Is a found version shown? The version the user skipped stays hidden from automatic checks;
-/// a manual check always shows it.
 pub fn offered(version: &str, skipped: Option<&str>, manual: bool) -> bool {
     manual || skipped != Some(version)
 }
 
-/// Installing and relaunching are allowed only outside a recording (any non-idle session phase).
 pub fn may_install(phase: SessionPhase) -> bool {
     phase == SessionPhase::Idle
 }
 
-/// True for a real minisign public key in Tauri's format (base64 of the `.pub` file). Empty and
-/// placeholder values are not usable: the updater then stays off.
 pub fn key_usable(pubkey: &str) -> bool {
     use base64::Engine;
     let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(pubkey.trim()) else {
@@ -143,7 +114,6 @@ pub fn key_usable(pubkey: &str) -> bool {
     minisign_verify::PublicKey::decode(&text).is_ok()
 }
 
-/// `plugins.updater.pubkey` from the Tauri config, if any.
 pub fn configured_pubkey(cfg: &tauri::Config) -> Option<String> {
     cfg.plugins
         .0
@@ -187,7 +157,6 @@ struct Inner {
     blocked_by_recording: bool,
 }
 
-/// The updater's runtime state (managed by Tauri).
 pub struct Updates {
     key_ok: bool,
     inner: Mutex<Inner>,
@@ -246,7 +215,6 @@ impl Updates {
         i.bytes = None;
     }
 
-    /// Forget the offered update (skipped, or a later check found none).
     pub fn clear(&self) {
         let mut i = self.inner.lock();
         i.phase = UpdatePhase::Idle;
@@ -272,15 +240,12 @@ impl Updates {
     }
 }
 
-/// Result of [`check`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
     Blocked(Block),
-    /// A request was made (whatever it returned); the caller records the time.
     Checked,
 }
 
-/// The policy gate, then one request to `endpoint`. Needs the updater plugin on `app`.
 pub async fn check<R: Runtime>(
     app: &AppHandle<R>,
     ups: &Updates,
@@ -308,7 +273,6 @@ pub async fn check<R: Runtime>(
             .updater_builder()
             .endpoints(vec![endpoint.clone()])?
             .timeout(std::time::Duration::from_secs(30));
-        // honour the system / manual proxy (re-read on every check; the download reuses it)
         if let Some(p) =
             lowk_platform::proxy::for_url(endpoint.as_str()).and_then(|p| p.parse::<url::Url>().ok())
         {
@@ -337,7 +301,6 @@ pub async fn check<R: Runtime>(
     CheckOutcome::Checked
 }
 
-/// Downloads and verifies the offered package (kept in memory; nothing is installed yet).
 pub async fn download(ups: &Updates) {
     let update = {
         let mut i = ups.inner.lock();
@@ -369,7 +332,6 @@ pub async fn download(ups: &Updates) {
     }
 }
 
-/// Installs a ready package and relaunches, unless a recording is running (then the restart waits).
 pub fn apply(st: &Shared, ups: &Updates) {
     let (update, bytes) = {
         let mut i = ups.inner.lock();
@@ -385,7 +347,6 @@ pub fn apply(st: &Shared, ups: &Updates) {
             _ => return,
         }
     };
-    // `install` verifies the signature again, so a package that does not match is never installed.
     match update.install(&bytes) {
         Ok(()) => {
             tracing::info!("update installed; relaunching");
@@ -406,7 +367,6 @@ pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
 }
 
-/// One check for the commands and the loop: gate, request, record the time, optionally download.
 pub async fn run_check(st: &Shared, ups: &Updates, manual: bool) -> CheckOutcome {
     let settings = st.settings.get().updates;
     let Ok(endpoint) = ENDPOINT.parse::<url::Url>() else {
@@ -437,7 +397,6 @@ pub async fn run_check(st: &Shared, ups: &Updates, manual: bool) -> CheckOutcome
     out
 }
 
-/// Background loop: the daily check and a waiting restart. Not started without a usable key.
 pub fn spawn(st: Shared, ups: std::sync::Arc<Updates>) {
     if !ups.key_ok() {
         tracing::info!("auto-update is off: this build has no update signing key");
@@ -489,8 +448,6 @@ mod tests {
         }
     }
 
-    // ---- pure policy ----
-
     #[test]
     fn policy_disabled_without_key_even_for_a_manual_check() {
         let s = UpdateSettings::default();
@@ -534,7 +491,7 @@ mod tests {
         );
         s.last_checked = ago(24 * 3600 + 1);
         assert_eq!(gate(&ctx(&s, false, true, false)), Ok(()));
-        s.last_checked = ago(-3600); // clock moved back: do not lock the check out
+        s.last_checked = ago(-3600);
         assert_eq!(gate(&ctx(&s, false, true, false)), Ok(()));
         s.last_checked = Some("garbage".into());
         assert_eq!(gate(&ctx(&s, false, true, false)), Ok(()));
@@ -576,8 +533,6 @@ mod tests {
         assert_eq!(configured_pubkey(c.config()).as_deref(), Some("x"));
     }
 
-    // ---- mock endpoint ----
-
     struct Mock {
         port: u16,
         hits: Arc<AtomicUsize>,
@@ -591,8 +546,6 @@ mod tests {
         format!("{os}-{}", std::env::consts::ARCH)
     }
 
-    /// Serves `/latest.json` (a fake manifest announcing 9.9.9) and `/pkg` (a fake package whose
-    /// signature is garbage). Counts every request.
     fn serve(signature: &str) -> Mock {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -729,7 +682,6 @@ mod tests {
             "notes are an excerpt"
         );
 
-        // the user skips this version: automatic checks no longer offer it, a manual one does
         ups.clear();
         s.skipped_version = Some("9.9.9".into());
         run(&app, &ups, &s, false, false, &m.url());
@@ -775,7 +727,6 @@ mod tests {
             ups.inner.lock().bytes.is_none(),
             "an unverified package is dropped"
         );
-        // nothing is Ready, so there is nothing `apply` could install
         assert_ne!(ups.phase(), UpdatePhase::Ready);
     }
 

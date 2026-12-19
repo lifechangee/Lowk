@@ -1,4 +1,3 @@
-//! settings, locale, secrets, app lifecycle.
 use crate::state::Shared;
 use lowk_types::*;
 use tauri::State;
@@ -17,8 +16,6 @@ pub fn settings_patch(st: State<'_, Shared>, patch: SettingsPatch) -> Result<Set
     Ok(next)
 }
 
-/// Makes the manual proxy (Settings -> Network) effective for every outbound client at once.
-/// A value that is not an http / socks5 proxy URL is refused instead of silently ignored.
 pub fn apply_network(s: &Settings) -> Result<()> {
     if lowk_platform::proxy::set_manual(&s.network.proxy) {
         Ok(())
@@ -28,7 +25,6 @@ pub fn apply_network(s: &Settings) -> Result<()> {
     }
 }
 
-/// Settings -> Network: the proxy found in the environment / OS settings (read-only).
 #[tauri::command]
 #[specta::specta]
 pub fn network_status() -> NetworkStatus {
@@ -50,8 +46,6 @@ pub fn network_status() -> NetworkStatus {
     }
 }
 
-/// «Проверить подключение»: GET openrouter.ai/api/v1/models through `proxy` (empty = the effective
-/// system / saved proxy) and report status and latency. Never sends the API key.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn network_check(proxy: String) -> Result<NetworkCheck> {
@@ -60,14 +54,12 @@ pub async fn network_check(proxy: String) -> Result<NetworkCheck> {
         .map_err(|e| AppError::new(ErrorCode::Network).with_detail(e.to_string()))
 }
 
-/// Raw system locale tag (`ru-RU`); the UI resolves `auto|ru|en` from it.
 #[tauri::command]
 #[specta::specta]
 pub fn locale_get() -> String {
     lowk_platform::locale::system()
 }
 
-/// Providers that may hold a key. The value never leaves Rust after `secret_set`.
 const PROVIDERS: [&str; 3] = lowk_platform::purge::SECRET_PROVIDERS;
 
 fn provider(p: &str) -> Result<&str> {
@@ -84,7 +76,6 @@ pub fn secret_set(st: State<'_, Shared>, provider_id: String, value: String) -> 
     lowk_platform::secrets::set(provider(&provider_id)?, value.trim())?;
     if provider_id == "openrouter" {
         if let Some(svc) = st.m2.read().clone() {
-            // a new key: pin the fastest provider, and let the cloud embedder (if chosen) start
             svc.spawn_provider_probe();
             st.spawn_ask_warmup(None);
             if st.settings.get().embedder.mode == EmbedderMode::Cloud {
@@ -107,24 +98,18 @@ pub fn secret_delete(provider_id: String) -> Result<()> {
     lowk_platform::secrets::delete(provider(&provider_id)?)
 }
 
-/// Quit the whole app (the overlay keeps it alive otherwise).
 #[tauri::command]
 #[specta::specta]
 pub fn app_quit(st: State<'_, Shared>) {
     st.app.exit(0);
 }
 
-/// Relaunches Lowk (macOS applies Screen Recording / Input Monitoring / Accessibility grants
-/// only to a freshly started process). From a bundle: a detached `open` starts the new instance
-/// after this one has exited (the single-instance guard would otherwise hand off to the dying
-/// one); in dev: plain `restart`.
 #[tauri::command]
 #[specta::specta]
 pub fn app_relaunch(st: State<'_, Shared>) {
     relaunch(&st.app);
 }
 
-/// See [`app_relaunch`]; also used by the updater once an update is installed.
 pub fn relaunch(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(exe) = std::env::current_exe() {
@@ -147,8 +132,6 @@ pub fn relaunch(app: &tauri::AppHandle) {
     app.restart();
 }
 
-/// `explorer.exe` argument that selects `p` (or opens it when it is a folder). Windows quoting: the
-/// whole `/select,"..."` is passed raw so Cyrillic / spaces survive; `"` cannot occur in a path.
 #[cfg(any(windows, test))]
 fn explorer_arg(p: &std::path::Path) -> String {
     let s = p.display().to_string().replace('/', "\\").replace('"', "");
@@ -166,7 +149,6 @@ fn reveal(p: &std::path::Path) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // explorer.exe exits with 1 even on success: ignore the status.
         lowk_platform::process::command("explorer.exe")
             .raw_arg(explorer_arg(p))
             .spawn()
@@ -191,14 +173,12 @@ fn reveal(p: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Shows a vault / document path in the file manager (Explorer on Windows, Finder on macOS).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn path_reveal(path: String) -> Result<()> {
     reveal(&crate::state::resolve_vault_path(&path)?)
 }
 
-/// Opens the folder with `lowk.log` (and `lowk.prev.log`): what a user sends us when something breaks.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn logs_reveal() -> Result<()> {
@@ -207,22 +187,18 @@ pub fn logs_reveal() -> Result<()> {
     reveal(if log.exists() { &log } else { &l.data_root })
 }
 
-/// Settings -> Storage: where models, engines and logs live, and whether a move is running.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn data_dir_info() -> Result<crate::datadir::DataDirInfo> {
     crate::datadir::info()
 }
 
-/// Moves models and engines to `path` (`null` = the default folder) in the background; progress is in `data_dir_info`.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn data_dir_move(path: Option<String>) -> Result<()> {
     crate::datadir::start_move(path)
 }
 
-/// Static facts for Settings -> About. `commit` and `build_date` are embedded by build.rs
-/// (`unknown` when the build had no git or clock).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct AboutInfo {
     pub version: String,
@@ -250,8 +226,6 @@ pub fn app_about() -> AboutInfo {
     about_info()
 }
 
-/// Third-party licences (`THIRD_PARTY.md`, generated by `just licenses`), compiled into the app
-/// and also shipped as a bundle resource.
 pub const THIRD_PARTY: &str = include_str!("../../../../THIRD_PARTY.md");
 
 #[tauri::command]
@@ -266,7 +240,6 @@ pub struct DiagnosticsSaved {
     pub bytes: u32,
 }
 
-/// Writes the diagnostics zip (logs, versions, OS and hardware, engine status, redacted settings) to `dest`.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<DiagnosticsSaved> {
@@ -309,8 +282,6 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
     })
 }
 
-/// Opens (or focuses) the main window; used by the second-instance handler,
-/// the Dock reopen event and the overlay.
 #[tauri::command]
 #[specta::specta]
 pub fn main_open(st: State<'_, Shared>) {

@@ -1,4 +1,3 @@
-//! Update flow (see `crate::updater` for the policy). Every command is a no-op without an update key.
 use crate::state::Shared;
 use crate::updater::{self, UpdatePhase, UpdateStatus, Updates};
 use lowk_types::*;
@@ -9,14 +8,12 @@ fn status(st: &Shared, ups: &Updates) -> UpdateStatus {
     ups.status(st.settings.get().updates.last_checked)
 }
 
-/// Current update state; cheap, polled by the main window.
 #[tauri::command]
 #[specta::specta]
 pub fn update_status(st: State<'_, Shared>, ups: State<'_, Arc<Updates>>) -> UpdateStatus {
     status(&st, &ups)
 }
 
-/// «Проверить сейчас» (`manual`: ignores the toggle and the daily throttle, not the recording rule).
 #[tauri::command]
 #[specta::specta]
 pub async fn update_check(
@@ -29,8 +26,6 @@ pub async fn update_check(
     Ok(status(&st, &ups))
 }
 
-/// «Обновить»: downloads and verifies in the background (poll `update_status`). Nothing is installed
-/// yet; the user then picks «Перезапустить» (or «Перезапустить после записи»).
 #[tauri::command]
 #[specta::specta]
 pub fn update_install(st: State<'_, Shared>, ups: State<'_, Arc<Updates>>) -> UpdateStatus {
@@ -42,7 +37,6 @@ pub fn update_install(st: State<'_, Shared>, ups: State<'_, Arc<Updates>>) -> Up
     status(&st, &ups)
 }
 
-/// «Перезапустить» for a downloaded update: now, or right after the recording if one is running.
 #[tauri::command]
 #[specta::specta]
 pub fn update_restart(st: State<'_, Shared>, ups: State<'_, Arc<Updates>>) -> UpdateStatus {
@@ -52,7 +46,6 @@ pub fn update_restart(st: State<'_, Shared>, ups: State<'_, Arc<Updates>>) -> Up
     status(&st, &ups)
 }
 
-/// «Пропустить версию».
 #[tauri::command]
 #[specta::specta]
 pub fn update_skip(

@@ -1,5 +1,3 @@
-//! Bind events -> app actions. One thread reads the merged `BindEvent` stream
-//! of `lowk-input` (plugin combos + low-level hooks) and dispatches.
 use crate::state::AppState;
 use lowk_types::*;
 use std::sync::atomic::Ordering;
@@ -17,7 +15,6 @@ pub fn spawn(st: Arc<AppState>, rx: Receiver<BindEvent>) {
                 dispatch(&st, ev.clone());
                 let took = t0.elapsed();
                 if took > std::time::Duration::from_millis(250) {
-                    // A blocked dispatch stalls every following bind: name the culprit.
                     tracing::warn!(action = ?ev.action, phase = ?ev.phase, ?took, "slow bind dispatch (blocks all binds meanwhile)");
                 }
             }
@@ -25,19 +22,16 @@ pub fn spawn(st: Arc<AppState>, rx: Receiver<BindEvent>) {
         .expect("spawn actions thread");
 }
 
-/// Ctrl must stay down this long before the overlay turns clickable (a Ctrl+C is not a hold).
 const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(140);
 
 pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
     let down = ev.phase == Phase::Down;
-    // Action names only (never key content): proves in lowk.log that a press reached the app.
     tracing::info!(action = ?ev.action, phase = ?ev.phase, "bind event");
     let r: Result<()> = (|| {
         match ev.action {
             ActionId::MoveHold => {
                 let stealth = st.stealth()?;
                 let cursor = st.input.lock().cursor();
-                // The overlay when it is up, else the pill (G2). One magnet at a time.
                 let to_pill = st.pill_moving.load(Ordering::SeqCst) == 1
                     || (!stealth.guard.is_visible(lowk_stealth::OVERLAY) && pill_up(stealth));
                 if !to_pill {
@@ -97,7 +91,6 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
             ActionId::ToggleMic => crate::commands::session::toggle_mic(st)?,
             ActionId::Ask => {
                 let template_id = st.template.lock().clone();
-                // the chip's template may have been deleted in Settings meanwhile
                 let template_id = existing_or_default(st, template_id);
                 st.session.ask(AskRequest {
                     template_id,
@@ -110,8 +103,6 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
             | ActionId::AskFactcheck
             | ActionId::AskFollowup
             | ActionId::AskRecap => {
-                // ⌘↵ follows the template currently shown on the overlay chip.
-                // Other built-in actions and explicit AskTemplate binds stay fixed.
                 let template_id = if ev.action == ActionId::AskBrief {
                     existing_or_default(st, st.template.lock().clone())
                 } else {
@@ -123,13 +114,11 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 })?;
             }
             ActionId::AskTemplate => {
-                // A bind of any template (built-in or user-created): the id travels with the bind.
                 let Some(template_id) = ev.template.clone() else {
                     return Err(AppError::new(ErrorCode::InvalidArgument)
                         .with_detail("ask_template bind without a template"));
                 };
                 if !st.settings.get().templates.iter().any(|t| t.id == template_id) {
-                    // The template was deleted after it got a bind: say so instead of asking with a wrong one.
                     return Err(AppError::new(ErrorCode::NotFound).with_detail("template of the bind"));
                 }
                 st.session.ask(AskRequest {
@@ -151,8 +140,6 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 if down {
                     let stealth = st.stealth()?;
                     let on = !stealth.capture.applied();
-                    // One owner for the transition (applied state, not the saved value, decides). Hiding is never
-                    // rolled back; showing is kept only when both windows took it and it was saved.
                     stealth.capture.change(on, "bind", &|v| {
                         st.settings
                             .patch(SettingsPatch(
@@ -164,17 +151,13 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
             }
             ActionId::PanicHide => st.stealth()?.controller.panic_hide(),
             ActionId::ToggleMain => crate::windows::open_main(&st.app),
-            // G7: the active monitor (per `capture.monitors`) into the queue.
             ActionId::Screenshot => {
                 let shots = crate::commands::capture::capture_into_queue(st)?;
-                // The overlay is hidden outside a call (and during onboarding), so its queue chip shows nothing:
-                // tell the visible windows that the bind worked.
                 st.emitter.broadcast(
                     "binds://fired",
                     serde_json::json!({ "action": ev.action, "shots": shots }),
                 );
             }
-            // Crosshair selection over the display under the pointer; the grab joins the same queue.
             ActionId::ScreenshotArea => crate::area::open(st)?,
             ActionId::NextTemplate | ActionId::PrevTemplate => {
                 cycle_template(st, ev.action == ActionId::NextTemplate)
@@ -186,11 +169,8 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
         Ok(())
     })();
     if let Err(e) = r {
-        // SessionIdle for Ask outside a recording is normal; everything else is worth a log line.
         if e.code != ErrorCode::SessionIdle {
             tracing::warn!(action = ?ev.action, %e, "bind action failed");
-            // A key that does nothing and says nothing reads as «hotkeys are dead»: tell the windows
-            // why (a missing permission) so the overlay / main window can say it.
             let perm = match e.code {
                 ErrorCode::PermScreenRecording => Some("screen_recording"),
                 ErrorCode::PermInputMonitoring => Some("input_monitoring"),
@@ -213,7 +193,6 @@ fn pill_up(s: &lowk_stealth::Stealth) -> bool {
     s.pill.as_ref().is_some_and(|p| p.is_visible())
 }
 
-/// `llm.default_template` when it still exists, else `brief`, else the first template.
 fn default_template(st: &AppState) -> String {
     let s = st.settings.get();
     resolve_default(&s.templates, &s.llm.default_template)

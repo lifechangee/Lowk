@@ -1,10 +1,3 @@
-//! The Ask flow's model side: `HintGenerator` over `lowk-llm` (`PromptBuilder` + `ChatLedger` +
-//! the streaming OpenAI-compatible client). The session retrieves (folder instructions, pinned
-//! documents, relevant chunks, previous calls); this turns the pack and the transcript delta into
-//! the prompt, announces the sources, and streams the answer.
-//!
-//! Local-only policy lives in `preflight` + `route::resolve`: a local-only folder is served by a
-//! local model or refused (`LocalOnlyBlocked`) before retrieval; nothing reaches the cloud.
 use super::ask_timing::AskRecord;
 use super::route::{self, Purpose};
 use super::{folder_allows_cloud, Env};
@@ -21,14 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Assumed context window (tokens) when `llm.ask_context_tokens` is 0.
 const WINDOW_CLOUD: usize = 128_000;
 const WINDOW_CLAUDE: usize = 200_000;
 const WINDOW_LOCAL: usize = 16_384;
-/// Room kept for the answer on top of the hard budget.
 const ANSWER_RESERVE: usize = 1_024;
 
-/// Compaction budget: soft = 60% of the window (background, after an answer), hard = 85% (inline).
 fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
     let window = if s.ask_context_tokens > 0 {
         s.ask_context_tokens as usize
@@ -51,8 +41,6 @@ struct CallConv {
     ledger: ChatLedger,
 }
 
-/// The cheap summary call: the summary model through the same privacy routing (local-only folders
-/// only ever reach the local model). `None` = no summariser available -> plain truncation.
 fn summary_client(env: &Env, settings: &Settings, local_only: bool) -> Option<OpenAiClient> {
     let r = route::resolve(
         &settings.llm,
@@ -68,10 +56,8 @@ pub struct LlmHints {
     env: Env,
     vault: Arc<RwLock<Option<Vault>>>,
     conv: Arc<Mutex<Option<CallConv>>>,
-    /// A background compaction is running.
     compacting: Arc<AtomicBool>,
     compaction_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// Kept between asks so the TLS connection (keep-alive) is warm: TTFT of the next ask.
     client: Mutex<Option<(String, Arc<OpenAiClient>)>>,
     last_model: Mutex<String>,
 }
@@ -93,7 +79,6 @@ impl LlmHints {
     fn local_only(&self, folder: &FolderRef) -> bool {
         match self.vault.read().as_ref() {
             Some(v) => !folder_allows_cloud(v, folder),
-            // no vault: nothing can be retrieved; a call cannot be recording either
             None => false,
         }
     }
@@ -111,7 +96,6 @@ impl LlmHints {
     }
 
     fn client_for(&self, cfg: &lowk_llm::LlmConfig) -> Arc<OpenAiClient> {
-        // everything that shapes the connection or the request profile, except the per-call session id
         let sig = format!(
             "{:?}|{}|{}|{:?}|{}|{}|{}",
             cfg.kind,
@@ -135,9 +119,6 @@ impl LlmHints {
 }
 
 impl LlmHints {
-    /// After an answer: fold the oldest turns into one summary on a worker thread, so the next Ask is
-    /// never delayed. The result is applied only if the conversation still starts with the snapshot;
-    /// a failed summary falls back to truncation (also in this step), never to an error.
     fn compact_in_background(&self, policy: CompactPolicy, client: Option<OpenAiClient>) {
         if self.compacting.swap(true, Ordering::SeqCst) {
             return;
@@ -168,14 +149,12 @@ impl LlmHints {
         *self.compaction_thread.lock() = Some(h);
     }
 
-    /// Waits for a running background compaction (tests, shutdown).
     pub fn wait_compaction(&self) {
         if let Some(h) = self.compaction_thread.lock().take() {
             let _ = h.join();
         }
     }
 
-    /// Compactions applied to the current conversation (debugging).
     pub fn compactions(&self) -> Vec<lowk_llm::CompactionEvent> {
         self.conv
             .lock()
@@ -196,8 +175,6 @@ impl LlmHints {
         let t_route = Instant::now();
         let settings = self.env.settings.get();
         let has_images = !req.images.is_empty();
-        // Screenshots: local-only folders only reach a local vision model, a text-only cloud model hands
-        // the Ask to the vision model. A refusal happens here, before anything is sent; the queue stays.
         let mut route = if has_images {
             route::resolve_vision(
                 &settings.llm,
@@ -224,8 +201,6 @@ impl LlmHints {
         rec.first_turn = req.first_turn;
 
         let builder = PromptBuilder::new(&route.cfg.model);
-        // append-only conversation per call: the prefix (system, folder context, earlier turns) is
-        // byte-stable so provider prompt caches hit; a new call, model or first turn starts over
         let mut conv = {
             let g = self.conv.lock();
             match g.as_ref() {
@@ -244,7 +219,6 @@ impl LlmHints {
                 },
             }
         };
-        // Images belong to the new user turn only; a "too large" refusal (413) retries with smaller ones.
         let edges = [prep::SEND_EDGE, prep::RETRY_EDGES[0], prep::RETRY_EDGES[1]];
         let restarted = std::cell::Cell::new(false);
         let fresh_ctx = std::cell::Cell::new(req.first_turn || conv.ledger.len() <= 1);
@@ -303,8 +277,6 @@ impl LlmHints {
         let cancelled = req.cancelled.clone();
         let policy = policy_for(&settings.llm, &route);
         let local_only = self.local_only(&req.folder);
-        // Hard limit: the request would not fit, so compact inline (summary, else truncation). If even
-        // the kept turns do not fit, the conversation starts over (the next turn re-sends the folder context).
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
             let sc = summary_client(&self.env, &settings, local_only);
@@ -366,7 +338,6 @@ impl LlmHints {
         };
         let mut ledger = ledger;
 
-        // the exact streamed text goes into the ledger, so the history stays byte-stable
         ledger.append_assistant(&out.text);
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
@@ -404,7 +375,6 @@ impl HintGenerator for LlmHints {
     }
 
     fn warm(&self, folder: &FolderRef) {
-        // no key / local-only without a local model: nothing to connect to, nothing to report
         let Ok(route) = self.route(folder, None) else {
             return;
         };
@@ -548,12 +518,10 @@ mod tests {
         let reqs = srv.chat_requests();
         assert_eq!(reqs.len(), 1);
         let j = reqs[0].json();
-        // the default chat model (DeepSeek V4.1 Flash) reads images itself: no switch to another model
         assert_eq!(j["model"], lowk_types::LlmSettings::default().model);
         let parts = image_parts(&j);
         assert_eq!(parts.len(), 2);
         assert!(parts.iter().all(|u| u.starts_with("data:image/")));
-        // images sit in the newest user turn, after the text of that turn
         let last = j["messages"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["role"], "user");
         assert_eq!(last["content"][0]["type"], "text");
@@ -561,7 +529,6 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Какой ответ на тест?"));
-        // the system prefix does not mention images or carry parts
         assert!(j["messages"][0]["content"].is_string() || j["messages"][0]["content"][0]["type"] == "text");
     }
 
@@ -602,7 +569,6 @@ mod tests {
             })
             .unwrap()
             .id;
-        // a text-only local model is configured: text would be fine, images are not
         r.settings
             .patch(SettingsPatch(serde_json::json!({
                 "llm": { "local_base_url": "http://127.0.0.1:9/v1", "local_model": "qwen3" }
@@ -641,8 +607,6 @@ mod tests {
         assert_eq!(srv.chat_requests().len(), 3);
     }
 
-    // --- compaction of the per-call conversation ---
-
     fn is_summary_call(j: &serde_json::Value) -> bool {
         j["messages"][0]["content"]
             .as_str()
@@ -664,7 +628,6 @@ mod tests {
             .count()
     }
 
-    /// Asks `n` times in one call; the question text is long enough to grow the ledger.
     fn ask_n(r: &Rig, folder: FolderRef, call: Ulid, from: usize, n: usize) {
         for i in from..from + n {
             let mut q = request(folder.clone(), vec![]);
@@ -720,7 +683,7 @@ mod tests {
     fn crossing_the_soft_budget_compacts_in_the_background_and_keeps_recent_turns() {
         let srv = mock_with_summary(false);
         let r = rig("cmp-soft", srv.base_url());
-        set_window(&r, 5000); // soft 3000, hard 3750 tokens
+        set_window(&r, 5000);
         let call = Ulid::new();
         ask_n(&r, FolderRef::Unsorted, call, 0, 9);
         assert!(summaries(&srv) >= 1, "the threshold triggered a summary call");
@@ -731,7 +694,6 @@ mod tests {
                     .iter()
                     .all(|e| e.summarized && e.tokens_after < e.tokens_before)
         );
-        // the next Ask carries: system + first turn verbatim, the summary, then recent turns verbatim
         ask_n(&r, FolderRef::Unsorted, call, 9, 1);
         let last = asks(&srv).pop().unwrap();
         let m = last["messages"].as_array().unwrap();
@@ -748,8 +710,6 @@ mod tests {
             !text.contains("question number 1 "),
             "old turns were folded into the summary"
         );
-        // between two compactions the prefix is stable again (the mock's summary text is always the same, so
-        // a compaction between the two Asks is told apart by the event count, not by the summary)
         let compactions = r.hints.compactions().len();
         ask_n(&r, FolderRef::Unsorted, call, 10, 1);
         let (a, b) = {

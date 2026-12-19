@@ -1,5 +1,3 @@
-//! The data root (models, engines, logs): startup migration, «Папка моделей» in Settings -> Storage and the
-//! `--purge-user-data` command used by the uninstaller. Path logic lives in `lowk_platform::{dirs, migrate, purge}`.
 use lowk_platform::{dirs, migrate, purge};
 use lowk_types::{AppError, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
@@ -20,13 +18,9 @@ pub struct DataDirInfo {
     pub path: String,
     pub default_path: String,
     pub is_default: bool,
-    /// Size of the models and engines in the current folder.
     pub used_mb: u32,
-    /// Set while a move (user-initiated or the upgrade migration) is running.
     pub moving: Option<MoveProgress>,
-    /// Last move failed: short reason (not localised, shown as detail).
     pub error: Option<String>,
-    /// Old files that could not be deleted after a successful move.
     pub leftover: Option<String>,
 }
 
@@ -58,8 +52,6 @@ fn set_progress(done: u64, total: u64) {
     });
 }
 
-/// Call first thing in `run()`: decides the data root on the first start after an install or upgrade.
-/// A migration of existing models runs on a background thread; until it finishes the old place stays the root.
 pub fn startup() {
     let (Some(app), Some(default)) = (dirs::app_data(), dirs::default_data_root()) else {
         return;
@@ -109,7 +101,6 @@ pub fn info() -> Result<DataDirInfo> {
     })
 }
 
-/// Validates a new root: absolute, writable, not inside the current one.
 fn check_target(from: &Path, to: &Path) -> Result<()> {
     if !to.is_absolute() {
         return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("not an absolute path"));
@@ -125,7 +116,6 @@ fn check_target(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Moves models and engines to `path` (`None` = the default root) on a background thread; poll [`info`].
 pub fn start_move(path: Option<String>) -> Result<()> {
     let from = dirs::data_root().ok_or_else(|| io("no data dir"))?;
     let to = match path {
@@ -176,8 +166,6 @@ pub fn start_move(path: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// `lowk.exe --purge-user-data`: used by the uninstaller («delete settings, models and logs»). Headless; exit 0
-/// when everything was removed (missing things are fine), 1 otherwise. Never touches the vault.
 pub fn purge_cli() -> i32 {
     let Some(layout) = dirs::layout() else {
         return 1;

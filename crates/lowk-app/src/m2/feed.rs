@@ -1,7 +1,3 @@
-//! Vault -> index. The index never reads the vault, so this feeds it `IndexItem`s: a full
-//! reconcile at start (diff of `known()` against the vault by content hash, so deleting
-//! `.lowk/index.db` and relaunching rebuilds the same index) and incremental upserts for every
-//! store change. Documents move `Indexing -> Ready` here, once their chunks are in the index.
 use super::{Job, Services};
 use lowk_store::{fm, Vault};
 use lowk_types::*;
@@ -44,8 +40,6 @@ fn folder_key(f: &FolderRef) -> String {
     }
 }
 
-/// blake3 over everything the index stores about the item, so a rename, a pin or a tag change
-/// re-indexes as well as a text change.
 pub(crate) fn item_hash(i: &IndexItem) -> String {
     let mut h = blake3::Hasher::new();
     for part in [
@@ -86,7 +80,6 @@ pub(crate) fn call_item(vault: &Vault, id: &Ulid) -> Result<IndexItem> {
     }))
 }
 
-/// A document is indexable once it has converted text (`Indexing` / `Ready`).
 pub(crate) fn doc_item(vault: &Vault, d: &Document) -> Option<IndexItem> {
     if !matches!(d.status, IngestStatus::Indexing | IngestStatus::Ready) {
         return None;
@@ -145,7 +138,6 @@ impl Services {
         self.emit_status();
     }
 
-    /// One call or document changed (or vanished).
     fn index_one(&self, id: &Ulid) -> Result<()> {
         use SearchIndex as _;
         if let Ok(d) = self.vault.get_doc(id) {
@@ -175,7 +167,6 @@ impl Services {
         Ok(())
     }
 
-    /// `Indexing` -> `Ready`, announced to the UI.
     fn doc_indexed(&self, d: &Document) {
         if d.status != IngestStatus::Indexing {
             return;
@@ -194,7 +185,6 @@ impl Services {
         }
     }
 
-    /// Full diff of the vault against the index by content hash.
     pub fn reconcile(&self) -> Result<()> {
         use SearchIndex as _;
         let folders = self.vault.folders()?;

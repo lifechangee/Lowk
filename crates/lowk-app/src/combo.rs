@@ -1,5 +1,3 @@
-//! `ComboRegistrar` over `tauri-plugin-global-shortcut` (no permission needed).
-//! Plain combos only; hold / modifier-only / mouse binds are `lowk-input`'s own hooks.
 use lowk_input::{ComboEvents, ComboRegistrar};
 use lowk_types::{ActionId, KeyCode, Mods};
 use parking_lot::Mutex;
@@ -10,8 +8,6 @@ use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
 };
 
-/// Shared between the registrar (which maps shortcut ids to actions) and the
-/// plugin's handler (which reports presses). Filled once at startup.
 #[derive(Default)]
 pub struct ComboHub {
     ids: Mutex<HashMap<u32, (ActionId, Option<String>)>>,
@@ -39,7 +35,6 @@ impl ComboHub {
     }
 }
 
-/// The plugin-wide handler (installed by `Builder::with_handler`).
 pub fn on_shortcut(_app: &AppHandle, shortcut: &Shortcut, ev: ShortcutEvent) {
     let h = hub();
     let Some((action, template)) = h.lookup(shortcut.id()) else {
@@ -47,7 +42,6 @@ pub fn on_shortcut(_app: &AppHandle, shortcut: &Shortcut, ev: ShortcutEvent) {
         return;
     };
     if ev.state == ShortcutState::Pressed {
-        // Proves in lowk.log which physical combo the OS reported for which action (bind-mapping diagnostics).
         tracing::info!(shortcut = %shortcut.into_string(), ?action, "global shortcut");
     }
     if let Some(e) = h.events.lock().as_ref() {
@@ -113,8 +107,6 @@ impl ComboRegistrar for TauriCombo {
 mod tests {
     use super::*;
 
-    /// Regression: ⌘⇧S arrived as `ScreenshotArea`. Whatever the OS reports for a registered shortcut id must
-    /// resolve to the action that owns that exact combo (custom binds, a private hub).
     #[test]
     fn shortcut_ids_route_cmd_shift_s_to_screenshot_and_cmd_shift_a_to_area() {
         let hub = ComboHub::default();

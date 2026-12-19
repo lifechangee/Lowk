@@ -1,16 +1,3 @@
-//! Headless, silent check of the whole audio path, run by `lowk --selfcheck-audio` (the bundle's
-//! own binary, so `just qa-bundle` exercises the bundled AEC3 and the bundled STT worker):
-//!
-//! * regression A ("I said something, the app started recognising it and closed"): the Me and
-//!   System streams are fed from FILES as raw 48 kHz device signals (hot, clipping mic plus a
-//!   strong echo of the System speech) through the real ring -> resampler -> AEC3 -> session ->
-//!   STT worker path for `--seconds` (60 in qa-bundle). The process must stay alive, the worker
-//!   must not die, both streams must produce text, the call must save.
-//! * regression B (capture altered playback): a real tap + mic is started and rebuilt several
-//!   times; the capture aggregate must have no output stream (it cannot play) and no Lowk
-//!   aggregate may be left behind (needs the System Audio permission, else the check is skipped).
-//!
-//! Nothing is played; nothing here runs unless the flag is passed.
 use lowk_audio::{AecLink, PipelineFileSource, PipelineOpts};
 use lowk_platform::download::ModelStore;
 use lowk_session::{MemCallStore, Session, SessionDeps};
@@ -70,7 +57,7 @@ fn run_session(o: &Opts, tag: &str, mic_gain: f32, echo_gain: f32) -> bool {
     deps.store = store.clone();
     let session = Arc::new(Session::new(deps));
     let rx = session.subscribe();
-    let counts: Arc<Mutex<[(u32, u32); 2]>> = Arc::default(); // per stream: (partials, finals)
+    let counts: Arc<Mutex<[(u32, u32); 2]>> = Arc::default();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (c2, s2) = (counts.clone(), stop.clone());
     let collector = std::thread::spawn(move || loop {
@@ -107,7 +94,7 @@ fn run_session(o: &Opts, tag: &str, mic_gain: f32, echo_gain: f32) -> bool {
         return false;
     }
     let finished = done.wait(Duration::from_secs_f32(o.seconds * 2.0 + 120.0));
-    std::thread::sleep(Duration::from_millis(2500)); // last partials
+    std::thread::sleep(Duration::from_millis(2500));
     let stopped = session.stop();
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = collector.join();
@@ -225,10 +212,8 @@ pub fn main(args: &[String]) -> i32 {
             "feature aec",
         );
     }
-    // normal conversation level, mild echo: the everyday case
     ok &= run_session(&o, "mic+system+AEC", 1.0, 0.35);
     if o.hot {
-        // hot clipping mic (x10, samples far beyond full scale) with a loud echo of the speakers
         ok &= run_session(&o, "hot mic + loud echo", 10.0, 1.2);
     }
     #[cfg(target_os = "macos")]

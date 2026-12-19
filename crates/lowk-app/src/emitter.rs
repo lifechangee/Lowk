@@ -1,5 +1,3 @@
-//! `EventBus` -> Tauri events (`emit_to` per window). Partial STT updates are
-//! coalesced to <= 20 Hz per utterance; everything else is forwarded as is.
 use lowk_types::{AppEvent, EventSink, OverlayEvent, OverlayMode, Stream, SttEvent, SttKind, UttId};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -17,12 +15,8 @@ type StoreTap = Box<dyn Fn(&lowk_types::StoreChange) + Send + Sync>;
 
 pub struct UiEmitter {
     app: AppHandle,
-    /// Latest unsent partial per utterance. The lock is held while sending so a
-    /// stale partial can never overtake the final of the same utterance.
     pending: Mutex<HashMap<(Stream, UttId), SttEvent>>,
-    /// Every store change (ours and the watcher's) also reaches the index feed.
     store_tap: std::sync::OnceLock<StoreTap>,
-    /// The overlay was interactive at the last mode event (to spot the switch on / off).
     was_interactive: AtomicBool,
 }
 
@@ -54,8 +48,6 @@ fn payload(ev: &AppEvent) -> Value {
     }
 }
 
-/// `overlay://*` never reaches the main window; the main window's own
-/// diagnostics never need the pill.
 fn targets(ev: &AppEvent) -> &'static [&'static str] {
     match ev {
         AppEvent::Overlay(_) => &[OVERLAY],
@@ -66,8 +58,6 @@ fn targets(ev: &AppEvent) -> &'static [&'static str] {
     }
 }
 
-/// Matches the webview windows named in `labels` (and `Any` listeners, which
-/// Tauri always includes).
 fn label_filter<'a>(labels: &'a [&'a str]) -> impl Fn(&EventTarget) -> bool + 'a {
     move |t| match t {
         EventTarget::WebviewWindow { label }
@@ -98,10 +88,6 @@ impl UiEmitter {
         e
     }
 
-    /// ONE `emit_filter` call per event. Never loop `emit_to` over several labels:
-    /// a JS `listen()` registers with target `Any`, and Tauri delivers an event
-    /// to every `Any` listener of the webview for *each* `emit_to` call, whatever
-    /// its label. Two labels = every handler runs twice (F10: duplicated deltas).
     fn send(&self, name: &str, targets: &[&str], p: &Value) {
         let _ = self.app.emit_filter(name, p.clone(), label_filter(targets));
     }
@@ -117,7 +103,6 @@ impl UiEmitter {
         }
     }
 
-    /// A plain named event to the main window only.
     pub fn to_main(&self, name: &str, p: Value) {
         self.send(name, &[MAIN], &p);
     }
@@ -126,13 +111,11 @@ impl UiEmitter {
         let _ = self.store_tap.set(f);
     }
 
-    /// Emit a plain named event to all windows (e.g. `settings://changed`).
     pub fn broadcast(&self, name: &str, p: Value) {
         self.send(name, &[OVERLAY, MAIN, PILL], &p);
     }
 }
 
-/// True when `m` switches typing mode on or off (hover / move flips do not count). `was` remembers the last state.
 fn interactive_edge(was: &AtomicBool, m: OverlayMode) -> bool {
     match m {
         OverlayMode::Interactive => !was.swap(true, Ordering::SeqCst),
@@ -145,8 +128,6 @@ impl EventSink for UiEmitter {
     fn emit(&self, ev: AppEvent) {
         if let AppEvent::Overlay(OverlayEvent::Mode(m)) = &ev {
             if interactive_edge(&self.was_interactive, *m) {
-                // Typing mode switched: bring the key hooks in line with the OS (a stuck key from the toggle
-                // combo silenced the hold binds) and re-register them when idle.
                 lowk_input::platform::request_resync();
             }
         }
@@ -199,8 +180,6 @@ mod tests {
         assert!(!interactive_edge(&was, OverlayMode::Passive));
     }
 
-    /// F10 regression guard: delivery is a single call, so the emitter source must
-    /// never loop `emit_to` over targets again.
     #[test]
     fn send_is_a_single_emit_call() {
         let src = include_str!("emitter.rs");

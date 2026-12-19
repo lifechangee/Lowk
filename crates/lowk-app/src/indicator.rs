@@ -1,4 +1,3 @@
-//! Cross-platform indicator state.
 use lowk_types::{AttentionReason, Indicator, SessionPhase};
 use parking_lot::Mutex;
 use std::sync::{Arc, OnceLock};
@@ -33,7 +32,6 @@ fn changed(prev: Option<Indicator>, next: Indicator) -> Option<Indicator> {
     (prev != Some(next)).then_some(next)
 }
 
-/// Registers a platform renderer. A renderer registered after initialization receives current state.
 pub fn subscribe(f: Box<dyn Fn(Indicator) + Send + Sync>) {
     let current = *current_slot().lock();
     let f: Subscriber = Arc::from(f);
@@ -43,8 +41,6 @@ pub fn subscribe(f: Box<dyn Fn(Indicator) + Send + Sync>) {
     }
 }
 
-/// Recomputes from the live state: after an engine install or a settings change (engine, key) the
-/// «model needed» attention must clear without waiting for the next call.
 pub fn refresh(st: &crate::state::AppState) {
     recompute(&st.app, st.session.state().phase, st.engine_ready());
 }

@@ -1,4 +1,3 @@
-//! `MainThread` over Tauri's `run_on_main_thread`.
 use lowk_types::MainThread;
 use std::thread::ThreadId;
 use tauri::AppHandle;
@@ -9,7 +8,6 @@ pub struct TauriMainThread {
 }
 
 impl TauriMainThread {
-    /// Must be created on the main thread (Tauri `setup` runs there).
     pub fn new(app: AppHandle) -> Self {
         Self {
             app,

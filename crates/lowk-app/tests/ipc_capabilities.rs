@@ -1,9 +1,6 @@
-//! Every IPC command must be declared in build.rs and allowed for at least one window,
-//! otherwise the webview's call is refused silently in the real app (mock-IPC UI tests can't see it).
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Commands only the backend calls (never a webview).
 const BACKEND_ONLY: &[&str] = &["overlay_show", "overlay_hide"];
 
 fn quoted(s: &str) -> BTreeSet<String> {

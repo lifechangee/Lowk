@@ -1,8 +1,3 @@
-//! Graceful end on SIGTERM / SIGINT / SIGHUP (regression: the app "crashed" while the
-//! user was speaking; the system log showed no crash at all, only `SIGTERM` from a tool that
-//! pkill'ed the running app). A signal is not a crash: log it loudly (so the next report says
-//! "stopped by signal 15", not "closed by itself"), finish the running call so the transcript is
-//! saved, tear the capture down (taps and aggregates are destroyed by the session drop) and exit.
 use lowk_session::Session;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -12,7 +7,6 @@ use tauri::AppHandle;
 static GOT: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn on_signal(sig: libc::c_int) {
-    // async-signal-safe: one atomic store, the watcher thread does the rest
     GOT.store(sig, Ordering::SeqCst);
 }
 
@@ -49,7 +43,6 @@ pub fn install(handle: AppHandle, session: Arc<Session>) {
                 signal = name(sig),
                 "stopped by a signal (kill/pkill/launchd), not a crash: saving the call and exiting"
             );
-            // a hard stop if finishing hangs
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(8));
                 tracing::warn!("exit after signal timed out, leaving now");

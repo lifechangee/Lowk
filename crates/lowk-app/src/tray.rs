@@ -1,4 +1,3 @@
-//! System tray renderer for the shared indicator state.
 use crate::{area, indicator, state::Shared, windows};
 use lowk_types::{AttentionReason, Indicator, SessionPhase};
 use tauri::menu::{Menu, MenuItem};

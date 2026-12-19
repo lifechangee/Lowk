@@ -1,9 +1,8 @@
-//! Application assembly (Tauri `setup`): settings, session, input, windows, stealth.
 use crate::callstore::VaultCallStore;
 use crate::combo::{self, TauriCombo};
 use crate::emitter::UiEmitter;
 use crate::mainthread::TauriMainThread;
-use crate::state::{data_dir, AppState, Shared};
+use crate::state::{data_dir, AppState, AppStateInit, Shared};
 use crate::{actions, capture, visibility, windows};
 use lowk_input::InputManager;
 use lowk_session::{Session, SessionDeps};
@@ -16,8 +15,6 @@ use tauri::{App, Manager};
 
 type BoxErr = Box<dyn std::error::Error>;
 
-/// Session bus -> visibility. Dispatched to the driver thread so the session
-/// thread never waits for the main thread.
 struct PhaseWatcher(Weak<AppState>, parking_lot::Mutex<(SessionPhase, Option<CallId>)>);
 impl PhaseWatcher {
     fn new(st: Weak<AppState>) -> Self {
@@ -38,20 +35,15 @@ impl EventSink for PhaseWatcher {
         };
         if let Some(st) = self.0.upgrade() {
             let st2 = st.clone();
-            // Indexing yields to live transcription: background embedding pauses while a call runs.
             if let Some(svc) = st.m2.read().clone() {
                 svc.index.pause_embedding(!matches!(s.phase, SessionPhase::Idle));
-                // a running re-transcription waits while a recording runs
                 svc.retx_set_recording(!matches!(s.phase, SessionPhase::Idle));
-                // «Перераспознавать после записи»: the call that just ended (audio kept, setting / folder preset on)
                 if s.phase == SessionPhase::Idle && prev != SessionPhase::Idle && !s.demo {
                     if let Some(c) = call {
                         svc.retx_after_recording(c);
                     }
                 }
             }
-            // F8: a recording that just ended (stop button, bind or end of call) brings the
-            // main window to the front on the library home.
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
@@ -84,8 +76,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     migrate_settings(&settings);
     let _ = crate::commands::settings::apply_network(&settings.get());
 
-    // Documents, index, embedder, LLM routing. The retriever and the hint generator are the
-    // real ones; there is no stub path (no key means a clear error in the overlay).
     let index_slot: Arc<RwLock<Option<lowk_index::Index>>> = Arc::new(RwLock::new(None));
     let m2_env = crate::m2::Env {
         settings: settings.clone() as Arc<dyn SettingsStore>,
@@ -108,7 +98,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         vault: vault.clone(),
         emitter: emitter.clone(),
     });
-    // «Record microphone» preset of the folder a new call starts in (`_folder.md`); unreadable = inherit.
     deps.folder_mic = {
         let vault = vault.clone();
         Arc::new(move |f: &FolderRef| match f {
@@ -122,13 +111,10 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         })
     };
     deps.mic_probe = lowk_audio::mic_use::default_probe();
-    deps.record_demo = true; // M0: demo calls are real calls, so the library has content
-                             // M1: real capture + local/cloud STT. Demo stays the fallback while no engine is ready.
+    deps.record_demo = true;
     deps.audio = Arc::new(std::sync::Mutex::new(crate::engines::DynBackend(
         lowk_audio::default_backend(),
     )));
-    // QA only (feature `qa`, debug builds): replay files as the Me / System streams instead of
-    // capturing, so end-to-end checks make no sound and need no permissions.
     #[cfg(feature = "qa")]
     {
         let f = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
@@ -154,18 +140,18 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         combo::hub().set_events(e);
     }
 
-    let state: Shared = Arc::new(AppState::new(
-        handle.clone(),
-        settings.clone(),
+    let state: Shared = Arc::new(AppState::new(AppStateInit {
+        app: handle.clone(),
+        settings: settings.clone(),
         vault,
-        session.clone(),
+        session: session.clone(),
         input,
-        emitter.clone(),
+        emitter: emitter.clone(),
         engines,
-        m2_env,
+        env: m2_env,
         index_slot,
-        shots.clone(),
-    ));
+        shots: shots.clone(),
+    }));
     {
         let weak = Arc::downgrade(&state);
         shots.set_grab(Box::new(move || match weak.upgrade() {
@@ -175,7 +161,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     }
     app.manage(state.clone());
     {
-        // every store change (commands, call recorder, vault watcher) also feeds the index
         let weak = Arc::downgrade(&state);
         emitter.set_store_tap(Box::new(move |c| {
             if let Some(st) = weak.upgrade() {
@@ -187,7 +172,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     }
     session.add_sink(Arc::new(PhaseWatcher::new(Arc::downgrade(&state))));
 
-    // ---- stealth: windows are created hidden, protected before the first show ----
     let overlay = windows::build_overlay(&handle)?;
     let pill = windows::build_pill(&handle)?;
     let area = windows::build_area(&handle)?;
@@ -220,7 +204,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
                 em.broadcast(lowk_types::events::STEALTH_CAPTURE, serde_json::json!(v));
             }));
             let stealth = Arc::new(stealth);
-            // The sampler (ScreenCaptureKit / Windows capture) exists only for the adaptive scrim, which is opt-in.
             state.tone.set_enabled(s.overlay.sampler_wanted(), || {
                 stealth.spawn_tone_sampler(capture::sampler())
             });
@@ -228,7 +211,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
             state.place_overlay();
         }
         Err(e) => {
-            // Fail closed: no stealth object means the overlay can never be shown.
             tracing::error!(%e, "stealth unavailable; overlay stays hidden");
             emitter.emit(AppEvent::Stealth(StealthStatus::Unavailable(e.to_string())));
         }
@@ -236,14 +218,12 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     state.heal_engine_setting();
     crate::indicator::recompute(&state.app, SessionPhase::Idle, state.engine_ready());
-    // The tray is how a user sees and quits a background Lowk, but the app must start without it.
     #[cfg(any(windows, target_os = "macos"))]
     if let Err(e) = crate::tray::setup(app, state.clone()) {
         tracing::error!(%e, "tray icon could not be created");
     }
     log_startup_facts(&state);
 
-    // ---- input ----
     apply_binds(&state);
     spawn_input_recheck(state.clone());
     actions::spawn(state.clone(), bind_rx);
@@ -253,11 +233,9 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     #[cfg(feature = "qa")]
     crate::qa::spawn(state.clone());
 
-    // ---- settings side effects ----
     spawn_settings_watcher(state.clone());
     state.spawn_engine_warmup();
 
-    // ---- vault ----
     if s.onboarding.done {
         if let Err(e) = state.open_vault(None) {
             tracing::warn!(%e, "vault not opened at startup");
@@ -265,7 +243,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         state.spawn_ask_warmup(None);
     }
 
-    // ---- initial visibility, then the main window ----
     let st2 = state.clone();
     state
         .driver
@@ -274,8 +251,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     Ok(())
 }
 
-/// One greppable block in `lowk.log` per launch: what the bundle can actually do on this Mac.
-/// `tools/qa/bundle-qa.mjs` reads it (a bundle has no other observable surface).
 fn log_startup_facts(st: &AppState) {
     let perms: Vec<String> = lowk_platform::perm::ALL
         .iter()
@@ -292,9 +267,6 @@ fn log_startup_facts(st: &AppState) {
     tracing::info!(perms = %perms.join(" "), "startup: permissions");
 }
 
-/// (Re)apply `settings.binds` through the input manager, cache the report, log what is
-/// degraded (bundle diagnostics: dev builds inherit the host app's permissions, bundles do not)
-/// and tell the windows (`binds://report`) so the overlay hint and Settings show the truth.
 pub fn apply_binds(st: &AppState) {
     let settings = st.settings.get();
     let binds = settings.binds;
@@ -330,8 +302,6 @@ pub fn apply_binds(st: &AppState) {
     }
 }
 
-/// Hold / modifier-only / mouse binds need Input Monitoring. When the user grants it later
-/// the hook must start without a manual step: poll the permission cheaply and re-apply once.
 fn spawn_input_recheck(st: Shared) {
     std::thread::Builder::new()
         .name("lowk-input-recheck".into())
@@ -373,9 +343,7 @@ fn spawn_settings_watcher(st: Shared) {
         .expect("spawn settings watcher");
 }
 
-/// Settings written by older builds.
 fn migrate_settings(settings: &lowk_store::FileSettingsStore) {
-    // the unpinned slug was the default for a while (2.3 s TTFT p50 vs 1.2 s pinned)
     if settings.get().llm.model == LEGACY_LLM_MODEL {
         tracing::info!("migrating llm.model to the version-pinned default");
         let _ = settings.patch(SettingsPatch(
@@ -398,7 +366,6 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
                 tracing::warn!(%e, "hide_main not applied");
             }
         }
-        // Apply the CURRENT saved value (read under the transition lock), never this queued snapshot.
         let cur = || st.settings.get().stealth.overlay_capture_visible;
         if let Some(Err(e)) = stealth.capture.reconcile(&cur, "settings") {
             tracing::warn!(%e, "overlay capture visibility not applied; saving it as hidden");
@@ -417,7 +384,6 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             tracing::info!(adaptive_scrim = on, running, "adaptive scrim sampler switched");
         }
     }
-    // F12: the chosen source (onboarding / settings) and the mode the UI shows never disagree.
     if old.audio.default_source != new.audio.default_source {
         let mode = CaptureSource::of_target(new.audio.default_source.as_ref());
         if new.capture.default_source != mode {
@@ -430,7 +396,6 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
         apply_binds(st);
     }
     crate::indicator::refresh(st);
-    // G2: choosing another edge re-docks the pill (forget the dragged position).
     if old.overlay.pill_edge != new.overlay.pill_edge && !new.overlay.pill_positions.is_empty() {
         let _ = st.settings.patch(SettingsPatch(
             serde_json::json!({ "overlay": { "pill_positions": {} } }),
