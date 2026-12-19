@@ -39,5 +39,8 @@ windows = { workspace = true, features = [
     "Win32_System_SystemInformation",
 ] }
 
+[dev-dependencies]
+lowk-types = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

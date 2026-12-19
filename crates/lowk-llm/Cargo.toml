@@ -16,9 +16,11 @@ time = { workspace = true, features = ["formatting"] }
 
 # HTTPS uses rustls with the pure-Rust graviola provider (same setup as lowk-stt): no C
 # toolchain, no openssl. Blocking transport (ureq); the caller owns the thread.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-rustls-graviola = "0.4"
 ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+
+[dev-dependencies]
+lowk-platform = { workspace = true, features = ["test-support"] }
+lowk-types = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -5,7 +5,7 @@
 //! the index is derived, delete never hard-deletes (trash with the original and assets).
 use crate::doc_codec::{self, estimate_tokens, DocFm};
 use crate::util::*;
-use crate::vault::{FileRec, ItemKind, TrashItem, Vault, VaultInner, FOLDER_FILE};
+use crate::vault::{FileRec, ItemKind, TrashItem, VaultInner, FOLDER_FILE};
 use crate::{fm, folder_codec};
 use lowk_types::*;
 use sha2::{Digest, Sha256};
@@ -812,50 +812,6 @@ fn unit_of(converter: &str) -> &'static str {
         "pptx" | "keynote-pdf" => "slide",
         "xlsx" | "csv" => "sheet",
         _ => "page",
-    }
-}
-
-/// `DocumentStore` over a vault. A wrapper (not an impl on `Vault`) because `Vault` already has
-/// call-oriented `save_md` / `delete` methods that must keep resolving unambiguously.
-#[derive(Clone, Debug)]
-pub struct VaultDocs(pub Vault);
-
-impl Vault {
-    pub fn docs(&self) -> VaultDocs {
-        VaultDocs(self.clone())
-    }
-}
-
-impl DocumentStore for VaultDocs {
-    fn list_docs(&self, folder: &FolderRef) -> Result<Vec<Document>> {
-        VaultInner::list_docs(&self.0, folder)
-    }
-    fn get_doc(&self, id: &DocId) -> Result<Document> {
-        VaultInner::get_doc(&self.0, id)
-    }
-    fn add_doc(&self, n: &NewDocument) -> Result<Document> {
-        VaultInner::add_doc(&self.0, n)
-    }
-    fn set_status(&self, id: &DocId, status: IngestStatus, error: Option<AppError>) -> Result<Document> {
-        self.0.set_doc_status(id, status, error)
-    }
-    fn save_converted(&self, id: &DocId, doc: &IngestedDoc) -> Result<Document> {
-        self.0.save_converted_doc(id, doc)
-    }
-    fn read_md(&self, id: &DocId) -> Result<String> {
-        self.0.read_doc_md(id)
-    }
-    fn save_md(&self, id: &DocId, md: &str) -> Result<Document> {
-        self.0.save_doc_md(id, md)
-    }
-    fn patch_doc(&self, id: &DocId, p: &DocPatch) -> Result<Document> {
-        VaultInner::patch_doc(&self.0, id, p)
-    }
-    fn delete_doc(&self, id: &DocId) -> Result<()> {
-        VaultInner::delete_doc(&self.0, id)
-    }
-    fn restore_doc(&self, id: &DocId) -> Result<Document> {
-        VaultInner::restore_doc(&self.0, id)
     }
 }
 

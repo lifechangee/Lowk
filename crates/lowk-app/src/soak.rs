@@ -432,7 +432,7 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         settings: settings.clone() as Arc<dyn SettingsStore>,
         sink: Arc::new(NoSink),
         keys: Arc::new(StaticKey(None)),
-        models: lowk_index::embedder::models::ModelStore::new(tmp.join("embed-models")),
+        models: lowk_platform::download::ModelStore::new(tmp.join("embed-models")),
         embed_worker: None,
     };
     let vault = Vault::open(&tmp.join("vault")).map_err(|e| format!("{e:?}"))?;

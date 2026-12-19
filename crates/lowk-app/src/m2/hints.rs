@@ -435,8 +435,8 @@ impl HintGenerator for LlmHints {
 mod tests {
     use super::*;
     use crate::m2::StaticKey;
-    use lowk_index::embedder::models::ModelStore;
     use lowk_llm::mock::{MockServer, Reply};
+    use lowk_platform::download::ModelStore;
     use lowk_store::FileSettingsStore;
     use std::sync::atomic::AtomicBool;
 

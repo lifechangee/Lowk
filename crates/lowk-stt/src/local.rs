@@ -1,9 +1,9 @@
 //! Local engines: Nemotron 3.5 ASR Streaming (live) and Whisper large-v3-turbo (background
 //! correction), both run by the `lowk-stt-worker` sidecar on the ggml runtime
 //! (Metal on macOS, Vulkan/CUDA on Windows). Models are downloaded on demand.
-use crate::models::{DownloadSpec, ModelStore, ProgressFn};
 use crate::sidecar::{SidecarEngine, SidecarSpec};
 use crate::{SttEngine, SttEngineFactory};
+use lowk_platform::download::{DownloadSpec, ModelStore, ProgressFn};
 use lowk_types::*;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -246,5 +246,24 @@ mod tests {
         let f = NemotronFactory::new(ModelStore::new(std::env::temp_dir().join("lowk-none-xyz")));
         assert!(!f.installed());
         assert_eq!(f.create(Stream::Me).err().unwrap().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    #[ignore = "needs network"]
+    fn downloads_the_vad_model_over_https() {
+        let st = ModelStore::new(std::env::temp_dir().join(format!("lowk-vad-net-{}", std::process::id())));
+        let specs: Vec<_> = nemotron_assets()
+            .into_iter()
+            .filter(|a| a.file.contains("silero"))
+            .collect();
+        st.install(
+            "e",
+            &specs,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
+        assert!(st.verify("e", &specs));
+        let _ = std::fs::remove_dir_all(st.root());
     }
 }

@@ -10,6 +10,7 @@ publish = false
 [features]
 default = []
 qa = []
+test-support = []
 
 [dependencies]
 lowk-types.workspace = true
@@ -20,6 +21,10 @@ zeroize.workspace = true
 directories.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
+sha2 = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = "0.4"
+ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true

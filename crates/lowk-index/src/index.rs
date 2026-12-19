@@ -33,7 +33,6 @@ pub(crate) struct Inner {
     pub(crate) ready_cache: Mutex<Option<(u64, bool)>>,
     /// RRF weights (FTS, vectors) and the cosine floor, as f32 bits.
     pub(crate) tuning: [std::sync::atomic::AtomicU32; 3],
-    pub(crate) pack_cache: Mutex<Option<(u64, String, lowk_types::ContextPack)>>,
 }
 
 /// SQLite-backed hybrid index. Cheap to clone (shared state).
@@ -66,7 +65,6 @@ impl Index {
                     std::sync::atomic::AtomicU32::new(crate::search::W_VEC.to_bits()),
                     std::sync::atomic::AtomicU32::new(crate::search::SEMANTIC_MIN_COSINE.to_bits()),
                 ],
-                pack_cache: Mutex::new(None),
             }),
         })
     }
@@ -167,7 +165,6 @@ impl Index {
         self.invalidate_caches();
     }
 
-    /// Bumps the generation so cached retrieval packs are not reused.
     pub fn invalidate_caches(&self) {
         self.inner.generation.fetch_add(1, Ordering::Relaxed);
     }

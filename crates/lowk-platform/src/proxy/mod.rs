@@ -12,6 +12,7 @@
 //! the proxy itself); SOCKS4 is not supported.
 mod dial;
 #[doc(hidden)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 mod os;
 mod parse;

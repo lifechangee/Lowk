@@ -4,8 +4,8 @@
 //! `workers/lowk-embed-worker/build.sh`, shipped as `lowk-embed-worker`), reached over loopback
 //! HTTP (`/health`, `/v1/embeddings`). A dead or hung worker is replaced once per call; a second
 //! failure is `EmbedFailed`. The process is killed when the embedder is dropped.
-use super::models::{DownloadSpec, ModelStore};
 use super::Embedder;
+use lowk_platform::download::{DownloadSpec, ModelStore};
 use lowk_types::{
     AppError, EmbedderInfo, EngineProgress, ErrorCode, InstallPhase, Result, DEFAULT_EMBEDDER_ID,
 };

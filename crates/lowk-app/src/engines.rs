@@ -346,7 +346,7 @@ impl AppState {
         if with_whisper {
             specs.extend(local::whisper_assets());
         }
-        let mut totals = lowk_stt::models::InstallTotals::of_specs(&specs);
+        let mut totals = lowk_platform::download::InstallTotals::of_specs(&specs);
         let mut report = |file: &str, phase: InstallPhase, done: u64, size: u64| {
             let (done, total) = totals.update(file, phase, done, size);
             let p = EngineProgress {

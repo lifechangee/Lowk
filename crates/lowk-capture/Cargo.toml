@@ -1,6 +1,6 @@
 [package]
 name = "lowk-capture"
-description = "Lowk: lowk-capture crate (stub)"
+description = "Lowk: screenshots, region grabs and image preparation for the model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

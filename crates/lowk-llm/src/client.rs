@@ -11,7 +11,7 @@ use lowk_types::{AppError, ErrorCode, LlmUsage, Result};
 use serde_json::Value;
 use std::io::Read;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -107,10 +107,6 @@ enum Msg {
     Err(String),
 }
 
-pub(crate) fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls_graviola::default_provider())
-}
-
 /// 401 is a bad / missing key; a 403 is a network or region block ("Access denied by security policy")
 /// unless its message says the credentials are the problem. Everything else is a provider error.
 pub(crate) fn status_error_code(status: u16, message: &str) -> ErrorCode {
@@ -155,7 +151,7 @@ impl OpenAiClient {
         self.agent.get(url, |proxy| {
             let tls = ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::Rustls)
-                .unversioned_rustls_crypto_provider(tls_provider())
+                .unversioned_rustls_crypto_provider(lowk_platform::tls::provider())
                 .root_certs(ureq::tls::RootCerts::WebPki)
                 .build();
             ureq::Agent::config_builder()

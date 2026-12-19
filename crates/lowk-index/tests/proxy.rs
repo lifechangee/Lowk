@@ -1,8 +1,8 @@
 //! The cloud embedder and the embedder model download go through the system / manual proxy
 //! (local mock HTTP-CONNECT proxy, no real network); loopback is never proxied.
-use lowk_index::embedder::models::{hex, DownloadSpec, ModelStore};
 use lowk_index::embedder::CloudEmbedder;
 use lowk_index::Embedder;
+use lowk_platform::download::{hex, DownloadSpec, ModelStore};
 use lowk_platform::proxy::{
     self,
     mock::{Kind, MockProxy},

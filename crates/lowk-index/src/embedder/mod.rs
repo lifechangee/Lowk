@@ -6,7 +6,6 @@ use std::sync::Arc;
 pub mod cloud;
 pub mod fake;
 pub mod local;
-pub mod models;
 
 pub use cloud::CloudEmbedder;
 pub use fake::HashEmbedder;
@@ -40,11 +39,6 @@ pub trait Embedder: Send + Sync {
 }
 
 pub type SharedEmbedder = Arc<dyn Embedder>;
-
-/// rustls with the pure-Rust graviola provider (no C toolchain, no openssl).
-pub(crate) fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls_graviola::default_provider())
-}
 
 /// Matryoshka truncation: keep the first `dim` values (the caller normalises).
 pub(crate) fn truncate(mut v: Vec<f32>, dim: usize) -> Vec<f32> {

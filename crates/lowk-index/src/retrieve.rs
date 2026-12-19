@@ -11,7 +11,6 @@ use lowk_types::{
     SearchFilters, SearchMode, SourceRef,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
 
 /// Pinned budget used when the query leaves it at 0.
 pub const DEFAULT_PINNED_BUDGET: u32 = 6000;
@@ -266,18 +265,6 @@ impl Index {
         )
     }
 
-    /// Computes (and caches until the index changes) the pack for `q`, so the hotkey finds it
-    /// ready. Call it when a chunk or a question closes during a call.
-    pub fn warm_up(&self, q: &RetrievalQuery) -> Result<()> {
-        let pack = self.build_pack(q)?;
-        *self.inner.pack_cache.lock() = Some((
-            self.inner.generation.load(Ordering::Relaxed),
-            format!("{q:?}"),
-            pack,
-        ));
-        Ok(())
-    }
-
     fn build_pack(&self, q: &RetrievalQuery) -> Result<ContextPack> {
         let folders = self.folder_infos()?;
         let mut pack = ContextPack::default();
@@ -306,13 +293,6 @@ impl Retriever for Index {
     }
 
     fn retrieve_pack(&self, q: &RetrievalQuery) -> Result<ContextPack> {
-        let gen = self.inner.generation.load(Ordering::Relaxed);
-        let key = format!("{q:?}");
-        if let Some((g, k, p)) = &*self.inner.pack_cache.lock() {
-            if *g == gen && *k == key {
-                return Ok(p.clone());
-            }
-        }
         self.build_pack(q)
     }
 }

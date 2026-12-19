@@ -9,13 +9,12 @@ pub mod cloud;
 pub mod corrector;
 pub mod diag;
 pub mod local;
-pub mod models;
 pub mod retx;
 pub mod ring;
 pub mod sidecar;
 
 pub use corrector::{CorrectionJob, CorrectionSink, Corrector, FakeCorrector, WhisperCorrector};
-pub use models::{DownloadSpec, ModelStore};
+pub use lowk_platform::download::{DownloadSpec, ModelStore};
 
 #[derive(Clone, Debug)]
 pub struct SttConfig {
@@ -74,7 +73,7 @@ pub trait SttEngineFactory: Send + Sync {
     fn install(
         &self,
         _cancel: &std::sync::atomic::AtomicBool,
-        _progress: models::ProgressFn<'_>,
+        _progress: lowk_platform::download::ProgressFn<'_>,
     ) -> Result<()> {
         Ok(())
     }
@@ -165,7 +164,7 @@ impl EngineRegistry {
         &self,
         id: &str,
         cancel: &std::sync::atomic::AtomicBool,
-        progress: models::ProgressFn<'_>,
+        progress: lowk_platform::download::ProgressFn<'_>,
     ) -> Result<()> {
         self.factory(id)
             .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(format!("engine {id}")))?

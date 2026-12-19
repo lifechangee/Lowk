@@ -427,7 +427,7 @@ mod tests {
             settings: settings.clone() as Arc<dyn SettingsStore>,
             sink: sink.clone(),
             keys: Arc::new(StaticKey(None)),
-            models: lowk_index::embedder::models::ModelStore::new(dir.join("models")),
+            models: lowk_platform::download::ModelStore::new(dir.join("models")),
             embed_worker: None,
         };
         let vault = Vault::open(&dir.join("vault")).unwrap();

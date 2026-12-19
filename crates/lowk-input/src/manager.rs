@@ -41,8 +41,6 @@ pub struct InputManager {
     status: InputStatus,
 }
 
-pub type InputHandle = InputManager;
-
 impl InputManager {
     /// `registrar`: the shell's global-shortcut adapter, `None` when unavailable.
     pub fn new(registrar: Option<Box<dyn ComboRegistrar>>) -> Self {

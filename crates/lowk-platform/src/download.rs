@@ -160,16 +160,13 @@ impl ModelStore {
     }
     /// Follows the data root (`<data root>/models`), also after the user moves it.
     pub fn default_location() -> Option<Self> {
-        lowk_platform::dirs::models().map(|_| Self {
+        crate::dirs::models().map(|_| Self {
             root: None,
             tuning: Tuning::default(),
         })
     }
     pub fn root(&self) -> PathBuf {
-        self.root
-            .clone()
-            .or_else(lowk_platform::dirs::models)
-            .unwrap_or_default()
+        self.root.clone().or_else(crate::dirs::models).unwrap_or_default()
     }
     pub fn dir(&self, engine: &str) -> PathBuf {
         self.root().join(engine)
@@ -272,7 +269,7 @@ impl ModelStore {
         let t = self.tuning;
         let agent = agent_for(s.url.as_str());
         // Whether the OS proxy is used (never its address): a stalling proxy and a stalling CDN look alike.
-        let via_proxy = lowk_platform::proxy::for_url(s.url.as_str()).is_some();
+        let via_proxy = crate::proxy::for_url(s.url.as_str()).is_some();
         let started = Instant::now();
         let mut retries = 0u32;
         let mut fails = 0u32;
@@ -411,12 +408,12 @@ enum Fail {
 fn agent_for(url: &str) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(crate::cloud::tls_provider())
+        .unversioned_rustls_crypto_provider(crate::tls::provider())
         .root_certs(ureq::tls::RootCerts::WebPki)
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
-        .proxy(lowk_platform::proxy::for_url(url).and_then(|p| ureq::Proxy::new(&p).ok()))
+        .proxy(crate::proxy::for_url(url).and_then(|p| ureq::Proxy::new(&p).ok()))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .build()
@@ -1080,20 +1077,5 @@ mod tests {
         assert_eq!(t.update("a", InstallPhase::Ready, 600, 600), (600, 1000));
         assert_eq!(t.update("b", InstallPhase::Downloading, 100, 400), (700, 1000));
         assert_eq!(t.update("b", InstallPhase::Ready, 400, 400), (1000, 1000));
-    }
-
-    /// Real HTTPS download (TLS provider, redirects, SHA pin). Run with `--ignored`.
-    #[test]
-    #[ignore = "needs network"]
-    fn downloads_the_vad_model_over_https() {
-        let st = ModelStore::new(tmp("net"));
-        let specs: Vec<_> = crate::local::nemotron_assets()
-            .into_iter()
-            .filter(|a| a.file.contains("silero"))
-            .collect();
-        st.install("e", &specs, &AtomicBool::new(false), &mut |_, _, _, _| {})
-            .unwrap();
-        assert!(st.verify("e", &specs));
-        let _ = fs::remove_dir_all(st.root());
     }
 }

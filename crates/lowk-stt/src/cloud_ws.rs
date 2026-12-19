@@ -49,11 +49,6 @@ fn set_timeout(ws: &mut Ws, d: Option<Duration>) {
     }
 }
 
-/// rustls with the pure-Rust graviola provider and the bundled Mozilla roots.
-pub(crate) fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls_graviola::default_provider())
-}
-
 fn tls_config() -> Arc<rustls::ClientConfig> {
     static CFG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
     CFG.get_or_init(|| {
@@ -61,7 +56,7 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
         Arc::new(
-            rustls::ClientConfig::builder_with_provider(tls_provider())
+            rustls::ClientConfig::builder_with_provider(lowk_platform::tls::provider())
                 .with_safe_default_protocol_versions()
                 .expect("tls versions")
                 .with_root_certificates(roots)
@@ -478,7 +473,7 @@ mod proxy_tests {
     #[test]
     fn model_download_goes_through_the_proxy() {
         let _g = TURN.lock().unwrap_or_else(|e| e.into_inner());
-        use crate::models::{hex, DownloadSpec, ModelStore};
+        use lowk_platform::download::{hex, DownloadSpec, ModelStore};
         use sha2::{Digest, Sha256};
         use std::io::{BufRead, BufReader, Write};
         let body = vec![7u8; 4096];

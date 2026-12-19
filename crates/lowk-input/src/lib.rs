@@ -17,26 +17,11 @@ pub mod keys;
 pub mod lowlevel;
 pub mod manager;
 pub mod matcher;
-mod noop;
 pub mod platform;
 
 pub use combo::{ComboBackend, ComboEvents, ComboRegistrar};
 pub use conflicts::{analyze as analyze_conflicts, soft_warning, Conflict, ConflictKind};
 pub use cursor::SystemCursor;
 pub use lowlevel::LowLevelBackend;
-pub use manager::{InputHandle, InputManager, InputStatus};
-pub use noop::NoopInputBackend;
+pub use manager::{InputManager, InputStatus};
 pub use platform::{HookError, PermSnapshot};
-
-use lowk_types::{BindSpec, Result};
-
-/// Spec entry point: build a manager and apply `binds`.
-pub fn start_input(
-    binds: Vec<BindSpec>,
-    registrar: Option<Box<dyn ComboRegistrar>>,
-) -> Result<(InputHandle, lowk_types::BindReport)> {
-    use lowk_types::InputBackend;
-    let mut h = InputManager::new(registrar);
-    let report = h.set_binds(&binds)?;
-    Ok((h, report))
-}

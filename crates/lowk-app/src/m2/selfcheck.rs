@@ -11,8 +11,8 @@
 //! The stub server is `lowk_llm::mock`; nothing here runs unless the flag is passed.
 use super::hints::LlmHints;
 use super::{Env, Services, StaticKey};
-use lowk_index::embedder::models::ModelStore;
 use lowk_llm::mock::{MockServer, Reply};
+use lowk_platform::download::ModelStore;
 use lowk_session::{HintGenerator, HintRequest};
 use lowk_store::{FileSettingsStore, Vault};
 use lowk_types::*;

@@ -30,7 +30,7 @@ pub fn check(manual: &str, url: &str) -> NetworkCheck {
     };
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(crate::client::tls_provider())
+        .unversioned_rustls_crypto_provider(lowk_platform::tls::provider())
         .root_certs(ureq::tls::RootCerts::WebPki)
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()

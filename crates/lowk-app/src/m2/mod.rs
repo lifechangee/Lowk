@@ -13,8 +13,8 @@ pub mod route;
 pub mod selfcheck;
 pub mod summary;
 
-use lowk_index::embedder::models::ModelStore;
 use lowk_index::Index;
+use lowk_platform::download::ModelStore;
 use lowk_store::Vault;
 use lowk_types::*;
 use parking_lot::{Mutex, RwLock};

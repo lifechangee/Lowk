@@ -16,5 +16,8 @@ serde.workspace = true
 time = { workspace = true, features = ["formatting", "local-offset"] }
 tracing.workspace = true
 
+[dev-dependencies]
+lowk-types = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
