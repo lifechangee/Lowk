@@ -209,21 +209,3 @@ pub trait DocIngestor: Send + Sync {
         should_continue: &dyn Fn() -> bool,
     ) -> Result<IngestedDoc>;
 }
-
-/// Implemented by `lowk-store`: documents on disk (`Docs/`), `type: doc` frontmatter, trash.
-pub trait DocumentStore: Send + Sync {
-    fn list_docs(&self, folder: &FolderRef) -> Result<Vec<Document>>;
-    fn get_doc(&self, id: &DocId) -> Result<Document>;
-    /// Copies the original into the folder and writes the placeholder `.md` (`status: queued`).
-    fn add_doc(&self, n: &NewDocument) -> Result<Document>;
-    fn set_status(&self, id: &DocId, status: IngestStatus, error: Option<AppError>) -> Result<Document>;
-    /// Writes the converted Markdown + assets and marks the document `Indexing`.
-    fn save_converted(&self, id: &DocId, doc: &IngestedDoc) -> Result<Document>;
-    fn read_md(&self, id: &DocId) -> Result<String>;
-    /// User edit in the Markdown editor (re-index follows).
-    fn save_md(&self, id: &DocId, md: &str) -> Result<Document>;
-    fn patch_doc(&self, id: &DocId, p: &DocPatch) -> Result<Document>;
-    /// Moves to the Trash (restorable); never hard-deletes.
-    fn delete_doc(&self, id: &DocId) -> Result<()>;
-    fn restore_doc(&self, id: &DocId) -> Result<Document>;
-}

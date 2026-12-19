@@ -329,7 +329,7 @@ fn esc(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowk_types::fakes::fake_source;
+    use lowk_types::test_support::fake_source;
     use lowk_types::{ChunkKind, RefKind};
 
     fn chunk(id: &str, kind: RefKind, text: &str) -> ContextChunk {

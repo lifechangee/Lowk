@@ -153,15 +153,11 @@ fn conversion_lifecycle_and_budget() {
             ..new(&f, &p)
         })
         .unwrap();
-    let d = v
-        .docs()
-        .set_status(&d.id, IngestStatus::Converting, None)
-        .unwrap();
+    let d = v.set_doc_status(&d.id, IngestStatus::Converting, None).unwrap();
     assert_eq!(d.status, IngestStatus::Converting);
     // failure keeps its error, success clears it
     let failed = v
-        .docs()
-        .set_status(
+        .set_doc_status(
             &d.id,
             IngestStatus::Failed,
             Some(AppError::new(ErrorCode::DocEncrypted)),
@@ -169,8 +165,7 @@ fn conversion_lifecycle_and_budget() {
         .unwrap();
     assert_eq!(failed.error.unwrap().code, ErrorCode::DocEncrypted);
     assert_eq!(
-        v.docs()
-            .set_status(&d.id, IngestStatus::Failed, None)
+        v.set_doc_status(&d.id, IngestStatus::Failed, None)
             .unwrap()
             .error
             .unwrap()
@@ -178,35 +173,31 @@ fn conversion_lifecycle_and_budget() {
         ErrorCode::IngestFailed
     );
     let md = "<!-- p:1 -->\nПоставщик обязуется передать товар.\n\n<!-- p:2 -->\nOK\n";
-    let saved = v.docs().save_converted(&d.id, &converted(md)).unwrap();
+    let saved = v.save_converted_doc(&d.id, &converted(md)).unwrap();
     assert_eq!(saved.status, IngestStatus::Indexing);
     assert!(saved.error.is_none() && saved.tokens > 0);
     assert_eq!((saved.pages, saved.converter.as_str()), (Some(2), "pdf-text"));
-    assert_eq!(v.docs().read_md(&d.id).unwrap(), md);
+    assert_eq!(v.read_doc_md(&d.id).unwrap(), md);
     assert!(fs::read_to_string(v.root().join(&saved.md_path))
         .unwrap()
         .contains("unit: page"));
     // never an empty document
     assert_eq!(
-        v.docs()
-            .save_converted(&d.id, &converted("  \n"))
-            .unwrap_err()
-            .code,
+        v.save_converted_doc(&d.id, &converted("  \n")).unwrap_err().code,
         ErrorCode::DocEmpty
     );
-    assert_eq!(v.docs().read_md(&d.id).unwrap(), md);
+    assert_eq!(v.read_doc_md(&d.id).unwrap(), md);
     // user edit
-    let e = v.docs().save_md(&d.id, "# Правка\r\nтекст").unwrap();
-    assert_eq!(v.docs().read_md(&d.id).unwrap(), "# Правка\nтекст");
+    let e = v.save_doc_md(&d.id, "# Правка\r\nтекст").unwrap();
+    assert_eq!(v.read_doc_md(&d.id).unwrap(), "# Правка\nтекст");
     assert_eq!(e.status, IngestStatus::Indexing);
-    v.docs().set_status(&d.id, IngestStatus::Ready, None).unwrap();
+    v.set_doc_status(&d.id, IngestStatus::Ready, None).unwrap();
     let u = v.pinned_usage(&f, 6000).unwrap();
     assert_eq!((u.count, u.tokens, u.over_budget), (1, e.tokens, false));
     assert!(v.pinned_usage(&f, 1).unwrap().over_budget);
     // slide and sheet units
     let s = v
-        .docs()
-        .save_converted(
+        .save_converted_doc(
             &d.id,
             &IngestedDoc {
                 converter: "pptx".into(),
@@ -226,16 +217,15 @@ fn patch_pin_tags_title_and_move() {
     let (bid, b) = folder(&v, "B");
     let p = src(&t, "x.txt", b"hello text");
     let d = v.add_doc(&new(&a, &p)).unwrap();
-    v.docs()
-        .save_converted(
-            &d.id,
-            &IngestedDoc {
-                converter: "txt".into(),
-                pages: None,
-                ..converted("hello text\n")
-            },
-        )
-        .unwrap();
+    v.save_converted_doc(
+        &d.id,
+        &IngestedDoc {
+            converter: "txt".into(),
+            pages: None,
+            ..converted("hello text\n")
+        },
+    )
+    .unwrap();
     let d = v
         .patch_doc(
             &d.id,
@@ -259,7 +249,7 @@ fn patch_pin_tags_title_and_move() {
     assert_eq!(moved.folder, b);
     assert_eq!(moved.md_path, "B/Docs/x.md");
     assert!(v.root().join("B/Docs/x.txt").exists() && !v.root().join("A/Docs/x.txt").exists());
-    assert_eq!(v.docs().read_md(&d.id).unwrap(), "hello text\n");
+    assert_eq!(v.read_doc_md(&d.id).unwrap(), "hello text\n");
     assert!(v.list_docs(&a).unwrap().is_empty());
     assert_eq!(v.folder_doc(&bid).unwrap().docs(), ["Docs/x"]);
 }
@@ -329,8 +319,7 @@ fn folder_zip_round_trip_with_documents() {
     let (fid, f) = folder(&v, "Клиент");
     let p = src(&t, "spec.pdf", b"%PDF-1.4 body");
     let d = v.add_doc(&new(&f, &p)).unwrap();
-    v.docs()
-        .save_converted(&d.id, &converted("<!-- p:1 -->\nтекст договора\n"))
+    v.save_converted_doc(&d.id, &converted("<!-- p:1 -->\nтекст договора\n"))
         .unwrap();
     let zip = t.path().join("out.zip");
     let n = v.export_folder_zip(&fid, &zip).unwrap();
@@ -353,10 +342,7 @@ fn folder_zip_round_trip_with_documents() {
     let docs = v2.list_docs(&f2.id).unwrap();
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0].id, d.id);
-    assert_eq!(
-        v2.docs().read_md(&d.id).unwrap(),
-        "<!-- p:1 -->\nтекст договора\n"
-    );
+    assert_eq!(v2.read_doc_md(&d.id).unwrap(), "<!-- p:1 -->\nтекст договора\n");
     assert_eq!(
         fs::read(v2.root().join(&docs[0].original_path)).unwrap(),
         b"%PDF-1.4 body"

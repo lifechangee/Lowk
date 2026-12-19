@@ -12,9 +12,9 @@
 //!
 //! Nothing is played; nothing here runs unless the flag is passed.
 use lowk_audio::{AecLink, PipelineFileSource, PipelineOpts};
+use lowk_platform::download::ModelStore;
 use lowk_session::{MemCallStore, Session, SessionDeps};
 use lowk_stt::local::NemotronFactory;
-use lowk_stt::ModelStore;
 use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
 use lowk_types::*;
 use std::path::PathBuf;

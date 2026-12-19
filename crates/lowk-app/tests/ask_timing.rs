@@ -4,8 +4,8 @@
 //! misses events. Offline: a local mock server stands in for the provider.
 use lowk_app::m2::hints::LlmHints;
 use lowk_app::m2::{Env, StaticKey};
-use lowk_index::embedder::models::ModelStore;
 use lowk_llm::mock::{MockServer, Reply};
+use lowk_platform::download::ModelStore;
 use lowk_session::{AskPhases, HintGenerator, HintRequest};
 use lowk_store::{FileSettingsStore, Vault};
 use lowk_types::*;

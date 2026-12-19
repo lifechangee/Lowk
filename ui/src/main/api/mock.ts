@@ -2,8 +2,9 @@
 // for every command the backend has not wired yet. Mutations are real within the page's life.
 import type { AboutInfo, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
+import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
-import { CommandError, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
+import { CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
 /** QA switches (browser mock only): `?summary=hold|nokey|offline`, `?embedder=missing|building|off|fail|hold`, `?docs=hold`, `?empty=1`, `?warnmb=1`. */
@@ -11,22 +12,6 @@ const qp = (name: string): string | null => (typeof location === 'undefined' ? n
 const appErr = (code: AppError['code']): CommandError => new CommandError({ code, params: {}, detail: null });
 type Searchable = { kind: ChunkKind; text: string; source: SourceRef; folder: FolderMeta | null; when: string; tags: string[]; id: string };
 const docUlid = (n: number): string => `01JC8Z3K6Q9X2M4N7R5T0V${String(n).padStart(4, '0')}`;
-
-/** RFC 7386 merge patch (objects merge, arrays and scalars replace, null deletes). */
-export function mergePatch<T>(target: T, patch: unknown): T {
-  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch as T;
-  const base: Record<string, unknown> = target && typeof target === 'object' && !Array.isArray(target) ? { ...(target as Record<string, unknown>) } : {};
-  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
-    if (v === null) delete base[k];
-    else base[k] = mergePatch(base[k], v);
-  }
-  return base as T;
-}
-
-export function detectOs(): Os {
-  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
-  return /Windows/i.test(ua) ? 'windows' : /Linux/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'macos';
-}
 
 export class MockBackend implements Backend {
   readonly isMock: boolean = true;

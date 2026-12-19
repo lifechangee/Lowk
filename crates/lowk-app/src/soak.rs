@@ -19,11 +19,12 @@ use lowk_audio::{
     AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, PipelineFileSource,
     PipelineOpts,
 };
+use lowk_platform::download::ModelStore;
 use lowk_session::{CallRecorder, CallStore, Session, SessionDeps};
 use lowk_store::{FileSettingsStore, Vault};
 use lowk_stt::local::{self, NemotronFactory};
 use lowk_stt::sidecar::SidecarSpec;
-use lowk_stt::{Corrector, ModelStore, WhisperCorrector};
+use lowk_stt::{Corrector, WhisperCorrector};
 use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
 use lowk_types::*;
 use std::collections::{HashMap, VecDeque};
@@ -432,7 +433,7 @@ fn run_in(o: &Opts, tmp: &Path) -> Result<bool, String> {
         settings: settings.clone() as Arc<dyn SettingsStore>,
         sink: Arc::new(NoSink),
         keys: Arc::new(StaticKey(None)),
-        models: lowk_index::embedder::models::ModelStore::new(tmp.join("embed-models")),
+        models: lowk_platform::download::ModelStore::new(tmp.join("embed-models")),
         embed_worker: None,
     };
     let vault = Vault::open(&tmp.join("vault")).map_err(|e| format!("{e:?}"))?;

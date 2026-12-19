@@ -41,7 +41,7 @@ impl EventBus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowk_types::fakes::CollectEventSink;
+    use lowk_types::test_support::CollectEventSink;
     use lowk_types::{AudioLevel, QueueState};
 
     #[test]

@@ -1,6 +1,6 @@
 //! Screenshots and region grabs. `capture_all` (G7) grabs every monitor with our own windows
 //! excluded and encodes PNG + a small thumbnail; the region grabs feed the adaptive tone.
-use lowk_types::{AppError, CaptureMonitors, ErrorCode, Rect, RegionSampler, Result};
+use lowk_types::{AppError, CaptureMonitors, ErrorCode, Rect, Result};
 
 pub mod area;
 pub mod frames;
@@ -193,37 +193,6 @@ pub fn base64(b: &[u8]) -> String {
         });
     }
     s
-}
-
-#[derive(Debug, Clone)]
-pub struct MonitorShot {
-    pub index: u32,
-    pub primary: bool,
-    pub width: u32,
-    pub height: u32,
-    /// Encoded JPEG/PNG bytes.
-    pub data: Vec<u8>,
-}
-
-pub trait Screenshots: Send + Sync {
-    fn screenshot_all(&self) -> Result<Vec<MonitorShot>>;
-    fn screenshot_area(&self, rect: Rect) -> Result<MonitorShot>;
-}
-
-#[derive(Default)]
-pub struct NoopCapture;
-impl Screenshots for NoopCapture {
-    fn screenshot_all(&self) -> Result<Vec<MonitorShot>> {
-        Ok(vec![])
-    }
-    fn screenshot_area(&self, _rect: Rect) -> Result<MonitorShot> {
-        Err(AppError::not_implemented())
-    }
-}
-impl RegionSampler for NoopCapture {
-    fn grab_region(&self, _rect: Rect, w: u32, h: u32) -> Result<Vec<u8>> {
-        Ok(vec![0; (w * h * 4) as usize])
-    }
 }
 
 #[cfg(test)]

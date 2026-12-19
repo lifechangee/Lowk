@@ -5,7 +5,7 @@ import type { CallMeta, Document, FolderMeta, IndexStatus, MicMode, Settings, So
 import { api, CommandError, folderKey, folderRef, hasTauri, SYS_TRASH, SYS_UNSORTED, type EngineNeeded, type FolderKey, type LiveLine } from './api';
 import { EVENTS, on } from '../lib/ipc';
 import type { SessionState, Scenario } from '../lib/ipc';
-import { mergePatch } from './api/mock';
+import { mergePatch } from './merge';
 import { hrefs, router } from './router.svelte';
 import { errText } from './errors';
 import { installs } from './installs.svelte';

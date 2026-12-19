@@ -17,7 +17,7 @@ mod watch;
 pub mod writer;
 
 pub use doc_codec::estimate_tokens;
-pub use docs::{VaultDocs, DOCS_SUBDIR};
+pub use docs::DOCS_SUBDIR;
 pub use settings::{FileSettingsStore, SETTINGS_FILE};
 pub use templates::TemplateSet;
 pub use transfer::ImportReport;

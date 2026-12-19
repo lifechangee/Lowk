@@ -18,10 +18,13 @@ sha2 = "0.11"
 # toolchain (so the Windows target cross-checks from any host), no openssl (banned).
 # Graviola covers x86_64 and aarch64 on macOS, Windows and Linux.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-rustls-graviola = "0.4"
 webpki-roots = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
-ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+ureq.workspace = true
+
+[dev-dependencies]
+lowk-platform = { workspace = true, features = ["test-support"] }
+lowk-types = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

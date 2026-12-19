@@ -32,7 +32,7 @@ impl CloudEmbedder {
         self.agent.get(url, |proxy| {
             let tls = ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::Rustls)
-                .unversioned_rustls_crypto_provider(super::tls_provider())
+                .unversioned_rustls_crypto_provider(lowk_platform::tls::provider())
                 .root_certs(ureq::tls::RootCerts::WebPki)
                 .build();
             ureq::Agent::config_builder()

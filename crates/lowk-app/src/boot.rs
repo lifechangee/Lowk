@@ -91,8 +91,8 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         settings: settings.clone() as Arc<dyn SettingsStore>,
         sink: emitter.clone(),
         keys: Arc::new(crate::m2::SystemKeys),
-        models: lowk_index::embedder::models::ModelStore::default_location().unwrap_or_else(|| {
-            lowk_index::embedder::models::ModelStore::new(data_dir().unwrap_or_default().join("models"))
+        models: lowk_platform::download::ModelStore::default_location().unwrap_or_else(|| {
+            lowk_platform::download::ModelStore::new(data_dir().unwrap_or_default().join("models"))
         }),
         embed_worker: None,
     };

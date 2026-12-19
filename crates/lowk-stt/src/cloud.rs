@@ -2,14 +2,13 @@
 //! One connection per stream. Keys come from the OS keychain (`stt-cloud`); for development
 //! the `SONIOX_API_KEY` / `DEEPGRAM_API_KEY` environment variables or `~/.lowk-test-keys`
 //! are honoured (debug builds, or `LOWK_DEV_KEYS=1`). Keys are never logged.
-use crate::models::DownloadSpec;
 use crate::{SttEngine, SttEngineFactory};
+use lowk_platform::download::DownloadSpec;
 use lowk_types::*;
 use serde_json::Value;
 
 #[path = "cloud_ws.rs"]
 mod cloud_ws;
-pub(crate) use cloud_ws::tls_provider;
 pub use cloud_ws::CloudEngine;
 
 pub const SONIOX_ID: &str = "soniox";

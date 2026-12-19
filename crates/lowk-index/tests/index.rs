@@ -467,27 +467,6 @@ fn cloud_policy_withholds_private_folders() {
 }
 
 #[test]
-fn warm_up_serves_the_cached_pack_until_the_index_changes() {
-    let (_d, ix, fa, _) = fixture();
-    let FolderRef::User(f) = fa.clone() else {
-        unreachable!()
-    };
-    let q = rq(Some(f), "webhooks");
-    ix.warm_up(&q).unwrap();
-    let a = ix.retrieve_pack(&q).unwrap();
-    ix.upsert(&item(
-        20,
-        IndexItemKind::Doc,
-        fa,
-        "New",
-        "# N\n\nwebhooks retry policy".into(),
-    ))
-    .unwrap();
-    let b = ix.retrieve_pack(&q).unwrap();
-    assert!(b.relevant.len() > a.relevant.len());
-}
-
-#[test]
 fn qa_chunks_are_down_weighted_and_never_retrieved() {
     let (_d, ix, fa, _) = fixture();
     let FolderRef::User(f) = fa.clone() else {

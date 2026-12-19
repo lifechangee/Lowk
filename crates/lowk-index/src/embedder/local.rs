@@ -4,8 +4,8 @@
 //! `workers/lowk-embed-worker/build.sh`, shipped as `lowk-embed-worker`), reached over loopback
 //! HTTP (`/health`, `/v1/embeddings`). A dead or hung worker is replaced once per call; a second
 //! failure is `EmbedFailed`. The process is killed when the embedder is dropped.
-use super::models::{DownloadSpec, ModelStore};
 use super::Embedder;
+use lowk_platform::download::{DownloadSpec, ModelStore};
 use lowk_types::{
     AppError, EmbedderInfo, EngineProgress, ErrorCode, InstallPhase, Result, DEFAULT_EMBEDDER_ID,
 };
@@ -400,5 +400,21 @@ mod tests {
         let e = LocalEmbedder::new(PathBuf::from("x"), PathBuf::from("m"), 2);
         let v = e.call(port, &["a".into(), "b".into()]).unwrap();
         assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs network, downloads 310 MB"]
+    fn downloads_embeddinggemma_over_https() {
+        let st = ModelStore::new(std::env::temp_dir().join(format!("lowk-gemma-net-{}", std::process::id())));
+        let specs = gemma_assets();
+        st.install("e", &specs, &AtomicBool::new(false), &mut |_, _, _, _| {})
+            .unwrap();
+        assert!(st.verify("e", &specs));
+        let _ = std::fs::remove_dir_all(st.root());
     }
 }

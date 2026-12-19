@@ -1,11 +1,14 @@
-// Backend facade. In a Tauri window every command in the generated bindings is real (tauri.ts);
-// only deferred features (documents, index search, LLM summary) fall back to the mock.
-// In a plain browser (vite dev, tests) everything is the in-memory mock.
-import { MockBackend } from './mock';
 import { TauriBackend } from './tauri';
 import type { Backend } from './types';
 
 export * from './types';
 
 export const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-export const api: Backend = hasTauri ? new TauriBackend() : new MockBackend();
+
+async function makeApi(): Promise<Backend> {
+  if (hasTauri) return new TauriBackend();
+  if (import.meta.env.DEV) return new (await import('./mock')).MockBackend();
+  throw new Error('Lowk runs only inside its app window');
+}
+
+export const api: Backend = await makeApi();

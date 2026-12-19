@@ -9,13 +9,11 @@ pub mod cloud;
 pub mod corrector;
 pub mod diag;
 pub mod local;
-pub mod models;
 pub mod retx;
 pub mod ring;
 pub mod sidecar;
 
 pub use corrector::{CorrectionJob, CorrectionSink, Corrector, FakeCorrector, WhisperCorrector};
-pub use models::{DownloadSpec, ModelStore};
 
 #[derive(Clone, Debug)]
 pub struct SttConfig {
@@ -65,7 +63,7 @@ pub trait SttEngineFactory: Send + Sync {
     fn descriptor(&self) -> EngineDescriptor;
     fn fitness(&self, hw: &HwInfo) -> Fitness;
     fn create(&self, stream: Stream) -> Result<Box<dyn SttEngine>>;
-    fn assets(&self) -> Vec<DownloadSpec>;
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec>;
     /// Assets present in app data (always true for cloud / fake).
     fn installed(&self) -> bool {
         self.assets().is_empty()
@@ -74,7 +72,7 @@ pub trait SttEngineFactory: Send + Sync {
     fn install(
         &self,
         _cancel: &std::sync::atomic::AtomicBool,
-        _progress: models::ProgressFn<'_>,
+        _progress: lowk_platform::download::ProgressFn<'_>,
     ) -> Result<()> {
         Ok(())
     }
@@ -165,7 +163,7 @@ impl EngineRegistry {
         &self,
         id: &str,
         cancel: &std::sync::atomic::AtomicBool,
-        progress: models::ProgressFn<'_>,
+        progress: lowk_platform::download::ProgressFn<'_>,
     ) -> Result<()> {
         self.factory(id)
             .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(format!("engine {id}")))?
@@ -291,7 +289,7 @@ impl SttEngineFactory for FakeEngineFactory {
     fn create(&self, stream: Stream) -> Result<Box<dyn SttEngine>> {
         Ok(Box::new(FakeEngine::new(stream)))
     }
-    fn assets(&self) -> Vec<DownloadSpec> {
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
         vec![]
     }
 }
@@ -299,7 +297,7 @@ impl SttEngineFactory for FakeEngineFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowk_types::fakes::arc_sink;
+    use lowk_types::test_support::arc_sink;
 
     #[test]
     fn fake_engine_emits_final_on_flush() {
@@ -390,7 +388,7 @@ mod tests {
         fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
             Err(AppError::new(ErrorCode::NotImplemented))
         }
-        fn assets(&self) -> Vec<DownloadSpec> {
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
             vec![]
         }
     }

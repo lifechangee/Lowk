@@ -16,5 +16,8 @@ ulid.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true
 
+[features]
+test-support = []
+
 [lints]
 workspace = true

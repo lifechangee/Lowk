@@ -1,5 +1,6 @@
 use super::*;
 use crate::fakes::*;
+use crate::test_support::*;
 use std::sync::Arc;
 
 fn roundtrip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) {
@@ -312,13 +313,6 @@ fn offsets_format() {
 fn main_thread_run_sync_and_fakes() {
     let mt: Arc<dyn MainThread> = Arc::new(InlineMainThread);
     assert_eq!(mt.run_sync(|| 21 * 2), 42);
-    let oc = NoopOverlayController::default();
-    oc.show().unwrap();
-    oc.set_mode(OverlayMode::Interactive).unwrap();
-    assert!(oc.visible());
-    assert_eq!(oc.mode(), OverlayMode::Interactive);
-    oc.panic_hide();
-    assert!(!oc.visible());
     assert!(NoopRetriever
         .retrieve(&RetrievalQuery {
             text: "q".into(),
@@ -447,7 +441,7 @@ fn template_bind_roundtrips_and_old_binds_still_load() {
 #[test]
 fn m2_contracts_roundtrip() {
     // events
-    let src = fakes::fake_source(RefKind::Doc, "Spec.pdf");
+    let src = test_support::fake_source(RefKind::Doc, "Spec.pdf");
     let ev = AppEvent::Llm(LlmEvent::Sources {
         req_id: Ulid::new(),
         sources: vec![src.clone()],
@@ -456,10 +450,6 @@ fn m2_contracts_roundtrip() {
     assert_eq!(ev.name(), events::LLM_SOURCES);
     let j = serde_json::to_string(&ev).unwrap();
     assert_eq!(serde_json::from_str::<AppEvent>(&j).unwrap(), ev);
-    assert_eq!(
-        AppEvent::Index(fakes::FakeSearchIndex::default().status()).name(),
-        events::INDEX_STATUS
-    );
     // old settings.toml/json without the new groups still loads with defaults
     let old = serde_json::json!({ "ui": { "language": "en" } });
     let s: Settings = serde_json::from_value(old).unwrap();
@@ -470,96 +460,6 @@ fn m2_contracts_roundtrip() {
     // documents
     assert_eq!(DocKind::from_extension("KEY"), Some(DocKind::Keynote));
     assert_eq!(DocKind::from_extension("rs"), None);
-    let store = fakes::FakeDocumentStore::default();
-    let d = store
-        .add_doc(&NewDocument {
-            folder: FolderRef::Unsorted,
-            source_path: "/tmp/a.pdf".into(),
-            title: None,
-            pin: true,
-            on_duplicate: Default::default(),
-        })
-        .unwrap();
-    assert_eq!(d.status, IngestStatus::Queued);
-    let ing = fakes::FakeIngestor
-        .convert(
-            &IngestRequest {
-                doc: d.id,
-                source_path: d.file_name.clone(),
-                kind: d.kind,
-                languages: vec![],
-                ocr: true,
-            },
-            &mut |_, _| {},
-            &|| true,
-        )
-        .unwrap();
-    assert_eq!(
-        store.save_converted(&d.id, &ing).unwrap().status,
-        IngestStatus::Indexing
-    );
-    assert_eq!(store.list_docs(&FolderRef::Unsorted).unwrap().len(), 1);
-    store.delete_doc(&d.id).unwrap();
-    assert!(store.list_docs(&FolderRef::Unsorted).unwrap().is_empty());
-    assert_eq!(
-        store
-            .add_doc(&NewDocument {
-                folder: FolderRef::Unsorted,
-                source_path: "x.rs".into(),
-                title: None,
-                pin: false,
-                on_duplicate: Default::default(),
-            })
-            .unwrap_err()
-            .code,
-        ErrorCode::DocUnsupported
-    );
-    // search + retrieval + llm fakes
-    let q = SearchQuery {
-        text: "ebitda".into(),
-        filters: SearchFilters::default(),
-        mode: SearchMode::Hybrid,
-        limit: 10,
-        offset: 0,
-    };
-    let r = fakes::FakeSearchIndex::default().search(&q).unwrap();
-    assert_eq!(r.hits.len(), 2);
-    assert!(!r.hits[0].highlights.is_empty());
-    let pack = fakes::FakeRetriever
-        .retrieve_pack(&RetrievalQuery {
-            text: "q".into(),
-            scope: RetrievalScope {
-                folder: None,
-                call: None,
-                all_folders: false,
-            },
-            budget_tokens: 100,
-            exclude: vec![],
-            cloud_provider: true,
-            pinned_budget_tokens: 100,
-            include_folder_context: true,
-            include_previous_calls: true,
-        })
-        .unwrap();
-    assert!(pack.instructions.is_some() && pack.pinned.len() == 1 && pack.relevant.len() == 1);
-    let sum = fakes::FakeLlmService
-        .summarize(
-            &SummarizeInput {
-                scenario: None,
-                call: Ulid::new(),
-                title: "t".into(),
-                transcript: String::new(),
-                qa: vec![],
-                pins: vec![],
-                languages: vec![],
-                output_language: None,
-                folder_instructions: None,
-            },
-            &mut |_| {},
-            &|| true,
-        )
-        .unwrap();
-    assert!(!sum.key_points.is_empty());
 }
 
 #[test]
