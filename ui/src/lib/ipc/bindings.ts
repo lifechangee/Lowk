@@ -6,98 +6,48 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
-	/**  Settings -> Network: the proxy found in the environment / OS settings (read-only). */
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
-	/**
-	 *  «Проверить подключение»: GET openrouter.ai/api/v1/models through `proxy` (empty = the effective
-	 *  system / saved proxy) and report status and latency. Never sends the API key.
-	 */
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
-	/**  Raw system locale tag (`ru-RU`); the UI resolves `auto|ru|en` from it. */
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),
 	secretSet: (providerId: string, value: string) => typedError<null, AppError>(__TAURI_INVOKE("secret_set", { providerId, value })),
 	secretStatus: (providerId: string) => typedError<boolean, AppError>(__TAURI_INVOKE("secret_status", { providerId })),
 	secretDelete: (providerId: string) => typedError<null, AppError>(__TAURI_INVOKE("secret_delete", { providerId })),
-	/**  Quit the whole app (the overlay keeps it alive otherwise). */
 	appQuit: () => __TAURI_INVOKE<void>("app_quit"),
-	/**
-	 *  Relaunches Lowk (macOS applies Screen Recording / Input Monitoring / Accessibility grants
-	 *  only to a freshly started process). From a bundle: a detached `open` starts the new instance
-	 *  after this one has exited (the single-instance guard would otherwise hand off to the dying
-	 *  one); in dev: plain `restart`.
-	 */
 	appRelaunch: () => __TAURI_INVOKE<void>("app_relaunch"),
-	/**
-	 *  Opens (or focuses) the main window; used by the second-instance handler,
-	 *  the Dock reopen event and the overlay.
-	 */
 	mainOpen: () => __TAURI_INVOKE<void>("main_open"),
-	/**  Current update state; cheap, polled by the main window. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
-	/**  «Проверить сейчас» (`manual`: ignores the toggle and the daily throttle, not the recording rule). */
 	updateCheck: (manual: boolean) => typedError<UpdateStatus, AppError>(__TAURI_INVOKE("update_check", { manual })),
-	/**
-	 *  «Обновить»: downloads and verifies in the background (poll `update_status`). Nothing is installed
-	 *  yet; the user then picks «Перезапустить» (or «Перезапустить после записи»).
-	 */
 	updateInstall: () => __TAURI_INVOKE<UpdateStatus>("update_install"),
-	/**  «Перезапустить» for a downloaded update: now, or right after the recording if one is running. */
 	updateRestart: () => __TAURI_INVOKE<UpdateStatus>("update_restart"),
-	/**  «Пропустить версию». */
 	updateSkip: (version: string) => typedError<UpdateStatus, AppError>(__TAURI_INVOKE("update_skip", { version })),
-	/**  Shows a vault / document path in the file manager (Explorer on Windows, Finder on macOS). */
 	pathReveal: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("path_reveal", { path })),
-	/**  Opens the folder with `lowk.log` (and `lowk.prev.log`): what a user sends us when something breaks. */
 	logsReveal: () => typedError<null, AppError>(__TAURI_INVOKE("logs_reveal")),
-	/**  Settings -> Storage: where models, engines and logs live, and whether a move is running. */
 	dataDirInfo: () => typedError<DataDirInfo, AppError>(__TAURI_INVOKE("data_dir_info")),
-	/**  Moves models and engines to `path` (`null` = the default folder) in the background; progress is in `data_dir_info`. */
 	dataDirMove: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("data_dir_move", { path })),
 	vaultOpen: (path: string | null) => typedError<VaultInfo, AppError>(__TAURI_INVOKE("vault_open", { path })),
 	vaultInfo: () => __TAURI_INVOKE<{
-	/**  Absolute path of the open vault. */
 	path: string,
 } | null>("vault_info"),
-	/**  Calls a crash or kill left unfinished and this launch finished; returned once, then the list is empty. */
 	recoveredTake: () => __TAURI_INVOKE<RecoveredCall[]>("recovered_take"),
 	folderList: () => typedError<FolderMeta[], AppError>(__TAURI_INVOKE("folder_list")),
 	folderGet: (id: FolderRef) => typedError<FolderDetail, AppError>(__TAURI_INVOKE("folder_get", { id })),
 	folderCreate: (folder: NewFolder) => typedError<FolderMeta, AppError>(__TAURI_INVOKE("folder_create", { folder })),
 	folderUpdate: (id: Ulid, patch: FolderUpdate) => typedError<FolderMeta, AppError>(__TAURI_INVOKE("folder_update", { id, patch })),
-	/**
-	 *  Moves the folder and everything in it to the Trash (restorable); never hard-deletes. Refuses while a
-	 *  call is being recorded in it. The calls and documents inside are re-indexed (they are trashed now).
-	 */
 	folderDelete: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("folder_delete", { id })),
-	/**  Brings a trashed folder back with its calls and documents. */
 	folderRestore: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("folder_restore", { id })),
-	/**  Folders in the Trash with their contents. */
 	trashFolders: () => typedError<TrashedFolder[], AppError>(__TAURI_INVOKE("trash_folders")),
-	callList: (folder: { kind: "user"; id: Ulid } | 
-/**  `sys:unsorted` — calls recorded without a chosen folder. */
-{ kind: "unsorted" } | 
-/**  `sys:trash` — app-level, restorable trash. */
-{ kind: "trash" } | null, includeDeleted: boolean) => typedError<CallMeta[], AppError>(__TAURI_INVOKE("call_list", { folder, includeDeleted })),
-	/**  Ids of calls that already have a non-empty summary. */
+	callList: (folder: { kind: "user"; id: Ulid } | { kind: "unsorted" } | { kind: "trash" } | null, includeDeleted: boolean) => typedError<CallMeta[], AppError>(__TAURI_INVOKE("call_list", { folder, includeDeleted })),
 	callSummarized: () => typedError<Ulid[], AppError>(__TAURI_INVOKE("call_summarized")),
 	callGet: (id: Ulid) => typedError<CallDetail, AppError>(__TAURI_INVOKE("call_get", { id })),
 	callImage: (id: Ulid, relPath: string) => typedError<string, AppError>(__TAURI_INVOKE("call_image", { id, relPath })),
-	/**  The raw `.md` (editor and export). */
 	callGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("call_get_md", { id })),
 	callSaveMd: (id: Ulid, md: string) => typedError<null, AppError>(__TAURI_INVOKE("call_save_md", { id, md })),
 	callMove: (id: Ulid, to: FolderRef) => typedError<CallMeta, AppError>(__TAURI_INVOKE("call_move", { id, to })),
-	/**  Moves to the Trash (restorable). */
 	callDelete: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("call_delete", { id })),
 	callRestore: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("call_restore", { id })),
 	callRename: (id: Ulid, title: string) => typedError<CallMeta, AppError>(__TAURI_INVOKE("call_rename", { id, title })),
-	/**  The only hard delete («Очистить корзину»). Returns the number of items removed. */
 	trashEmpty: () => typedError<number, AppError>(__TAURI_INVOKE("trash_empty")),
-	/**  «Delete forever» for one item in the Trash: also removes its saved audio and transcript revisions. */
 	trashDeleteForever: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("trash_delete_forever", { id })),
-	/**
-	 *  `*.zip` writes a zip (Obsidian opens the unzipped result as is); anything else copies the vault to
-	 *  a new directory.
-	 */
 	exportVault: (dest: string, includeService: boolean) => typedError<number, AppError>(__TAURI_INVOKE("export_vault", { dest, includeService })),
 	importVault: (src: string) => typedError<ImportSummary, AppError>(__TAURI_INVOKE("import_vault", { src })),
 	stealthStatus: () => __TAURI_INVOKE<StealthStatus>("stealth_status"),
@@ -105,80 +55,43 @@ export const commands = {
 	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
 	overlayShow: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_show")),
 	overlayHide: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_hide")),
-	/**  Esc in the interactive overlay: back to click-through. */
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
-	/**
-	 *  Header drag while interactive (plain pointer drag: the overlay keeps
-	 *  receiving mouse events, unlike the hold-to-move magnet which is click-through).
-	 */
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
-	/**
-	 *  Resize drag of the overlay (bottom edge = height, corner = both). Same protocol as the header drag: pointer
-	 *  deltas in screen points since the press. The window is a non-activating, capture-excluded panel, so Rust sets the
-	 *  size; there is no native resize border.
-	 */
 	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
 	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
 	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
-	/**  G2: header-less pointer drag of the pill window (the pill is always clickable). */
 	pillDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_start")),
 	pillDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to", { dx, dy })),
 	pillDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_end")),
-	/**  Interactive-mode input row: ask the AI with the typed text. */
 	overlayInputSubmit: (text: string) => typedError<Ulid, AppError>(__TAURI_INVOKE("overlay_input_submit", { text })),
-	/**  Current adaptive tone (a window that loads late missed the events). */
 	overlayTone: () => typedError<Tone, AppError>(__TAURI_INVOKE("overlay_tone")),
-	/**
-	 *  Paints the overlay sentinel, grabs the screen like a normal capturer and
-	 *  checks the sentinel is absent (needs Screen Recording on macOS).
-	 *  The APPLIED capture visibility of the overlay and pill (a window that loads late missed the event).
-	 */
 	stealthCaptureApplied: () => __TAURI_INVOKE<boolean>("stealth_capture_applied"),
 	bindsGet: () => __TAURI_INVOKE<BindsState_Serialize>("binds_get"),
 	bindsSet: (binds: BindSpec_Deserialize[]) => typedError<BindsState_Serialize, AppError>(__TAURI_INVOKE("binds_set", { binds })),
-	/**
-	 *  Captures the next combo / lone modifier / mouse button through the
-	 *  low-level hook (Input Monitoring on macOS). `None` = timed out or stopped.
-	 */
 	bindsRecordStart: () => typedError<{ kind: "combo"; mods: Mods; key: KeyCode } | { kind: "modifier_only"; mods: Mods } | { kind: "mouse"; button: MouseBtn; mods: Mods } | null, AppError>(__TAURI_INVOKE("binds_record_start")),
 	bindsRecordStop: () => __TAURI_INVOKE<void>("binds_record_stop"),
 	permStatus: () => __TAURI_INVOKE<Partial<{ [key in PermKind]: PermState }>>("perm_status"),
 	permRequest: (kind: PermKind) => typedError<PermState, AppError>(__TAURI_INVOKE("perm_request", { kind })),
 	permOpenSettings: (kind: PermKind) => __TAURI_INVOKE<void>("perm_open_settings", { kind }),
 	hwProbe: () => typedError<HwProbe, AppError>(__TAURI_INVOKE("hw_probe")),
-	/**  5-10 s engine benchmark: arrives with the first real engines (M1). */
 	hwBench: () => typedError<null, AppError>(__TAURI_INVOKE("hw_bench")),
 	sessionStart: (opts: StartOpts) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_start", { opts })),
 	sessionStop: () => typedError<null, AppError>(__TAURI_INVOKE("session_stop")),
 	sessionPause: () => typedError<null, AppError>(__TAURI_INVOKE("session_pause")),
 	sessionSetScenario: (scenario: Scenario) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_scenario", { scenario })),
-	/**  Overlay button / main-window control: microphone on or off while recording, without stopping it. */
 	sessionSetMic: (on: boolean) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_mic", { on })),
-	/**  Microphone mode of the running recording: on, off or auto (only while the call app holds the microphone). */
 	sessionSetMicMode: (mode: MicMode) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_mic_mode", { mode })),
 	sessionResume: () => typedError<null, AppError>(__TAURI_INVOKE("session_resume")),
 	sessionState: () => __TAURI_INVOKE<SessionState>("session_state"),
 	sessionSnapshot: () => __TAURI_INVOKE<SessionSnapshot>("session_snapshot"),
-	/**
-	 *  Source picker data: the whole system plus apps that have an audio process right now
-	 *  (producing ones first). Cheap; the UI may poll at 1 Hz.
-	 */
 	sourceList: () => typedError<SourceInfo[], AppError>(__TAURI_INVOKE("source_list")),
-	/**  Installed apps (with icons), so a call app can be picked before it starts playing. */
 	sourceListInstalled: () => typedError<SourceInfo[], AppError>(__TAURI_INVOKE("source_list_installed")),
-	/**  Static descriptors of the registered engines. */
 	engineList: () => __TAURI_INVOKE<EngineDescriptor[]>("engine_list"),
-	/**
-	 *  Downloads an engine's models into app data (SHA-256 checked); progress arrives as
-	 *  `engine://progress`. Returns when the engine is ready or the download failed / was cancelled.
-	 */
 	engineInstall: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("engine_install", { id })),
-	/**  Engine picker rows: fitness for this machine, installed, recommended, needs a key. */
 	engineStatus: () => __TAURI_INVOKE<EngineInfo[]>("engine_status"),
 	engineInstallCancel: () => __TAURI_INVOKE<void>("engine_install_cancel"),
-	/**  Latency percentiles per stream (debug page). */
 	sttDiagnostics: () => __TAURI_INVOKE<{
 	engine: string,
 	lookahead_ms: number,
@@ -186,12 +99,9 @@ export const commands = {
 	corrected: number,
 	correction_skipped: number,
 	correction_lag: Percentiles,
-	/**  Compute backend of the local worker (`cpu`, `vulkan`, `metal`, ...); `None` for cloud engines. */
 	backend: string | null,
-	/**  The local worker runs on the CPU (no GPU backend): live text may lag. */
 	cpu_fallback: boolean,
 } | null>("stt_diagnostics"),
-	/**  The scripted RU/EN demo call (dev/QA builds only). */
 	demoStart: () => typedError<SessionState, AppError>(__TAURI_INVOKE("demo_start")),
 	llmAsk: (typedText: string | null) => typedError<Ulid, AppError>(__TAURI_INVOKE("llm_ask", { typedText })),
 	llmCancel: () => typedError<null, AppError>(__TAURI_INVOKE("llm_cancel")),
@@ -199,101 +109,49 @@ export const commands = {
 	llmSetTemplate: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("llm_set_template", { id })),
 	captureScreenshot: () => typedError<number, AppError>(__TAURI_INVOKE("capture_screenshot")),
 	queueClear: () => typedError<null, AppError>(__TAURI_INVOKE("queue_clear")),
-	/**
-	 *  Area selection result: the dragged rectangle in window pixels (the page cannot name a display or a screen
-	 *  position; Rust knows which display the window covers).
-	 */
 	areaConfirm: (rect: Rect) => typedError<null, AppError>(__TAURI_INVOKE("area_confirm", { rect })),
-	/**  Esc / right-click / click without a drag. */
 	areaCancel: () => typedError<null, AppError>(__TAURI_INVOKE("area_cancel")),
-	/**  Documents of a folder (not trashed). */
 	docList: (folder: FolderRef) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_list", { folder })),
-	/**  One document. */
 	docGet: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_get", { id })),
-	/**  Imports files (drop or dialog). Returns the queued documents at once; conversion runs in the background and reports `doc://progress`. */
 	docImport: (files: NewDocument[]) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_import", { files })),
-	/**  Which files of an import batch are already in their folder (same content). Ask before `doc_import`. */
 	docFindDuplicates: (files: NewDocument[]) => typedError<DuplicateHit[], AppError>(__TAURI_INVOKE("doc_find_duplicates", { files })),
-	/**  Converted Markdown (editor, viewer). */
 	docGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("doc_get_md", { id })),
-	/**  Saves the editor text; re-index follows. */
 	docSaveMd: (id: Ulid, md: string) => typedError<Document, AppError>(__TAURI_INVOKE("doc_save_md", { id, md })),
-	/**  Title, tags, pinned, move to another folder. */
 	docPatch: (id: Ulid, patch: DocPatch) => typedError<Document, AppError>(__TAURI_INVOKE("doc_patch", { id, patch })),
-	/**  Moves to the Trash (restorable). */
 	docDelete: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("doc_delete", { id })),
-	/**  Restores from the Trash. */
 	docRestore: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_restore", { id })),
-	/**  Re-runs a failed or cancelled conversion. */
 	docRetry: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_retry", { id })),
-	/**  Cancels a queued or running conversion. */
 	docCancel: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("doc_cancel", { id })),
-	/**  Pinned-documents budget meter of a folder. */
 	docsPinnedUsage: (folder: FolderRef) => typedError<PinnedUsage, AppError>(__TAURI_INVOKE("docs_pinned_usage", { folder })),
-	/**  One search over calls, documents and screenshots. */
 	searchQuery: (query: SearchQuery) => typedError<SearchResults, AppError>(__TAURI_INVOKE("search_query", { query })),
-	/**  Counters and semantic state. */
 	indexStatus: () => typedError<IndexStatus, AppError>(__TAURI_INVOKE("index_status")),
-	/**  Queues a (re)index; the index is always rebuildable from the vault. */
 	indexRebuild: (scope: ReindexScope) => typedError<null, AppError>(__TAURI_INVOKE("index_rebuild", { scope })),
-	/**  Local embedder model state. */
 	embedderInfo: () => typedError<EmbedderInfo, AppError>(__TAURI_INVOKE("embedder_info")),
-	/**  Downloads the embedder (progress via `engine://progress`). */
 	embedderInstall: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install")),
-	/**  Cancels the download. */
 	embedderInstallCancel: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install_cancel")),
-	/**
-	 *  The overlay's source chip was clicked: show the source (call at `at_s`, document at `page`) in the
-	 *  main window. The main window routes `nav://source` to the right page.
-	 */
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
-	/**  Opens the main window on a Settings page (the overlay's «no API key» message links here). */
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
-	/**  Starts the post-call summary (streams `summary://event`; Done also writes `## Summary`). */
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
-	/**  Generate and save a readable transcript. */
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
 	llmReadableTextCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_readable_text_cancel", { call })),
-	/**  Cancels a running summary. */
 	llmSummarizeCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize_cancel", { call })),
-	/**  Provider, pinned model/provider and whether the BYOK key is present. */
 	llmProviderStatus: () => typedError<LlmProviderStatus, AppError>(__TAURI_INVOKE("llm_provider_status")),
-	/**  Cheap authenticated request to verify the OpenRouter key (`ApiKeyMissing`, `Network`, `LlmProvider`). */
 	llmKeyTest: () => typedError<null, AppError>(__TAURI_INVOKE("llm_key_test")),
-	/**  Lists DeepSeek models from `/models`, using the documented chat/reasoner pair if unavailable. */
 	llmModels: () => typedError<string[], AppError>(__TAURI_INVOKE("llm_models")),
-	/**
-	 *  Probes the usual loopback ports (Ollama 11434, LM Studio 1234, llama-server 8080; <= 300 ms each, in
-	 *  parallel, no prompts) and lists the servers with their models. Fills nothing by itself.
-	 */
 	llmDetectLocal: () => typedError<LocalServer[], AppError>(__TAURI_INVOKE("llm_detect_local")),
-	/**  Saved audio present?, running / paused, progress, current transcript revision and the older ones. */
 	retxStatus: (call: Ulid) => typedError<RetxStatus, AppError>(__TAURI_INVOKE("retx_status", { call })),
-	/**
-	 *  Starts the pass in the background (progress arrives as `retx://event`). The live transcript is kept
-	 *  as a revision; the call text is replaced only when the pass completes.
-	 */
 	retxStart: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("retx_start", { call })),
-	/**  Cancels a running pass; the call stays exactly as it was. */
 	retxCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("retx_cancel", { call })),
-	/**  Brings an older transcript revision (the live one) back as the current text. */
 	retxRestore: (call: Ulid, rev: number) => typedError<null, AppError>(__TAURI_INVOKE("retx_restore", { call, rev })),
-	/**  Writes a zip of the folder (calls, documents, instructions; no `.lowk/`). Returns files written. */
 	folderExport: (id: Ulid, dest: string) => typedError<number, AppError>(__TAURI_INVOKE("folder_export", { id, dest })),
-	/**  Imports a folder/vault zip (ids reassigned on collision, never overwrites). */
 	folderImport: (src: string) => typedError<ImportSummary, AppError>(__TAURI_INVOKE("folder_import", { src })),
 	appAbout: () => __TAURI_INVOKE<AboutInfo>("app_about"),
 	licensesText: () => __TAURI_INVOKE<string>("licenses_text"),
-	/**  Writes the diagnostics zip (logs, versions, OS and hardware, engine status, redacted settings) to `dest`. */
 	diagnosticsSave: (dest: string) => typedError<DiagnosticsSaved, AppError>(__TAURI_INVOKE("diagnostics_save", { dest })),
 	indicatorGet: () => __TAURI_INVOKE<Indicator>("indicator_get"),
 };
 
 /* Types */
-/**
- *  Static facts for Settings -> About. `commit` and `build_date` are embedded by build.rs
- *  (`unknown` when the build had no git or clock).
- */
 export type AboutInfo = {
 	version: string,
 	commit: string,
@@ -302,30 +160,13 @@ export type AboutInfo = {
 	source_url: string,
 };
 
-export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | 
-/**  Run scenario: pin the last ~60 s of the transcript as a «Зафиксировано» item of the call (default unbound). */
-"pin_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | 
-/**  Copy the current AI answer from the overlay (default unbound). */
-"copy_answer" | "clear_shots" | 
-/**  Microphone on/off during a recording (default unbound; roadmap «auto» mode: docs/ROADMAP.md). */
-"toggle_mic" | 
-/**  Toggle `stealth.overlay_capture_visible` (overlay and pill visible / invisible to screen capture). Default unbound. */
-"toggle_capture_visible" | 
-/**  G6: hold = the overlay is clickable without taking focus (default Ctrl). */
-"click_hold" | 
-/**  G6: ask with a fixed template, no overlay mode switch needed. */
-"ask_brief" | "ask_complement" | "ask_say" | "ask_factcheck" | "ask_followup" | "ask_recap" | 
-/**  Ask with the template named by `BindSpec::template` (any template, including user-created ones). */
-"ask_template";
+export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | "pin_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | "copy_answer" | "clear_shots" | "toggle_mic" | "toggle_capture_visible" | "click_hold" | "ask_brief" | "ask_complement" | "ask_say" | "ask_factcheck" | "ask_followup" | "ask_recap" | "ask_template";
 
 export type AecMode = "auto" | "on" | "off";
 
-/**  Serializable error crossing crate and IPC boundaries. */
 export type AppError = {
 	code: ErrorCode,
-	/**  Interpolation params for the UI translation (`{name}` placeholders). */
 	params?: { [key in string]: string },
-	/**  English diagnostic detail for logs; never shown as-is, never secrets. */
 	detail?: string | null,
 };
 
@@ -334,54 +175,12 @@ export type AppEvent = AppEvent_Serialize | AppEvent_Deserialize;
 export type AppEvent_Deserialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Deserialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | 
-/**  «Мой ответ» text grew or its link closed. */
-{ type: "my_answer"; data: QaUpdate } | 
-/**  An STT engine failed (isolated per stream). */
-{ type: "stt_error"; data: SttError } | 
-/**
- *  The local speech engine is loading its model (true) / is ready (false). Audio captured
- *  meanwhile is buffered and transcribed once it is.
- */
-{ type: "stt_loading"; data: boolean } | 
-/**  Model download / verification progress. */
-{ type: "engine_progress"; data: EngineProgress } | 
-/**  The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back. */
-{ type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | 
-/**  A document moved through ingest (`doc://progress`). */
-{ type: "ingest"; data: IngestProgress } | 
-/**  Index counters / semantic state changed (`index://status`). */
-{ type: "index"; data: IndexStatus } | 
-/**  Post-call summary streaming (`summary://event`). */
-{ type: "summary"; data: SummaryEvent } | 
-/**  Re-transcription of a saved recording (`retx://event`). */
-{ type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
 
 export type AppEvent_Serialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Serialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | 
-/**  «Мой ответ» text grew or its link closed. */
-{ type: "my_answer"; data: QaUpdate } | 
-/**  An STT engine failed (isolated per stream). */
-{ type: "stt_error"; data: SttError } | 
-/**
- *  The local speech engine is loading its model (true) / is ready (false). Audio captured
- *  meanwhile is buffered and transcribed once it is.
- */
-{ type: "stt_loading"; data: boolean } | 
-/**  Model download / verification progress. */
-{ type: "engine_progress"; data: EngineProgress } | 
-/**  The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back. */
-{ type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | 
-/**  A document moved through ingest (`doc://progress`). */
-{ type: "ingest"; data: IngestProgress } | 
-/**  Index counters / semantic state changed (`index://status`). */
-{ type: "index"; data: IndexStatus } | 
-/**  Post-call summary streaming (`summary://event`). */
-{ type: "summary"; data: SummaryEvent } | 
-/**  Re-transcription of a saved recording (`retx://event`). */
-{ type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
 
 export type AskRequest = {
 	template_id: string,
@@ -397,7 +196,6 @@ export type AudioApp = {
 	pids: number[],
 };
 
-/**  `audio://level` payload (10 Hz, bypasses the bus). */
 export type AudioLevel = {
 	me: number | null,
 	sys: number | null,
@@ -406,18 +204,11 @@ export type AudioLevel = {
 export type AudioNotice = "target_lost" | "target_restored";
 
 export type AudioSettings = {
-	/**  Default system source; `None` = ask / whole system. */
 	default_source?: Target | null,
-	/**  The source the last call was started with; a new call preselects it (falls back to `default_source`). */
 	last_source?: Target | null,
 	mic_device?: string | null,
 	aec?: AecMode,
-	/**  Keep the recorded audio next to the call (opt-in; default text only). */
 	keep_audio?: boolean,
-	/**
-	 *  Global default of «record microphone» (folders may override: `FolderMeta.mic`). Default on.
-	 *  Old files stored a bool; `true`/`false` still load as on/off.
-	 */
 	record_mic?: MicMode,
 };
 
@@ -427,7 +218,6 @@ export type BindEvent_Deserialize = {
 	action: ActionId,
 	phase: Phase,
 	t_mono_ns: number,
-	/**  Set for `ActionId::AskTemplate`. */
 	template?: string | null,
 };
 
@@ -435,19 +225,15 @@ export type BindEvent_Serialize = {
 	action: ActionId,
 	phase: Phase,
 	t_mono_ns: number,
-	/**  Set for `ActionId::AskTemplate`. */
 	template?: string | null,
 };
 
-/**  Result of `InputBackend::set_binds`. */
 export type BindReport = BindReport_Serialize | BindReport_Deserialize;
 
-/**  Result of `InputBackend::set_binds`. */
 export type BindReport_Deserialize = {
 	entries: BindStatusEntry_Deserialize[],
 };
 
-/**  Result of `InputBackend::set_binds`. */
 export type BindReport_Serialize = {
 	entries: BindStatusEntry_Serialize[],
 };
@@ -457,26 +243,18 @@ export type BindSpec = BindSpec_Serialize | BindSpec_Deserialize;
 export type BindSpec_Deserialize = {
 	action: ActionId,
 	trigger: Trigger,
-	/**  Swallow the event so other apps do not see it. */
 	swallow?: boolean,
-	/**  Template id for `ActionId::AskTemplate` (any template, built-in or user-created); `None` otherwise. */
 	template?: string | null,
 };
 
 export type BindSpec_Serialize = {
 	action: ActionId,
 	trigger: Trigger,
-	/**  Swallow the event so other apps do not see it. */
 	swallow: boolean,
-	/**  Template id for `ActionId::AskTemplate` (any template, built-in or user-created); `None` otherwise. */
 	template?: string | null,
 };
 
-export type BindStatus = { state: "active" } | 
-/**  A permission is missing (listen-only or fallback). */
-{ state: "degraded"; reason: PermKind } | 
-/**  Known OS shortcut conflict; text is the English shortcut name. */
-{ state: "conflict"; reason: string } | { state: "failed"; reason: string };
+export type BindStatus = { state: "active" } | { state: "degraded"; reason: PermKind } | { state: "conflict"; reason: string } | { state: "failed"; reason: string };
 
 export type BindStatusEntry = BindStatusEntry_Serialize | BindStatusEntry_Deserialize;
 
@@ -492,16 +270,13 @@ export type BindStatusEntry_Serialize = {
 	status: BindStatus,
 };
 
-/**  `binds_get` / `binds_set` payload. */
 export type BindsState = BindsState_Serialize | BindsState_Deserialize;
 
-/**  `binds_get` / `binds_set` payload. */
 export type BindsState_Deserialize = {
 	binds: BindSpec_Deserialize[],
 	report: BindReport_Deserialize,
 };
 
-/**  `binds_get` / `binds_set` payload. */
 export type BindsState_Serialize = {
 	binds: BindSpec_Serialize[],
 	report: BindReport_Serialize,
@@ -514,29 +289,17 @@ export type CallDetail = {
 	transcript: Utterance[],
 	qa: QaItem[],
 	shots: ShotItem[],
-	/**  Scenario active when the call ended (front-matter); decides the result tab. */
 	scenario: Scenario | null,
 	keep_audio: boolean,
 	model: string,
 };
 
-/**  What `CallWriter::push` accepts. */
-export type CallEntry = { type: "final"; event: SttEvent } | { type: "qa"; id: Ulid; at_s: number; template: string; model: string; range: string; question: string; answer: string; 
-/**  Where the question came from; `None` for calls saved before this was recorded. */
-origin?: QaOrigin | null } | { type: "image"; at_s: number; rel_path: string; source: string; caption: string } | 
-/**  A state-change line in the transcript (e.g. «Микрофон выключен»), stamped with the call time. */
-{ type: "marker"; at_s: number; text: string } | 
-/**
- *  «Зафиксировано» (Run): the last ~60 s of the transcript at the moment the user pressed the key.
- *  Raw lines, no LLM; the result after Stop classifies them.
- */
-{ type: "pin"; at_s: number; lines: TranscriptLine[] } | { type: "my_answer"; qa_id: Ulid; at_s: number; text: string };
+export type CallEntry = { type: "final"; event: SttEvent } | { type: "qa"; id: Ulid; at_s: number; template: string; model: string; range: string; question: string; answer: string; origin?: QaOrigin | null } | { type: "image"; at_s: number; rel_path: string; source: string; caption: string } | { type: "marker"; at_s: number; text: string } | { type: "pin"; at_s: number; lines: TranscriptLine[] } | { type: "my_answer"; qa_id: Ulid; at_s: number; text: string };
 
 export type CallMeta = {
 	id: Ulid,
 	title: string,
 	folder: FolderRef,
-	/**  RFC 3339 with offset. */
 	started: string,
 	ended: string | null,
 	duration_s: number | null,
@@ -553,66 +316,37 @@ export type CallSources = {
 	system: string | null,
 };
 
-export type CaptureMonitors = 
-/**  All monitors, PrtScr-style. */
-"all" | "primary" | 
-/**  The monitor with the focused window (else the one under the mouse, else the primary): the default. */
-"active";
+export type CaptureMonitors = "all" | "primary" | "active";
 
 export type CaptureSettings = {
 	monitors?: CaptureMonitors,
-	/**
-	 *  Default source mode of the home screen / settings. Written by onboarding and
-	 *  kept in sync with `audio.default_source` by the app. Default: one app.
-	 */
 	default_source?: CaptureSource,
 };
 
-/**  What a new recording captures by default (the onboarding choice, F12). */
-export type CaptureSource = 
-/**  One call app (recommended: YouTube / music next to the call stay out). */
-"one_app" | 
-/**  Everything the system plays (Windows 10, or the user's choice). */
-"whole_system";
+export type CaptureSource = "one_app" | "whole_system";
 
 export type ChunkKind = "speech" | "doc" | "qa" | "image";
 
-export type CloseReason = 
-/**  The user pressed Ask again. */
-"next_ask" | 
-/**  The user explicitly finished the answer. */
-"qa_done" | "session_end" | "scenario_changed";
+export type CloseReason = "next_ask" | "qa_done" | "session_end" | "scenario_changed";
 
 export type ContextChunk = {
 	id: string,
 	kind: ChunkKind,
 	text: string,
-	/**  Display source: file title. */
 	source: string,
 	heading_path: string[],
 	page: number | null,
 	score: number | null,
-	/**  Clickable origin shown under the answer. */
 	source_ref: SourceRef,
 	pinned: boolean,
-	/**  Rough token count (budget packing). */
 	tokens: number,
 };
 
-/**
- *  What `Retriever::retrieve_pack` returns for the Ask flow, already deduplicated and packed
- *  into the budgets of the query.
- */
 export type ContextPack = {
-	/**  Folder instructions (always included, first turn only; the session decides). */
 	instructions: ContextChunk | null,
-	/**  Pinned documents of the folder, within `pinned_budget_tokens`. */
 	pinned: ContextChunk[],
-	/**  Relevant chunks from documents and previous calls of the folder. */
 	relevant: ContextChunk[],
-	/**  Chunks left out because the folder has `allow_cloud = false` (overlay shows a badge). */
 	withheld: number,
-	/**  Pinned documents that did not fit the budget. */
 	pinned_dropped: number,
 };
 
@@ -620,13 +354,9 @@ export type DataDirInfo = {
 	path: string,
 	default_path: string,
 	is_default: boolean,
-	/**  Size of the models and engines in the current folder. */
 	used_mb: number,
-	/**  Set while a move (user-initiated or the upgrade migration) is running. */
 	moving: MoveProgress | null,
-	/**  Last move failed: short reason (not localised, shown as detail). */
 	error: string | null,
-	/**  Old files that could not be deleted after a successful move. */
 	leftover: string | null,
 };
 
@@ -641,16 +371,8 @@ export type DiagnosticsSaved = {
 	bytes: number,
 };
 
-/**  What a source file is. Presentations and spreadsheets are first-class kinds. */
-export type DocKind = "pdf" | "docx" | 
-/**  PowerPoint (`.pptx`). */
-"pptx" | 
-/**  Apple Keynote (`.key`), converted through PDF. */
-"keynote" | "xlsx" | "csv" | "txt" | "md" | 
-/**  PNG/JPG/HEIC/... run through OCR. */
-"image";
+export type DocKind = "pdf" | "docx" | "pptx" | "keynote" | "xlsx" | "csv" | "txt" | "md" | "image";
 
-/**  Editable document fields (`doc_patch`); `None` = unchanged. */
 export type DocPatch = {
 	title?: string | null,
 	pinned?: boolean | null,
@@ -658,29 +380,19 @@ export type DocPatch = {
 };
 
 export type DocsSettings = {
-	/**  Pinned documents of a folder go to the model at most up to this many tokens. */
 	pinned_budget_tokens?: number,
-	/**
-	 *  Warn before importing files above this size (slow conversion); files are never refused
-	 *  below `max_file_mb`.
-	 */
 	warn_slow_mb?: number,
 	max_file_mb?: number,
-	/**  OCR for scanned PDFs and images. */
 	ocr?: boolean,
-	/**  Tokens the retriever may add for documents and previous calls per Ask. */
 	retrieved_budget_tokens?: number,
 };
 
-/**  A document of a folder (`Docs/<name>.md` next to the untouched original). */
 export type Document = {
 	id: Ulid,
 	folder: FolderRef,
 	title: string,
 	kind: DocKind,
-	/**  Original file name as imported. */
 	file_name: string,
-	/**  Paths relative to the vault root. */
 	md_path: string,
 	original_path: string,
 	size_bytes: number,
@@ -688,39 +400,22 @@ export type Document = {
 	status: IngestStatus,
 	error: AppError | null,
 	warnings: IngestWarning[],
-	/**  Always sent to the model for calls of this folder (within the pinned budget). */
 	pinned: boolean,
-	/**  Rough token count of the converted text (for the pinned budget meter). */
 	tokens: number,
 	tags: string[],
-	/**  RFC 3339 with offset. */
 	added: string,
 	source_sha256: string,
-	/**  `converter` frontmatter value, e.g. `pdf-text`, `pdf-ocr`, `docx`. */
 	converter: string,
 	deleted: boolean,
 };
 
-/**  Policy for an import whose content is already in the target folder. */
-export type DupAction = 
-/**  Refuse with `ErrorCode::DocDuplicate` (params `id`, `title` of the existing document). */
-"reject" | 
-/**  Import it as one more document. */
-"copy" | 
-/**  Import it and move the existing document to the trash (undo restores it). */
-"replace";
+export type DupAction = "reject" | "copy" | "replace";
 
-/**  A file of an import batch that is already in its folder (`doc_find_duplicates`). */
 export type DuplicateHit = {
-	/**  Index into the checked `NewDocument` list. */
 	index: number,
 	existing: Document,
 };
 
-/**
- *  Which embedder is installed / downloading (`embedder_info`). Download progress arrives as
- *  `engine://progress` with `engine == "embedder"`.
- */
 export type EmbedderInfo = {
 	id: string,
 	name: string,
@@ -732,97 +427,54 @@ export type EmbedderInfo = {
 	license_url: string,
 };
 
-export type EmbedderMode = 
-/**  Local EmbeddingGemma (default); downloaded with the models. */
-"local" | 
-/**  OpenRouter embeddings (option; needs the OpenRouter key). */
-"cloud" | 
-/**  Keyword (FTS5) search only. */
-"off";
+export type EmbedderMode = "local" | "cloud" | "off";
 
 export type EmbedderSettings = {
 	mode?: EmbedderMode,
-	/**  Local model id (`DEFAULT_EMBEDDER_ID`). */
 	model?: string,
-	/**  Cloud embedding model slug (mode = cloud). */
 	cloud_model?: string,
 };
 
-/**  Data-driven description for the engine-selection UI. */
 export type EngineDescriptor = {
 	id: string,
 	name: string,
 	kind: EngineKind,
 	languages: string[],
 	streaming: StreamingMode,
-	/**  Download size in MB (0 for cloud). */
 	size_mb: number,
 	license: string,
 };
 
-/**
- *  One row of the engine picker (`engine_status`): the static descriptor plus
- *  what this machine can do with it right now.
- */
 export type EngineInfo = {
 	descriptor: EngineDescriptor,
 	fitness: Fitness,
-	/**  All assets present in app data and checksum-verified (always true for cloud). */
 	installed: boolean,
-	/**  Picked by the hardware check for this machine. */
 	recommended: boolean,
-	/**  Needs a key in the OS keychain (cloud engines). */
 	needs_key: boolean,
-	/**  Link shown with the licence text before any download. */
 	license_url: string,
-	/**  The helper program that runs the engine is missing (local engines; damaged install). */
 	runtime_missing: boolean,
-	/**
-	 *  Extra download that comes with this engine and is still missing (the Whisper correction
-	 *  model while background correction is on), in MB; 0 when nothing more is needed.
-	 */
 	extra_mb?: number,
-	/**
-	 *  A download of this engine is running right now (its latest progress). The prompt that a call
-	 *  could not start shows this instead of «download the model».
-	 */
 	installing?: EngineProgress | null,
 };
 
 export type EngineKind = "local" | "cloud";
 
-/**  `engine://progress` payload (model downloads). */
 export type EngineProgress = {
 	engine: string,
-	/**  Asset being fetched (file name). */
 	file: string,
 	phase: InstallPhase,
 	done_bytes: number,
 	total_bytes: number,
-	/**  Set for `Failed` (machine-readable code in `AppError` form is not needed here). */
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | 
-/**  The folder is local-only (`allow_cloud = false`) and no local LLM is configured. */
-"local_only_blocked" | 
-/**  The folder is local-only, so its screenshots never go to the cloud, and no local vision model is set. */
-"image_local_only" | 
-/**  The provider refused the screenshots as too large even after a smaller downscale. */
-"image_too_large" | 
-/**  The provider answered 403 (network / region block): the key itself is fine. */
-"provider_blocked" | 
-/**  A sidecar died with an illegal-instruction fault: the CPU lacks an instruction set the build needs. */
-"cpu_unsupported" | 
-/**  The speech worker did not report ready in time. */
-"engine_load_timeout";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
 
 export type FacetCount = {
 	folder: FolderRef,
 	count: number,
 };
 
-/**  Static pre-filter result of `SttEngineFactory::fitness`. */
 export type Fitness = { kind: "recommended" } | { kind: "possible" } | { kind: "unsupported"; reason: string };
 
 export type FolderDetail = {
@@ -836,30 +488,19 @@ export type FolderMeta = {
 	tags: string[],
 	allow_cloud: boolean,
 	default_template: string | null,
-	/**  «Record microphone» preset for new calls in this folder. */
 	mic?: MicPreset,
-	/**  «Re-transcribe after recording» preset for calls in this folder. */
 	retx?: RetxPreset,
-	/**  Path relative to the vault root. */
 	path: string,
 	call_count: number,
 };
 
-/**  Folder reference: a user folder (ULID) or a reserved system folder. */
-export type FolderRef = { kind: "user"; id: Ulid } | 
-/**  `sys:unsorted` — calls recorded without a chosen folder. */
-{ kind: "unsorted" } | 
-/**  `sys:trash` — app-level, restorable trash. */
-{ kind: "trash" };
+export type FolderRef = { kind: "user"; id: Ulid } | { kind: "unsorted" } | { kind: "trash" };
 
 export type FolderUpdate = {
 	title?: string | null,
 	allow_cloud?: boolean | null,
-	/**  Empty string clears the folder's default template. */
 	default_template?: string | null,
-	/**  «Record microphone» preset of the folder. */
 	mic?: MicPreset | null,
-	/**  «Re-transcribe after recording» preset of the folder. */
 	retx?: RetxPreset | null,
 	instructions?: string | null,
 };
@@ -882,18 +523,15 @@ export type HwInfo = {
 	on_battery: boolean,
 };
 
-/**  `hw_probe` payload: the probe plus the static local-vs-cloud recommendation. */
 export type HwProbe = {
 	report: HwReport,
 	recommendation: Recommendation,
 };
 
-/**  `HwInfo` plus what the recommender needs (`hw_probe` payload). */
 export type HwReport = {
 	info: HwInfo,
 	physical_cores: number,
 	logical_cores: number,
-	/**  `Some(4)` for "Apple M4 Pro"; `None` off Apple Silicon. */
 	apple_silicon_gen: number | null,
 };
 
@@ -904,7 +542,6 @@ export type ImportSummary = {
 	folders_merged: number,
 };
 
-/**  Folder facts the index needs for retrieval (policy, instructions, boosts). */
 export type IndexFolder = {
 	folder: FolderRef,
 	title: string,
@@ -913,21 +550,14 @@ export type IndexFolder = {
 	tags: string[],
 };
 
-/**
- *  What the app hands to the index for one call or document (the index never reads the vault:
- *  feature crates do not depend on each other). Chunking happens inside `lowk-index`.
- */
 export type IndexItem = {
 	id: Ulid,
 	kind: IndexItemKind,
 	folder: FolderRef,
 	title: string,
 	tags: string[],
-	/**  RFC 3339: call start / document added. */
 	when: string | null,
-	/**  Markdown body without frontmatter (`<!-- p:N -->` markers, `lowk-qa` / `lowk-image` callouts). */
 	md: string,
-	/**  blake3 of the whole file; unchanged hash = skip. */
 	content_hash: string,
 	pinned: boolean,
 	deleted: boolean,
@@ -935,41 +565,30 @@ export type IndexItem = {
 
 export type IndexItemKind = "call" | "doc";
 
-/**  `index://status` payload and `index_status` result. */
 export type IndexStatus = {
 	files: number,
 	chunks: number,
-	/**  Files waiting to be (re)indexed. */
 	pending: number,
 	semantic: SemanticState,
 	embedder_model: string | null,
 	last_error: AppError | null,
 };
 
-/**  What the platform indicator should show while Lowk is running. */
 export type Indicator = "hidden" | "background" | { attention: {
 	reason: AttentionReason,
 } };
 
-/**  `doc://progress` payload (also used for the final `Ready` / `Failed`). */
 export type IngestProgress = {
 	doc: Ulid,
 	folder: FolderRef,
 	status: IngestStatus,
-	/**  Pages / slides / sheets done and total; 0 total = unknown. */
 	done: number,
 	total: number,
 	eta_s: number | null,
 	error: AppError | null,
 };
 
-/**
- *  Lifecycle of an imported document. `Failed` is always shown with its error
- *  (no silent fallbacks, no empty documents).
- */
-export type IngestStatus = "queued" | "converting" | 
-/**  Converted; chunks are being (re)indexed. */
-"indexing" | "ready" | "failed" | "cancelled";
+export type IngestStatus = "queued" | "converting" | "indexing" | "ready" | "failed" | "cancelled";
 
 export type IngestWarning = {
 	code: IngestWarningCode,
@@ -977,48 +596,19 @@ export type IngestWarning = {
 	detail: string | null,
 };
 
-/**  Non-fatal conversion findings, shown next to the document (UI translates the code). */
-export type IngestWarningCode = 
-/**  Scanned PDF: text comes from OCR. */
-"ocr_used" | "ocr_low_confidence" | 
-/**  Some pages could not be read and are marked as missing in the Markdown. */
-"pages_skipped" | "tables_flattened" | 
-/**  Slides: only text and speaker notes were taken; pictures were not read. */
-"slide_images_ignored" | 
-/**  Spreadsheet cut at the row/column limits. */
-"sheet_truncated" | "encrypted_partial" | "large_file";
+export type IngestWarningCode = "ocr_used" | "ocr_low_confidence" | "pages_skipped" | "tables_flattened" | "slide_images_ignored" | "sheet_truncated" | "encrypted_partial" | "large_file";
 
-export type InstallPhase = "downloading" | 
-/**  The connection dropped or went silent; reconnecting (resumes from the last byte). */
-"retrying" | "verifying" | 
-/**  A file failed its checksum and is being downloaded again. */
-"repairing" | "ready" | "failed";
+export type InstallPhase = "downloading" | "retrying" | "verifying" | "repairing" | "ready" | "failed";
 
-/**
- *  W3C `KeyboardEvent.code` name (`KeyS`, `Enter`, `Backslash`, ...): layout
- *  independent and identical across OS and the UI bind recorder.
- */
 export type KeyCode = string;
 
-/**  `llm://start|delta|done|error`. */
-export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | 
-/**
- *  Sent once after `Start`, before the first delta: what the answer was grounded on
- *  (deduplicated; instructions, pinned documents, documents, previous calls).
- */
-{ type: "sources"; req_id: Ulid; sources: SourceRef[]; 
-/**  Chunks withheld by a folder's `allow_cloud = false`. */
-withheld: number } | 
-/**  Sent once before the first delta: which model answers and how many screenshots go with the Ask. */
-{ type: "meta"; req_id: Ulid; model: string; images: number };
+export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number };
 
 export type LlmProvider = "openrouter" | "deepseek" | "ollama" | "lmstudio" | "llama_server" | "custom";
 
-/**  `llm_provider_status`: what Settings shows next to the key field. */
 export type LlmProviderStatus = {
 	provider: LlmProvider,
 	model: string,
-	/**  OpenRouter upstream provider the model is pinned to (after the latency probe). */
 	pinned_provider: string | null,
 	key_present: boolean,
 };
@@ -1028,37 +618,14 @@ export type LlmSettings = {
 	base_url?: string,
 	model?: string,
 	reasoning?: boolean,
-	/**  OpenRouter `provider.data_collection = "deny"`. */
 	data_collection_deny?: boolean,
 	default_template?: string,
-	/**  Model for summary and tag suggestions (cloud); pinned version. */
 	summary_model?: string,
-	/**
-	 *  OpenRouter upstream provider to pin (`provider.order` + no fallbacks); set after the
-	 *  latency probe, `None` = not probed yet.
-	 */
 	pinned_provider?: string | null,
-	/**
-	 *  Local OpenAI-compatible server (Ollama `http://localhost:11434/v1`, LM Studio
-	 *  `http://localhost:1234/v1`) used for folders marked local-only. Empty = not configured:
-	 *  asking in a local-only folder is then disabled (never sent to the cloud).
-	 */
 	local_base_url?: string,
 	local_model?: string,
-	/**
-	 *  Model for Asks that carry screenshots when `model` cannot read images (cloud slug). Empty = the
-	 *  built-in default (`DEFAULT_VISION_MODEL`).
-	 */
 	vision_model?: string,
-	/**
-	 *  Vision model of the local server (`local_base_url` / a local provider) for screenshots in local-only
-	 *  folders. Empty = the local model itself when its name is a known vision model, else images are refused.
-	 */
 	local_vision_model?: string,
-	/**
-	 *  Context window assumed for the per-call Ask conversation; the conversation is compacted at ~60% of
-	 *  it (summary of the oldest turns). 0 = automatic (128k cloud, 200k Claude, 16k local).
-	 */
 	ask_context_tokens?: number,
 };
 
@@ -1070,19 +637,15 @@ export type LlmUsage = {
 
 export type LocalModel = {
 	name: string,
-	/**  The name looks vision-capable (`model_has_vision`). */
 	vision: boolean,
 };
 
-/**  A reachable local LLM server with its models. */
 export type LocalServer = {
 	kind: LocalServerKind,
-	/**  OpenAI-compatible base (`http://127.0.0.1:11434/v1`): goes into `llm.local_base_url`. */
 	base_url: string,
 	models: LocalModel[],
 };
 
-/**  A local OpenAI-compatible server family found by `llm_detect_local`. */
 export type LocalServerKind = "ollama" | "lmstudio" | "llama_server";
 
 export type LocalizedName = {
@@ -1090,20 +653,10 @@ export type LocalizedName = {
 	en: string,
 };
 
-/**
- *  How the microphone is recorded during a call.
- * 
- *  `Auto`: the microphone is open only while the selected call app itself holds an input (capture)
- *  stream; otherwise it stays closed. Deserializes from the old `bool` setting too (`true` = on).
- */
 export type MicMode = "on" | "off" | "auto";
 
-/**  Per-folder «record microphone» preset. */
-export type MicPreset = 
-/**  Follow the global setting (`audio.record_mic`). */
-"inherit" | "on" | "off" | "auto";
+export type MicPreset = "inherit" | "on" | "off" | "auto";
 
-/**  Modifier set. `meta` is Command on macOS and the Windows key on Windows. */
 export type Mods = {
 	ctrl?: boolean,
 	alt?: boolean,
@@ -1120,27 +673,19 @@ export type MoveProgress = {
 
 export type MyAnswerState = "before_first_ask" | "listening" | "paused" | "limit" | "closed";
 
-/**  `network_check` result: a GET to the provider through the effective proxy. */
 export type NetworkCheck = {
 	ok: boolean,
-	/**  HTTP status when a response arrived. */
 	status: number | null,
 	ms: number,
-	/**  The proxy that was used (no credentials); `None` = direct. */
 	via: string | null,
-	/**  Short reason when nothing arrived. */
 	error: string | null,
 };
 
-/**  Settings -> Network. */
 export type NetworkSettings = {
-	/**  Manual proxy (`http://<host>:<port>` or `socks5://<host>:<port>`); empty = the system / environment proxy. */
 	proxy?: string,
 };
 
-/**  `network_status` payload (read-only; credentials are never included). */
 export type NetworkStatus = {
-	/**  The proxy found in the environment / OS settings, e.g. `http://127.0.0.1:10809`. */
 	system_proxy: string | null,
 	system_source: ProxySource | null,
 };
@@ -1152,24 +697,16 @@ export type NewCall = {
 	sources: CallSources,
 	stt_engine: string | null,
 	languages: string[],
-	/**  Labels written to the `speakers` table, chosen from the UI language. */
 	speaker_me: string,
 	speaker_system: string,
-	/**
-	 *  Session clock (monotonic <-> wall) so `CallEntry::Final` times map to
-	 *  offsets; `None` = the writer starts its own clock now.
-	 */
 	clock?: SessionClock | null,
 };
 
-/**  One file to import into a folder (`doc_import`). */
 export type NewDocument = {
 	folder: FolderRef,
-	/**  Absolute path on disk (drag-and-drop or the file dialog). */
 	source_path: string,
 	title: string | null,
 	pin: boolean,
-	/**  What to do when the same content (SHA-256 of the original) is already in the folder. */
 	on_duplicate?: DupAction,
 };
 
@@ -1180,12 +717,9 @@ export type NewFolder = {
 };
 
 export type OnboardingSettings = {
-	/**  Last completed step (0 = not started); resumes after a quit mid-way. */
 	step?: number,
 	done?: boolean,
-	/**  Mandatory acknowledgement of the recording-law notice (step 2). */
 	recording_notice_ack?: boolean,
-	/**  The first-run tour (6 steps) was finished or skipped; «Показать тур» resets it. */
 	tour_done?: boolean,
 };
 
@@ -1193,21 +727,7 @@ export type Os = "macos" | "windows" | "linux";
 
 export type OverlayEvent = { type: "mode"; data: OverlayMode } | { type: "tone"; data: Tone };
 
-export type OverlayMode = 
-/**  Click-through, no focus. Default. */
-"passive" | 
-/**
- *  Takes clicks and keyboard. Stays on until the user toggles it or presses Esc: losing focus
- *  (a call app, a notification, a click elsewhere) does not end it.
- */
-"interactive" | 
-/**  Hold-to-move magnet; returns to the prior mode on release. */
-"moving" | 
-/**
- *  G6: the click-hold key (Ctrl) is down: the overlay takes mouse events but never
- *  focus, so the app below keeps keyboard focus. Release = click-through again.
- */
-"hover";
+export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
 
 export type OverlayPos = {
 	x: number | null,
@@ -1215,52 +735,26 @@ export type OverlayPos = {
 };
 
 export type OverlaySettings = {
-	/**  0..=90 (percent); scales the whole overlay. */
 	opacity?: number,
 	font_px?: number,
-	/**  `primary` or a display id. */
 	display?: string,
-	/**  Remembered origin per display id. */
 	positions?: { [key in string]: OverlayPos },
-	/**  G2: remembered pill origin per display (`x,y,WxH` of the display's visible frame). */
 	pill_positions?: { [key in string]: OverlayPos },
-	/**
-	 *  Remembered window size (logical points) after the person dragged the bottom edge / corner; `None` = the
-	 *  default 600x384. Additive and `serde(default)`: files written before the key existed keep working, so no
-	 *  schema bump is needed. The size is clamped to the screen again when it is applied.
-	 */
 	size?: OverlaySize | null,
 	visibility?: OverlayVisibility,
 	pill_edge?: PillEdge,
 	tone_mode?: ToneMode,
 	accent?: string,
-	/**
-	 *  «Adaptive scrim colour (for smart glasses)»: the screen under the overlay is sampled and the scrim follows
-	 *  it. Default OFF (also for settings files written before the key existed): the sampler does not run at all and
-	 *  the overlay uses a fixed dark scrim with the transparency slider.
-	 */
 	adaptive_scrim?: boolean,
 };
 
-/**  Overlay window size in logical points. */
 export type OverlaySize = {
 	w: number | null,
 	h: number | null,
 };
 
-/**  When the overlay is shown during a call. */
-export type OverlayVisibility = 
-/**  Shown only while a call is active. Default. */
-"recording_only" | 
-/**  The `ToggleOverlay` bind controls it during a call. */
-"manual" | 
-/**
- *  A small unobtrusive pill on the screen edge while idle, stealth-protected
- *  like the overlay; clicking it starts recording.
- */
-"pill";
+export type OverlayVisibility = "recording_only" | "manual" | "pill";
 
-/**  Latency percentiles in milliseconds. */
 export type Percentiles = {
 	samples: number,
 	p50_ms: number,
@@ -1270,17 +764,12 @@ export type Percentiles = {
 
 export type PermKind = "microphone" | "system_audio" | "screen_recording" | "input_monitoring" | "accessibility";
 
-export type PermState = "granted" | "denied" | "not_determined" | 
-/**  No public preflight exists (e.g. macOS system audio): probe instead. */
-"unknown" | 
-/**  The permission does not exist on this OS. */
-"not_applicable";
+export type PermState = "granted" | "denied" | "not_determined" | "unknown" | "not_applicable";
 
 export type Phase = "down" | "up";
 
 export type PillEdge = "left" | "right" | "top" | "bottom";
 
-/**  Pinned-documents budget meter of a folder (`docs_pinned_usage`). */
 export type PinnedUsage = {
 	count: number,
 	tokens: number,
@@ -1288,7 +777,6 @@ export type PinnedUsage = {
 	over_budget: boolean,
 };
 
-/**  Where the system proxy came from. */
 export type ProxySource = "env" | "windows" | "macos";
 
 export type QaItem = {
@@ -1297,39 +785,24 @@ export type QaItem = {
 	question: string,
 	question_stream: Stream,
 	answer: string,
-	/**  Display name of the prompt template. */
 	template: string,
 	my_answer: string | null,
 	my_answer_at_s: number | null,
-	/**  Where the question came from; `None` for calls saved before it was recorded. */
 	origin: QaOrigin | null,
 };
 
-/**  Where the question of a Q&A came from (saved with the call, shown in the review). */
-export type QaOrigin = 
-/**  The other side's speech (System stream). */
-"system" | 
-/**  My own speech (Me stream), used when nobody else spoke since the last Ask. */
-"me" | 
-/**  Typed into the Ask field. */
-"typed" | 
-/**  Nothing typed or said: the question is the queued screenshot. */
-"screenshot";
+export type QaOrigin = "system" | "me" | "typed" | "screenshot";
 
-/**  One question/hint/answer triple. */
 export type QaRecord = {
 	qa_id: Ulid,
 	question: string,
 	hint: string,
 	my_answer: string,
 	armed_at: number,
-	/**  Event time of the first collected Me segment. */
 	first_at: number | null,
-	/**  `None` while the link is still collecting. */
 	closed: CloseReason | null,
 };
 
-/**  `qa://my-answer`: the «Мой ответ» text of a link changed or the link closed. */
 export type QaUpdate = {
 	qa_id: Ulid | null,
 	state: MyAnswerState,
@@ -1339,14 +812,11 @@ export type QaUpdate = {
 	char_count: number,
 };
 
-/**  `queue://changed`: screenshots waiting for the next Ask. */
 export type QueueState = {
 	shots: number,
-	/**  Small `data:` URI thumbnails, one per queued image. */
 	thumbs: string[],
 };
 
-/**  Machine-readable reason; the UI maps it to copy. */
 export type RecReason = "apple_silicon_capable" | "apple_silicon_limited" | "intel_mac" | "discrete_gpu" | "discrete_gpu_small" | "cpu_only_capable" | "weak_cpu" | "low_ram";
 
 export type Recommendation = {
@@ -1354,15 +824,12 @@ export type Recommendation = {
 	reason: RecReason,
 };
 
-/**  A call that a crash or kill left unfinished and the next launch finished (`recovered_take`). */
 export type RecoveredCall = {
 	id: Ulid,
 	title: string,
-	/**  How much of the call was saved, in seconds (up to its last saved line). */
 	duration_s: number,
 };
 
-/**  Rectangle in global top-left-origin points. */
 export type Rect = {
 	x: number | null,
 	y: number | null,
@@ -1370,86 +837,46 @@ export type Rect = {
 	h: number | null,
 };
 
-/**  What a source label points at. */
-export type RefKind = "call" | "doc" | 
-/**  Screenshot of a call (OCR/caption text is what was indexed). */
-"image" | 
-/**  The folder's own instructions. */
-"instructions";
+export type RefKind = "call" | "doc" | "image" | "instructions";
 
-/**  What to (re)index. */
-export type ReindexScope = { kind: "all" } | 
-/**  A call, a document or a folder. */
-{ kind: "item"; id: Ulid };
+export type ReindexScope = { kind: "all" } | { kind: "item"; id: Ulid };
 
 export type RetrievalQuery = {
 	text: string,
 	scope: RetrievalScope,
-	/**  Token budget for the packed result. */
 	budget_tokens: number,
-	/**  Chunk ids already sent in this call (not resent). */
 	exclude: string[],
-	/**  Withhold chunks from folders with `allow_cloud = false`. */
 	cloud_provider: boolean,
-	/**  Token cap for pinned documents (`Settings.docs.pinned_budget_tokens`). */
 	pinned_budget_tokens?: number,
-	/**  Include folder instructions / pinned documents in `retrieve_pack`. */
 	include_folder_context?: boolean,
-	/**  Search previous calls of the folder too (speech chunks), not only documents. */
 	include_previous_calls?: boolean,
 };
 
-/**  Where a retrieval may look. */
 export type RetrievalScope = {
 	folder: Ulid | null,
-	/**
-	 *  The call being recorded: its own transcript is never retrieved (it is sent as the
-	 *  live delta). Other calls of the folder are.
-	 */
 	call: Ulid | null,
-	/**  Include other folders (soft boost for the same folder still applies). */
 	all_folders: boolean,
 };
 
-/**  Which engine a pass uses. */
-export type RetxBackend = 
-/**  Whisper large-v3-turbo in the local worker (the default). */
-"local" | 
-/**  Deepgram's pre-recorded API (explicit opt-in, never for local-only folders). */
-"cloud";
+export type RetxBackend = "local" | "cloud";
 
-/**  `retx://event` payload. */
-export type RetxEvent = { type: "start"; call: Ulid; total_s: number; backend: RetxBackend } | { type: "progress"; call: Ulid; done_s: number; total_s: number } | 
-/**  A recording started: the pass waits and resumes when it ends. */
-{ type: "paused"; call: Ulid } | { type: "resumed"; call: Ulid } | 
-/**  The new revision is written (`rev` = its number, `replaced` = utterances changed). */
-{ type: "done"; call: Ulid; rev: number; chunks: number } | { type: "cancelled"; call: Ulid } | { type: "error"; call: Ulid; error: AppError };
+export type RetxEvent = { type: "start"; call: Ulid; total_s: number; backend: RetxBackend } | { type: "progress"; call: Ulid; done_s: number; total_s: number } | { type: "paused"; call: Ulid } | { type: "resumed"; call: Ulid } | { type: "done"; call: Ulid; rev: number; chunks: number } | { type: "cancelled"; call: Ulid } | { type: "error"; call: Ulid; error: AppError };
 
-/**  Per-folder «re-transcribe after recording» preset (recommended on for lecture folders). */
-export type RetxPreset = 
-/**  Follow the global setting (`stt.retranscribe_after`). */
-"inherit" | "on" | "off";
+export type RetxPreset = "inherit" | "on" | "off";
 
 export type RetxRevision = {
 	rev: number,
-	/**  `live` (the real-time transcript) or `retx` (a previous re-transcription). */
 	kind: string,
-	/**  RFC 3339 time the revision was set aside. */
 	at: string,
 };
 
-/**  `retx_status`: what a freshly opened call page needs to know. */
 export type RetxStatus = {
-	/**  Saved audio exists for the call (the action is offered). */
 	has_audio: boolean,
-	/**  A pass is running / waiting for this call. */
 	running: boolean,
 	paused: boolean,
 	done_s: number,
 	total_s: number,
-	/**  Number of the transcript revision in the `.md` (1 = the live transcript, never re-transcribed). */
 	rev: number,
-	/**  Older revisions kept on disk (restorable). */
 	revisions: RetxRevision[],
 };
 
@@ -1457,10 +884,8 @@ export type Scenario = "listen" | "assist" | "run";
 
 export type SearchFilters = {
 	folders?: FolderRef[],
-	/**  RFC 3339 dates (inclusive); apply to call start / document added. */
 	from?: string | null,
 	to?: string | null,
-	/**  Empty = everything (speech, docs, screenshots); `Qa` is down-weighted, never excluded. */
 	kinds?: ChunkKind[],
 	include_trash?: boolean,
 };
@@ -1470,24 +895,14 @@ export type SearchHit = {
 	kind: ChunkKind,
 	source: SourceRef,
 	folder_title: string,
-	/**
-	 *  Plain snippet; `highlights` are (start, end) UTF-16 offsets into it, so the UI can mark
-	 *  matches without parsing markup.
-	 */
 	snippet: string,
 	highlights: ([number, number])[],
 	tags: string[],
-	/**  RFC 3339: call start or document added. */
 	when: string | null,
 	score: number | null,
 };
 
-export type SearchMode = 
-/**
- *  FTS5 + vectors fused (falls back to `Keyword` while the embedder is not ready; the
- *  result says so in `SearchResults::mode_used`, the UI shows it).
- */
-"hybrid" | "keyword" | "semantic";
+export type SearchMode = "hybrid" | "keyword" | "semantic";
 
 export type SearchQuery = {
 	text: string,
@@ -1511,25 +926,15 @@ export type SelfTestReport = {
 	details: string,
 };
 
-/**  State of the semantic (vector) half of the index. */
-export type SemanticState = 
-/**  Embedder mode is `off`. */
-{ state: "off" } | 
-/**  Model files are not downloaded yet. */
-{ state: "model_missing" } | 
-/**  Embedding existing chunks in the background; keyword search works meanwhile. */
-{ state: "building"; done: number; total: number } | { state: "ready" } | { state: "failed"; error: AppError };
+export type SemanticState = { state: "off" } | { state: "model_missing" } | { state: "building"; done: number; total: number } | { state: "ready" } | { state: "failed"; error: AppError };
 
-/**  Maps monotonic time to call-relative offsets and wall time. */
 export type SessionClock = {
 	t0_mono: number,
-	/**  Unix milliseconds at `t0_mono`. */
 	t0_wall_ms: number,
 };
 
 export type SessionPhase = "idle" | "starting" | "recording" | "paused" | "stopping";
 
-/**  Full resync payload (`session_snapshot`): lagging subscribers rebuild from it. */
 export type SessionSnapshot = {
 	state: SessionState,
 	clock: SessionClock | null,
@@ -1541,19 +946,14 @@ export type SessionState = {
 	phase: SessionPhase,
 	scenario?: Scenario | null,
 	call: Ulid | null,
-	/**  True while the demo/replay feed drives the session. */
 	demo: boolean,
-	/**  The microphone is being recorded (false = muted for this call; system audio is unaffected). */
 	mic_on?: boolean,
-	/**  What the user chose for this call: on / off / auto (auto = follow the call app's use of the microphone). */
 	mic_mode?: MicMode,
-	/**  Auto was chosen but cannot be detected here (whole-system source or no OS support): it records like "on". */
 	mic_auto_unsupported?: boolean,
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
 
-/**  Partial settings as a JSON merge patch (objects merge, arrays replace). */
 export type SettingsPatch = unknown;
 
 export type Settings_Deserialize = {
@@ -1569,10 +969,6 @@ export type Settings_Deserialize = {
 	overlay?: OverlaySettings,
 	capture?: CaptureSettings,
 	binds?: BindSpec_Deserialize[],
-	/**
-	 *  How long a modifier-only bind (hold Ctrl / Alt) must be held alone before it fires; 0 = at once.
-	 *  Keeps typing shortcuts (Ctrl+C, Shift+Alt) from triggering it. Applied clamped to 0..=3000.
-	 */
 	hold_delay_ms?: number,
 	stealth?: StealthSettings,
 	updates?: UpdateSettings,
@@ -1593,10 +989,6 @@ export type Settings_Serialize = {
 	overlay: OverlaySettings,
 	capture: CaptureSettings,
 	binds: BindSpec_Serialize[],
-	/**
-	 *  How long a modifier-only bind (hold Ctrl / Alt) must be held alone before it fires; 0 = at once.
-	 *  Keeps typing shortcuts (Ctrl+C, Shift+Alt) from triggering it. Applied clamped to 0..=3000.
-	 */
 	hold_delay_ms: number,
 	stealth: StealthSettings,
 	updates: UpdateSettings,
@@ -1610,53 +1002,31 @@ export type ShotItem = {
 	rel_path: string,
 	title: string,
 	caption: string,
-	/**  `manual` | `auto`. */
 	source: string,
 };
 
-/**
- *  One entry of the audio source picker (`source_list` / `source_list_installed`).
- *  `id` is what goes into `Target::App(id)` (bundle id on macOS, exe path on
- *  Windows) or the literal `"system"` for [`SourceKind::System`].
- */
 export type SourceInfo = {
 	id: string,
 	name: string,
 	bundle_id: string,
-	/**  Main process id, 0 when the app is not running. */
 	pid: number,
-	/**  Small PNG (<= 64 px) as base64 without the `data:` prefix. */
 	icon_png_b64: string | null,
 	producing_audio: boolean,
 	kind: SourceKind,
 };
 
-/**  Kind of an audio source in the picker. */
-export type SourceKind = "app" | 
-/**  Everything except our own process tree. */
-"system";
+export type SourceKind = "app" | "system";
 
-/**
- *  A clickable origin of a chunk: «Spec.pdf, p. 12» or «Weekly sync, 12:45».
- *  Clicking opens the call at `at_s`, or the document at `page` / `heading_path`.
- */
 export type SourceRef = {
 	kind: RefKind,
-	/**  Call id (`Call`, `Image`), document id (`Doc`) or folder id (`Instructions`). */
 	id: Ulid,
 	folder: FolderRef,
 	title: string,
-	/**  Offset into the call, seconds. */
 	at_s: number | null,
 	page: number | null,
 	heading_path: string[],
 	chunk_id: string | null,
-	/**  Came from the folder's pinned documents rather than from search. */
 	pinned: boolean,
-	/**
-	 *  Citation number of the document in this call's AI answers (`[n]` in the text); set only on
-	 *  the `llm://sources` event, stable for the whole call.
-	 */
 	cite?: number | null,
 };
 
@@ -1667,28 +1037,17 @@ export type StartOpts = {
 	system: Target | null,
 	mic: string | null,
 	demo: boolean,
-	/**
-	 *  Languages of this call (primary tags); `None` = the remembered/default set from settings.
-	 *  Limited to what the engine supports; stored in the call frontmatter.
-	 */
 	languages?: string[] | null,
 };
 
 export type StealthSettings = {
-	/**  Also exclude the main window from capture (off by default). */
 	hide_main?: boolean,
-	/**
-	 *  The overlay and the pill are VISIBLE to screen capture / sharing (off by default = excluded from
-	 *  capture). Applies to those two windows only; `hide_main` is separate. Old settings files lack the
-	 *  key and read as `false` (`#[serde(default)]`), so no schema bump is needed.
-	 */
 	overlay_capture_visible?: boolean,
 	verify_interval_ms?: number,
 };
 
 export type StealthStatus = { state: "verified" } | { state: "degraded"; reason: string } | { state: "unavailable"; reason: string };
 
-/**  `store://changed` payload. */
 export type StoreChange = {
 	kind: StoreChangeKind,
 	id: Ulid,
@@ -1697,19 +1056,11 @@ export type StoreChange = {
 
 export type StoreChangeKind = "created" | "updated" | "moved" | "trashed" | "restored" | "removed";
 
-/**  Audio stream identity. UI labels: «Я» / «Система». */
 export type Stream = "me" | "system";
 
-/**  Per-stream STT health for the debug page. */
 export type StreamDiag = {
 	stream: Stream,
-	/**
-	 *  Newest audio fed -> partial/final emitted by the engine (queue + compute),
-	 *  the part of word-to-screen the app controls. Algorithmic look-ahead of the
-	 *  model is on top (see `lookahead_ms` of `SttDiagnostics`).
-	 */
 	emit_lag: Percentiles,
-	/**  End of speech -> final emitted. */
 	final_lag: Percentiles,
 	backlog_ms: number,
 	restarts: number,
@@ -1730,7 +1081,6 @@ export type SttBenchmark = {
 	app_version: string,
 };
 
-/**  `stt_diagnostics` payload. */
 export type SttDiagnostics = {
 	engine: string,
 	lookahead_ms: number,
@@ -1738,27 +1088,20 @@ export type SttDiagnostics = {
 	corrected: number,
 	correction_skipped: number,
 	correction_lag: Percentiles,
-	/**  Compute backend of the local worker (`cpu`, `vulkan`, `metal`, ...); `None` for cloud engines. */
 	backend: string | null,
-	/**  The local worker runs on the CPU (no GPU backend): live text may lag. */
 	cpu_fallback: boolean,
 };
 
-/**  Engine failure surfaced through the sink (isolated per stream). */
 export type SttError = {
 	stream: Stream,
 	message: string,
-	/**  True when the engine host will restart the worker by itself. */
 	recoverable: boolean,
-	/**  Specific cause the UI can name (`CpuUnsupported`, `EngineLoadTimeout`); `None` for generic failures. */
 	code?: ErrorCode | null,
 };
 
-/**  One revision of one utterance. `stt://segment` payload. */
 export type SttEvent = {
 	stream: Stream,
 	utt: number,
-	/**  Revision of the same utterance (monotonic). */
 	rev: number,
 	kind: SttKind,
 	text: string,
@@ -1771,112 +1114,60 @@ export type SttEvent = {
 export type SttKind = "partial" | "final";
 
 export type SttSettings = {
-	/**  Engine id from `EngineRegistry`; empty = chosen by the hardware check. */
 	engine?: string,
-	/**  Default languages of a call (Settings «Языки созвона»). */
 	languages?: string[],
-	/**
-	 *  Languages of the last call the user chose explicitly in the call selector; empty = use `languages`.
-	 *  Changing the default in Settings clears it.
-	 */
 	last_languages?: string[],
 	vocab_hints?: string[],
-	/**  Phrases dropped by the hallucination filter (editable). */
 	hallucination_phrases?: string[],
-	/**  Cloud vendor when a cloud engine is selected (`soniox` | `deepgram`). */
 	cloud_vendor?: string,
-	/**  Re-transcribe finished utterances with Whisper in the background (local engines only). */
 	background_correction?: boolean,
-	/**
-	 *  Re-transcribe a call with Whisper large-v3-turbo as soon as the recording stops (needs
-	 *  `audio.keep_audio`). Folders may override: `FolderMeta.retx`. Default off.
-	 */
 	retranscribe_after?: boolean,
-	/**
-	 *  Re-transcribe through Deepgram's pre-recorded API instead of the local Whisper. Sends the
-	 *  call's audio to Deepgram (BYOK key in the keychain); never used for local-only folders.
-	 */
 	retranscribe_cloud?: boolean,
-	/**  Cached hardware benchmark: (engine id, RTF). */
 	benchmark?: SttBenchmark | null,
 };
 
-export type SttTier = 
-/**  Larger local model (accurate/streaming) should run comfortably. */
-"local_high" | 
-/**  Only a small local model is plausible. */
-"local_light" | 
-/**  Recommend cloud transcription. */
-"cloud";
+export type SttTier = "local_high" | "local_light" | "cloud";
 
-/**
- *  Post-call summary. The model picks the sections that fit the call (meeting, lecture, interview,
- *  broadcast, casual talk): they are all in `sections` and in `md`. `tasks` and `questions` (and
- *  `decisions`, `key_points`) are read from the sections of those names and are empty when the call had none.
- *  `md` is what is written into `## Summary` of the call file.
- */
 export type Summary = {
 	call: Ulid,
 	key_points: string[],
 	decisions: string[],
 	tasks: SummaryTask[],
 	questions: SummaryQuestion[],
-	/**  Every section in order, whatever its heading. */
 	sections?: SummarySection[],
 	md: string,
 	model: string,
-	/**  RFC 3339. */
 	generated_at: string,
 };
 
-/**  `summary://event` payload (separate from `llm://*`, which belongs to the overlay). */
-export type SummaryEvent = { type: "start"; call: Ulid } | 
-/**  A long call is summarised in parts: request `step` of an estimated `total` is starting. */
-{ type: "progress"; call: Ulid; step: number; total: number } | { type: "readable_progress"; call: Ulid; step: number; total: number } | 
-/**  Streamed Markdown of the summary body. */
-{ type: "delta"; call: Ulid; text: string } | { type: "done"; call: Ulid; summary: Summary } | { type: "error"; call: Ulid; error: AppError };
+export type SummaryEvent = { type: "start"; call: Ulid } | { type: "progress"; call: Ulid; step: number; total: number } | { type: "readable_progress"; call: Ulid; step: number; total: number } | { type: "delta"; call: Ulid; text: string } | { type: "done"; call: Ulid; summary: Summary } | { type: "error"; call: Ulid; error: AppError };
 
-/**  A question put to the user and how they answered («Мой ответ»). */
 export type SummaryQuestion = {
 	question: string,
 	my_answer: string | null,
 };
 
-/**
- *  One section of a summary as the model chose it for this kind of call (a lecture has topics, key ideas,
- *  terms; a meeting has the main points, decisions, tasks ...).
- */
 export type SummarySection = {
 	heading: string,
 	items: string[],
 };
 
-/**  A task from the call: who does what. */
 export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
 
-/**  Audio source selection types shared by audio, session and UI. */
-export type Target = 
-/**  Bundle id (macOS) or exe path (Windows). */
-{ kind: "app"; id: string } | { kind: "whole_system" };
+export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 
-/**  Prompt template. Lives in the *user* turn, never in the system prompt. */
 export type Template = {
 	id: string,
 	names: LocalizedName,
 	instruction: string,
 	needs_my_answer?: boolean,
 	vision?: boolean,
-	/**
-	 *  Per-template override of `llm.reasoning` for this Ask: `Some(true/false)` forces it on/off,
-	 *  `None` follows the global setting.
-	 */
 	reasoning?: boolean | null,
 };
 
-/**  `overlay://tone` payload: inputs of the adaptive CSS tokens. */
 export type Tone = {
 	tone: ToneKind,
 	rgb: string,
@@ -1886,27 +1177,13 @@ export type Tone = {
 	mv: string,
 	luma: number | null,
 	busy: number | null,
-	/**
-	 *  Minimum scrim opacity (0..1) that keeps WCAG 4.5:1 for the worst-case
-	 *  backdrop pixel. The UI scrim is `max(k * .85, scrim_min)`.
-	 */
 	scrim_min?: number | null,
-	/**
-	 *  F5: per-region tones (the region under the overlay split `cols` x `rows`,
-	 *  row-major, top-left first). `None` only from old senders; the UI then uses
-	 *  the global fields above for every region.
-	 */
 	grid?: ToneGrid | null,
 };
 
-/**
- *  Per-region tones under the overlay. Each cell is a full [`Tone`] with its own
- *  palette / scrim floor (its own `grid` is always `None`).
- */
 export type ToneGrid = {
 	cols: number,
 	rows: number,
-	/**  `cols * rows` entries, row-major. */
 	cells: Tone[],
 };
 
@@ -1914,7 +1191,6 @@ export type ToneKind = "dark" | "light" | "color";
 
 export type ToneMode = "auto" | "light" | "dark";
 
-/**  A line of the live transcript as kept by `TranscriptBuf`. */
 export type TranscriptLine = {
 	seq: number,
 	stream: Stream,
@@ -1923,15 +1199,12 @@ export type TranscriptLine = {
 	is_final: boolean,
 };
 
-/**  A folder that sits in the Trash with everything it contained (restorable as a whole). */
 export type TrashedFolder = {
 	id: Ulid,
 	title: string,
-	/**  RFC 3339 (UTC). */
 	deleted_at: string,
 	calls: number,
 	docs: number,
-	/**  The calls inside; the Trash list shows them under the folder, not on their own. */
 	call_ids: Ulid[],
 };
 
@@ -1944,18 +1217,12 @@ export type UiSettings = {
 	font_px?: number,
 };
 
-/**  ULID, serialized as its 26-char string. Identity of calls, folders, docs. */
 export type Ulid = string;
 
-export type UpdateErrorKind = 
-/**  Offline, server unreachable, no release found. */
-"network" | 
-/**  The package does not match the public key: it is never installed. */
-"signature" | "other";
+export type UpdateErrorKind = "network" | "signature" | "other";
 
 export type UpdateInfo = {
 	version: string,
-	/**  Excerpt of the release notes. */
 	notes: string | null,
 	date: string | null,
 };
@@ -1963,18 +1230,13 @@ export type UpdateInfo = {
 export type UpdatePhase = "idle" | "checking" | "available" | "downloading" | "ready" | "error";
 
 export type UpdateSettings = {
-	/**  The only automatic network call; on by default. */
 	check_daily?: boolean,
-	/**  RFC 3339 time of the last check. */
 	last_checked?: string | null,
-	/**  A version the user chose to skip: automatic checks stop offering it. */
 	skipped_version?: string | null,
-	/**  Download and install a found update without asking (still never during a recording). Off by default. */
 	auto_install?: boolean,
 };
 
 export type UpdateStatus = {
-	/**  False when this build has no update signing key: the updater is off and makes no requests. */
 	enabled: boolean,
 	current: string,
 	phase: UpdatePhase,
@@ -1982,9 +1244,7 @@ export type UpdateStatus = {
 	downloaded: number,
 	total: number | null,
 	error: UpdateErrorKind | null,
-	/**  A restart was requested while recording; it happens as soon as the recording ends. */
 	restart_pending: boolean,
-	/**  The last user action was refused because a recording is running. */
 	blocked_by_recording: boolean,
 	last_checked: string | null,
 };
@@ -1996,15 +1256,12 @@ export type Utterance = {
 	marker: boolean,
 };
 
-/**  `vault_open` / `vault_info` payload. */
 export type VaultInfo = {
-	/**  Absolute path of the open vault. */
 	path: string,
 };
 
 export type VaultSettings = {
 	path?: string,
-	/**  On-disk names of the reserved system folders. */
 	unsorted_dir?: string,
 	trash_dir?: string,
 };
