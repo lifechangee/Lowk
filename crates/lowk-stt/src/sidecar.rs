@@ -823,8 +823,15 @@ mod tests {
         let t0 = Instant::now();
         e.flush().unwrap();
         e.stop().unwrap();
-        assert!(t0.elapsed() < Duration::from_secs(4), "stop took {:?}", t0.elapsed());
-        assert!(sink.errors.lock().unwrap().is_empty(), "a forced stop is not a worker failure");
+        assert!(
+            t0.elapsed() < Duration::from_secs(4),
+            "stop took {:?}",
+            t0.elapsed()
+        );
+        assert!(
+            sink.errors.lock().unwrap().is_empty(),
+            "a forced stop is not a worker failure"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

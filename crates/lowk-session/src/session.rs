@@ -27,9 +27,17 @@ const BEHIND_SHOW_MS: u32 = 3_000;
 const BEHIND_HIDE_MS: u32 = 2_000;
 
 pub(crate) fn behind_state(prev: SttBehind, backlog_ms: u32, dropped: bool) -> SttBehind {
-    let limit = if prev.seconds > 0 { BEHIND_HIDE_MS } else { BEHIND_SHOW_MS };
+    let limit = if prev.seconds > 0 {
+        BEHIND_HIDE_MS
+    } else {
+        BEHIND_SHOW_MS
+    };
     SttBehind {
-        seconds: if backlog_ms >= limit { (backlog_ms + 500) / 1000 } else { 0 },
+        seconds: if backlog_ms >= limit {
+            (backlog_ms + 500) / 1000
+        } else {
+            0
+        },
         dropped: prev.dropped || dropped,
     }
 }
@@ -1115,8 +1123,11 @@ impl Inner {
                     .factory(&engine_id)
                     .map(|f| f.descriptor())
                     .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("no stt engine"))?;
-                Box::new(LazyEngine::new(desc, stream, Box::new(move || registry.create(&id, stream))))
-                    as Box<dyn SttEngine>
+                Box::new(LazyEngine::new(
+                    desc,
+                    stream,
+                    Box::new(move || registry.create(&id, stream)),
+                )) as Box<dyn SttEngine>
             } else {
                 self.deps.stt.create(&engine_id, stream)?
             };

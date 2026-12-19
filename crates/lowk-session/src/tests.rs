@@ -1992,7 +1992,11 @@ fn a_call_with_the_mic_off_creates_one_engine_and_the_mic_switched_on_later_gets
     }
     assert_eq!(created.load(std::sync::atomic::Ordering::SeqCst), 2);
     r.session.stop().unwrap();
-    assert_eq!(finals_of(&r, Stream::Me), 1, "the late microphone engine transcribes");
+    assert_eq!(
+        finals_of(&r, Stream::Me),
+        1,
+        "the late microphone engine transcribes"
+    );
 }
 
 #[test]
@@ -2059,7 +2063,13 @@ fn a_lagging_engine_publishes_how_far_the_transcript_is_behind() {
         }
         seen.get().is_some()
     });
-    assert_eq!(seen.get(), Some(SttBehind { seconds: 7, dropped: false }));
+    assert_eq!(
+        seen.get(),
+        Some(SttBehind {
+            seconds: 7,
+            dropped: false
+        })
+    );
     r.session.stop().unwrap();
 }
 
@@ -2073,5 +2083,15 @@ fn the_lag_notice_shows_at_3_s_and_hides_below_2_s() {
     assert_eq!(behind_state(shown, 2_100, false).seconds, 2);
     assert_eq!(behind_state(shown, 1_900, false).seconds, 0);
     assert!(behind_state(hidden, 0, true).dropped);
-    assert!(behind_state(SttBehind { seconds: 0, dropped: true }, 0, false).dropped);
+    assert!(
+        behind_state(
+            SttBehind {
+                seconds: 0,
+                dropped: true
+            },
+            0,
+            false
+        )
+        .dropped
+    );
 }

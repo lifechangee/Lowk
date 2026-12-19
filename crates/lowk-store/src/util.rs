@@ -29,7 +29,13 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
-        rename_with_retry(&tmp, path, |a, b| fs::rename(a, b), windows_file_in_use, RENAME_BACKOFF)
+        rename_with_retry(
+            &tmp,
+            path,
+            |a, b| fs::rename(a, b),
+            windows_file_in_use,
+            RENAME_BACKOFF,
+        )
     })();
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
