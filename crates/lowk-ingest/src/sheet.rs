@@ -1,7 +1,3 @@
-//! XLSX / CSV / TSV: one `<!-- p:N -->` unit per sheet, each sheet a Markdown table. Large sheets
-//! are cut into row chunks with the header repeated and a `### name (rows a-b)` sub-heading so the
-//! chunker never separates data from its column names. Row and column caps produce a
-//! `SheetTruncated` warning, never a silent cut.
 use crate::md::{failed, marker, sanitize, table, tidy, warn};
 use crate::text;
 use crate::{Limits, Progress};
@@ -15,11 +11,9 @@ pub struct Sheets {
     pub warnings: Vec<IngestWarning>,
 }
 
-/// One sheet already read into text cells.
 pub struct RawSheet {
     pub name: String,
     pub rows: Vec<Vec<String>>,
-    /// Source had more rows than we kept.
     pub rows_cut: Option<usize>,
     pub cols_cut: Option<usize>,
 }
@@ -93,8 +87,6 @@ fn has_content(rows: &[Vec<String>]) -> bool {
     rows.iter().any(|r| r.iter().any(|c| !c.trim().is_empty()))
 }
 
-// ---------------------------------------------------------------------------------------- CSV
-
 fn detect_delimiter(text: &str, hint_tab: bool) -> char {
     if hint_tab {
         return '\t';
@@ -116,8 +108,6 @@ fn detect_delimiter(text: &str, hint_tab: bool) -> char {
     best.0
 }
 
-/// RFC 4180-ish: quotes, doubled quotes, newlines inside quotes. Stops after `max_rows + 1` rows
-/// (+1 so truncation can be reported with a total count of at least that many).
 fn parse_csv(text: &str, delim: char, max_rows: usize, max_cols: usize) -> (Vec<Vec<String>>, bool, usize) {
     let mut rows: Vec<Vec<String>> = vec![];
     let mut row: Vec<String> = vec![];
@@ -203,13 +193,10 @@ pub fn convert_csv(path: &Path, lim: &Limits, progress: &mut Progress<'_>) -> Re
     )
 }
 
-// ---------------------------------------------------------------------------------------- XLSX
-
 fn fmt_float(f: f64) -> String {
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 {
         return format!("{}", f as i64);
     }
-    // Excel "General" shows 15 significant digits.
     let rounded: f64 = format!("{f:.14e}").parse().unwrap_or(f);
     rounded.to_string()
 }
@@ -232,7 +219,6 @@ fn fmt_cell(d: &Data) -> String {
                     format!("{y:04}-{mo:02}-{da:02} {h:02}:{mi:02}:{s:02}")
                 }
             } else {
-                // duration in days
                 fmt_float(dt.as_f64())
             }
         }
@@ -242,7 +228,6 @@ fn fmt_cell(d: &Data) -> String {
 }
 
 pub fn convert_xlsx(path: &Path, lim: &Limits, progress: &mut Progress<'_>) -> Result<Sheets> {
-    // Legacy / password protected Office files are OLE containers, not zip.
     let mut magic = [0u8; 8];
     {
         use std::io::Read;

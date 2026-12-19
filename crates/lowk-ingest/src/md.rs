@@ -1,12 +1,9 @@
-//! Markdown building blocks shared by the converters.
 use lowk_types::{AppError, ErrorCode, IngestWarning, IngestWarningCode};
 
-/// `<!-- p:N -->` page / slide / sheet marker (1-based).
 pub fn marker(n: u32) -> String {
     format!("<!-- p:{n} -->")
 }
 
-/// Typed error helper: `IngestFailed` with a format param and an English detail.
 pub fn failed(format: &str, detail: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::IngestFailed)
         .with_param("format", format)
@@ -17,9 +14,6 @@ pub fn warn(code: IngestWarningCode, page: Option<u32>, detail: Option<String>) 
     IngestWarning { code, page, detail }
 }
 
-/// Text that came from a document and goes into Markdown that the app parses (page markers) and
-/// that is later sent to a model: control characters out, `<!--` neutralised so document content
-/// can never forge a page marker or smuggle HTML comments. Unicode is left alone.
 pub fn sanitize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -43,9 +37,6 @@ fn cell_text(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Rows to a GFM table. The first row is the header. Rows are padded to the widest row; fully
-/// empty trailing columns and rows are dropped. Very wide tables (more than `WIDE` columns) become
-/// "column: value" lists, which both read and chunk better than an unreadable pipe table.
 pub fn table(rows: &[Vec<String>]) -> String {
     const WIDE: usize = 14;
     let mut rows: Vec<Vec<String>> = rows
@@ -99,12 +90,10 @@ pub fn table(rows: &[Vec<String>]) -> String {
     out
 }
 
-/// Number of letters and digits; the "is there real text" measure.
 pub fn alnum_count(s: &str) -> usize {
     s.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// Collapses runs of 3+ newlines to a blank line, trims, ends with a single newline.
 pub fn tidy(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut blank = 0;

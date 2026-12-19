@@ -1,6 +1,3 @@
-//! Corpus harness: every file listed in fixtures/ingest/MANIFEST.tsv either converts with the
-//! expected page count and key phrases, or fails with exactly the expected error. No file may end
-//! up as a silent empty document. Run: `cargo test -p lowk-ingest --features corpus`.
 #![cfg(feature = "corpus")]
 use lowk_ingest::*;
 use lowk_types::*;
@@ -12,9 +9,6 @@ fn corpus_matches_manifest() {
     check_dir(&dir);
 }
 
-/// The generated RU/EN legal corpus (tests/corpus, made by gen/make_corpus.py). Besides the manifest
-/// checks it measures extraction quality against `truth/<file>.txt`: word recall per file, printed
-/// as a table (`--nocapture`), with a floor of 0.97 for text formats and 0.85 for OCR.
 #[test]
 fn legal_corpus_extraction_quality() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
@@ -32,7 +26,6 @@ fn words(s: &str) -> std::collections::HashMap<String, u32> {
     m
 }
 
-/// Share of the reference words (with multiplicity) found in the extraction.
 fn word_recall(truth: &str, got: &str) -> f64 {
     let (t, g) = (words(truth), words(got));
     let total: u32 = t.values().sum();
@@ -94,8 +87,6 @@ fn check_dir(dir: &Path) {
                         r * 100.0
                     ));
                     if flags.contains("ocr") {
-                        // structure, not just words. Same number of paragraphs/clauses as the source
-                        // (no sentence broken across lines), and the clause numbers 1., 2., 3. ... in order.
                         let body: Vec<&str> =
                             d.md.lines()
                                 .filter(|l| !l.trim().is_empty() && !l.starts_with("<!--"))
@@ -163,7 +154,6 @@ fn check_dir(dir: &Path) {
     assert!(problems.is_empty(), "corpus problems:\n{}", problems.join("\n"));
 }
 
-/// Leading `N.` of every line, in order.
 fn clause_numbers(s: &str) -> Vec<u32> {
     s.lines()
         .filter_map(|l| {

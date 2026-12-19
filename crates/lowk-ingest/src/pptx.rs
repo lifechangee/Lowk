@@ -1,6 +1,3 @@
-//! PPTX to Markdown: one `<!-- p:N -->` unit per slide (in presentation order), title as `##`,
-//! body paragraphs as bullets by level, tables to GFM, speaker notes. Pictures are not read
-//! (`SlideImagesIgnored`).
 use crate::md::{alnum_count, marker, sanitize, table, tidy, warn};
 use crate::xml::{attr, walk, Archive, Ev};
 use crate::{Limits, Progress};
@@ -30,7 +27,6 @@ fn rels(xml: &[u8]) -> Result<HashMap<String, (String, String)>> {
     Ok(m)
 }
 
-/// Resolves `../notesSlides/x.xml` against `ppt/slides/`.
 fn resolve(base_dir: &str, target: &str) -> String {
     if let Some(t) = target.strip_prefix('/') {
         return t.to_string();
@@ -67,7 +63,6 @@ fn slide_order(z: &mut Archive) -> Result<Vec<String>> {
         })?;
     }
     if order.is_empty() {
-        // no usable presentation.xml: numeric order of slideN.xml
         let mut n: Vec<(u32, String)> = z
             .names()
             .into_iter()
@@ -94,7 +89,6 @@ struct Slide {
     has_pic: bool,
 }
 
-/// Text of one `<p:cSld>` tree: shapes in document order.
 fn parse_slide(xml: &[u8], notes_mode: bool) -> Result<Slide> {
     let mut s = Slide::default();
     let mut in_sp = false;
@@ -162,7 +156,6 @@ fn parse_slide(xml: &[u8], notes_mode: bool) -> Result<Slide> {
                                 }
                                 s.title.push_str(&text);
                             }
-                            // slide number, date, footer, header and thumbnail placeholders
                             Some("sldNum" | "dt" | "ftr" | "hdr" | "sldImg") => {}
                             Some("subTitle") => s.body.push(text),
                             Some(_) if notes_mode => s.body.push(text),
@@ -217,7 +210,6 @@ pub fn convert(path: &Path, lim: &Limits, progress: &mut Progress<'_>) -> Result
             .read(sp)?
             .ok_or_else(|| crate::md::failed("pptx", format!("{sp} is missing")))?;
         let s = parse_slide(&xml, false)?;
-        // notes via the slide's own relationships
         let mut notes = String::new();
         let (dir, file) = sp.rsplit_once('/').unwrap_or(("", sp));
         if let Some(r) = z.read(&format!("{dir}/_rels/{file}.rels"))? {

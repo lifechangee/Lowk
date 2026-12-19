@@ -1,10 +1,3 @@
-//! OCR text clean-up: reading order of recognised boxes and line merging for RU/EN.
-//! OCR engines return one string per visual line. Left as they are, a sentence wrapped across lines
-//! is split in the index and a numbered clause list loses its structure. `layout` orders boxes into
-//! rows; `reflow` joins mid-sentence breaks, removes line-end hyphenation and keeps every list item
-//! (`2.`, `3.1.`, `a)`, `-`) on a line of its own with its own number.
-
-/// One recognised text box; `y` is the vertical centre (larger = higher on the page), as in Vision.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) struct Obs {
     pub x: f64,
@@ -13,12 +6,10 @@ pub(crate) struct Obs {
     pub text: String,
 }
 
-/// Boxes to lines in reading order: rows by vertical centre (tolerant of boxes of different
-/// heights), left to right inside a row.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn layout(mut obs: Vec<Obs>) -> Vec<String> {
     obs.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(std::cmp::Ordering::Equal));
-    let mut rows: Vec<(f64, f64, Vec<Obs>)> = vec![]; // (centre, height, boxes)
+    let mut rows: Vec<(f64, f64, Vec<Obs>)> = vec![];
     for o in obs {
         match rows.last_mut() {
             Some((cy, ch, boxes)) if (*cy - o.y).abs() <= 0.5 * ch.min(o.h) => {
@@ -38,7 +29,6 @@ pub(crate) fn layout(mut obs: Vec<Obs>) -> Vec<String> {
         .collect()
 }
 
-/// Start of a numbered or bulleted item: `2.`, `3.1.`, `4)`, `a)`, `(5)`, `-`, `•`.
 fn is_item(line: &str) -> bool {
     let l = line.trim_start();
     let mut it = l.chars();
@@ -53,7 +43,6 @@ fn is_item(line: &str) -> bool {
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     if (1..=3).contains(&digits) {
         let mut after = &rest[digits..];
-        // 3.1.2. style
         while let Some(r) = after.strip_prefix('.') {
             let d = r.chars().take_while(char::is_ascii_digit).count();
             if d == 0 || d > 3 {
@@ -66,7 +55,6 @@ fn is_item(line: &str) -> bool {
         }
         return false;
     }
-    // a) б)
     let mut ch = rest.chars();
     matches!((ch.next(), ch.next(), ch.next()), (Some(a), Some(')'), Some(w)) if a.is_alphabetic() && w.is_whitespace())
 }
@@ -87,11 +75,9 @@ fn hyphen_break(line: &str) -> bool {
     matches!(r.next(), Some('-' | '\u{ad}' | '¬')) && r.next().is_some_and(char::is_alphabetic)
 }
 
-/// Merge OCR line breaks. Pure function of the text; the page width is estimated from the longest line.
 pub fn reflow(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let full = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
-    // (is_item, text)
     let mut blocks: Vec<(bool, String)> = vec![];
     let mut last_len = 0usize;
     for line in lines {
@@ -131,7 +117,6 @@ pub fn reflow(text: &str) -> String {
     let mut out = String::new();
     for (i, (item, b)) in blocks.iter().enumerate() {
         if i > 0 {
-            // items of one list stay on consecutive lines (one Markdown list); everything else is its own paragraph
             out.push_str(if *item && blocks[i - 1].0 { "\n" } else { "\n\n" });
         }
         out.push_str(b);
@@ -154,7 +139,6 @@ mod tests {
 
     #[test]
     fn rows_ignore_height_differences() {
-        // taller first box would sort above a lower neighbour with a plain top-edge comparison
         let l = layout(vec![
             obs(0.1, 0.80, 0.030, "Поставщик) и Акционерное"),
             obs(0.1, 0.84, 0.020, "Общество (далее"),

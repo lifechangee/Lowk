@@ -1,6 +1,3 @@
-//! DOCX to Markdown: headings (style names in any UI language, outline levels), lists (bullet or
-//! numbered, nested), tables to GFM, footnotes/endnotes, page markers where the file records page
-//! breaks. Pictures and charts are not read.
 use crate::md::{alnum_count, marker, sanitize, table, tidy, warn};
 use crate::xml::{attr, walk, Archive, Ev};
 use crate::Limits;
@@ -16,7 +13,6 @@ pub struct Docx {
 
 #[derive(Default)]
 struct Styles {
-    /// styleId -> heading level
     heading: HashMap<String, u8>,
 }
 
@@ -63,7 +59,6 @@ fn parse_styles(xml: &[u8]) -> Result<Styles> {
     Ok(s)
 }
 
-/// (numId, ilvl) -> ordered?
 fn parse_numbering(xml: &[u8]) -> Result<HashMap<(String, u32), bool>> {
     let mut abs_lvl: HashMap<(String, u32), bool> = HashMap::new();
     let mut num_abs: HashMap<String, String> = HashMap::new();
@@ -103,7 +98,6 @@ fn parse_numbering(xml: &[u8]) -> Result<HashMap<(String, u32), bool>> {
     Ok(out)
 }
 
-/// id -> text of footnotes / endnotes.
 fn parse_notes(xml: &[u8], prefix: &str) -> Result<Vec<(String, String)>> {
     let mut out = vec![];
     let (mut id, mut text, mut skip): (Option<String>, String, bool) = (None, String::new(), false);
@@ -173,7 +167,6 @@ pub fn convert(path: &Path, lim: &Limits) -> Result<Docx> {
         used_notes: Vec<String>,
         warnings: Vec<IngestWarning>,
         merged: bool,
-        // paragraph
         in_p: bool,
         in_ppr: bool,
         style: Option<String>,
@@ -182,7 +175,6 @@ pub fn convert(path: &Path, lim: &Limits) -> Result<Docx> {
         text: String,
         break_after: bool,
         break_before: bool,
-        // table
         tbl_depth: u32,
         rows: Vec<Vec<String>>,
         row: Vec<String>,
@@ -222,7 +214,6 @@ pub fn convert(path: &Path, lim: &Limits) -> Result<Docx> {
                     return true;
                 }
                 match n.as_str() {
-                    // duplicated text boxes: keep the modern branch only
                     "Fallback" => st.skip = 1,
                     "tbl" => {
                         st.tbl_depth += 1;
@@ -318,7 +309,6 @@ pub fn convert(path: &Path, lim: &Limits) -> Result<Docx> {
                                 .as_ref()
                                 .and_then(|s| {
                                     styles.heading.get(s).copied().or_else(|| {
-                                        // styles.xml may be absent: fall back to the style id itself
                                         heading_level_from_name(
                                             &s.replace("Heading", "heading ").replace("Title", "title"),
                                         )
@@ -342,7 +332,6 @@ pub fn convert(path: &Path, lim: &Limits) -> Result<Docx> {
                                     text.replace("  \n", " ")
                                 );
                                 if st.last_list {
-                                    // keep list items adjacent
                                     if let Some(last) = st.blocks.last_mut() {
                                         last.push('\n');
                                         last.push_str(&item);

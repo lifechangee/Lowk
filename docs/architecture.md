@@ -135,3 +135,11 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - Local-only policy: chunks of folders with `allow_cloud = false` are never embedded by a cloud embedder, and retrieval for such a folder never sends its query to one. The embedder id is stored with every vector; a change drops the vectors and re-embeds in the background while full-text search keeps working.
 - Chunks never cross a `lowk-image` / `lowk-qa` callout (those become their own chunks). The current call is excluded from retrieval (it is the live delta), and `qa` chunks are down-weighted.
 - The local embedder runs `llama-server --embedding` on a free loopback port and never goes through a proxy; its stderr tail goes to the log, never into the error shown to the user. Loading the model from a cold disk can take long, so the readiness wait is generous.
+
+### lowk-ingest
+
+- No silent fallbacks: a file either converts or fails with a typed `AppError`; findings that do not fail the file are warnings (`PagesSkipped`, `SheetTruncated`). Malformed input never panics: every converter runs behind `catch_unwind` as a last line of defence, and zip and XML readers are bounded.
+- OCR is a trait: Apple Vision on macOS, `Windows.Media.Ocr` on Windows (engine per installed language pack), a stub in tests; elsewhere image and scanned inputs fail with a typed error instead of empty text. The Windows OCR path is verified by compilation only (see OPEN.md).
+- Keynote has no open parser, so on macOS Keynote itself exports the deck; when it is missing or refuses, the file fails with `DocUnsupported` and an `export_to=pdf|pptx` hint, never an empty document. Password-protected OOXML files and legacy Office files are OLE containers and are rejected with a typed error.
+- Text files: encoding is detected (UTF-8/16 BOM, valid UTF-8, otherwise a statistical guess so Russian windows-1251 / KOI8-R / cp866 files read correctly). Markdown text from documents is escaped so it cannot forge a page marker or smuggle HTML comments.
+- Spreadsheets keep column names attached to rows so the chunker never separates data from its headers; row and column caps produce `SheetTruncated`.
