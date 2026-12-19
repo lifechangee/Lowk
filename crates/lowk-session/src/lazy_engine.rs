@@ -4,14 +4,18 @@ use std::sync::Arc;
 
 type Make = Box<dyn Fn() -> Result<Box<dyn SttEngine>> + Send>;
 
+enum State {
+    Idle,
+    Armed(SttConfig, Arc<dyn SttSink>),
+    Open(Box<dyn SttEngine>),
+    Failed,
+}
+
 pub(crate) struct LazyEngine {
     desc: EngineDescriptor,
     stream: Stream,
     make: Make,
-    cfg: Option<SttConfig>,
-    sink: Option<Arc<dyn SttSink>>,
-    inner: Option<Box<dyn SttEngine>>,
-    failed: bool,
+    state: State,
 }
 
 impl LazyEngine {
@@ -20,21 +24,14 @@ impl LazyEngine {
             desc,
             stream,
             make,
-            cfg: None,
-            sink: None,
-            inner: None,
-            failed: false,
+            state: State::Idle,
         }
     }
 
-    fn open(&mut self) -> Result<()> {
-        let (Some(cfg), Some(sink)) = (&self.cfg, &self.sink) else {
-            return Ok(());
-        };
+    fn open(&self, cfg: &SttConfig, sink: &Arc<dyn SttSink>) -> Result<Box<dyn SttEngine>> {
         let mut e = (self.make)()?;
         e.start(cfg, sink.clone())?;
-        self.inner = Some(e);
-        Ok(())
+        Ok(e)
     }
 }
 
@@ -43,46 +40,64 @@ impl SttEngine for LazyEngine {
         &self.desc
     }
     fn start(&mut self, cfg: &SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
-        self.cfg = Some(cfg.clone());
-        self.sink = Some(sink);
+        self.state = State::Armed(cfg.clone(), sink);
         Ok(())
     }
     fn push(&mut self, frame: &Frame16k) -> Result<()> {
-        if self.inner.is_none() && !self.failed {
-            if let Err(e) = self.open() {
-                self.failed = true;
-                if let Some(s) = &self.sink {
-                    s.error(SttError {
+        if let State::Armed(cfg, sink) = &self.state {
+            match self.open(cfg, sink) {
+                Ok(e) => self.state = State::Open(e),
+                Err(e) => {
+                    sink.error(SttError {
                         stream: self.stream,
                         message: format!("cannot start the speech engine: {e}"),
                         recoverable: false,
                         code: Some(ErrorCode::SttEngine),
                     });
+                    self.state = State::Failed;
+                    return Err(e);
                 }
-                return Err(e);
             }
         }
-        self.inner.as_mut().map_or(Ok(()), |e| e.push(frame))
+        match &mut self.state {
+            State::Open(e) => e.push(frame),
+            _ => Ok(()),
+        }
     }
     fn flush(&mut self) -> Result<()> {
-        self.inner.as_mut().map_or(Ok(()), |e| e.flush())
+        match &mut self.state {
+            State::Open(e) => e.flush(),
+            _ => Ok(()),
+        }
     }
     fn stop(&mut self) -> Result<()> {
-        self.inner.take().map_or(Ok(()), |mut e| e.stop())
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Open(mut e) => e.stop(),
+            _ => Ok(()),
+        }
     }
     fn backlog_ms(&self) -> u32 {
-        self.inner.as_ref().map_or(0, |e| e.backlog_ms())
+        self.open_engine().map_or(0, |e| e.backlog_ms())
     }
     fn lookahead_ms(&self) -> u32 {
-        self.inner.as_ref().map_or(0, |e| e.lookahead_ms())
+        self.open_engine().map_or(0, |e| e.lookahead_ms())
     }
     fn stats(&self) -> Option<StreamDiag> {
-        self.inner.as_ref().and_then(|e| e.stats())
+        self.open_engine().and_then(|e| e.stats())
     }
     fn is_ready(&self) -> bool {
-        self.inner.as_ref().is_none_or(|e| e.is_ready())
+        self.open_engine().is_none_or(|e| e.is_ready())
     }
     fn backend(&self) -> Option<String> {
-        self.inner.as_ref().and_then(|e| e.backend())
+        self.open_engine().and_then(|e| e.backend())
+    }
+}
+
+impl LazyEngine {
+    fn open_engine(&self) -> Option<&dyn SttEngine> {
+        match &self.state {
+            State::Open(e) => Some(e.as_ref()),
+            _ => None,
+        }
     }
 }

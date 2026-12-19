@@ -44,8 +44,8 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
     Ok(())
 }
 
-const RENAME_RETRIES: u32 = 8;
-const RENAME_BACKOFF: std::time::Duration = std::time::Duration::from_millis(25);
+const RENAME_RETRIES: u32 = 5;
+const RENAME_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
 
 fn windows_file_in_use(e: &std::io::Error) -> bool {
     cfg!(windows) && (e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32))

@@ -227,6 +227,7 @@ impl SidecarEngine {
         self
     }
 
+    #[cfg(test)]
     pub fn with_stop_deadline(mut self, d: Duration) -> Self {
         self.stop_deadline = Some(d);
         self
@@ -384,6 +385,9 @@ fn supervise(
 ) {
     let mut restarts = 0u32;
     loop {
+        if sh.stop_requested.load(Ordering::SeqCst) {
+            return;
+        }
         let mut child = match spawn_worker(&spec) {
             Ok(c) => c,
             Err(e) => {
@@ -404,6 +408,9 @@ fn supervise(
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         *sh.child.lock().unwrap() = Some(child);
+        if sh.stop_requested.load(Ordering::SeqCst) {
+            kill_child(&sh);
+        }
         let reader = {
             let sh = sh.clone();
             let sink = sink.clone();
@@ -810,7 +817,7 @@ mod tests {
             sink.clone(),
         )
         .unwrap();
-        for i in 0..600 {
+        for i in 0..(QUEUE_FRAMES as u64 + 50) {
             let _ = e.push(&Frame16k {
                 stream: Stream::Me,
                 t_mono_ns: i * 20_000_000,

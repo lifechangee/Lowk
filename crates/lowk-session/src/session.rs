@@ -22,26 +22,6 @@ const NS_PER_MS: u64 = 1_000_000;
 /// Journal -> `.md` cadence (call time).
 const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
-const BEHIND_POLL: Duration = Duration::from_secs(1);
-const BEHIND_SHOW_MS: u32 = 3_000;
-const BEHIND_HIDE_MS: u32 = 2_000;
-
-pub(crate) fn behind_state(prev: SttBehind, backlog_ms: u32, dropped: bool) -> SttBehind {
-    let limit = if prev.seconds > 0 {
-        BEHIND_HIDE_MS
-    } else {
-        BEHIND_SHOW_MS
-    };
-    SttBehind {
-        seconds: if backlog_ms >= limit {
-            (backlog_ms + 500) / 1000
-        } else {
-            0
-        },
-        dropped: prev.dropped || dropped,
-    }
-}
-
 /// How much of the transcript «Зафиксировать» keeps.
 pub const PIN_WINDOW_S: u32 = 60;
 
@@ -79,6 +59,8 @@ pub fn phase_allowed(from: SessionPhase, to: SessionPhase) -> bool {
             | (Stopping, Idle)
     )
 }
+
+pub(crate) mod engine_watch;
 
 type SharedEngine = Arc<Mutex<Box<dyn SttEngine>>>;
 type Engines = Arc<HashMap<Stream, SharedEngine>>;
@@ -1143,7 +1125,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
-        self.watch_engines(&engines);
+        engine_watch::spawn(self, &engines);
 
         // Background correction (engine #2): local engines only, never required.
         let local = self
@@ -1232,52 +1214,6 @@ impl Inner {
         )?;
         self.core().capture = Some(handle);
         Ok(id)
-    }
-
-    /// Publishes `AppEvent::SttLoading` while a local engine is still loading its model (a cold
-    fn watch_engines(self: &Arc<Self>, engines: &Engines) {
-        let me = Arc::downgrade(self);
-        let engines = Arc::downgrade(engines);
-        let spawned = std::thread::Builder::new()
-            .name("lowk-stt-loading".into())
-            .spawn(move || {
-                let mut shown = false;
-                let mut behind = SttBehind::default();
-                let mut checked: Option<Instant> = None;
-                loop {
-                    let (Some(i), Some(es)) = (me.upgrade(), engines.upgrade()) else {
-                        break;
-                    };
-                    let alive = i.core().engines.as_ref().is_some_and(|c| Arc::ptr_eq(c, &es));
-                    let loading = alive && !es.values().all(|e| e.lock().unwrap().is_ready());
-                    if loading != shown {
-                        shown = loading;
-                        i.core().stt_loading = loading;
-                        i.bus.emit(AppEvent::SttLoading(loading));
-                    }
-                    if alive && checked.is_none_or(|t| t.elapsed() >= BEHIND_POLL) {
-                        checked = Some(Instant::now());
-                        let (backlog_ms, dropped) = es.values().fold((0, false), |(b, d), e| {
-                            let e = e.lock().unwrap();
-                            let lost = e.stats().is_some_and(|s| s.dropped_frames > 0);
-                            (b.max(e.backlog_ms()), d || lost)
-                        });
-                        let next = behind_state(behind, backlog_ms, dropped);
-                        if next != behind {
-                            behind = next;
-                            i.bus.emit(AppEvent::SttBehind(next));
-                        }
-                    }
-                    if !alive {
-                        break;
-                    }
-                    drop((i, es));
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            });
-        if let Err(e) = spawned {
-            tracing::warn!(?e, "cannot watch the speech engines");
-        }
     }
 
     /// Stops capture, then flushes and stops the engines. The recorder stays
@@ -1422,13 +1358,17 @@ impl Inner {
         tracing::info!(ms = ms(), "call stop: audio capture stopped");
         if let Some(engines) = &engines {
             self.snapshot_diag(engines);
-            for (stream, e) in engines.iter() {
-                let mut e = e.lock().unwrap();
-                let _ = e.flush();
-                tracing::info!(ms = ms(), ?stream, "call stop: STT stream flushed");
-                let _ = e.stop();
-                tracing::info!(ms = ms(), ?stream, "call stop: STT worker stopped");
-            }
+            std::thread::scope(|sc| {
+                for (stream, e) in engines.iter() {
+                    sc.spawn(move || {
+                        let mut e = e.lock().unwrap();
+                        let _ = e.flush();
+                        tracing::info!(ms = ms(), ?stream, "call stop: STT stream flushed");
+                        let _ = e.stop();
+                        tracing::info!(ms = ms(), ?stream, "call stop: STT worker stopped");
+                    });
+                }
+            });
         }
         // Give outstanding corrections a moment, then keep whatever live text is left.
         let corr = self.core().corrector.take();
