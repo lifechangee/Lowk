@@ -3,6 +3,7 @@
 use crate::bus::EventBus;
 use crate::deps::{AskPhases, CallRecorder, HintRequest, SessionDeps};
 use crate::echo::EchoGuard;
+use crate::lazy_engine::LazyEngine;
 use crate::qa::{ClosedAnswer, QaOutput, QaTracker};
 use crate::replay::{rebase, Pacer, ReplayItem, ReplayKind, ReplaySource};
 use crate::transcript::{Applied, TranscriptBuf};
@@ -59,6 +60,8 @@ pub fn phase_allowed(from: SessionPhase, to: SessionPhase) -> bool {
     )
 }
 
+pub(crate) mod engine_watch;
+
 type SharedEngine = Arc<Mutex<Box<dyn SttEngine>>>;
 type Engines = Arc<HashMap<Stream, SharedEngine>>;
 type Rings = Arc<HashMap<Stream, Mutex<PcmRing>>>;
@@ -94,6 +97,7 @@ struct Core {
     /// Start of the transcript range the next Q&A covers (call-relative ns base).
     range_from: MonoNs,
     last_materialize: MonoNs,
+    materialize_failing: bool,
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
     /// Folder of the call being recorded (retrieval scope, local-only policy).
@@ -142,6 +146,7 @@ impl Core {
             llm_cursor: 0,
             range_from: 0,
             last_materialize: 0,
+            materialize_failing: false,
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
             folder: FolderRef::Unsorted,
@@ -1093,7 +1098,21 @@ impl Inner {
 
         let mut engines = HashMap::new();
         for stream in [Stream::Me, Stream::System] {
-            let mut eng = self.deps.stt.create(&engine_id, stream)?;
+            let mut eng = if stream == Stream::Me && !self.mic_on.load(Ordering::SeqCst) {
+                let registry = self.deps.stt.clone();
+                let id = engine_id.clone();
+                let desc = registry
+                    .factory(&engine_id)
+                    .map(|f| f.descriptor())
+                    .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("no stt engine"))?;
+                Box::new(LazyEngine::new(
+                    desc,
+                    stream,
+                    Box::new(move || registry.create(&id, stream)),
+                )) as Box<dyn SttEngine>
+            } else {
+                self.deps.stt.create(&engine_id, stream)?
+            };
             eng.start(
                 &SttConfig {
                     stream,
@@ -1106,7 +1125,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
-        self.watch_engine_loading(&engines);
+        engine_watch::spawn(self, &engines);
 
         // Background correction (engine #2): local engines only, never required.
         let local = self
@@ -1195,42 +1214,6 @@ impl Inner {
         )?;
         self.core().capture = Some(handle);
         Ok(id)
-    }
-
-    /// Publishes `AppEvent::SttLoading` while a local engine is still loading its model (a cold
-    /// start takes seconds). Captured audio is queued by the engine meanwhile, so nothing is lost
-    /// and the subtitles start the moment the model is up. Ends with the session.
-    fn watch_engine_loading(self: &Arc<Self>, engines: &Engines) {
-        if engines.values().all(|e| e.lock().unwrap().is_ready()) {
-            return;
-        }
-        let me = Arc::downgrade(self);
-        let engines = Arc::downgrade(engines);
-        let spawned = std::thread::Builder::new()
-            .name("lowk-stt-loading".into())
-            .spawn(move || {
-                let mut shown = false;
-                loop {
-                    let (Some(i), Some(es)) = (me.upgrade(), engines.upgrade()) else {
-                        break;
-                    };
-                    let alive = i.core().engines.as_ref().is_some_and(|c| Arc::ptr_eq(c, &es));
-                    let loading = alive && !es.values().all(|e| e.lock().unwrap().is_ready());
-                    if loading != shown {
-                        shown = loading;
-                        i.core().stt_loading = loading;
-                        i.bus.emit(AppEvent::SttLoading(loading));
-                    }
-                    if !alive {
-                        break;
-                    }
-                    drop((i, es));
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            });
-        if let Err(e) = spawned {
-            tracing::warn!(?e, "cannot watch engine loading");
-        }
     }
 
     /// Stops capture, then flushes and stops the engines. The recorder stays
@@ -1375,13 +1358,17 @@ impl Inner {
         tracing::info!(ms = ms(), "call stop: audio capture stopped");
         if let Some(engines) = &engines {
             self.snapshot_diag(engines);
-            for (stream, e) in engines.iter() {
-                let mut e = e.lock().unwrap();
-                let _ = e.flush();
-                tracing::info!(ms = ms(), ?stream, "call stop: STT stream flushed");
-                let _ = e.stop();
-                tracing::info!(ms = ms(), ?stream, "call stop: STT worker stopped");
-            }
+            std::thread::scope(|sc| {
+                for (stream, e) in engines.iter() {
+                    sc.spawn(move || {
+                        let mut e = e.lock().unwrap();
+                        let _ = e.flush();
+                        tracing::info!(ms = ms(), ?stream, "call stop: STT stream flushed");
+                        let _ = e.stop();
+                        tracing::info!(ms = ms(), ?stream, "call stop: STT worker stopped");
+                    });
+                }
+            });
         }
         // Give outstanding corrections a moment, then keep whatever live text is left.
         let corr = self.core().corrector.take();
@@ -1520,9 +1507,14 @@ impl Inner {
                 }
                 if ev.t_emit_ns >= c.last_materialize + MATERIALIZE_EVERY_NS {
                     c.last_materialize = ev.t_emit_ns;
-                    if let Some(r) = c.recorder.as_mut() {
-                        let _ = r.materialize();
+                    let failed = c.recorder.as_mut().and_then(|r| r.materialize().err());
+                    if let Some(err) = &failed {
+                        tracing::warn!(?err, "call file write failed");
                     }
+                    if failed.is_some() && !c.materialize_failing {
+                        out.events.push(AppEvent::Notice(ErrorCode::Io));
+                    }
+                    c.materialize_failing = failed.is_some();
                 }
             }
         }

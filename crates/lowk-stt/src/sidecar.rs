@@ -6,7 +6,7 @@ use crate::{SttConfig, SttEngine};
 use lowk_types::*;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,12 @@ pub const KIND_UTTERANCE: u8 = 3;
 const MAX_RESTARTS: u32 = 3;
 /// 20 s of 20 ms frames.
 const QUEUE_FRAMES: usize = 1000;
+const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
+const STOP_SLACK: Duration = Duration::from_secs(3);
+
+pub fn stop_grace(backlog_ms: u32) -> Duration {
+    (Duration::from_millis(u64::from(backlog_ms) * 3 / 2) + Duration::from_secs(5)).min(MAX_STOP_GRACE)
+}
 
 #[derive(Clone, Debug)]
 pub struct SidecarSpec {
@@ -155,6 +161,19 @@ struct Shared {
     alive: AtomicBool,
     /// Compute backend the worker reported in its `ready` event (empty until then).
     backend: Mutex<Option<String>>,
+    child: Mutex<Option<Child>>,
+    stop_requested: AtomicBool,
+}
+
+fn kill_child(sh: &Shared) -> Option<ExitStatus> {
+    let mut g = sh.child.lock().unwrap();
+    let c = g.as_mut()?;
+    let _ = c.kill();
+    c.wait().ok()
+}
+
+fn child_exited(sh: &Shared) -> Option<ExitStatus> {
+    sh.child.lock().unwrap().as_mut()?.try_wait().ok().flatten()
 }
 
 pub struct SidecarEngine {
@@ -166,8 +185,8 @@ pub struct SidecarEngine {
     tx: Option<SyncSender<Out>>,
     sup: Option<JoinHandle<()>>,
     sink: Option<Arc<dyn SttSink>>,
-    overflow_reported: bool,
     ready_timeout: Duration,
+    stop_deadline: Option<Duration>,
     /// Extra args appended after the spec args (language etc. from `SttConfig`).
     lang_arg: Mutex<Option<String>>,
 }
@@ -185,12 +204,14 @@ impl SidecarEngine {
                 ready: AtomicBool::new(false),
                 alive: AtomicBool::new(false),
                 backend: Mutex::new(None),
+                child: Mutex::new(None),
+                stop_requested: AtomicBool::new(false),
             }),
             tx: None,
             sup: None,
             sink: None,
-            overflow_reported: false,
             ready_timeout: READY_TIMEOUT,
+            stop_deadline: None,
             lang_arg: Mutex::new(None),
         }
     }
@@ -203,6 +224,12 @@ impl SidecarEngine {
     /// Overrides the readiness deadline ([`READY_TIMEOUT`]); tests use a short one.
     pub fn with_ready_timeout(mut self, d: Duration) -> Self {
         self.ready_timeout = d;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_stop_deadline(mut self, d: Duration) -> Self {
+        self.stop_deadline = Some(d);
         self
     }
 }
@@ -259,17 +286,6 @@ impl SttEngine for SidecarEngine {
             Ok(()) => Ok(()),
             Err(_) => {
                 self.shared.stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
-                if !self.overflow_reported {
-                    self.overflow_reported = true;
-                    if let Some(s) = &self.sink {
-                        s.error(SttError {
-                            stream: self.stream,
-                            message: "stt backlog: dropping audio".into(),
-                            recoverable: true,
-                            code: None,
-                        });
-                    }
-                }
                 Err(AppError::new(ErrorCode::SttBacklog))
             }
         }
@@ -277,16 +293,28 @@ impl SttEngine for SidecarEngine {
 
     fn flush(&mut self) -> Result<()> {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Out::Flush);
+            let _ = tx.try_send(Out::Flush);
         }
         Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Out::Stop);
+            let _ = tx.try_send(Out::Stop);
         }
         if let Some(h) = self.sup.take() {
+            let deadline = Instant::now()
+                + self
+                    .stop_deadline
+                    .unwrap_or_else(|| stop_grace(self.backlog_ms()) + STOP_SLACK);
+            while !h.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !h.is_finished() {
+                tracing::warn!(stream = ?self.stream, "stt worker did not stop in time: killing it");
+                self.shared.stop_requested.store(true, Ordering::SeqCst);
+                kill_child(&self.shared);
+            }
             let _ = h.join();
         }
         self.sink = None;
@@ -357,6 +385,9 @@ fn supervise(
 ) {
     let mut restarts = 0u32;
     loop {
+        if sh.stop_requested.load(Ordering::SeqCst) {
+            return;
+        }
         let mut child = match spawn_worker(&spec) {
             Ok(c) => c,
             Err(e) => {
@@ -376,6 +407,10 @@ fn supervise(
         let mut timed_out = false;
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
+        *sh.child.lock().unwrap() = Some(child);
+        if sh.stop_requested.load(Ordering::SeqCst) {
+            kill_child(&sh);
+        }
         let reader = {
             let sh = sh.clone();
             let sink = sink.clone();
@@ -451,26 +486,21 @@ fn supervise(
             }
         }
         drop(stdin);
-        if stopping {
-            // let the worker finalize and print the last events
+        if stopping || sh.stop_requested.load(Ordering::SeqCst) {
+            let grace = stop_grace(sh.stats.backlog_ms());
             let t0 = Instant::now();
-            while sh.alive.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(5) {
+            while sh.alive.load(Ordering::SeqCst) && t0.elapsed() < grace {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_child(&sh);
             let _ = reader.join();
             return;
         }
         // crashed or hung up
         let exit = if timed_out {
-            let _ = child.kill();
-            child.wait().ok()
+            kill_child(&sh)
         } else {
-            // already gone or hung up on us; do not wait forever for a worker that still runs
-            let st = child.try_wait().ok().flatten();
-            let _ = child.kill();
-            st.or_else(|| child.wait().ok())
+            child_exited(&sh).or_else(|| kill_child(&sh))
         };
         let _ = reader.join();
         restarts += 1;
@@ -738,6 +768,75 @@ mod tests {
         );
         assert!(!errs[0].recoverable);
         e.stop().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stop_grace_follows_the_backlog_with_a_ceiling() {
+        assert_eq!(stop_grace(0), Duration::from_secs(5));
+        assert_eq!(stop_grace(60_000), Duration::from_secs(95));
+        assert_eq!(stop_grace(u32::MAX), MAX_STOP_GRACE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_returns_in_time_when_the_worker_never_reads_its_input() {
+        let dir = std::env::temp_dir().join(format!("lowk-sidecar-stuck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("w.sh");
+        std::fs::write(&script, "#!/bin/sh\necho '{\"ev\":\"ready\"}'\nexec sleep 60\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let desc = EngineDescriptor {
+            id: "t".into(),
+            name: "t".into(),
+            kind: EngineKind::Local,
+            languages: vec![],
+            streaming: StreamingMode::Native,
+            size_mb: 0,
+            license: "".into(),
+        };
+        let mut e = SidecarEngine::new(
+            desc,
+            Stream::Me,
+            SidecarSpec {
+                exe: script,
+                args: vec![],
+                nice: 0,
+            },
+            0,
+        )
+        .with_stop_deadline(Duration::from_millis(500));
+        let sink = arc_sink();
+        e.start(
+            &SttConfig {
+                stream: Stream::Me,
+                langs: vec![],
+                vocab_hints: vec![],
+            },
+            sink.clone(),
+        )
+        .unwrap();
+        for i in 0..(QUEUE_FRAMES as u64 + 50) {
+            let _ = e.push(&Frame16k {
+                stream: Stream::Me,
+                t_mono_ns: i * 20_000_000,
+                pcm: vec![0.1; 320],
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let t0 = Instant::now();
+        e.flush().unwrap();
+        e.stop().unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_secs(4),
+            "stop took {:?}",
+            t0.elapsed()
+        );
+        assert!(
+            sink.errors.lock().unwrap().is_empty(),
+            "a forced stop is not a worker failure"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

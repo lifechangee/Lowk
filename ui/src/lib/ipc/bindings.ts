@@ -347,7 +347,7 @@ export type AppEvent_Deserialize = { type: "stt"; data: SttEvent } | { type: "se
 /**  Model download / verification progress. */
 { type: "engine_progress"; data: EngineProgress } | 
 /**  The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back. */
-{ type: "audio_notice"; data: AudioNotice } | 
+{ type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | 
 /**  A document moved through ingest (`doc://progress`). */
 { type: "ingest"; data: IngestProgress } | 
 /**  Index counters / semantic state changed (`index://status`). */
@@ -373,7 +373,7 @@ export type AppEvent_Serialize = { type: "stt"; data: SttEvent } | { type: "sess
 /**  Model download / verification progress. */
 { type: "engine_progress"; data: EngineProgress } | 
 /**  The captured app's audio vanished and could not be re-acquired in ~3 s (S5), or came back. */
-{ type: "audio_notice"; data: AudioNotice } | 
+{ type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | 
 /**  A document moved through ingest (`doc://progress`). */
 { type: "ingest"; data: IngestProgress } | 
 /**  Index counters / semantic state changed (`index://status`). */
@@ -1713,9 +1713,15 @@ export type StreamDiag = {
 	final_lag: Percentiles,
 	backlog_ms: number,
 	restarts: number,
+	dropped_frames: number,
 };
 
 export type StreamingMode = "native" | "pseudo";
+
+export type SttBehind = {
+	seconds: number,
+	dropped: boolean,
+};
 
 export type SttBenchmark = {
 	engine: string,

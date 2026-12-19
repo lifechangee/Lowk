@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import Answer from './Answer.svelte';
 import { BAND_PX, GRID_COLS, GRID_ROWS, PRESETS, blockTone, scrimRowGradient, scrimRowStyle, textGradient, kFromTransparency, menuRgb, normalizeRgb, parseGrid, toneToVars, varsToStyle, type ToneEvent } from './tone';
 import { OverlayStore, formatElapsed, splitBold } from './store.svelte';
+import { ot } from './i18n';
 import { plainAnswer } from './clipboard';
 import { myAnswerView } from './my-answer';
 
@@ -235,6 +236,16 @@ describe('S5 audio notice', () => {
     }
     const s = new OverlayStore();
     expect(s.audioLost).toBe(false);
+  });
+});
+
+describe('transcript lag ping', () => {
+  it('is hidden by default and named in both languages', () => {
+    const s = new OverlayStore();
+    expect([s.sttBehind, s.sttDropped]).toEqual([0, false]);
+    expect(ot('overlay.pingShort', 'ru', { n: 12 })).toBe('⏱ 12 с');
+    expect(ot('overlay.pingTitle', 'en', { n: 12 })).toBe('Transcript is 12 s behind');
+    expect(readFileSync(new URL('./Header.svelte', import.meta.url), 'utf8')).toContain('store.sttBehind');
   });
 });
 

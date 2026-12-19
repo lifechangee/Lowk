@@ -31,12 +31,44 @@ pub fn registry() -> EngineRegistry {
     reg
 }
 
-/// Whisper large-v3-turbo corrector, built on first `start` so a model installed after
-/// the app launched is picked up; inert while the worker or the model is missing.
-#[derive(Default)]
-pub struct LazyCorrector(parking_lot::Mutex<Option<Arc<dyn Corrector>>>);
+pub struct LazyCorrector {
+    settings: Arc<dyn SettingsStore>,
+    built: parking_lot::Mutex<Option<(String, Arc<dyn Corrector>)>>,
+}
 
-fn build_corrector() -> Option<Arc<dyn Corrector>> {
+impl LazyCorrector {
+    pub fn new(settings: Arc<dyn SettingsStore>) -> Self {
+        Self {
+            settings,
+            built: parking_lot::Mutex::new(None),
+        }
+    }
+
+    fn current(&self) -> Option<Arc<dyn Corrector>> {
+        self.built.lock().as_ref().map(|(_, c)| c.clone())
+    }
+}
+
+pub(crate) fn vocab_prompt(hints: &[String]) -> String {
+    hints.join(", ").chars().take(220).collect()
+}
+
+fn corrector_args(model: &std::path::Path, prompt: &str) -> Vec<String> {
+    let mut args = vec![
+        "correct".to_string(),
+        "--model".into(),
+        model.to_string_lossy().into_owned(),
+        "--threads".into(),
+        "2".into(),
+    ];
+    if !prompt.trim().is_empty() {
+        args.push("--prompt".into());
+        args.push(prompt.into());
+    }
+    args
+}
+
+fn build_corrector(prompt: &str) -> Option<Arc<dyn Corrector>> {
     let store = ModelStore::default_location()?;
     let exe = local::find_worker()?;
     if !local::whisper_installed(&store) {
@@ -45,25 +77,23 @@ fn build_corrector() -> Option<Arc<dyn Corrector>> {
     let model = store.path(local::WHISPER_ID, local::WHISPER_FILE);
     Some(Arc::new(WhisperCorrector::new(SidecarSpec {
         exe,
-        args: vec![
-            "correct".into(),
-            "--model".into(),
-            model.to_string_lossy().into_owned(),
-            "--threads".into(),
-            "2".into(),
-        ],
+        args: corrector_args(&model, prompt),
         nice: 15,
     })))
 }
 
 impl Corrector for LazyCorrector {
     fn start(&self) -> Result<()> {
-        let mut g = self.0.lock();
-        if g.is_none() {
-            *g = build_corrector();
+        let prompt = vocab_prompt(&self.settings.get().stt.vocab_hints);
+        let mut g = self.built.lock();
+        if g.as_ref().is_none_or(|(p, _)| *p != prompt) {
+            if let Some((_, old)) = g.take() {
+                old.stop(std::time::Duration::ZERO);
+            }
+            *g = build_corrector(&prompt).map(|c| (prompt, c));
         }
         match g.as_ref() {
-            Some(c) => c.start(),
+            Some((_, c)) => c.start(),
             None => Err(AppError::new(ErrorCode::NotFound).with_detail("correction model")),
         }
     }
@@ -73,22 +103,18 @@ impl Corrector for LazyCorrector {
         sink: Arc<dyn lowk_stt::CorrectionSink>,
         backlog: u32,
     ) -> bool {
-        let c = self.0.lock().clone();
-        c.is_some_and(|c| c.submit(job, sink, backlog))
+        self.current().is_some_and(|c| c.submit(job, sink, backlog))
     }
     fn pending(&self) -> usize {
-        self.0.lock().as_ref().map_or(0, |c| c.pending())
+        self.current().map_or(0, |c| c.pending())
     }
     fn stop(&self, wait: std::time::Duration) {
-        let c = self.0.lock().clone();
-        if let Some(c) = c {
+        if let Some(c) = self.current() {
             c.stop(wait);
         }
     }
     fn stats(&self) -> (u32, u32, Percentiles) {
-        self.0
-            .lock()
-            .as_ref()
+        self.current()
             .map_or((0, 0, Percentiles::default()), |c| c.stats())
     }
 }
@@ -389,6 +415,17 @@ impl AppState {
 #[cfg(test)]
 mod install_wait_tests {
     use super::*;
+
+    #[test]
+    fn the_live_corrector_gets_the_vocabulary_hints_as_its_prompt() {
+        let model = std::path::Path::new("m.bin");
+        let prompt = vocab_prompt(&["Lowk".to_string(), "Нейрон".to_string()]);
+        let args = corrector_args(model, &prompt);
+        let at = args.iter().position(|a| a == "--prompt").unwrap();
+        assert_eq!(args[at + 1], "Lowk, Нейрон");
+        assert!(!corrector_args(model, "").contains(&"--prompt".to_string()));
+        assert_eq!(vocab_prompt(&["я".repeat(300)]).chars().count(), 220);
+    }
 
     #[test]
     fn a_waiter_on_a_cancelled_generation_returns_cancelled_instead_of_starting_again() {

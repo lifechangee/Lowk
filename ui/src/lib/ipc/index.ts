@@ -21,6 +21,8 @@ export const EVENTS = {
   sttError: 'stt://error',
   sttLoading: 'stt://loading',
   audioNotice: 'audio://notice',
+  sttBehind: 'stt://behind',
+  appNotice: 'app://notice',
   engineProgress: 'engine://progress',
   myAnswer: 'qa://my-answer',
 } as const;

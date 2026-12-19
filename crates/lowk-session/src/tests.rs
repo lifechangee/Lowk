@@ -1948,3 +1948,169 @@ fn a_screenshot_only_question_is_saved_with_the_screenshot_origin() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].1, Some(QaOrigin::Screenshot));
 }
+
+struct CountingFactory(Arc<std::sync::atomic::AtomicUsize>);
+impl lowk_stt::SttEngineFactory for CountingFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lowk_stt::FakeEngineFactory.create(stream)
+    }
+    fn assets(&self) -> Vec<lowk_stt::DownloadSpec> {
+        vec![]
+    }
+}
+
+fn counting_rig(mic_off: bool) -> (Rig, Arc<std::sync::atomic::AtomicUsize>) {
+    let created = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = created.clone();
+    let r = rig(move |d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(CountingFactory(c)));
+        d.stt = Arc::new(reg);
+        if mic_off {
+            d.folder_mic = Arc::new(|_| MicPreset::Off);
+        }
+    });
+    (r, created)
+}
+
+#[test]
+fn a_call_with_the_mic_off_creates_one_engine_and_the_mic_switched_on_later_gets_its_own() {
+    let (r, created) = counting_rig(true);
+    r.session.start(opts(false)).unwrap();
+    assert_eq!(created.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    r.session.set_mic_enabled(true).unwrap();
+    for i in 0..25 {
+        r.audio.push_frame(frame(Stream::Me, 5_000 + i));
+    }
+    assert_eq!(created.load(std::sync::atomic::Ordering::SeqCst), 2);
+    r.session.stop().unwrap();
+    assert_eq!(
+        finals_of(&r, Stream::Me),
+        1,
+        "the late microphone engine transcribes"
+    );
+}
+
+#[test]
+fn a_call_with_the_mic_on_creates_both_engines_at_start() {
+    let (r, created) = counting_rig(false);
+    r.session.start(opts(false)).unwrap();
+    assert_eq!(created.load(std::sync::atomic::Ordering::SeqCst), 2);
+    r.session.stop().unwrap();
+}
+
+struct Behind(lowk_stt::FakeEngine, bool);
+impl lowk_stt::SttEngine for Behind {
+    fn descriptor(&self) -> &EngineDescriptor {
+        self.0.descriptor()
+    }
+    fn start(&mut self, cfg: &lowk_stt::SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
+        self.0.start(cfg, sink)
+    }
+    fn push(&mut self, frame: &Frame16k) -> Result<()> {
+        self.0.push(frame)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.0.flush()
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.0.stop()
+    }
+    fn backlog_ms(&self) -> u32 {
+        7_400
+    }
+    fn is_ready(&self) -> bool {
+        self.1
+    }
+}
+struct BehindFactory(bool);
+impl lowk_stt::SttEngineFactory for BehindFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        Ok(Box::new(Behind(lowk_stt::FakeEngine::new(stream), self.0)))
+    }
+    fn assets(&self) -> Vec<lowk_stt::DownloadSpec> {
+        vec![]
+    }
+}
+
+#[test]
+fn a_lagging_engine_publishes_how_far_the_transcript_is_behind() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(BehindFactory(true)));
+        d.stt = Arc::new(reg);
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let seen = std::cell::Cell::new(None);
+    wait_for("the lag notice", || {
+        if seen.get().is_none() {
+            seen.set(rx.try_iter().find_map(|e| match e {
+                AppEvent::SttBehind(b) => Some(b),
+                _ => None,
+            }));
+        }
+        seen.get().is_some()
+    });
+    assert_eq!(
+        seen.get(),
+        Some(SttBehind {
+            seconds: 7,
+            dropped: false
+        })
+    );
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn the_lag_notice_shows_at_3_s_and_hides_below_2_s() {
+    use crate::session::engine_watch::behind_state;
+    let hidden = SttBehind::default();
+    assert_eq!(behind_state(hidden, 2_900, false).seconds, 0);
+    let shown = behind_state(hidden, 3_000, false);
+    assert_eq!(shown.seconds, 3);
+    assert_eq!(behind_state(shown, 2_100, false).seconds, 2);
+    assert_eq!(behind_state(shown, 1_900, false).seconds, 0);
+    assert!(behind_state(hidden, 0, true).dropped);
+    assert!(
+        behind_state(
+            SttBehind {
+                seconds: 0,
+                dropped: true
+            },
+            0,
+            false
+        )
+        .dropped
+    );
+}
+
+#[test]
+fn no_lag_ping_while_the_model_is_still_loading() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(BehindFactory(false)));
+        d.stt = Arc::new(reg);
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    std::thread::sleep(Duration::from_millis(1_400));
+    let events: Vec<AppEvent> = rx.try_iter().collect();
+    assert!(events.contains(&AppEvent::SttLoading(true)));
+    assert!(!events.iter().any(|e| matches!(e, AppEvent::SttBehind(_))));
+    r.session.stop().unwrap();
+}

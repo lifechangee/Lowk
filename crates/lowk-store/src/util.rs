@@ -29,13 +29,45 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
-        fs::rename(&tmp, path)
+        rename_with_retry(
+            &tmp,
+            path,
+            |a, b| fs::rename(a, b),
+            windows_file_in_use,
+            RENAME_BACKOFF,
+        )
     })();
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
     }
     Ok(())
+}
+
+const RENAME_RETRIES: u32 = 5;
+const RENAME_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
+
+fn windows_file_in_use(e: &std::io::Error) -> bool {
+    cfg!(windows) && (e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32))
+}
+
+fn rename_with_retry(
+    from: &Path,
+    to: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    retryable: impl Fn(&std::io::Error) -> bool,
+    backoff: std::time::Duration,
+) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match rename(from, to) {
+            Err(e) if attempt < RENAME_RETRIES && retryable(&e) => {
+                attempt += 1;
+                std::thread::sleep(backoff * attempt);
+            }
+            done => return done,
+        }
+    }
 }
 
 const RESERVED: [&str; 22] = [
@@ -143,7 +175,11 @@ pub(crate) fn file_stamp_existing(started: &str, offset_secs: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_stamp, file_stamp_existing};
+    use super::{file_stamp, file_stamp_existing, rename_with_retry, RENAME_RETRIES};
+    use std::cell::Cell;
+    use std::io::{Error, ErrorKind};
+    use std::path::Path;
+    use std::time::Duration;
 
     #[test]
     fn filename_stamp_uses_fixed_local_offset() {
@@ -152,5 +188,34 @@ mod tests {
             file_stamp_existing("2026-11-04T17:18:00Z", 3 * 60 * 60),
             "2026-11-04 2018"
         );
+    }
+
+    #[test]
+    fn rename_is_retried_while_the_error_is_transient_and_then_gives_up() {
+        let calls = Cell::new(0);
+        let flaky = |_: &Path, _: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err(Error::from(ErrorKind::PermissionDenied))
+            } else {
+                Ok(())
+            }
+        };
+        let retry = |e: &Error| e.kind() == ErrorKind::PermissionDenied;
+        let p = Path::new("x");
+        assert!(rename_with_retry(p, p, flaky, retry, Duration::ZERO).is_ok());
+        assert_eq!(calls.get(), 3);
+
+        calls.set(0);
+        let always = |_: &Path, _: &Path| {
+            calls.set(calls.get() + 1);
+            Err(Error::from(ErrorKind::PermissionDenied))
+        };
+        assert!(rename_with_retry(p, p, always, retry, Duration::ZERO).is_err());
+        assert_eq!(calls.get(), RENAME_RETRIES + 1);
+
+        calls.set(0);
+        assert!(rename_with_retry(p, p, always, |_| false, Duration::ZERO).is_err());
+        assert_eq!(calls.get(), 1);
     }
 }

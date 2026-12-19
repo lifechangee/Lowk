@@ -62,8 +62,7 @@ impl RetxEngines for SystemRetxEngines {
                     "--threads".into(),
                     "4".into(),
                 ];
-                // the user's vocabulary biases Whisper towards names and terms
-                let prompt: String = vocab.join(", ").chars().take(220).collect();
+                let prompt = crate::engines::vocab_prompt(vocab);
                 if !prompt.trim().is_empty() {
                     args.push("--prompt".into());
                     args.push(prompt);

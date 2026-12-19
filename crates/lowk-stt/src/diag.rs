@@ -80,6 +80,7 @@ impl StreamStats {
             final_lag: self.final_lag.percentiles(),
             backlog_ms: self.backlog_ms(),
             restarts: self.restarts.load(Ordering::Relaxed),
+            dropped_frames: self.dropped_frames.load(Ordering::Relaxed),
         }
     }
 }

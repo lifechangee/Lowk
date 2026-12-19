@@ -136,6 +136,8 @@ pub mod events {
     pub const STT_LOADING: &str = "stt://loading";
     /// Payload `{ "kind": "target_lost" | "target_restored" }`.
     pub const AUDIO_NOTICE: &str = "audio://notice";
+    pub const STT_BEHIND: &str = "stt://behind";
+    pub const APP_NOTICE: &str = "app://notice";
     pub const QA_MY_ANSWER: &str = "qa://my-answer";
     pub const SESSION_STATE: &str = "session://state";
     pub const INDICATOR_STATE: &str = "indicator://state";

@@ -139,7 +139,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     }
     let engines = Arc::new(crate::engines::registry());
     deps.stt = engines.clone();
-    deps.corrector = Some(Arc::new(crate::engines::LazyCorrector::default()));
+    deps.corrector = Some(Arc::new(crate::engines::LazyCorrector::new(settings.clone())));
     deps.default_engine = engines.recommended(
         &lowk_platform::hw::probe_report(),
         &settings.get().stt.cloud_vendor,
