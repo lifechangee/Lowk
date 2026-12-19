@@ -128,6 +128,7 @@ impl Win {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
         w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
         prevent_panel_activation(&**w);
         let p = self.panel();
         p.setFloatingPanel(true);

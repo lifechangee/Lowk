@@ -44,22 +44,6 @@ pub fn resolve(requested: Option<&[String]>, default: &[String], supported: &[St
     r
 }
 
-pub fn system_default(locale: &str, supported: &[String]) -> Vec<String> {
-    let sys = primary(locale);
-    let ok = |c: &str| supported.is_empty() || supported.iter().any(|s| s == c);
-    let mut v = Vec::new();
-    if !sys.is_empty() && ok(&sys) {
-        v.push(sys.clone());
-    }
-    if sys != "en" && ok("en") {
-        v.push("en".into());
-    }
-    if v.is_empty() {
-        v.push("en".into());
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,15 +72,5 @@ mod tests {
         assert_eq!(resolve(Some(&s(&["xx"])), &s(&["ru"]), &sup), s(&["ru"]));
         assert_eq!(resolve(Some(&[]), &s(&["xx"]), &sup), s(&["en"]));
         assert_eq!(resolve(Some(&s(&["xx"])), &s(&["yy"]), &[]), s(&["xx"]));
-    }
-
-    #[test]
-    fn system_default_is_system_plus_english() {
-        let sup = engine_codes();
-        assert_eq!(system_default("ru_RU.UTF-8", &sup), s(&["ru", "en"]));
-        assert_eq!(system_default("en-US", &sup), s(&["en"]));
-        assert_eq!(system_default("de", &sup), s(&["de", "en"]));
-        assert_eq!(system_default("sw-KE", &sup), s(&["en"]));
-        assert_eq!(system_default("nb-NO", &sup), s(&["no", "en"]));
     }
 }

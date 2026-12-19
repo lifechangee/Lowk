@@ -75,7 +75,7 @@ See [testing.md](testing.md). Licensing: the project is AGPL-3.0-or-later; depen
 
 ## Design notes
 
-Rules that used to live as code comments. Each one exists because of a failure or an OS limit.
+Invariants and OS limits that shape the code.
 
 ### lowk-types
 
@@ -139,7 +139,7 @@ Rules that used to live as code comments. Each one exists because of a failure o
 ### lowk-ingest
 
 - No silent fallbacks: a file either converts or fails with a typed `AppError`; findings that do not fail the file are warnings (`PagesSkipped`, `SheetTruncated`). Malformed input never panics: every converter runs behind `catch_unwind` as a last line of defence, and zip and XML readers are bounded.
-- OCR is a trait: Apple Vision on macOS, `Windows.Media.Ocr` on Windows (engine per installed language pack), a stub in tests; elsewhere image and scanned inputs fail with a typed error instead of empty text. The Windows OCR path is verified by compilation only (see OPEN.md).
+- OCR is a trait: Apple Vision on macOS, `Windows.Media.Ocr` on Windows (engine per installed language pack), a stub in tests; elsewhere image and scanned inputs fail with a typed error instead of empty text. The Windows OCR path is verified by compilation only.
 - Keynote has no open parser, so on macOS Keynote itself exports the deck; when it is missing or refuses, the file fails with `DocUnsupported` and an `export_to=pdf|pptx` hint, never an empty document. Password-protected OOXML files and legacy Office files are OLE containers and are rejected with a typed error.
 - Text files: encoding is detected (UTF-8/16 BOM, valid UTF-8, otherwise a statistical guess so Russian windows-1251 / KOI8-R / cp866 files read correctly). Markdown text from documents is escaped so it cannot forge a page marker or smuggle HTML comments.
 - Spreadsheets keep column names attached to rows so the chunker never separates data from its headers; row and column caps produce `SheetTruncated`.
@@ -198,3 +198,9 @@ Rules that used to live as code comments. Each one exists because of a failure o
 - Sources are `app:<id>` or `system`; ids are bundle ids (macOS) or exe names (Windows) and are never typed by the user. A new recording uses an explicit choice in the popover, else the whole system, never a remembered app. Install progress is tracked monotonically (bytes over every file of the set, total known up front); a download that is already running is shown, never offered again.
 - Search states "keyword only" out loud when the semantic half is off, missing or still building; the question list of «Разбор вопросов» comes from the saved Q&A, never from the model; import never overwrites.
 - If the editor chunk cannot load, a plain textarea takes over so editing never silently disappears. macOS reads Screen Recording, Input Monitoring and Accessibility once per process, so a grant made while Lowk runs applies only after a relaunch.
+
+### Additional notes
+
+- Moving the data root (`lowk-platform` `migrate.rs`) moves `models` and `engines` only; logs stay because the live log file is open and the files are tiny. The free-space check keeps 5 % head-room for file-system overhead.
+- After a speech worker restart, utterance ids continue from a new range (`UTTERANCE_IDS_PER_WORKER_RUN` apart) so ids of the new run never collide with the old one.
+- The UI dev harness (`DevStage`, `vite dev` outside Tauri) takes query parameters for deterministic screenshots: `bg=dark|light|color|live`, `t=0..90`, `lang=ru|en`, `mode=passive|interactive|moving`, `menu=1`, `view=pill`, `still=1`, and `my=before_first_ask|listening|paused|limit|closed` to drive «Мой ответ».

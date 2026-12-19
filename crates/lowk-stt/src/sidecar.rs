@@ -14,6 +14,8 @@ pub const KIND_AUDIO: u8 = 1;
 pub const KIND_CONTROL: u8 = 2;
 pub const KIND_UTTERANCE: u8 = 3;
 
+const UTTERANCE_IDS_PER_WORKER_RUN: u64 = 1_000_000;
+
 const MAX_RESTARTS: u32 = 3;
 const QUEUE_FRAMES: usize = 1000;
 const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
@@ -518,7 +520,8 @@ fn supervise(
             }
             return;
         }
-        sh.utt_base.fetch_add(1_000_000, Ordering::Relaxed);
+        sh.utt_base
+            .fetch_add(UTTERANCE_IDS_PER_WORKER_RUN, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(500));
         let mut stop = false;
         while let Ok(m) = rx.try_recv() {

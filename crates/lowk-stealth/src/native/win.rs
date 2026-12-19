@@ -110,6 +110,7 @@ impl Win {
                     self.set_ex(self.ex() & !((WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) as isize));
                     let _ = SetForegroundWindow(self.hwnd());
                     if GetForegroundWindow() != self.hwnd() {
+                        // OS: SetForegroundWindow is refused outside a hotkey event, so borrow the foreground thread's input state https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setforegroundwindow
                         let fg = GetForegroundWindow();
                         let fg_thread = GetWindowThreadProcessId(fg, None);
                         let me = GetCurrentThreadId();

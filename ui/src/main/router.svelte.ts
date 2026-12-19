@@ -1,5 +1,3 @@
-//   #/  #/folder/:id[/calls|documents|instructions]  #/call/:id[?t=SEC]  #/doc/:id[?p=PAGE]
-//   #/search?q=..&folder=..&from=..&to=..&kind=..  #/settings/:page  #/onboarding/:step
 export type SettingsPage = 'general' | 'hotkeys' | 'templates' | 'appearance' | 'providers' | 'network' | 'knowledge' | 'storage' | 'permissions' | 'about';
 export const SETTINGS_PAGES: SettingsPage[] = ['general', 'hotkeys', 'templates', 'appearance', 'providers', 'network', 'knowledge', 'storage', 'permissions', 'about'];
 
