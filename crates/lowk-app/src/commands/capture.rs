@@ -1,6 +1,3 @@
-//! G7: screenshot queue. `capture_screenshot` grabs the active monitor (or all / the primary, per
-//! `capture.monitors`; our own windows excluded, see `lowk-capture`) into an in-memory queue and emits
-//! `queue://changed`; the next Ask sends the queue to the model (`ShotSource`).
 use crate::emitter::UiEmitter;
 use crate::state::{AppState, Shared};
 use lowk_capture::CapturedShot;
@@ -14,10 +11,8 @@ use std::sync::{Arc, OnceLock};
 use tauri::Manager;
 use tauri::State;
 
-/// Most screenshots kept waiting for an Ask (oldest dropped first).
 pub const MAX_QUEUE: usize = 12;
 
-/// Raw handles of this app's windows (what a Windows grab must exclude).
 #[cfg(windows)]
 fn own_windows(st: &AppState) -> Vec<isize> {
     st.app
@@ -33,14 +28,10 @@ fn own_windows(st: &AppState) -> Vec<isize> {
     vec![]
 }
 
-/// The screenshots waiting for the next Ask (in memory only). The session reads it through
-/// [`ShotSource`]: an Ask takes a copy, removes exactly what it sent once it succeeded, and a
-/// stopped session empties it.
 pub struct ShotQueue {
     q: Mutex<Vec<CapturedShot>>,
     next_id: AtomicU64,
     emitter: Arc<UiEmitter>,
-    /// Grabs the active display(s) for a vision template with an empty queue (set after boot).
     grab: OnceLock<Box<dyn Fn() -> Result<Vec<CapturedShot>> + Send + Sync>>,
 }
 
@@ -73,7 +64,6 @@ impl ShotQueue {
         self.emitter.emit(ev);
     }
 
-    /// Adds shots (ids assigned here), dropping the oldest beyond [`MAX_QUEUE`].
     pub fn push(&self, shots: Vec<CapturedShot>) -> Vec<QueuedImage> {
         let mut added = Vec::new();
         {
@@ -113,7 +103,6 @@ impl ShotSource for ShotQueue {
             return vec![];
         };
         match grab() {
-            // taken for this Ask only: not shown in the queue, removed again by `consume`
             Ok(mut shots) => {
                 for s in &mut shots {
                     s.id = self.next_id.fetch_add(1, Ordering::SeqCst);
@@ -161,8 +150,6 @@ fn grab_now(st: &AppState) -> Result<Vec<CapturedShot>> {
     lowk_capture::capture_all(&own, mode, mouse)
 }
 
-/// Grab the displays picked by `capture.monitors` (default: the active one) into the queue; returns
-/// the queue length. Used by the command and the bind.
 pub fn capture_into_queue(st: &Arc<AppState>) -> Result<u32> {
     let shots = grab_now(st)?;
     let added = st.shots.push(shots);
@@ -170,13 +157,10 @@ pub fn capture_into_queue(st: &Arc<AppState>) -> Result<u32> {
     Ok(st.shots.lock().len() as u32)
 }
 
-/// The grab used by vision templates with an empty queue.
 pub fn grab_for_ask(st: &Arc<AppState>) -> Result<Vec<CapturedShot>> {
     grab_now(st)
 }
 
-/// A rectangle picked in the area selection (global top-left points on macOS, physical pixels on Windows)
-/// into the queue.
 pub fn capture_area_into_queue(st: &Arc<AppState>, rect: Rect) -> Result<u32> {
     #[cfg(target_os = "macos")]
     if lowk_platform::perm::status(PermKind::ScreenRecording) != PermState::Granted {
@@ -205,15 +189,12 @@ pub fn queue_clear(st: State<'_, Shared>) -> Result<()> {
     Ok(())
 }
 
-/// Area selection result: the dragged rectangle in window pixels (the page cannot name a display or a screen
-/// position; Rust knows which display the window covers).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn area_confirm(st: State<'_, Shared>, rect: Rect) -> Result<()> {
     crate::area::confirm(&st, rect)
 }
 
-/// Esc / right-click / click without a drag.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn area_cancel(st: State<'_, Shared>) -> Result<()> {
@@ -222,7 +203,6 @@ pub fn area_cancel(st: State<'_, Shared>) -> Result<()> {
 }
 
 #[cfg(feature = "qa")]
-/// QA hook: PNG sizes of the queued shots (for the real-app check; no pixels leave the process).
 pub fn queue_png_sizes(st: &AppState) -> Vec<(u32, u32, usize)> {
     st.shots
         .lock()
@@ -232,7 +212,6 @@ pub fn queue_png_sizes(st: &AppState) -> Vec<(u32, u32, usize)> {
 }
 
 #[cfg(feature = "qa")]
-/// QA hook: the i-th queued PNG, base64 (the real-app check decodes it and proves our windows are absent).
 pub fn queue_png_b64(st: &AppState, i: usize) -> Option<String> {
     st.shots.lock().get(i).map(|s| lowk_capture::base64(&s.png))
 }

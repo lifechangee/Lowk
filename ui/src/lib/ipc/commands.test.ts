@@ -1,6 +1,3 @@
-// UI -> backend side of the capability check: every IPC command the UI can call must be in the app's command list
-// (crates/lowk-app/build.rs), which is what gets an `allow-<command>` permission. The live mic button was refused
-// in the bundle because its command was missing there; the Rust test covers the capability files, this one the UI.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,5 +1,3 @@
-// Onboarding end to end on the mac and Windows variants, RU + EN (mock IPC): every step, the legal-notice gate,
-// skip / back, resume after a restart, the permission rows, the model download, the keys and the folder.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 
@@ -13,7 +11,7 @@ const T = {
 } as const;
 
 const lint = async (page: Page, where: string) => {
-  await page.waitForTimeout(450); // the step's 0.3s slide-in
+  await page.waitForTimeout(450);
   const issues = ((await page.evaluate(lintInPage, { root: '.win' })) as Issue[]).filter((i) => i.rule !== 'grid');
   expect(issues, `layout lint at ${where}`).toEqual([]);
 };
@@ -30,7 +28,6 @@ for (const os of ['macos', 'windows'] as Os[]) {
       await lint(page, 'language');
       await nextBtn(page, lang).click();
 
-      // 1: recording-law notice must be acknowledged; Next stays disabled until then
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.legalTitle);
       await expect(nextBtn(page, lang)).toBeDisabled();
       await expect(page.locator('.nav').getByRole('button', { name: t.skip, exact: true })).toHaveCount(0);
@@ -39,12 +36,10 @@ for (const os of ['macos', 'windows'] as Os[]) {
       await expect(nextBtn(page, lang)).toBeEnabled();
       await nextBtn(page, lang).click();
 
-      // 2: audio source
       expect(await stepNo(page)).toBe(2);
       await lint(page, 'capture');
       await nextBtn(page, lang).click();
 
-      // 3: permissions: mac shows all five with «Open settings»; Windows only the microphone, with a note
       expect(await stepNo(page)).toBe(3);
       const rows = page.locator('[data-testid^=perm-]');
       if (os === 'macos') {
@@ -63,7 +58,6 @@ for (const os of ['macos', 'windows'] as Os[]) {
       }
       await nextBtn(page, lang).click();
 
-      // 4: hardware + engine; the model downloads right here
       expect(await stepNo(page)).toBe(4);
       await expect(page.getByText(os === 'macos' ? 'Apple M4' : 'i5-12400F')).toBeVisible();
       const card = page.getByTestId('engine-card');
@@ -74,7 +68,6 @@ for (const os of ['macos', 'windows'] as Os[]) {
       await lint(page, 'hardware');
       await nextBtn(page, lang).click();
 
-      // 5: optional keys: both cards, skippable
       expect(await stepNo(page)).toBe(5);
       await expect(page.locator('input')).toHaveCount(2);
       await page.locator('input').first().fill('sk-or-v1-test');
@@ -82,7 +75,6 @@ for (const os of ['macos', 'windows'] as Os[]) {
       await lint(page, 'keys');
       await nextBtn(page, lang).click();
 
-      // 6: folder
       expect(await stepNo(page)).toBe(6);
       await expect(page.getByTestId('onb-vault')).toContainText('Documents/Lowk');
       await page.getByTestId('onb-vault').getByRole('button', { name: t.change, exact: true }).click();
@@ -90,12 +82,10 @@ for (const os of ['macos', 'windows'] as Os[]) {
       await lint(page, 'folder');
       await nextBtn(page, lang).click();
 
-      // 7: hotkeys summary
       expect(await stepNo(page)).toBe(7);
       await lint(page, 'hotkeys');
       await page.locator('.nav').getByRole('button', { name: t.done, exact: true }).click();
 
-      // 8: finish
       expect(await stepNo(page)).toBe(8);
       await lint(page, 'done');
       await page.getByRole('button', { name: t.finish }).click();
@@ -120,7 +110,7 @@ test('onboarding: skip and back never dead-end; skipped steps are marked on the 
     await page.locator('.nav').getByRole('button', { name: 'Back', exact: true }).click();
     expect(await stepNo(page)).toBe(n);
   }
-  await page.locator('.steps .st').nth(0).click(); // the rail jumps back to any finished step
+  await page.locator('.steps .st').nth(0).click();
   expect(await stepNo(page)).toBe(0);
 });
 
@@ -157,7 +147,6 @@ for (const os of ['macos', 'windows'] as Os[]) {
     expect(await stepNo(page)).toBe(3);
     await page.evaluate(() => (location.hash = '#/onboarding/8'));
     await expect(page.locator('.sum')).not.toContainText('Whole system');
-    // the New call popover still starts with the whole system
     await page.getByRole('button', { name: 'Get started' }).click();
     await page.locator('.side .nc button.btn.primary').click();
     await expect(page.locator('.np [data-source-value]')).toHaveAttribute('data-source-value', 'system');

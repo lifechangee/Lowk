@@ -1,15 +1,3 @@
-//! Windows backend (Win32 via the `windows` crate). Every method runs on the
-//! UI thread. Compiles on any host (`cargo check --target x86_64-pc-windows-msvc`);
-//! runtime-unverified until a real Windows session is available.
-//!
-//! Recipe: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`
-//! with the return value checked and read back; `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`
-//! (+ `WS_EX_LAYERED | WS_EX_TRANSPARENT` while passive), `WS_EX_APPWINDOW`
-//! cleared before first show; `HWND_TOPMOST` re-asserted on foreground changes.
-//! Builds older than 19041 reject `WDA_EXCLUDEFROMCAPTURE`; the set call then
-//! fails and the guard fails closed (we never fall back to `WDA_MONITOR`,
-//! which paints a black box).
-
 use crate::backend::{unavailable, Readback, WindowBackend};
 use crate::mode::Interaction;
 use crate::policy::WindowPolicy;
@@ -30,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 struct Win {
     hwnd: isize,
     prev_fg: Mutex<isize>,
-    /// The interaction style last applied (the stealth re-apply must not undo it).
     style: Mutex<Interaction>,
 }
 
@@ -98,8 +85,6 @@ impl Win {
 
     fn readback(&self, p: &WindowPolicy, set: &str) -> Readback {
         let aff = self.read_affinity();
-        // Exact readback only: EXCLUDEFROMCAPTURE = excluded, NONE = visible. A failed read or any other affinity
-        // (WDA_MONITOR, unknown) is never accepted: it reads as the opposite of the request, so the guard errors.
         let known = match aff {
             Some(a) if a == WDA_EXCLUDEFROMCAPTURE.0 => Some(true),
             Some(a) if a == WDA_NONE.0 => Some(false),
@@ -125,8 +110,7 @@ impl Win {
                     self.set_ex(self.ex() & !((WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) as isize));
                     let _ = SetForegroundWindow(self.hwnd());
                     if GetForegroundWindow() != self.hwnd() {
-                        // Allowed right after a global-hotkey event; otherwise borrow the
-                        // foreground thread's input state.
+                        // OS: SetForegroundWindow is refused outside a hotkey event, so borrow the foreground thread's input state https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setforegroundwindow
                         let fg = GetForegroundWindow();
                         let fg_thread = GetWindowThreadProcessId(fg, None);
                         let me = GetCurrentThreadId();
@@ -142,9 +126,7 @@ impl Win {
                     }
                 }
                 Interaction::Hover => {
-                    // Mouse events only: no longer transparent to hit-testing, still no-activate.
                     self.set_ex((self.ex() | WS_EX_NOACTIVATE.0 as isize) & !(WS_EX_TRANSPARENT.0 as isize));
-                    // Above whatever window is focused (the main window included), without taking focus.
                     self.topmost();
                 }
                 Interaction::Passive => {
@@ -175,7 +157,6 @@ impl WindowBackend for Win {
             let ex = (self.ex() | STEALTH_EX | PASSIVE_EX) & !(WS_EX_APPWINDOW.0 as isize);
             self.set_ex(ex);
             if !had_layered {
-                // A layered window stays invisible until attributes are set.
                 // SAFETY: valid HWND.
                 unsafe {
                     let _ = SetLayeredWindowAttributes(self.hwnd(), Default::default(), 255, LWA_ALPHA);
@@ -195,8 +176,6 @@ impl WindowBackend for Win {
         // SAFETY: valid HWND. The return value is checked (tao ignores it).
         let set = unsafe { SetWindowDisplayAffinity(self.hwnd(), want) };
         if policy.hidden_from_switchers {
-            // Typing mode keeps the window activatable: forcing WS_EX_NOACTIVATE back here (every
-            // watchdog tick) made a click into the overlay unable to focus it once another app was in front.
             let need = if self.style.lock().no_activate() {
                 STEALTH_EX
             } else {
@@ -210,7 +189,7 @@ impl WindowBackend for Win {
         }
         if let Err(e) = &set {
             if !policy.capture_excluded {
-                // Could not make it visible: fall back to exclusion at once (the guard hides the window).
+                // OS: `WDA_EXCLUDEFROMCAPTURE` hides the window from capture while it stays visible on screen https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity
                 // SAFETY: valid HWND.
                 let _ = unsafe { SetWindowDisplayAffinity(self.hwnd(), WDA_EXCLUDEFROMCAPTURE) };
             }
@@ -305,6 +284,7 @@ impl WindowBackend for Win {
     }
 
     fn display_frames(&self) -> Vec<Rect> {
+        // SAFETY: EnumDisplayMonitors calls this with the `LPARAM` passed by `display_frames` on the same thread.
         unsafe extern "system" fn cb(m: HMONITOR, _dc: HDC, _r: *mut RECT, data: LPARAM) -> BOOL {
             // SAFETY: `data` is the `&mut Vec<Rect>` passed below.
             let out = unsafe { &mut *(data.0 as *mut Vec<Rect>) };
@@ -340,6 +320,7 @@ impl WindowBackend for Win {
 
 static ON_CHANGE: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
 
+// SAFETY: the OS calls this WinEvent hook with valid arguments on the thread that installed it.
 unsafe extern "system" fn win_event(
     _hook: HWINEVENTHOOK,
     _ev: u32,
@@ -354,9 +335,6 @@ unsafe extern "system" fn win_event(
     }
 }
 
-/// Other topmost windows (Zoom toolbar) reorder on foreground changes: re-assert.
-/// Must be called on a thread that pumps messages (the UI thread). Display
-/// changes (`WM_DISPLAYCHANGE`) are forwarded by the app via `on_window_event`.
 pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
     if ON_CHANGE.set(on_change).is_err() {
         return;

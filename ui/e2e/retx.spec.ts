@@ -1,12 +1,10 @@
-// «Перераспознать запись» (mock IPC): the call-page action, progress, cancel, pause while recording, the live version
-// kept and restorable, the settings and the folder preset. Both languages.
 import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
 
 const ACME = '01JC8Z3K6Q9X2M4N7R5T0V0001';
-const CALL1 = '01JC8Z3K6Q9X2M4N7R5T0V0101'; // has saved audio in the mock
-const CALL4 = '01JC8Z3K6Q9X2M4N7R5T0V0104'; // text only
+const CALL1 = '01JC8Z3K6Q9X2M4N7R5T0V0101';
+const CALL4 = '01JC8Z3K6Q9X2M4N7R5T0V0104';
 
 test('a call with saved audio offers the action, shows progress, writes the new text and keeps the live one', async ({ page }) => {
   await page.goto(`/main.html?lang=en#/call/${CALL1}`);
@@ -25,7 +23,6 @@ test('a call with saved audio offers the action, shows progress, writes the new 
   await expect(first).toContainText('(re-transcribed)');
   await expect(page.getByTestId('retx-progress')).toHaveCount(0);
 
-  // the live version is restorable, nothing was destroyed
   await page.getByTestId('retx-restore').click();
   await expect(first).toHaveText(live);
 });

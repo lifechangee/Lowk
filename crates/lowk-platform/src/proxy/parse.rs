@@ -1,5 +1,3 @@
-//! Pure parsing of proxy settings: URLs, environment variables, the Windows `ProxyServer` /
-//! `ProxyOverride` strings and the macOS SystemConfiguration dictionary. No I/O.
 use super::{Config, Source};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -31,7 +29,6 @@ pub struct ProxyUrl {
 }
 
 impl std::fmt::Debug for ProxyUrl {
-    // never print credentials
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.display())
     }
@@ -71,8 +68,6 @@ fn pct_encode(s: &str) -> String {
 }
 
 impl ProxyUrl {
-    /// `[scheme://][user:pass@]host[:port]`. A missing scheme means `http`. `socks`, `socks5` and
-    /// `socks5h` are SOCKS5 (the name is always resolved by the proxy); SOCKS4 is rejected.
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         let (scheme, rest) = match s.split_once("://") {
@@ -134,7 +129,6 @@ impl ProxyUrl {
         }
     }
 
-    /// Full URL for the HTTP client (credentials included). SOCKS5 uses `socks5h`.
     pub fn to_url(&self) -> String {
         let sc = match self.scheme {
             Scheme::Socks5 => "socks5h",
@@ -148,17 +142,14 @@ impl ProxyUrl {
         format!("{sc}://{cred}{}:{}", self.host_for_url(), self.port)
     }
 
-    /// For the UI and logs: no credentials.
     pub fn display(&self) -> String {
         format!("{}://{}:{}", self.scheme.as_str(), self.host_for_url(), self.port)
     }
 }
 
-/// Hosts that never go through a proxy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bypass {
     entries: Vec<String>,
-    /// Windows `<local>` / macOS `ExcludeSimpleHostnames`: names without a dot.
     local: bool,
 }
 
@@ -168,7 +159,6 @@ fn parse_cidr(e: &str) -> Option<(IpAddr, u8)> {
     let addr = match ip.parse::<IpAddr>() {
         Ok(a) => a,
         Err(_) => {
-            // macOS writes "169.254/16"
             let parts: Vec<&str> = ip.split('.').collect();
             if parts.is_empty() || parts.len() > 4 {
                 return None;
@@ -231,7 +221,6 @@ fn glob(pat: &str, s: &str) -> bool {
     pi == p.len()
 }
 
-/// `host:8080` -> `host` (not for bare IPv6).
 fn strip_port(e: &str) -> &str {
     match e.rsplit_once(':') {
         Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
@@ -251,7 +240,6 @@ impl Bypass {
         }
     }
 
-    /// Loopback names/addresses bypass unconditionally, whatever the entries say.
     pub fn is_loopback(host: &str) -> bool {
         let h = host
             .trim_matches(['[', ']'])
@@ -294,8 +282,6 @@ impl Bypass {
     }
 }
 
-/// Environment: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`. `get` resolves a variable name
-/// case-insensitively (the real one tries upper then lower case).
 pub fn parse_env(get: &dyn Fn(&str) -> Option<String>) -> Option<Config> {
     let var = |n: &str| get(n).and_then(|v| ProxyUrl::parse(&v));
     let all = var("ALL_PROXY");
@@ -315,8 +301,6 @@ pub fn parse_env(get: &dyn Fn(&str) -> Option<String>) -> Option<Config> {
     })
 }
 
-/// Windows `ProxyServer`: `host:port` (all protocols) or `http=h:p;https=h:p;socks=h:p`.
-/// Returns `(http, https)`; a `socks=` entry fills in whatever the http/https entries do not.
 pub fn parse_proxy_server(s: &str) -> (Option<ProxyUrl>, Option<ProxyUrl>) {
     let (mut http, mut https, mut socks, mut plain) = (None, None, None, None);
     for part in s.split([';', ' ']).map(str::trim).filter(|p| !p.is_empty()) {
@@ -341,7 +325,6 @@ pub fn parse_proxy_server(s: &str) -> (Option<ProxyUrl>, Option<ProxyUrl>) {
     (http.or_else(|| fallback.clone()), https.or(fallback))
 }
 
-/// Windows `ProxyOverride`: `;`-separated, wildcards, and `<local>`.
 pub fn parse_windows_override(s: &str) -> Bypass {
     let mut local = false;
     let mut entries = Vec::new();
@@ -355,7 +338,6 @@ pub fn parse_windows_override(s: &str) -> Bypass {
     Bypass::new(entries, local)
 }
 
-/// `HKCU\...\Internet Settings`: `ProxyEnable` (DWORD), `ProxyServer`, `ProxyOverride`.
 pub fn parse_windows(enable: bool, server: &str, over: &str) -> Option<Config> {
     if !enable || server.trim().is_empty() {
         return None;
@@ -372,7 +354,6 @@ pub fn parse_windows(enable: bool, server: &str, over: &str) -> Option<Config> {
     })
 }
 
-/// A value of the SystemConfiguration proxies dictionary.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MacVal {
     Num(i64),
@@ -380,8 +361,6 @@ pub enum MacVal {
     List(Vec<String>),
 }
 
-/// macOS `SCDynamicStoreCopyProxies` dictionary (`HTTPEnable`, `HTTPProxy`, `HTTPPort`, `HTTPS*`,
-/// `SOCKS*`, `ExceptionsList`, `ExcludeSimpleHostnames`).
 pub fn parse_macos(d: &HashMap<String, MacVal>) -> Option<Config> {
     let num = |k: &str| match d.get(k) {
         Some(MacVal::Num(n)) => *n,
@@ -412,7 +391,6 @@ pub fn parse_macos(d: &HashMap<String, MacVal>) -> Option<Config> {
         one("HTTPS", Scheme::Http),
         one("SOCKS", Scheme::Socks5),
     );
-    // http(s) preferred; SOCKS only when no http(s) proxy exists
     let (http, https) = if http.is_none() && https.is_none() {
         (socks.clone(), socks)
     } else {

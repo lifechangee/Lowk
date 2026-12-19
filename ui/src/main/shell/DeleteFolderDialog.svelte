@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Удалить папку»: confirm with the counts, then the folder (all calls and documents) goes to the Trash.
   import Button from '../../lib/components/Button.svelte';
   import Modal from '../../lib/components/Modal.svelte';
   import { tPlural } from '../../lib/i18n/locale.svelte';

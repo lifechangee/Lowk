@@ -1,5 +1,3 @@
-// «Разбор вопросов» (Assist result): pure helpers. The question list comes from the saved Q&A, never from the model;
-// the summary only supplies the main points.
 import type { QaOrigin } from '../../lib/ipc';
 
 export type ReviewQa = {
@@ -11,10 +9,8 @@ export type ReviewQa = {
   origin?: QaOrigin | null;
 };
 
-/** A section the app builds itself (the model's list of questions, old summaries included). */
 const QUESTIONS_HEADING = /^(вопросы ко мне|questions to me)/i;
 
-/** The summary without its «Вопросы ко мне» / «Questions to me» section: the cards show the questions. */
 export function pointsMarkdown(md: string | null | undefined): string {
   if (!md) return '';
   const out: string[] = [];
@@ -27,7 +23,6 @@ export function pointsMarkdown(md: string | null | undefined): string {
   return out.join('\n').trim();
 }
 
-/** `**bold**` segments of a model answer. */
 export const boldParts = (s: string): { b: boolean; t: string }[] =>
   s.split(/\*\*(.+?)\*\*/g).map((t, i) => ({ b: i % 2 === 1, t })).filter((x) => x.t);
 
@@ -43,7 +38,6 @@ export type ReviewLabels = {
   origin: (o: QaOrigin) => string;
 };
 
-/** The whole review as plain text: main points, then every question with the hint and «Мой ответ», in call order. */
 export function reviewText(
   callTitle: string,
   summaryMd: string | null | undefined,

@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// `just qa-bundle`: checks the PRODUCT, the signed bundle `target/release/bundle/macos/Lowk.app`, not a dev build.
-// Dev builds inherit Microphone / Screen Recording / Input Monitoring / Accessibility from the host app, so every
-// permission, signing and Info.plist bug is invisible there (a real-app test found it). Verdicts:
-//   PASS         checked and fine
-//   FAIL         broken (exit 1)
-//   NEEDS-GRANT  cannot be checked until the tester grants the permission to the bundle in System Settings;
-//                this script never touches TCC and never counts it as a pass.
-//
-//   node tools/qa/bundle-qa.mjs [--no-build] [--no-run] [--silent]
-//     --no-run = static checks only (no launch); --silent = launch in the background and synthesize no key presses
-//     (no sound is ever played by this script; --silent keeps the keyboard and the foreground window alone too)
 import { spawnSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -33,13 +22,8 @@ const run = (c, a, o = {}) => spawnSync(c, a, { encoding: 'utf8', cwd: root, ...
 
 if (process.platform !== 'darwin') { console.log('bundle QA is macOS only'); process.exit(0); }
 
-// The privacy keys the app really needs: every TCC prompt we can trigger. A missing one is not a bad message,
-// it is an immediate abort of the process when the prompt is requested (the onboarding crash).
 const PRIVACY_KEYS = ['NSMicrophoneUsageDescription', 'NSAudioCaptureUsageDescription', 'NSScreenCaptureUsageDescription'];
 
-// ---- 0. a running Lowk would hand our launch over to itself (single instance) and the rebuild replaces its files
-// Only THIS checkout's bundle is ever touched. A blanket `pkill -x lowk` would also kill a running Lowk of the user
-// (SIGTERM, no crash report).
 const EXE_RE = `^${join(APP, 'Contents/MacOS/lowk').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`;
 const wasRunning = run('pgrep', ['-f', EXE_RE]).status === 0;
 let restoreExe = null;
@@ -56,14 +40,12 @@ const restore = () => {
   }
 };
 
-// ---- 1. build
 if (!has('--no-build')) {
   const b = spawnSync('just', ['build'], { cwd: root, stdio: 'inherit', env: { ...process.env, PATH: `${homedir()}/.cargo/bin:${homedir()}/.local/node/current/bin:${homedir()}/.local/bin:/opt/homebrew/bin:${process.env.PATH}` } });
   if (b.status !== 0) { fail('just build', `exit ${b.status}`); restore(); process.exit(1); }
 }
 if (!existsSync(APP)) { fail('bundle exists', APP); restore(); process.exit(1); }
 
-// ---- 2. static checks
 const plist = (k) => run('/usr/bin/plutil', ['-extract', k, 'raw', join(APP, 'Contents/Info.plist')]);
 for (const k of PRIVACY_KEYS) {
   const r = plist(k);
@@ -87,15 +69,8 @@ check(existsSync(worker) && run('/usr/bin/codesign', ['--verify', worker]).statu
 const exe = join(APP, 'Contents/MacOS/lowk');
 const bin = readFileSync(exe);
 check(!bin.includes('X-Lowk-Qa-Token'), 'no QA control channel in the shipped binary');
-// S4: the shipped binary contains WebRTC AEC3 (macOS bundles are built with the `aec` feature).
 check(bin.includes('EchoCanceller3') || bin.includes('echo_canceller3'), 'S4: WebRTC AEC3 is linked into the bundle');
 
-// ---- 2b. documents: the embedder sidecar and the document / search / Ask pipeline, run by the BUNDLE'S OWN binary
-// (`lowk --selfcheck-m2`, headless, no window, no sound): ingest PDF + XLSX (+ DOCX, PPTX, CSV, MD, scanned PDF via
-// Apple Vision), search finds them, the index rebuilds from the vault, semantic search with the bundled
-// llama-server sidecar (when the pinned EmbeddingGemma file is on this Mac), local-only folders never reach the
-// cloud (LLM, embeddings, retrieval), the Ask flow with sources and the custom template against a stub server,
-// summary + tags, folder export/import, and one real OpenRouter ask when a key is in ~/.lowk-test-keys.
 const embedWorker = join(APP, 'Contents/MacOS/lowk-embed-worker');
 check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWorker]).status === 0, 'embedder sidecar is inside the bundle and signed');
 {
@@ -127,11 +102,6 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
   rmSync(sh, { recursive: true, force: true });
 }
 
-// ---- 2c. Audio path, silent, by the BUNDLE'S OWN binary (`lowk --selfcheck-audio`): the Me and System streams are
-// fed from FILES as raw 48 kHz device signals (a clipping hot mic with a strong echo of the speakers) through the real
-// ring -> resampler -> WebRTC AEC3 -> session -> BUNDLED STT worker for 60 s (regression: "I spoke, it recognised
-// and closed"), then the real tap is built/rebuilt: its aggregate must have no output stream and none may be left
-// behind (regression: capture must never alter playback). Nothing is played.
 {
   const models = process.env.LOWK_MODELS ?? join(homedir(), 'Library/Application Support/Lowk/models');
   const benchAudio = [process.env.LOWK_BENCH_AUDIO, join(root, 'fixtures/stt')].filter(Boolean).find((d) => existsSync(join(d, '02_them_q.m4a')));
@@ -154,13 +124,11 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
 
 if (has('--no-run')) { summary(); restore(); process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0); }
 
-// ---- 3. launch the bundle (clean profile: empty data dir AND empty HOME, so nothing from the dev machine leaks in)
 const work = mkdtempSync(join(tmpdir(), 'lowk-bundle-qa-'));
 const home = join(work, 'home');
 const data = join(work, 'data');
 mkdirSync(home, { recursive: true });
 mkdirSync(data, { recursive: true });
-// S2: the profile starts with the screenshot binds SWAPPED (what an old build wrote); the bundle must repair them.
 const bindToml = (action, key) => `[[binds]]\naction = "${action}"\nswallow = false\n[binds.trigger]\nkind = "combo"\nkey = "${key}"\n[binds.trigger.mods]\nalt = false\nctrl = false\nmeta = true\nshift = true\n`;
 writeFileSync(join(data, 'settings.toml'), `[onboarding]\ndone = true\nrecording_notice_ack = true\n[vault]\npath = "${work}/vault"\n` + bindToml('screenshot', 'KeyA') + bindToml('screenshot_area', 'KeyS') + bindToml('toggle_record', 'KeyR'));
 const since = Date.now();
@@ -174,7 +142,6 @@ const crash = existsSync(join(homedir(), 'Library/Logs/DiagnosticReports'))
   : [];
 check(crash.length === 0, 'no crash report written during the run', crash.join(', '));
 
-// The app writes `<data root>/logs/lowk.log`; older builds wrote it at the data root.
 const logPath = [join(data, 'logs', 'lowk.log'), join(data, 'lowk.log')].find(existsSync) ?? join(data, 'logs', 'lowk.log');
 const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
 check(log.length > 0, 'the bundle writes lowk.log (diagnostics for a Finder-launched app)', logPath);
@@ -200,8 +167,6 @@ const holdBad = notActive.filter((x) => HOLD.has(x.a));
 if (holdBad.length) grant('hold / modifier-only binds (move, click-through) need Input Monitoring', holdBad.map((x) => `${x.a}:${x.s}`).join('; '));
 else if (applied) pass('hold / modifier-only binds are active');
 
-// A real key press through the OS (System Events) into the bundle: the global shortcut for Record. On a clean
-// profile there is no engine, so the app must refuse and open the prompt (never start a demo call).
 const logNow = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '');
 const key = has('--silent')
   ? { status: 1, stderr: '--silent: no key presses' }
@@ -218,14 +183,11 @@ if (has('--silent')) {
   check(!/Demo \d/.test(l) && !/lowk-demo/.test(l), 'no demo call was started');
 }
 
-// S2: the swapped binds were repaired on disk, and the real keys fire the right actions.
 {
   const st = existsSync(join(data, 'settings.toml')) ? readFileSync(join(data, 'settings.toml'), 'utf8') : '';
   const keyOf = (action) => new RegExp(`action = "${action}"[\\s\\S]*?key = "(\\w+)"`).exec(st)?.[1];
   check(keyOf('screenshot') === 'KeyS' && keyOf('screenshot_area') === 'KeyA', 'S2: swapped screenshot binds are migrated (⌘⇧S = Скриншот, ⌘⇧A = область)', `screenshot=${keyOf('screenshot')} area=${keyOf('screenshot_area')}`);
   if (key.status === 0 && !has('--silent')) {
-    // Only the log lines written AFTER each press count, and the exact action name is asserted
-    // (the other screenshot action must NOT fire).
     const press = async (code) => {
       const before = logNow().length;
       run('osascript', ['-e', `tell application "System Events" to key code ${code} using {command down, shift down}`]);
@@ -237,8 +199,6 @@ if (has('--silent')) {
     const a = await press(0);
     check(a.length === 1 && a[0] === 'ScreenshotArea', 'S2: real ⌘⇧A fires exactly ScreenshotArea', `fired: ${a.join(',') || 'nothing'}`);
 
-    // B: binds are PHYSICAL keys. Repeat under every keyboard layout this Mac has enabled (users type in
-    // «Ру»: kVK 1 prints «ы», not "s"). The layout is switched through TIS for this test only and restored.
     const kbd = join(work, 'kbd');
     const built = run('swiftc', ['-O', '-o', kbd, join(root, 'tools/qa/kbd.swift')]);
     if (built.status !== 0) {
@@ -268,9 +228,6 @@ if (has('--silent')) {
   }
 }
 
-// Call languages (per-call language selection) against the BUNDLED worker, from files (silent): the
-// language set of a call limits the decoder and the allowed letters. Needs the engine models of this Mac
-// (read only); without them the check is reported, not passed.
 {
   const models = process.env.LOWK_MODELS ?? join(homedir(), 'Library/Application Support/Lowk/models');
   if (!existsSync(join(models, 'nemotron-local')) || run('which', ['afconvert']).status !== 0) {
@@ -285,8 +242,6 @@ if (has('--silent')) {
   }
 }
 
-// A kill signal is not a crash: the app says so in its log, finishes the call and exits by itself (2026-10-22: an
-// external pkill looked like "the app closed while I was speaking" because nothing was logged).
 {
   const pids = run('pgrep', ['-f', EXE_RE]).stdout.trim().split('\n').filter(Boolean);
   if (pids.length) {

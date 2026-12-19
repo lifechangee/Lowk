@@ -158,12 +158,10 @@ describe('sharp transitions (12x8)', () => {
       expect(stops).toHaveLength(GRID_COLS);
       stops.forEach((m, c) => {
         expect(Number(m[1])).toBe(r * GRID_COLS + c);
-        // each position is an edge k * 100% / 12 shifted by exactly one half band
         const pos = [...m[2]!.matchAll(/calc\((\d+) \* 100% \/ 12 ([+-]) var\(--band\)\)/g)];
         expect(pos.map((p) => [Number(p[1]), p[2]])).toEqual([...(c === 0 ? [] : [[c, '+']]), ...(c === GRID_COLS - 1 ? [] : [[c + 1, '-']])]);
       });
     }
-    // the row strips overlap their upper neighbour only across 2 * band
     expect(scrimRowStyle(3)).toContain('calc(2 * var(--band))');
     expect(scrimRowStyle(0)).not.toContain('mask');
   });
@@ -270,7 +268,6 @@ describe('sources and refusals', () => {
     expect(finished).not.toContain('ans-cancel');
     expect(finished).toContain('ans-copy');
     expect(finished).toContain('ans-images');
-    // title attribute + label, on a single document chip.
     expect(finished.match(/01_SHPARGALKA_zakrepit/g)).toHaveLength(2);
     expect(finished.indexOf('Начало ответа.')).toBeLessThan(finished.indexOf('ans-copy'));
   });
@@ -307,7 +304,7 @@ describe('subtitle history (O6)', () => {
     const s = new OverlayStore();
     s.applyStt(stt('system', 5, 'final', 'старая'));
     s.applyStt(stt('system', 6, 'partial', 'нов'));
-    s.applyStt(stt('system', 5, 'final', 'старая (исправлено)', 1)); // late Whisper correction
+    s.applyStt(stt('system', 5, 'final', 'старая (исправлено)', 1));
     expect(s.lines.map((l) => l.text)).toEqual(['старая (исправлено)', 'нов']);
     expect(s.sub?.text).toBe('нов');
     s.applyStt(stt('system', 6, 'final', 'новая реплика', 1));

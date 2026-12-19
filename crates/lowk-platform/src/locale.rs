@@ -1,11 +1,7 @@
-//! System locale. UI languages are `ru` and `en`; everything else falls back to `en`.
-
-/// Raw system locale (BCP-47 such as `ru-RU`), `en-US` when unknown.
 pub fn system() -> String {
     sys_locale::get_locale().unwrap_or_else(|| "en-US".to_string())
 }
 
-/// Maps a locale tag to a supported UI language code (`"ru"` or `"en"`).
 pub fn resolve(tag: &str) -> &'static str {
     let primary = tag
         .split(['-', '_', '.'])
@@ -19,7 +15,6 @@ pub fn resolve(tag: &str) -> &'static str {
     }
 }
 
-/// UI language derived from the system locale.
 pub fn ui_lang() -> &'static str {
     resolve(&system())
 }

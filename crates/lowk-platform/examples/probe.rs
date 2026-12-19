@@ -1,6 +1,3 @@
-//! Prints hardware probe, recommendation, locale and permission statuses.
-//! Never prompts and never changes settings.
-//! `cargo run -p lowk-platform --example probe`
 use lowk_platform::{dirs, hw, locale, perm};
 
 fn main() {

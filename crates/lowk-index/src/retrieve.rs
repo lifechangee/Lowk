@@ -1,8 +1,3 @@
-//! `Retriever` for Ask: folder instructions + pinned documents + relevant chunks of documents
-//! and of previous calls of the same folder, packed into token budgets, with a `SourceRef` on
-//! every chunk. The current call is excluded (it is the live delta), `qa` chunks are never
-//! retrieved (no self-confirmation loop), and `allow_cloud = false` folders are withheld when
-//! the provider is a cloud one.
 use crate::db::{db_err, folder_key};
 use crate::index::Index;
 use crate::search::{map_row, Row};
@@ -12,9 +7,7 @@ use lowk_types::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Pinned budget used when the query leaves it at 0.
 pub const DEFAULT_PINNED_BUDGET: u32 = 6000;
-/// The search text is the tail of the query: roughly the last 300 tokens.
 const QUERY_TAIL_CHARS: usize = 900;
 const SAME_FOLDER_BOOST: f32 = 1.3;
 
@@ -24,7 +17,6 @@ struct FolderInfo {
     instructions: String,
 }
 
-/// The query comes from a local-only folder (its call transcript): it must not be embedded in the cloud.
 fn scope_local_only(q: &RetrievalQuery, folders: &HashMap<String, FolderInfo>) -> bool {
     q.scope.folder.is_some_and(|f| {
         folders
@@ -200,7 +192,6 @@ impl Index {
         let mut dropped = 0u32;
         for (_, chunks) in &by_doc {
             let tk: u32 = chunks.iter().map(|c| c.n_tokens).sum();
-            // a pinned document goes in whole or not at all
             if used + tk > budget {
                 dropped += 1;
                 continue;

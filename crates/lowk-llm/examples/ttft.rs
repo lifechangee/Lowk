@@ -1,6 +1,3 @@
-//! TTFT of live asks with the real key: `OPENROUTER_API_KEY=... cargo run --release -p lowk-llm --example ttft [N]`.
-//! Compares the legacy unpinned slug with the shipped default (version-pinned + probed provider).
-//! Tiny prompts (~400 tokens), a few cents at most. The key is read from the environment, never printed.
 use lowk_llm::*;
 use lowk_types::*;
 use std::time::Instant;
@@ -66,12 +63,10 @@ fn main() {
     let key = std::env::var("OPENROUTER_API_KEY").expect("OPENROUTER_API_KEY");
     let n: usize = std::env::args().nth(1).and_then(|v| v.parse().ok()).unwrap_or(8);
     let mut s = LlmSettings::default();
-    // before: the old default (unpinned slug, no provider pin)
     let mut old = LlmConfig::for_ask(&s, Some(key.clone()), None);
     old.model = LEGACY_LLM_MODEL.into();
     old.fallback_model = None;
     run(&old, n.min(4), "legacy slug, default routing");
-    // after: pinned version + fastest provider (probe), as the app does once per key
     let cfg = LlmConfig::for_summary(&s, Some(key.clone()));
     match probe_fastest_provider(&cfg, &s.model, &ProbeOptions::default(), &|| true) {
         Ok(r) => {

@@ -2,8 +2,6 @@ use lowk_store::*;
 use lowk_types::*;
 use std::fs;
 
-/// A real saved settings file (copy; predates hold-Ctrl): the migration adds the missing default binds
-/// without touching anything customised, writes them to disk, and is idempotent.
 #[test]
 fn legacy_settings_gain_new_default_binds_without_overriding() {
     let d = tempfile::tempdir().unwrap();
@@ -19,7 +17,6 @@ fn legacy_settings_gain_new_default_binds_without_overriding() {
         trig(&before, ActionId::ClickHold),
         Some(Trigger::ModifierOnly { mods: Mods::CTRL })
     );
-    // existing ones untouched: the Alt move-hold and Cmd-Enter ask stay exactly as saved
     assert_eq!(
         trig(&before, ActionId::MoveHold),
         Some(Trigger::ModifierOnly { mods: Mods::ALT })
@@ -31,16 +28,13 @@ fn legacy_settings_gain_new_default_binds_without_overriding() {
             key: KeyCode::new("Enter")
         })
     );
-    // no two binds share a trigger
     for (i, a) in before.binds.iter().enumerate() {
         for b in &before.binds[i + 1..] {
             assert_ne!(a.trigger, b.trigger, "{:?} vs {:?}", a.action, b.action);
         }
     }
-    // persisted, and a second open changes nothing
     assert!(fs::read_to_string(&p).unwrap().contains("click_hold"));
     assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), before);
-    // a user who customised click_hold keeps it
     let mut custom = before.clone();
     for b in &mut custom.binds {
         if b.action == ActionId::ClickHold {
@@ -88,10 +82,8 @@ fn defaults_written_patch_persists_and_notifies() {
         .unwrap();
     assert_eq!(out.ui.font_px, 18);
     assert_eq!(rx.try_recv().unwrap().ui.font_px, 18);
-    // survives restart
     let s2 = FileSettingsStore::open(d.path()).unwrap();
     assert_eq!(s2.get(), out);
-    // invalid patch is rejected and changes nothing
     assert!(s2
         .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": "big"}})))
         .is_err());
@@ -177,7 +169,6 @@ fn templates() {
     );
 }
 
-/// F12: the source mode chosen in onboarding persists; the default is "one app".
 #[test]
 fn capture_default_source_defaults_to_one_app_and_persists() {
     let d = tempfile::tempdir().unwrap();
@@ -284,15 +275,12 @@ fn s2_open_migrates_swapped_screenshot_binds_on_disk() {
     };
     assert_eq!(key(ActionId::Screenshot).as_deref(), Some("KeyS"));
     assert_eq!(key(ActionId::ScreenshotArea).as_deref(), Some("KeyA"));
-    // persisted, not just in memory
     let text = std::fs::read_to_string(d.path().join("settings.toml")).unwrap();
     assert!(text.contains("screenshot_area"));
     let st2 = FileSettingsStore::open(d.path()).unwrap();
     assert_eq!(st2.get().binds, st.get().binds);
 }
 
-/// An old settings file has neither new key: after loading, the adaptive scrim is OFF and the microphone is ON,
-/// the rest is untouched, and an explicit opt-in is persisted and survives a reopen.
 #[test]
 fn old_settings_file_loads_with_gradient_off_and_mic_on() {
     let d = tempfile::tempdir().unwrap();
@@ -340,7 +328,6 @@ fn mine(id: &str, ru: &str, en: &str) -> Template {
     }
 }
 
-/// Schema 1 -> 2: the old plain-bool `reasoning = false` of a template means "follow the global setting".
 #[test]
 fn templates_reasoning_migrates_from_bool_to_tristate() {
     let d = tempfile::tempdir().unwrap();
@@ -355,7 +342,6 @@ fn templates_reasoning_migrates_from_bool_to_tristate() {
     let s = FileSettingsStore::open(d.path()).unwrap().get();
     assert_eq!(s.schema_version, 3);
     assert!(s.templates.iter().all(|t| t.reasoning.is_none()));
-    // a forced-on template survives the migration, and so does a forced-off one chosen after it
     let st = FileSettingsStore::open(d.path()).unwrap();
     let mut t = TemplateSet::from_settings(&st.get());
     let mut on = mine("on", "Вкл", "On");
@@ -383,7 +369,6 @@ fn templates_reasoning_migrates_from_bool_to_tristate() {
         .is_none());
 }
 
-/// Create / edit / duplicate / reorder / delete / restore through the store; everything persists.
 #[test]
 fn template_crud_persists_and_keeps_order() {
     let d = tempfile::tempdir().unwrap();
@@ -426,7 +411,6 @@ fn template_crud_persists_and_keeps_order() {
         ]
     );
 
-    // edit a built-in, then restore: the shipped text returns, user templates stay
     let mut b = t.get("brief").unwrap().clone();
     b.instruction = "Другое".into();
     t.upsert(b).unwrap();
@@ -444,7 +428,6 @@ fn template_crud_persists_and_keeps_order() {
     assert!(t.remove("complement").is_err());
 }
 
-/// The store refuses a template list the UI could never have produced.
 #[test]
 fn template_patch_validation() {
     let d = tempfile::tempdir().unwrap();
@@ -476,8 +459,6 @@ fn template_patch_validation() {
     with(mine("n", "Новый", "New")).unwrap();
 }
 
-/// B8: a real legacy settings file has no `overlay_capture_visible`: it opens as «hidden», is not rewritten
-/// with the key unasked, the patch persists, and the capture bind is not added by the migration.
 #[test]
 fn legacy_settings_read_overlay_capture_as_hidden_and_the_switch_persists() {
     let d = tempfile::tempdir().unwrap();

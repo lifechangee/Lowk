@@ -1,6 +1,3 @@
-// F9: drag & drop for calls, built on pointer events (not HTML5 DnD: Tauri's native file-drop handler
-// swallows HTML5 drags on some platforms, and pointer events are testable and uniform in WKWebView/WebView2).
-// Drop targets mark themselves with `data-drop="<folder key>"` and read `dnd.over` for the highlight.
 import { folderKey } from './api';
 import { library, ui } from './state.svelte';
 
@@ -10,7 +7,6 @@ class Dnd {
   call = $state<DragCall | null>(null);
   x = $state(0);
   y = $state(0);
-  /** Folder key under the pointer (never the call's own folder). */
   over = $state<string | null>(null);
   get active(): boolean { return this.call !== null; }
 }
@@ -34,14 +30,12 @@ function target(x: number, y: number, id: string): string | null {
   return key && c && key !== folderKey(c.folder) ? key : null;
 }
 
-/** Svelte action for a call row: drag to a folder, right-click / Menu key opens «Переместить в…». */
 export function callRow(node: HTMLElement, getCall: () => (DragCall & { movable?: boolean }) | null) {
   let start: { x: number; y: number; call: DragCall; pid: number } | null = null;
   let dragging = false;
   let raf = 0;
   let last = { x: 0, y: 0 };
 
-  /** Long lists: dragging near the top/bottom edge of the scrolling area scrolls it, so a call in Recent can reach a folder card. */
   function autoscroll() {
     raf = 0;
     if (!dragging || !start) return;
@@ -72,7 +66,6 @@ export function callRow(node: HTMLElement, getCall: () => (DragCall & { movable?
     dnd.call = null;
     dnd.over = null;
     if (dragging) {
-      // The click that follows pointerup must not open the call.
       window.addEventListener('click', swallowClick, { capture: true, once: true });
       setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
     }
@@ -113,7 +106,6 @@ export function callRow(node: HTMLElement, getCall: () => (DragCall & { movable?
     const call = getCall();
     if (!call || call.movable === false) return;
     e.preventDefault();
-    // Keyboard-triggered menus (Menu key / Shift+F10) report 0,0: anchor to the row instead.
     const r = node.getBoundingClientRect();
     ui.openMove(call.id, e.clientX || r.left + 16, e.clientY || r.bottom);
   }

@@ -1,4 +1,3 @@
-//! Webview commands must be allowed for the window that invokes them.
 use regex::Regex;
 use std::{collections::BTreeMap, fs, path::Path};
 

@@ -130,17 +130,14 @@ fn folder_and_call_lifecycle() {
     assert!(md.contains("[00:00:03] **Я:** Привет слышно меня?"), "{md}");
     assert!(md.contains("[00:00:09] **Система:** Да"));
     assert!(md.contains("> **Мой ответ:** [00:00:15] мой ответ"));
-    // journal removed after finish
     assert!(v.recoverable_calls().unwrap().is_empty());
 
-    // editor save + title edit renames the file
     let edited = md
         .replace("title: Weekly sync", "title: Renamed")
         .replace("# Weekly sync", "# Renamed");
     v.save_md(&meta.id, &edited).unwrap();
     let m2 = v.read_call(&meta.id).unwrap().meta;
     assert!(m2.path.ends_with("2026-10-19 1030 Renamed.md"), "{}", m2.path);
-    // wrong id is rejected
     assert!(v
         .save_md(
             &meta.id,
@@ -187,7 +184,6 @@ fn trash_restore_and_empty() {
     assert_eq!(v.trash_items().unwrap().len(), 1);
     assert!(v.save_md(&meta.id, "x").is_err());
 
-    // name collision on restore -> suffix, assets follow
     fs::write(
         d.path().join("Unsorted/Calls/2026-10-19 1030 Weekly sync.md"),
         "occupied",
@@ -203,7 +199,6 @@ fn trash_restore_and_empty() {
         .exists());
     assert!(!back.deleted);
 
-    // nothing is hard-deleted until empty_trash
     v.delete(&meta.id).unwrap();
     assert!(d.path().join(".lowk/trash").join(meta.id.to_string()).exists());
     assert_eq!(v.empty_trash().unwrap(), 1);
@@ -245,7 +240,6 @@ fn journal_recovery_after_crash() {
     let id = w.id();
     w.push(fin(Stream::Me, 3, "до сбоя")).unwrap();
     w.push(fin(Stream::System, 40, "ещё одна реплика")).unwrap();
-    // simulate a crash: no finish, no materialize; plus a torn last line
     drop(w);
     let jp = d.path().join(format!(".lowk/state/live/{id}.jsonl"));
     use std::io::Write;
@@ -255,7 +249,6 @@ fn journal_recovery_after_crash() {
         .unwrap()
         .write_all(b"{\"t\":\"entry\",\"e\":{\"ty")
         .unwrap();
-    // the on-disk .md is stale (written at begin)
     assert!(!v.read_call(&id).unwrap().md.contains("до сбоя"));
 
     let v2 = Vault::open(d.path()).unwrap();
@@ -286,7 +279,6 @@ fn live_call_blocks_edits_and_merges_external_changes() {
         "live call is not 'recoverable'"
     );
 
-    // external editor adds a note while recording
     let p = d.path().join(w.rel_path());
     let cur = fs::read_to_string(&p).unwrap();
     fs::write(&p, format!("{cur}\n## Notes\n\nmine\n")).unwrap();
@@ -311,13 +303,11 @@ fn rescan_detects_external_edit_create_move_remove_but_not_own_writes() {
     assert_eq!(ch.len(), 1);
     assert_eq!((ch[0].kind, ch[0].id), (StoreChangeKind::Updated, meta.id));
 
-    // rename = same id appears at a new path
     let np = p.with_file_name("renamed by user.md");
     fs::rename(&p, &np).unwrap();
     let ch = v.rescan().unwrap();
     assert_eq!((ch[0].kind, ch[0].id), (StoreChangeKind::Moved, meta.id));
 
-    // new file from sync
     let other = txt.replace(&meta.id.to_string(), &Ulid::new().to_string());
     fs::write(d.path().join("Unsorted/Calls/new.md"), other).unwrap();
     assert_eq!(v.rescan().unwrap()[0].kind, StoreChangeKind::Created);
@@ -375,22 +365,18 @@ fn export_import_is_folder_copy() {
     assert!(dest.join("Unsorted/Calls").is_dir());
     assert!(!dest.join(".lowk").exists());
 
-    // import into an empty vault: copy
     let (_d2, v2) = open();
     let rep = v2.import_vault(&dest).unwrap();
     assert_eq!(rep.files_copied, 1);
     assert_eq!(v2.read_call(&meta.id).unwrap().meta.title, "Weekly sync");
-    // again: identical -> skipped
     let rep = v2.import_vault(&dest).unwrap();
     assert_eq!((rep.files_copied, rep.skipped), (0, 1));
-    // changed content with same id -> imported under a new id
     let p = dest.join(&meta.path);
     let t = fs::read_to_string(&p).unwrap();
     fs::write(&p, t.replace("Привет", "Другое")).unwrap();
     let rep = v2.import_vault(&dest).unwrap();
     assert_eq!(rep.ids_reassigned, 1);
     assert_eq!(v2.calls(None).unwrap().len(), 2);
-    // refuses non-empty destination
     assert!(v.export_vault(&dest, false).is_err());
 }
 
@@ -434,7 +420,6 @@ fn trash_purge_removes_saved_audio_and_revisions_only_on_permanent_delete() {
     for id in [&a, &b, &c] {
         fake_saved_files(d.path(), id);
     }
-    // moving to the trash keeps everything (restorable)
     v.delete(&a).unwrap();
     v.delete(&b).unwrap();
     v.delete(&fid).unwrap();
@@ -444,7 +429,6 @@ fn trash_purge_removes_saved_audio_and_revisions_only_on_permanent_delete() {
     v.restore(&a).unwrap();
     assert_eq!(saved(d.path(), &a), (true, true), "restore keeps them");
     v.delete(&a).unwrap();
-    // delete forever: that call only
     v.delete_forever(&b).unwrap();
     assert_eq!(saved(d.path(), &b), (false, false));
     assert_eq!(saved(d.path(), &a), (true, true));
@@ -453,10 +437,8 @@ fn trash_purge_removes_saved_audio_and_revisions_only_on_permanent_delete() {
         (true, true),
         "the folder is still in the trash"
     );
-    // delete forever of a folder takes its calls' files along
     v.delete_forever(&fid).unwrap();
     assert_eq!(saved(d.path(), &c), (false, false));
-    // empty trash purges the rest
     assert_eq!(saved(d.path(), &a), (true, true));
     v.empty_trash().unwrap();
     assert_eq!(saved(d.path(), &a), (false, false));
@@ -483,7 +465,6 @@ fn empty_trash_purges_calls_inside_a_trashed_folder() {
     assert_eq!(saved(d.path(), &c), (false, false));
 }
 
-/// Regression: an image Ask whose question was empty lost its `[!lowk-qa]` callout next to the `[!lowk-image]`.
 #[test]
 fn image_ask_qa_with_empty_question_is_in_the_md_and_reads_back() {
     let (d, v) = open();
@@ -536,7 +517,6 @@ fn walk(p: &std::path::Path) -> String {
     s
 }
 
-/// Regression: a call left in the recording state by a crash stayed «идёт запись» forever.
 #[test]
 fn startup_reconcile_finishes_calls_left_recording() {
     let d = tempfile::tempdir().unwrap();
@@ -550,7 +530,7 @@ fn startup_reconcile_finishes_calls_left_recording() {
         w.push(fin(Stream::Me, 3, "Привет")).unwrap();
         w.push(fin(Stream::System, 9, "Да")).unwrap();
         w.materialize().unwrap();
-        std::mem::forget(w); // killed: no End line, journal stays
+        std::mem::forget(w);
     }
     let v = Vault::open(d.path()).unwrap();
     assert!(v
@@ -565,7 +545,6 @@ fn startup_reconcile_finishes_calls_left_recording() {
     assert!(v.reconcile_stale_recordings().unwrap().is_empty(), "idempotent");
 }
 
-/// The recovery notice needs the title and the saved length of every finished call (journal and journal-less).
 #[test]
 fn reconcile_recordings_reports_title_and_saved_length() {
     let d = tempfile::tempdir().unwrap();
@@ -587,7 +566,6 @@ fn reconcile_recordings_reports_title_and_saved_length() {
         w.push(fin(Stream::Me, 40, "Ещё")).unwrap();
         w.materialize().unwrap();
         std::mem::forget(w);
-        // the second call lost its journal: only the .md is left
         let live = d.path().join(".lowk/state/live");
         for e in fs::read_dir(live).unwrap().flatten() {
             if !e.file_name().to_string_lossy().starts_with(&a.to_string()) {
@@ -605,7 +583,6 @@ fn reconcile_recordings_reports_title_and_saved_length() {
     assert!(v.reconcile_recordings().unwrap().is_empty(), "announced once");
 }
 
-/// Same, when the journal is gone and only the unfinished `.md` is left.
 #[test]
 fn startup_reconcile_finishes_a_journalless_unfinished_md() {
     let d = tempfile::tempdir().unwrap();
@@ -630,8 +607,6 @@ fn startup_reconcile_finishes_a_journalless_unfinished_md() {
     assert!(c.ended.is_some());
 }
 
-/// Regression: the sidebar «Корзина» counted 6 right after a recording started although the trash was empty.
-/// The library list comes from one scan and only trashed calls are `deleted`, also while a call is being written.
 #[test]
 fn library_list_never_marks_active_or_recording_calls_deleted() {
     let (_d, v) = open();
@@ -688,7 +663,6 @@ fn folder_delete_moves_calls_and_documents_to_the_trash_and_restore_brings_them_
     assert_eq!(v.folder_item_ids(&fid).unwrap().len(), 3);
 
     v.delete(&fid).unwrap();
-    // gone from the folder list, everything inside is in the trash (restorable)
     assert!(v.folders().unwrap().iter().all(|m| m.id != f));
     let in_trash = v.calls_in(&FolderRef::Trash).unwrap();
     assert!(in_trash.iter().any(|c| c.id == c1.id) && in_trash.iter().any(|c| c.id == c2.id));
@@ -718,7 +692,6 @@ fn folder_delete_is_refused_while_a_call_is_recording_in_it() {
     assert_eq!(e.code, ErrorCode::SessionBusy);
     assert!(v.folders().unwrap().iter().any(|m| m.id == f), "folder untouched");
     assert!(v.trashed_folders().unwrap().is_empty());
-    // after the recording ends the folder can go
     w.finish_at("2026-10-19T10:31:12+03:00".into()).unwrap();
     v.delete(&fid).unwrap();
     assert_eq!(v.trashed_folders().unwrap().len(), 1);

@@ -1,28 +1,19 @@
-//! OCR behind a trait. macOS: Apple Vision (VNRecognizeTextRequest, accurate). Windows:
-//! `Windows.Media.Ocr` (languages come from the installed language packs). Elsewhere (Linux CI):
-//! no engine, so image/scanned inputs fail with a typed error instead of producing empty text.
-//! Tests inject [`StubOcr`].
 use lowk_types::{AppError, ErrorCode, Result};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcrOutput {
     pub text: String,
-    /// Mean line confidence 0..1 when the engine reports it.
     pub confidence: Option<f32>,
 }
 
 pub trait Ocr: Send + Sync {
-    /// Whether this engine can run on this machine (language packs, OS version).
     fn available(&self) -> bool;
-    /// Short engine name for the `converter` field, e.g. `vision`.
     fn name(&self) -> &'static str;
     fn recognize_image(&self, path: &Path, languages: &[String]) -> Result<OcrOutput>;
-    /// Renders page `page_index` (0-based) of a PDF and recognizes it.
     fn recognize_pdf_page(&self, pdf: &Path, page_index: usize, languages: &[String]) -> Result<OcrOutput>;
 }
 
-/// No engine on this platform.
 pub struct NoOcr;
 impl Ocr for NoOcr {
     fn available(&self) -> bool {
@@ -45,7 +36,6 @@ pub(crate) fn unavailable() -> AppError {
         .with_detail("no OCR engine on this platform")
 }
 
-/// The engine of the current platform.
 pub fn platform_ocr() -> Box<dyn Ocr> {
     #[cfg(target_os = "macos")]
     {
@@ -61,7 +51,6 @@ pub fn platform_ocr() -> Box<dyn Ocr> {
     }
 }
 
-/// `ru` / `en-US` / `ru_RU` to a BCP 47 tag with region, as Vision wants (`ru-RU`).
 pub(crate) fn bcp47(tag: &str) -> String {
     let t = tag.replace('_', "-");
     if t.contains('-') {
@@ -81,7 +70,6 @@ pub(crate) fn bcp47(tag: &str) -> String {
     .to_string()
 }
 
-/// Languages to ask the engine for: the request's, else Russian + English (the product's pair).
 pub(crate) fn languages_or_default(langs: &[String]) -> Vec<String> {
     if langs.is_empty() {
         vec!["ru-RU".into(), "en-US".into()]
@@ -96,7 +84,6 @@ pub(crate) fn languages_or_default(langs: &[String]) -> Vec<String> {
     }
 }
 
-/// Deterministic OCR for tests: returns `text` for every image/page, or fails.
 pub struct StubOcr {
     pub text: String,
     pub confidence: Option<f32>,

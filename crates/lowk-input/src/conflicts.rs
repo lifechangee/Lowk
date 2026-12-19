@@ -1,18 +1,13 @@
-//! Conflict detection: duplicate binds and known reserved OS shortcuts, plus
-//! soft warnings for combos that are legal but hijack common app shortcuts.
 use lowk_types::{ActionId, BindSpec, KeyCode, Mods, Os, Trigger};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictKind {
-    /// Same trigger (or same action) already used by an earlier bind; this one is skipped.
     Duplicate { of: ActionId },
-    /// Reserved by the OS (English name of the shortcut). The bind is still registered.
     Os(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
-    /// Index into the analysed bind slice.
     pub index: usize,
     pub action: ActionId,
     pub kind: ConflictKind,
@@ -32,7 +27,6 @@ const A: Mods = Mods::ALT;
 const C: Mods = Mods::CTRL;
 const CS: Mods = Mods::CTRL_SHIFT;
 
-/// (mods, W3C key, name)
 const MAC: &[(Mods, &str, &str)] = &[
     (MS, "Digit3", "Screenshot (Cmd+Shift+3)"),
     (MS, "Digit4", "Screenshot selection (Cmd+Shift+4)"),
@@ -75,7 +69,6 @@ fn table(os: Os) -> &'static [(Mods, &'static str, &'static str)] {
     }
 }
 
-/// Name of the OS shortcut this trigger collides with, if any.
 pub fn os_conflict(os: Os, t: &Trigger) -> Option<&'static str> {
     let Trigger::Combo { mods, key } = t else {
         return None;
@@ -86,7 +79,6 @@ pub fn os_conflict(os: Os, t: &Trigger) -> Option<&'static str> {
         .map(|e| e.2)
 }
 
-/// Legal but hijacks a shortcut many apps use (shown as a warning in the bind row).
 pub fn soft_warning(os: Os, t: &Trigger) -> Option<&'static str> {
     let Trigger::Combo { mods, key } = t else {
         return None;
@@ -105,7 +97,6 @@ pub fn soft_warning(os: Os, t: &Trigger) -> Option<&'static str> {
     }
 }
 
-/// Analyse a bind table (order matters: the first user of a trigger wins).
 pub fn analyze(os: Os, binds: &[BindSpec]) -> Vec<Conflict> {
     let mut out = Vec::new();
     for (i, b) in binds.iter().enumerate() {
@@ -131,7 +122,6 @@ pub fn analyze(os: Os, binds: &[BindSpec]) -> Vec<Conflict> {
     out
 }
 
-/// Convenience used by tests and the settings UI.
 pub fn combo(mods: Mods, key: &str) -> Trigger {
     Trigger::Combo {
         mods,
@@ -165,7 +155,6 @@ mod tests {
         let b = [spec(ActionId::Screenshot, combo(MS, "Digit4"))];
         let c = analyze(Os::Macos, &b);
         assert!(matches!(c[0].kind, ConflictKind::Os(_)));
-        // same trigger is fine on Windows
         assert!(analyze(Os::Windows, &b).is_empty());
         let w = [spec(ActionId::Ask, combo(M, "KeyX"))];
         assert_eq!(analyze(Os::Windows, &w).len(), 1);
@@ -205,11 +194,9 @@ mod tests {
         let mut b = spec(ActionId::AskTemplate, combo(Mods::META, "KeyK"));
         b.template = Some("two".into());
         assert!(analyze(Os::Macos, &[a.clone(), b.clone()]).is_empty());
-        // same template twice = same slot
         let mut c = spec(ActionId::AskTemplate, combo(Mods::META, "KeyL"));
         c.template = Some("one".into());
         assert_eq!(analyze(Os::Macos, &[a.clone(), c]).len(), 1);
-        // another template on the same trigger = conflict
         let mut d = spec(ActionId::AskTemplate, combo(Mods::META, "KeyJ"));
         d.template = Some("three".into());
         assert_eq!(analyze(Os::Macos, &[a, d]).len(), 1);

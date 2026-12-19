@@ -1,5 +1,4 @@
 <script lang="ts">
-  // ⌘K palette: one line over calls, documents and screenshots (hybrid search). ↵ opens the hit, ⌘↵ shows all results.
   import Icon from '../../lib/components/Icon.svelte';
   import Modal from '../../lib/components/Modal.svelte';
   import { api, type SearchResults } from '../api';

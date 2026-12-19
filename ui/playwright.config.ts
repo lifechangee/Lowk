@@ -1,8 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// UI visual + layout suite. Runs the Svelte app against the in-memory mock IPC (vite dev server),
-// in chromium AND webkit (the real app is WKWebView on macOS). Port 1431: never collides with
-// `just dev` (1420). Artifacts for the gallery report land in e2e/out (gitignored).
 export default defineConfig({
   testDir: './e2e',
   testMatch: /.*\.spec\.ts/,

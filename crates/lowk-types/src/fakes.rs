@@ -2,7 +2,6 @@ use crate::*;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 
-/// Runs everything inline on the calling thread.
 #[derive(Default, Clone, Copy)]
 pub struct InlineMainThread;
 impl MainThread for InlineMainThread {
@@ -22,7 +21,6 @@ impl Retriever for NoopRetriever {
     }
 }
 
-/// In-memory settings store.
 pub struct MemSettingsStore {
     cur: Mutex<Settings>,
     subs: Mutex<Vec<Sender<Settings>>>,

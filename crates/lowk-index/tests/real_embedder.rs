@@ -1,6 +1,3 @@
-//! Real EmbeddingGemma 2 through the llama.cpp sidecar. Needs the model and the worker:
-//!   LOWK_EVAL_MODEL=/path/embeddinggemma-2-Q8_0.gguf LOWK_EMBED_WORKER=/path/lowk-embed-worker \
-//!     cargo test -p lowk-index --test real_embedder -- --ignored
 use lowk_index::embedder::local::find_worker;
 use lowk_index::embedder::LocalEmbedder;
 use lowk_index::Embedder;

@@ -1,6 +1,3 @@
-// Overlay start-up budget: time from navigation start to the first rendered content, against the PRODUCTION
-// bundle (dist/, served locally) with a Tauri bridge whose every command answers only after 3 s. First paint
-// must not wait for the backend (regression: frame visible, content very late).
 import { expect, test } from '@playwright/test';
 import { execSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -58,13 +55,11 @@ test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US' });
 
 test('overlay start-up: first content <= 150 ms cold and warm, without waiting for the backend', async ({ page, browserName }) => {
   const cold = await firstContent(page, `${base}/overlay.html`);
-  // the backend is still "thinking" (3 s): content is already there
   await expect(page.locator('.ov [data-blk]').first()).toBeVisible();
   await page.reload({ waitUntil: 'commit' });
   await page.waitForFunction(() => (window as unknown as { __fc: number }).__fc > 0, null, { timeout: 2500 });
   const warm = await page.evaluate(() => (window as unknown as { __fc: number }).__fc);
   console.log(`overlay first content: cold ${cold.toFixed(0)} ms, warm ${warm.toFixed(0)} ms`);
-  // WebKit's very first navigation also pays its content-process spawn (~100 ms headless): 250 ms there.
   expect(cold).toBeLessThanOrEqual(browserName === 'webkit' ? 250 : FIRST_CONTENT_BUDGET_MS);
   expect(warm).toBeLessThanOrEqual(FIRST_CONTENT_BUDGET_MS);
 });

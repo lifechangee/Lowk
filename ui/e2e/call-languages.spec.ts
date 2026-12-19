@@ -1,5 +1,3 @@
-// Per-call languages (BRIEF «Языки созвона»), the install card's real download total and template binds.
-// Mock IPC (the real backend: crates/lowk-session tests + langpolicy tests + `just qa-bundle`).
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -19,7 +17,6 @@ test('new call card: ru+en by default, picks are sent with the call and remember
   await page.getByTestId('start-listen').click();
   await page.getByRole('button', { name: /Start recording/ }).first().click();
   await expect.poll(() => started(page)).toEqual(['en', 'pl']);
-  // stop; the selector keeps the last choice (not the settings default)
   await page.locator('.recpill').getByRole('button', { name: 'Stop', exact: true }).click();
   await page.waitForSelector('.side .nc button.btn.primary');
   await page.locator('.side .nc button.btn.primary').click();
@@ -99,12 +96,10 @@ test('hotkeys: every template, including a user-created one, can get its own key
   await row.getByRole('button', { name: /Client objection/ }).click();
   await page.keyboard.press('Meta+KeyJ');
   await expect(row.locator('kbd').last()).toHaveText('J');
-  // the same key on another template is flagged as a duplicate
   const say = list.locator('[data-slot=ask_say]');
   await say.getByRole('button', { name: /what to say/i }).click();
   await page.keyboard.press('Meta+KeyJ');
   await expect(say).toContainText('Already assigned');
-  // a different key resolves it; the first bind stays
   await say.getByRole('button', { name: /what to say/i }).click();
   await page.keyboard.press('Meta+KeyK');
   await expect(say).not.toContainText('Already assigned');

@@ -27,17 +27,14 @@ async function finish(page: Page) {
   await expect(page.getByTestId('ans-cancel')).toHaveCount(0);
 }
 
-// 14px = OverlaySettings::default(); 18px = OVERLAY_STEPS XL in settings/AppearancePage.
 for (const px of [14, 18]) {
   test(`B19 one scrollable message preserves reading space and position (${px}px)`, async ({ page }, info) => {
     await start(page, px);
     await expect(page.getByTestId('ans-copy')).toHaveCount(0);
     await expect(page.locator('.ans .srcs')).toHaveCount(0);
     const body = page.getByTestId('ans-body');
-    // The reader has scrolled back to the first line while tokens are still arriving.
     await body.evaluate((e) => { e.scrollTop = 0; });
     await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
-    // Let the scroll event pause follow before the terminal event adds the footer.
     await page.waitForTimeout(100);
     await finish(page);
     await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
@@ -77,7 +74,7 @@ for (const px of [14, 18]) {
 test('B19 a finished long answer is parked at its start, not left at the tail', async ({ page }) => {
   await start(page, 18);
   const body = page.getByTestId('ans-body');
-  expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(100); // followed the stream
+  expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
   await finish(page);
   await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
 });

@@ -1,10 +1,3 @@
-//! Hold-to-move magnet geometry: pure functions, global top-left coordinates.
-//!
-//! On hold-down the grab offset `origin - cursor` is recorded (no jump); on
-//! every tick `origin = cursor + grab`, clamped to the visible frame of the
-//! display under the cursor. No click, no cursor change: the window stays
-//! click-through, so the cursor shape always comes from whatever is below it.
-
 use lowk_types::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,7 +14,6 @@ impl Magnet {
         }
     }
 
-    /// New window origin for the cursor position, clamped to `displays`.
     pub fn target(&self, cursor: (f64, f64), displays: &[Rect]) -> (f64, f64) {
         clamp_origin(
             (cursor.0 + self.grab.0, cursor.1 + self.grab.1),
@@ -42,7 +34,6 @@ fn dist2(r: &Rect, p: (f64, f64)) -> f64 {
     dx * dx + dy * dy
 }
 
-/// The display containing `p`, else the nearest one.
 pub fn display_for(p: (f64, f64), displays: &[Rect]) -> Option<Rect> {
     displays
         .iter()
@@ -51,14 +42,10 @@ pub fn display_for(p: (f64, f64), displays: &[Rect]) -> Option<Rect> {
         .copied()
 }
 
-/// Stable per-display key (`x,y,WxH` of the visible frame) for remembered positions.
 pub fn display_key(d: &Rect) -> String {
     format!("{:.0},{:.0},{:.0}x{:.0}", d.x, d.y, d.w, d.h)
 }
 
-/// Keep a `size` window fully inside the visible frame of the display under
-/// `cursor`. With no displays the origin is returned unchanged. A window larger
-/// than the display is pinned to the display's top-left.
 pub fn clamp_origin(
     origin: (f64, f64),
     size: (f64, f64),
@@ -73,16 +60,10 @@ pub fn clamp_origin(
     (origin.0.clamp(d.x, max_x), origin.1.clamp(d.y, max_y))
 }
 
-/// Smallest overlay window (logical points): the header chips and four answer lines still fit.
 pub const OVERLAY_MIN: (f64, f64) = (560.0, 320.0);
-/// Largest overlay window, whatever the screen.
 pub const OVERLAY_MAX: (f64, f64) = (1400.0, 1000.0);
-/// The default size (600x384), used when a stored size is unusable.
 pub const OVERLAY_DEFAULT: (f64, f64) = (600.0, 384.0);
 
-/// Clamp a wanted overlay size (logical points) to `OVERLAY_MIN..OVERLAY_MAX` and to `screen`
-/// (the usable size of the display it is on, logical points). The screen bound wins over the minimum on a tiny
-/// display; a non-finite request falls back to the default size.
 pub fn clamp_overlay_size(want: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
     if !want.0.is_finite() || !want.1.is_finite() {
         return clamp_overlay_size(OVERLAY_DEFAULT, screen);
@@ -101,8 +82,6 @@ pub fn clamp_overlay_size(want: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
     )
 }
 
-/// Convert a rect from a bottom-left-origin space (AppKit) to top-left, given
-/// the height of the primary display. The single place where the flip lives.
 pub fn flip_y(r: Rect, primary_height: f64) -> Rect {
     Rect {
         x: r.x,
@@ -142,7 +121,6 @@ mod tests {
         let d = [r(0.0, 0.0, 1000.0, 800.0), r(1000.0, 0.0, 1000.0, 800.0)];
         let t = m.target((1500.0, 100.0), &d);
         assert_eq!(t, (1500.0, 100.0));
-        // cursor on the right display: the window cannot straddle back onto the left one
         let t = m.target((1005.0, 100.0), &d);
         assert!(t.0 >= 1000.0);
     }
@@ -165,11 +143,8 @@ mod tests {
             clamp_overlay_size((5000.0, 5000.0), (3000.0, 2000.0)),
             OVERLAY_MAX
         );
-        // a tiny display wins over the minimum
         assert_eq!(clamp_overlay_size((600.0, 384.0), (500.0, 300.0)), (500.0, 300.0));
-        // unknown screen size (0) only applies the absolute bounds
         assert_eq!(clamp_overlay_size((700.5, 400.4), (0.0, 0.0)), (701.0, 400.0));
-        // garbage falls back to the default
         assert_eq!(clamp_overlay_size((f64::NAN, 10.0), screen), OVERLAY_DEFAULT);
     }
 

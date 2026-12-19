@@ -1,9 +1,3 @@
-//! Local EmbeddingGemma 2 (Q8_0 GGUF) through the `lowk-embed-worker` sidecar (llama.cpp).
-//!
-//! The sidecar is upstream llama.cpp `llama-server --embedding` (built by
-//! `workers/lowk-embed-worker/build.sh`, shipped as `lowk-embed-worker`), reached over loopback
-//! HTTP (`/health`, `/v1/embeddings`). A dead or hung worker is replaced once per call; a second
-//! failure is `EmbedFailed`. The process is killed when the embedder is dropped.
 use super::Embedder;
 use lowk_platform::download::{DownloadSpec, ModelStore};
 use lowk_types::{
@@ -15,13 +9,10 @@ use std::process::{Child, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// Directory name under `<app data>/models/` and the `engine` field of `engine://progress`.
 pub const GEMMA_ENGINE_ID: &str = "embedder";
 pub const GEMMA_FILE: &str = "embeddinggemma-2-Q8_0.gguf";
-/// Pinned to a commit of the repository, not `main`.
 const GEMMA_REV: &str = "58faf90940886df2d62be555c8765d00dac362c5";
 pub const GEMMA_LICENSE_URL: &str = "https://ai.google.dev/gemma/apache_2";
-/// Vector size stored in the index (MRL 768 -> 512).
 pub const INDEX_DIM: usize = 512;
 
 pub fn gemma_assets() -> Vec<DownloadSpec> {
@@ -37,7 +28,6 @@ pub fn gemma_assets() -> Vec<DownloadSpec> {
     }]
 }
 
-/// `embedder_info` payload.
 pub fn gemma_info(installed: bool, installing: bool) -> EmbedderInfo {
     let a = &gemma_assets()[0];
     EmbedderInfo {
@@ -52,7 +42,6 @@ pub fn gemma_info(installed: bool, installing: bool) -> EmbedderInfo {
     }
 }
 
-/// Path of the model file inside `store` (whether or not it is installed yet).
 pub fn model_path(store: &ModelStore) -> PathBuf {
     store.path(GEMMA_ENGINE_ID, GEMMA_FILE)
 }
@@ -61,8 +50,6 @@ pub fn is_installed(store: &ModelStore) -> bool {
     store.installed(GEMMA_ENGINE_ID, &gemma_assets())
 }
 
-/// Downloads the model (resumable, SHA-256 pinned) and reports `engine://progress` payloads
-/// with `engine == "embedder"`. A failure is reported as `InstallPhase::Failed` and returned.
 pub fn install(
     store: &ModelStore,
     cancel: &AtomicBool,
@@ -97,8 +84,6 @@ pub fn install(
     r.map(|()| model_path(store))
 }
 
-/// Where the worker executable lives: `LOWK_EMBED_WORKER`, next to the app executable, in
-/// `<app data>/engines`, and (debug builds) the in-repo build output.
 pub fn find_worker() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "lowk-embed-worker.exe"
@@ -142,8 +127,6 @@ impl Drop for Proc {
     }
 }
 
-/// The error for a worker that died while starting: an unsupported CPU is named, anything else is generic.
-/// The stderr tail goes to the log, never into the error shown to the user.
 fn worker_exit_error(st: &std::process::ExitStatus, stderr_tail: &str) -> AppError {
     tracing::warn!(exit = %st, stderr_tail, "embed worker exited while starting");
     let code = lowk_platform::process::exit_cause(st).unwrap_or(ErrorCode::EmbedFailed);
@@ -161,7 +144,6 @@ pub struct LocalEmbedder {
 
 impl LocalEmbedder {
     pub fn new(worker: PathBuf, model: PathBuf, dim: usize) -> Self {
-        // the worker listens on loopback: never through a proxy (ureq would otherwise read the env)
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
             .timeout_global(Some(Duration::from_secs(180)))
@@ -178,7 +160,6 @@ impl LocalEmbedder {
         }
     }
 
-    /// Starts `llama-server --embedding` on a free loopback port and waits until it serves.
     fn spawn(&self) -> Result<Proc> {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
@@ -189,7 +170,6 @@ impl LocalEmbedder {
             .arg(&self.model)
             .args(["--embedding", "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
-            // one slot; context and batch hold a whole chunk (chunks are <= ~700 real tokens)
             .args([
                 "-c",
                 "4096",
@@ -215,7 +195,6 @@ impl LocalEmbedder {
             .map(|e| lowk_platform::process::tail_stderr(e, 20))
             .unwrap_or_default();
         let mut p = Proc { child, port };
-        // loading 300 MB from a cold disk can take a while
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
             if let Ok(Some(st)) = p.child.try_wait() {
@@ -273,8 +252,6 @@ impl LocalEmbedder {
             })
             .collect();
         rows.sort_by_key(|r| r.0);
-        // Matryoshka: the first `dim` values of a 768-d EmbeddingGemma vector are a valid
-        // embedding of their own (the index re-normalises).
         if rows.len() != texts.len()
             || rows
                 .iter()
@@ -355,8 +332,6 @@ mod tests {
         );
     }
 
-    /// The HTTP half (`call`) against a one-shot server; spawn/health are covered by the
-    /// real-model integration test (`tests/real_embedder.rs`, ignored without the model).
     #[test]
     fn parses_openai_style_vectors() {
         use std::io::{Read, Write};
@@ -364,8 +339,6 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
-            // Read the whole request (headers + body) before answering: replying after one partial
-            // read and closing made the client fail mid-send (flaky "Invalid argument").
             let mut req = Vec::new();
             let mut b = [0u8; 4096];
             loop {

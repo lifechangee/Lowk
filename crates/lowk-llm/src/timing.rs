@@ -1,17 +1,8 @@
-//! Per-request timing record of the streaming client. Sizes and durations only: never prompt,
-//! transcript or answer text, never keys. `OpenAiClient::complete_timed` returns one next to the
-//! result (also for cancel and error), and the Ask flow merges it with its own phases into the
-//! single "ask timing" log line.
 use lowk_types::LlmUsage;
 
-/// Estimated state of the pooled HTTPS connection when the final attempt started. ureq does not
-/// say whether a connection was reused, so this is derived from the idle age of the client's last
-/// network activity versus the pool's `max_idle_age` (an estimate, hence the name).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PoolState {
-    /// Another request or a warm-up finished on this client within the pool's idle age.
     Warm,
-    /// First request of this client, or idle for longer than the pool keeps a connection.
     Cold,
     #[default]
     Unknown,
@@ -27,47 +18,35 @@ impl PoolState {
     }
 }
 
-/// Everything in milliseconds is measured from the start of `complete_timed` (the moment the
-/// request left the prompt builder) unless the name says otherwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestTiming {
     pub kind: String,
-    /// Model that answered, or the last one tried.
     pub model: String,
     pub provider: String,
     pub chunks: usize,
-    /// HTTP attempts made, retries and the fallback model included.
     pub attempts: u32,
     pub fallback: bool,
     pub pool: PoolState,
     pub prompt_chars: usize,
     pub est_prompt_tokens: usize,
     pub body_bytes: usize,
-    /// Serializing the ledger (to measure it and to build the body).
     pub serialize_ms: u64,
-    /// When the final attempt started: time spent in earlier failed attempts and back-off waits.
     pub final_attempt_start_ms: u64,
-    /// Final attempt: request sent -> response headers.
     pub connect_ms: u64,
-    /// Start -> response headers of the final attempt (None: none arrived).
     pub headers_ms: Option<u64>,
     pub first_token_ms: Option<u64>,
     pub last_token_ms: Option<u64>,
-    /// Start -> the call returned (done, cancel or error).
     pub total_ms: u64,
     pub output_chars: usize,
     pub usage: Option<LlmUsage>,
-    /// `ok`, or the error code (`LlmCancelled` for a cancel).
     pub outcome: String,
 }
 
 impl RequestTiming {
-    /// Waiting for the first token after the headers (provider prefill + queue).
     pub fn first_token_after_headers_ms(&self) -> Option<u64> {
         Some(self.first_token_ms?.saturating_sub(self.headers_ms?))
     }
 
-    /// First token -> last token (generation and network transfer of the answer).
     pub fn generation_ms(&self) -> Option<u64> {
         Some(self.last_token_ms?.saturating_sub(self.first_token_ms?))
     }
@@ -91,7 +70,6 @@ impl RequestTiming {
     }
 }
 
-/// Mutable bookkeeping while attempts run (private to the client).
 pub(crate) struct Trace {
     pub t0: std::time::Instant,
     pub attempts: u32,

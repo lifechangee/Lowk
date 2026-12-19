@@ -26,12 +26,9 @@
   const rowStyles = Array.from({ length: GRID_ROWS }, (_, r) => scrimRowStyle(r));
   let root: HTMLDivElement | undefined = $state();
 
-  // F5: every text block (header, subtitle, answer, «Мой ответ», input, hints) picks its text colour
-  // from the grid cells under it. Without a grid the global tone applies untouched.
   let first = true;
   function measure() {
     if (!root) return;
-    // The very first grid paint must not fade in from the global tone (no start-up flash of the wrong colours).
     const r = root.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const snap = first && !!store.grid;
@@ -61,8 +58,6 @@
       requestAnimationFrame(() => root?.classList.remove('nofade'));
     }
   }
-  // Long text (`[data-gt]`: subtitle lines, answer, «Мой ответ») takes the colour of the cell behind EACH glyph:
-  // a hard-stop gradient of the cell text colours, clipped to the text (see overlay.css `[data-grad]`).
   function measureText() {
     if (!root) return;
     const r = root.getBoundingClientRect();
@@ -82,9 +77,6 @@
       el.setAttribute('data-grad', '');
     }
   }
-  // Layout budget: the answer keeps at least MIN_ANSWER_LINES lines. Level 1 squeezes «Мой ответ» to one line, level 2
-  // also hides the hint row (data-tight on .ov, see overlay.css). Idempotent: it always re-measures from the full layout,
-  // synchronously, so no intermediate state is ever painted.
   function budget(): boolean {
     if (!root) return false;
     const was = root.getAttribute('data-tight');
@@ -113,8 +105,8 @@
       measureText();
     });
   };
-  const soon = () => later(true); // content or size changed
-  const scrolled = () => later(false); // text moved only
+  const soon = () => later(true);
+  const scrolled = () => later(false);
   $effect(() => {
     store.grid;
     store.mode;
@@ -128,9 +120,6 @@
       measure();
       measureText();
     });
-    // The budget changes the answer's size, so it must not run inside a ResizeObserver callback (the answer is
-    // observed too: «loop completed with undelivered notifications»). A window resize runs it synchronously before
-    // paint; an element-only resize goes through the next frame.
     const onResize = () => {
       if (budget()) measure();
       measureText();
@@ -142,7 +131,6 @@
       soon();
     });
     ro.observe(root);
-    // streamed text, new subtitle lines and scrolling move the text relative to the overlay
     const mo = new MutationObserver(soon);
     mo.observe(root, { childList: true, subtree: true, characterData: true });
     root.addEventListener('scroll', scrolled, true);
@@ -155,7 +143,6 @@
     };
   });
 
-  // Interactive header drag: pointer deltas in screen points; the backend moves the window.
   let drag: { x: number; y: number } | null = null;
   function down(e: PointerEvent) {
     const t = e.target as HTMLElement;
@@ -167,9 +154,6 @@
   function move(e: PointerEvent) {
     if (drag) source.dragTo?.(e.screenX - drag.x, e.screenY - drag.y);
   }
-  // macOS WebKit turns Ctrl+click into a context menu and dispatches no `click`. While the Ctrl hold (hover mode)
-  // is the thing making the overlay clickable, a primary press on a button must still act: if the native click does
-  // not arrive right after the release, fire it ourselves; never show the context menu.
   let pressBtn: HTMLElement | null = null;
   let nativeClick = false;
   function press(e: PointerEvent) {
@@ -186,8 +170,6 @@
     pressBtn = null;
     if (b) setTimeout(() => nativeClick || b.click(), 40);
   }
-  // Bottom edge (height) and bottom-right corner (width and height): same pointer-delta protocol as the header drag;
-  // the backend resizes the native window (clamped, remembered). Only while the overlay is clickable.
   let rz: { x: number; y: number; w: boolean } | null = null;
   function rzDown(e: PointerEvent, withWidth: boolean) {
     if (e.button !== 0) return;
@@ -195,7 +177,6 @@
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
-      /* synthetic pointers (QA) have no capturable id */
     }
     e.preventDefault();
     e.stopPropagation();

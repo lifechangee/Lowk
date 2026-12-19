@@ -1,7 +1,3 @@
-//! Lowk LLM layer: OpenAI-compatible SSE client (OpenRouter, Ollama, LM Studio, llama-server),
-//! append-only `ChatLedger`, `PromptBuilder` (context pack in, source refs out), summary
-//! (`LlmService`), latency probe. No OS code, no vault access, no keychain:
-//! the caller passes the API key in.
 mod client;
 mod compact;
 mod config;
@@ -33,7 +29,6 @@ pub use timing::{PoolState, RequestTiming};
 
 use lowk_types::{LlmService, Result, SummarizeInput, Summary};
 
-/// `LlmService` over any OpenAI-compatible backend (cloud: OpenRouter with the pinned model).
 pub struct CloudLlm {
     client: OpenAiClient,
 }
@@ -49,7 +44,6 @@ impl CloudLlm {
         &self.client
     }
 
-    /// Cheap check for the Settings "test key" button: a tiny real request.
     pub fn test_key(&self) -> Result<()> {
         let mut l = ChatLedger::new();
         l.append_user("Reply: ok");
@@ -62,7 +56,6 @@ impl CloudLlm {
 }
 
 impl CloudLlm {
-    /// Normalize consecutive transcript chunks without reducing their content.
     pub fn readable_text(&self, transcript: &str) -> Result<String> {
         summary::readable_text(&self.client, transcript, &mut |_, _| {}, &|| true)
     }
@@ -76,8 +69,6 @@ impl CloudLlm {
         summary::readable_text(&self.client, transcript, on_progress, should_continue)
     }
 
-    /// Like `summarize`, plus `on_progress(step, total)` before each request of a long (map-reduce)
-    /// summary; `total` is an estimate that may grow when extra merge levels are needed.
     pub fn summarize_with_progress(
         &self,
         input: &SummarizeInput,

@@ -15,7 +15,6 @@
     if (p) { await prefs.patch({ vault: { path: p } }); ui.notify(tm('m.vaultChanged')); }
   }
 
-  // «Папка моделей»: models, engines and logs. A move runs in Rust; we poll its progress.
   let dd = $state<DataDirInfo | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
   let wasMoving = false;

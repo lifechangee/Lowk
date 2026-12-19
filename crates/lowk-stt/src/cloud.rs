@@ -1,7 +1,3 @@
-//! Cloud realtime engines over WebSocket: Soniox (default) and Deepgram Nova-3 multilingual.
-//! One connection per stream. Keys come from the OS keychain (`stt-cloud`); for development
-//! the `SONIOX_API_KEY` / `DEEPGRAM_API_KEY` environment variables or `~/.lowk-test-keys`
-//! are honoured (debug builds, or `LOWK_DEV_KEYS=1`). Keys are never logged.
 use crate::{SttEngine, SttEngineFactory};
 use lowk_platform::download::DownloadSpec;
 use lowk_types::*;
@@ -42,7 +38,6 @@ fn dev_keys_allowed() -> bool {
     cfg!(debug_assertions) || std::env::var_os("LOWK_DEV_KEYS").is_some()
 }
 
-/// Environment, then (dev only) `~/.lowk-test-keys`, then the OS keychain (`stt-cloud`).
 pub fn resolve_key(v: Vendor) -> Result<String> {
     if dev_keys_allowed() {
         if let Ok(k) = std::env::var(v.env()) {
@@ -67,12 +62,6 @@ pub fn resolve_key(v: Vendor) -> Result<String> {
     lowk_platform::secrets::get("stt-cloud")
 }
 
-// ---------------------------------------------------------------------------------------
-// Protocol parsers (pure; unit-tested against canned vendor messages)
-// ---------------------------------------------------------------------------------------
-
-/// Turns vendor JSON into utterance revisions. `t0` is the capture time of the first
-/// audio frame sent on this connection (vendor timestamps are relative to it).
 pub struct Parser {
     vendor: Vendor,
     stream: Stream,
@@ -147,7 +136,6 @@ impl Parser {
         }
     }
 
-    /// Ends the open utterance (flush / end of stream).
     pub fn flush(&mut self, now: MonoNs) -> Vec<SttEvent> {
         let mut out = vec![];
         self.close_utt(&mut out, now);
@@ -374,7 +362,6 @@ mod tests {
             ]
         );
         assert_eq!(d[1].t_audio_end_ns, T0 + 2_300_000_000);
-        // next utterance gets a fresh id and rev
         let e = p.on_message(&m(false, false, "ok", 3.0, 0.2), 5);
         assert_eq!(texts(&e), vec![(SttKind::Partial, 2, 0, "ok")]);
     }

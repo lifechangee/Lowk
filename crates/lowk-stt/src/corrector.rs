@@ -1,7 +1,3 @@
-//! Engine #2: background correction. Finalized utterances are re-transcribed by Whisper
-//! large-v3-turbo at low priority; the better text replaces the stored one (as a newer
-//! revision of the same utterance). It never blocks anything: jobs are skipped when the
-//! queue is deep or the live engine is behind, and a stuck worker is simply restarted.
 use crate::diag::Window;
 use crate::sidecar::{
     drain_stderr, frame_bytes, pcm_i16, spawn_worker, SidecarSpec, KIND_CONTROL, KIND_UTTERANCE,
@@ -13,9 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSen
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Jobs waiting beyond this are skipped (the call keeps its live text).
 pub const MAX_PENDING: usize = 4;
-/// Live-engine backlog above which corrections are skipped.
 pub const BUSY_BACKLOG_MS: u32 = 1000;
 const MIN_AUDIO_MS: usize = 700;
 const MAX_AUDIO_MS: usize = 29_000;
@@ -25,23 +19,17 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct CorrectionJob {
     pub stream: Stream,
     pub utt: UttId,
-    /// Revision of the final being corrected; the correction is `rev + 1`.
     pub rev: u32,
     pub t_start_ns: MonoNs,
     pub t_audio_end_ns: MonoNs,
     pub pcm: Vec<f32>,
     pub original: String,
-    /// Single configured language (`ru`), `None` = let Whisper detect.
     pub lang: Option<String>,
-    /// Languages the user speaks; a correction with letters outside them (Whisper auto-detect
-    /// drifting into Polish, Arabic, ...) is rejected and the live text kept (S3).
     pub allowed: Vec<String>,
 }
 
 pub trait CorrectionSink: Send + Sync {
-    /// `Some(final with rev + 1)` when the text changed, `None` when kept / failed.
     fn done(&self, stream: Stream, utt: UttId, result: Option<SttEvent>);
-    /// Report the language even when a correction is rejected.
     fn decision(
         &self,
         stream: Stream,
@@ -56,21 +44,13 @@ pub trait CorrectionSink: Send + Sync {
 }
 
 pub trait Corrector: Send + Sync {
-    /// Starts (loads) the worker in the background; cheap to call again.
     fn start(&self) -> Result<()>;
-    /// `false` = skipped (nothing will be reported to the sink).
     fn submit(&self, job: CorrectionJob, sink: Arc<dyn CorrectionSink>, live_backlog_ms: u32) -> bool;
-    /// Jobs accepted but not yet reported.
     fn pending(&self) -> usize;
-    /// Waits up to `wait` for outstanding jobs, then shuts the worker down.
     fn stop(&self, wait: Duration);
-    /// (corrected, skipped, latency of a correction from submit to result)
     fn stats(&self) -> (u32, u32, Percentiles);
 }
 
-/// The rule for a Whisper correction: the new text replaces the live one only when it is not damaged
-/// (S1), contains no letter outside the call's languages (S3, `allowed` = the call's language set, so
-/// `ł` passes with `pl` selected and not with `ru+en`), really differs and is plausible.
 pub fn accept_correction(original: &str, raw: &str, allowed: &[String]) -> Option<String> {
     if lowk_types::text::has_replacement(raw) {
         return None;
@@ -104,7 +84,6 @@ fn correction_decision(
     (accepted, reason)
 }
 
-/// Rejects hallucinated / truncated Whisper output.
 pub fn plausible(original: &str, new: &str) -> bool {
     let (o, n) = (original.trim().chars().count(), new.trim().chars().count());
     if n == 0 {
@@ -285,8 +264,6 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         };
         c.lag
             .record(q.at.elapsed().as_millis().min(u32::MAX as u128) as u32);
-        // S1: a Whisper token boundary inside a multi-byte letter leaves «�»: such a text is
-        // damaged, keep the live one instead of storing it.
         let (accepted, reason) =
             correction_decision(&q.job.original, &r.text, &q.job.allowed, r.lang.as_deref());
         let changed = accepted.is_some();
@@ -318,7 +295,6 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    // anything still queued after shutdown is dropped without a report
     while let Ok(Some(q)) = rx.try_recv() {
         c.pending.fetch_sub(1, Ordering::SeqCst);
         q.sink.done(q.job.stream, q.job.utt, None);
@@ -364,7 +340,6 @@ pub(crate) fn connect(spec: &SidecarSpec) -> Option<Conn> {
 
 type FakeFn = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Test double: answers every job with `f(original)` after `delay`.
 pub struct FakeCorrector {
     pub f: FakeFn,
     pub delay: Duration,
@@ -496,14 +471,12 @@ mod tests {
     fn correction_rule_follows_the_call_languages() {
         let l = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let live = "давай обсудим ваши цели на квартал";
-        // Whisper drifted into Polish: rejected for ru+en, accepted when Polish is part of the call
         let drift = "Dawaj obsudim waszą cele na kwartał";
         assert_eq!(accept_correction(live, drift, &l(&["ru", "en"])), None);
         assert_eq!(
             accept_correction("dawaj obsudim wasze cele na kwartal", drift, &l(&["pl", "en"])).as_deref(),
             Some(drift)
         );
-        // a clean Russian correction passes for ru+en and ru, but not for en only (Cyrillic is foreign there)
         let good = "Давай обсудим ваши цели на квартал.";
         assert_eq!(
             accept_correction(live, good, &l(&["ru", "en"])).as_deref(),
@@ -511,13 +484,11 @@ mod tests {
         );
         assert_eq!(accept_correction(live, good, &l(&["ru"])).as_deref(), Some(good));
         assert_eq!(accept_correction(live, good, &l(&["en"])), None);
-        // damaged text and an unchanged text are never accepted
         assert_eq!(
             accept_correction(live, "Давай обсу\u{FFFD}дим ваши цели на квартал", &l(&["ru"])),
             None
         );
         assert_eq!(accept_correction(good, good, &l(&["ru"])), None);
-        // no language list = no letter limit
         assert_eq!(
             accept_correction("dawaj obsudim wasze cele", "Dawaj obsudim waszą cele", &[]).as_deref(),
             Some("Dawaj obsudim waszą cele")

@@ -1,5 +1,3 @@
-//! Tiny owned-event XML walker over `quick-xml` (local names only, entities resolved) and a
-//! bounded zip reader. Malformed XML is an error, never a panic.
 use crate::md::failed;
 use lowk_types::{AppError, ErrorCode, Result};
 use quick_xml::events::Event;
@@ -35,7 +33,6 @@ fn attrs_of(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Walks `xml`; `f` returns `false` to stop early.
 pub fn walk(xml: &[u8], fmt: &str, mut f: impl FnMut(Ev) -> bool) -> Result<()> {
     let mut r = Reader::from_reader(xml);
     r.config_mut().check_end_names = false;
@@ -79,7 +76,6 @@ pub fn walk(xml: &[u8], fmt: &str, mut f: impl FnMut(Ev) -> bool) -> Result<()> 
     Ok(())
 }
 
-/// A zip archive with size guards (zip bombs) and typed errors.
 pub struct Archive {
     z: zip::ZipArchive<std::fs::File>,
     fmt: &'static str,
@@ -92,7 +88,6 @@ impl Archive {
         let mut magic = [0u8; 8];
         let n = f.read(&mut magic)?;
         if n >= 8 && magic == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] {
-            // Password protected OOXML files and legacy binary Office files are OLE containers.
             return Err(AppError::new(ErrorCode::DocEncrypted)
                 .with_param("format", fmt)
                 .with_detail("OLE container: password protected or legacy binary Office file"));
@@ -109,7 +104,6 @@ impl Archive {
             .collect()
     }
 
-    /// `None` when the entry does not exist.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>> {
         let fmt = self.fmt;
         let max = self.max_entry;

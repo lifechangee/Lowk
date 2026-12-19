@@ -1,24 +1,17 @@
-//! Echo cancellation glue. WebRTC AEC3 runs on the Me stream at 16 kHz
-//! in 10 ms frames with the System stream as the far-end reference. The processor exists
-//! only with the `aec` cargo feature; without it the link is inert and `enabled` is false.
 use lowk_types::AecMode;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Max reference backlog (ms of 16 kHz audio) before the oldest is dropped, so the far-end
-/// signal never lags the mic by more than the delay AEC3's estimator can track.
 const MAX_REF: usize = 16 * 400;
 
 #[derive(Default)]
 struct Inner {
     enabled: AtomicBool,
-    /// Bumped by [`AecLink::restart`]; the Me worker rebuilds its processor when it changes.
     generation: AtomicU32,
     reference: Mutex<VecDeque<f32>>,
 }
 
-/// Shared by the Me worker (consumer) and the System worker (producer).
 #[derive(Clone, Default)]
 pub struct AecLink(Arc<Inner>);
 
@@ -28,7 +21,6 @@ impl AecLink {
         l.set_enabled(enabled);
         l
     }
-    /// True when this build contains the WebRTC processor.
     pub const fn available() -> bool {
         cfg!(feature = "aec")
     }
@@ -39,8 +31,6 @@ impl AecLink {
         }
         self.0.enabled.store(on, Ordering::Relaxed);
     }
-    /// Drops the far-end backlog and makes the Me worker build a fresh processor (used when the
-    /// microphone is reopened: the old adaptive filter belongs to a device that has been closed).
     pub fn restart(&self) {
         self.0.reference.lock().unwrap().clear();
         self.0.generation.fetch_add(1, Ordering::AcqRel);
@@ -51,7 +41,6 @@ impl AecLink {
     pub fn enabled(&self) -> bool {
         self.0.enabled.load(Ordering::Relaxed)
     }
-    /// Far-end (System) 16 kHz samples.
     pub fn feed_reference(&self, pcm: &[f32]) {
         if !self.enabled() {
             return;
@@ -69,14 +58,11 @@ impl AecLink {
             *o = q.pop_front().unwrap_or(0.0);
         }
     }
-    /// The per-worker processor (`None` without the `aec` feature).
     pub fn processor(&self) -> Option<AecProc> {
         AecProc::new()
     }
 }
 
-/// Whether echo cancellation runs: it needs both streams, a microphone that is actually open, and
-/// a mode that wants it (`headphones` only matters for `Auto`). With the mic off AEC is bypassed.
 pub fn aec_should_run(mode: AecMode, headphones: bool, mic_open: bool, has_me: bool, has_sys: bool) -> bool {
     let on = match mode {
         AecMode::On => true,
@@ -86,16 +72,11 @@ pub fn aec_should_run(mode: AecMode, headphones: bool, mic_open: bool, has_me: b
     on && mic_open && has_me && has_sys
 }
 
-/// What the capture supervisor does about the Me device on one tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicAction {
-    /// Mic is intentionally off (or not configured) and closed: nothing runs, no watchdog, no retry.
     Idle,
-    /// Mic was switched on: open the device (Bluetooth policy applies in the opener).
     Open,
-    /// Mic was switched off: release the device and flush AEC.
     Close,
-    /// Mic is open: run the health checks (lost device, default input moved, silent mic).
     Watch,
 }
 
@@ -124,12 +105,11 @@ impl AecProc {
         });
         Some(Self { p })
     }
-    /// In place on one 20 ms Me frame; no-op while the link is disabled.
     pub fn process_frame(&mut self, pcm: &mut [f32; super::pipeline::FRAME], link: &AecLink) {
         if !link.enabled() {
             return;
         }
-        let n = self.p.num_samples_per_frame(); // 160
+        let n = self.p.num_samples_per_frame();
         let mut far = vec![0f32; n];
         for chunk in pcm.chunks_mut(n) {
             if chunk.len() != n {
@@ -162,15 +142,12 @@ mod tests {
     #[test]
     fn aec_state_transitions_with_the_mic() {
         use AecMode::*;
-        // mic open: runs per mode
         assert!(aec_should_run(On, true, true, true, true));
         assert!(aec_should_run(Auto, false, true, true, true));
         assert!(!aec_should_run(Auto, true, true, true, true));
-        // mic off: bypassed in every mode
         for m in [On, Off, Auto] {
             assert!(!aec_should_run(m, false, false, true, true), "{m:?}");
         }
-        // mic back on: runs again; no system stream: never
         assert!(aec_should_run(On, false, true, true, true));
         assert!(!aec_should_run(On, false, true, true, false));
     }
@@ -206,9 +183,6 @@ mod tests {
         assert!(l.0.reference.lock().unwrap().is_empty());
     }
 
-    /// Crash hunt (regression A): the processor must survive any mic/reference content a real
-    /// call can produce: digital silence, full-scale clipping, DC, white noise, NaN/Inf from a
-    /// misbehaving device, reference bursts larger than the backlog cap, reference starvation.
     #[cfg(feature = "aec")]
     #[test]
     fn fuzz_extreme_signals_never_panic_and_stay_finite() {
@@ -267,7 +241,6 @@ mod tests {
     #[cfg(feature = "aec")]
     #[test]
     fn echo_is_attenuated() {
-        // far-end tone leaks into the mic at -12 dB; after convergence the residual must drop.
         let link = AecLink::new(true);
         let mut p = link.processor().unwrap();
         let tone = |i: usize| (i as f32 * 0.07).sin() * 0.3 + (i as f32 * 0.19).sin() * 0.2;
@@ -290,7 +263,7 @@ mod tests {
                 last = e;
             }
         }
-        let input = 0.25 * 0.26; // rms of the leaked far-end tone
+        let input = 0.25 * 0.26;
         assert!(last < input * 0.2, "input {input} first {first} last {last}");
     }
 }

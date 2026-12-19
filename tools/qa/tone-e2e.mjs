@@ -1,23 +1,4 @@
 #!/usr/bin/env node
-// Adaptive-tone end-to-end on the REAL qa bundle (`just build-qa`: same "Lowk Dev" signature and bundle id as the
-// normal build, so the existing Screen Recording grant applies and no new prompt appears). Manual: needs a local macOS GUI session.
-// Everything happens inside Lowk: it draws a KNOWN backdrop in its own borderless window (qa command `backdrop-set`),
-// moves the overlay to 5 positions, and captures the screen region through the window server (the overlay composited
-// over the backdrop, as a person sees it; capture exclusion is lifted only for these captures). No helper process
-// needs a permission and the keychain is never read (LOWK_NO_KEYCHAIN). Asserts:
-//   1. the sampler grabbed exactly the overlay's frame (global top-left points)
-//   2. the backend grid: every cell lying wholly inside one backdrop region has that region's polarity
-//   3. the PAINTED scrim (text hidden) under every such cell has that polarity and keeps the region's hue
-//   4. text pixels have WCAG contrast against what is behind them
-//   5. (strict) BORDER BANDS: the painted scrim in bands 8-20 pt on both sides of every backdrop border inside the overlay follows
-//      the side it is on: dark side dark with NO light haze (98th-percentile luminance below a threshold), light side light, hue kept;
-//      the off-grid backdrop (borders in the middle of cells) is checked half a cell further out
-//   6. (strict) LATENCY: time from the layout ack to the painted scrim matching the new backdrop (<= 250 ms); p50/max in results.json
-// The backdrop is a web page (tools/qa/tone-backdrop.html) in the DEFAULT BROWSER, opened with `open` and driven over a local
-// 127.0.0.1 server: another process behind the overlay, as in real use. `--backdrop=app` uses Lowk's own window instead
-// (fallback; also used automatically when the browser page does not come up). results.json is written after every capture.
-// Output: docs/qa/tone-e2e/{gallery.png, gallery-<backdrop>.png, results.json}.   node tools/qa/tone-e2e.mjs [--quick] [--backdrop=app] [--grid]
-// --grid draws the 12x8 grid lines on the gallery images (the analysis uses the clean captures).
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,16 +16,14 @@ const has = (f) => process.argv.includes(f);
 const env = { ...process.env, PATH: `${process.env.HOME}/.cargo/bin:${process.env.HOME}/.local/node/current/bin:${process.env.HOME}/.local/bin:${process.env.PATH}` };
 const work = mkdtempSync(join(tmpdir(), 'lowk-tone-e2e-'));
 const checks = [];
-// Global run budget: a stuck run must end with a clear message instead of taking 18+ minutes.
 const BUDGET_MS = 5 * 60 * 1000, T_RUN = Date.now();
-const READY_MS = 5000; // per position: how long to wait for the sampler to show the backdrop
+const READY_MS = 5000;
 const overBudget = () => Date.now() - T_RUN > BUDGET_MS;
 const add = (ok, name, detail = '') => { checks.push({ ok, name, detail }); if (!ok || has('--verbose')) console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); };
 
 if (process.platform !== 'darwin') { console.log('tone e2e is macOS only'); process.exit(0); }
 if (!existsSync(join(appPath, 'Contents', 'Info.plist'))) { console.error(`no qa bundle at ${appPath}\nbuild it once with: just build-qa`); process.exit(2); }
 
-// ---------- PNG ----------
 function readPng(buf) {
   let o = 8, w = 0, h = 0, ct = 6; const idat = [];
   while (o < buf.length) {
@@ -79,20 +58,16 @@ const lin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 
 const lum = (p) => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
 const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 
-// ---------- app + stage ----------
 const data = join(work, 'data');
 mkdirSync(data, { recursive: true });
 writeFileSync(join(data, 'settings.toml'), `[onboarding]\ndone = true\nrecording_notice_ack = true\n[vault]\npath = "${work}/vault"\n[overlay]\nopacity = 66\nvisibility = "always"\nadaptive_scrim = true\n`);
 const port = 19000 + Math.floor(Math.random() * 1000);
 const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-// Launched through LaunchServices (`open`), NOT as a child of this shell: macOS then attributes Screen Recording to Lowk itself
-// (its own grant) instead of the terminal that started the script.
 const envArgs = Object.entries({ LOWK_QA_MULTI: '1', LOWK_NO_KEYCHAIN: '1', LOWK_DATA_DIR: data, LOWK_QA_PORT: String(port), LOWK_QA_TOKEN: token }).flatMap(([k, v]) => ['--env', `${k}=${v}`]);
 const opened = spawnSync('open', ['-n', ...envArgs, appPath], { stdio: 'inherit' });
 if (opened.status !== 0) { console.error('open failed'); process.exit(2); }
 const cmd = async (line) => (await fetch(`http://127.0.0.1:${port}/cmd`, { method: 'POST', headers: { 'X-Lowk-Qa-Token': token }, body: line })).text();
 const ev = async (expr) => { const j = JSON.parse(await cmd(`eval overlay ${expr}`)); if (!j.ok) throw new Error(String(j.v)); return j.v; };
-// ---- browser backdrop: local server + page in the default browser ----
 const bk = { seq: 0, rects: [], bye: false, ack: -1, vp: null, hello: null };
 const here = dirname(fileURLToPath(import.meta.url));
 let bserver = null;
@@ -110,9 +85,8 @@ const startBackdropServer = () => new Promise((res) => {
   }).listen(0, '127.0.0.1', () => res(bserver.address().port));
 });
 let backdropKind = has('--backdrop=app') ? 'app' : 'browser';
-let cover = null; // the rectangle (global top-left points) the backdrop really covers
+let cover = null;
 const browserLayout = async (rects) => {
-  // A lost ack (seen once per run) is retried a few times with a fresh seq before giving up.
   for (let attempt = 1; attempt <= 4; attempt++) {
     bk.seq++; bk.rects = rects;
     for (let i = 0; i < 100 && bk.ack !== bk.seq; i++) await sleep(50);
@@ -144,19 +118,15 @@ const cleanup = async () => {
 };
 process.on('SIGINT', async () => { await cleanup(); process.exit(130); });
 
-// ---------- scenarios ----------
 const RGB = { black: [0, 0, 0], white: [255, 255, 255], navy: [10, 20, 90], red: [200, 30, 30], yellow: [240, 220, 40], teal: [0, 110, 120], grey: [225, 225, 225], green: [30, 140, 60] };
-const GC = 12, GR = 8; // backend tone grid (cols x rows), must equal lowk-stealth tone::GRID_COLS/GRID_ROWS
+const GC = 12, GR = 8;
 const POL = { black: 'dark', navy: 'dark', red: 'dark', teal: 'dark', green: 'dark', white: 'light', yellow: 'light', grey: 'light' };
-// Each backdrop: regions as fractions of the OVERLAY frame, plus a fixed-to-screen variant for some. Region boundaries sit on cell edges
-// (cols 1/4 1/2 3/4, rows 1/3 2/3) so most cells are "pure", but the screen positions below make the boundaries land on different pixels.
 const BACKDROPS = [
   { name: 'left-black-right-white', regions: [{ x0: -1, x1: 0.5, y0: -1, y1: 2, c: 'black' }, { x0: 0.5, x1: 2, y0: -1, y1: 2, c: 'white' }] },
   { name: 'quadrants-navy-red-yellow-teal', regions: [{ x0: -1, x1: 0.5, y0: -1, y1: 0.5, c: 'navy' }, { x0: 0.5, x1: 2, y0: -1, y1: 0.5, c: 'red' }, { x0: -1, x1: 0.5, y0: 0.5, y1: 2, c: 'yellow' }, { x0: 0.5, x1: 2, y0: 0.5, y1: 2, c: 'teal' }] },
   { name: 'vertical-split-top-yellow-bottom-navy', regions: [{ x0: -1, x1: 2, y0: -1, y1: 0.5, c: 'yellow' }, { x0: -1, x1: 2, y0: 0.5, y1: 2, c: 'navy' }] },
   { name: 'left-quarter-green-rest-grey', regions: [{ x0: -1, x1: 0.25, y0: -1, y1: 2, c: 'green' }, { x0: 0.25, x1: 2, y0: -1, y1: 2, c: 'grey' }] },
   { name: 'right-quarter-black-rest-white', regions: [{ x0: -1, x1: 0.75, y0: -1, y1: 2, c: 'white' }, { x0: 0.75, x1: 2, y0: -1, y1: 2, c: 'black' }] },
-  // borders in the MIDDLE of cells (5.16 and 3.28 cells): the grid cannot be exact here, the paint must still follow the majority
   { name: 'off-grid-quadrants-navy-red-yellow-teal', offGrid: true, regions: [{ x0: -1, x1: 0.43, y0: -1, y1: 0.41, c: 'navy' }, { x0: 0.43, x1: 2, y0: -1, y1: 0.41, c: 'red' }, { x0: -1, x1: 0.43, y0: 0.41, y1: 2, c: 'yellow' }, { x0: 0.43, x1: 2, y0: 0.41, y1: 2, c: 'teal' }] },
 ];
 const appUp = async () => { for (let i = 0; i < 150 && !existsSync(join(data, 'qa.json')); i++) await sleep(100); for (let i = 0; i < 100; i++) { try { await cmd('pid'); return; } catch { await sleep(100); } } };
@@ -168,7 +138,6 @@ if (backdropKind === 'browser') {
   const bport = await startBackdropServer();
   spawnSync('open', [`http://127.0.0.1:${bport}/`], { stdio: 'inherit' });
   console.log('backdrop page opened in your default browser; make it fill the screen (Ctrl+Cmd+F) - starts within 10 s of the page loading');
-  // wait for the page (up to 30 s), then at most 10 s more for full screen
   for (let i = 0; i < 300 && !bk.hello; i++) await sleep(100);
   for (let i = 0; i < 100 && bk.hello && !bk.hello.full; i++) await sleep(100);
   if (!bk.hello) { console.log('browser page did not report in: falling back to the in-app backdrop'); backdropKind = 'app'; }
@@ -183,11 +152,10 @@ const POSITIONS = [
   { name: 'right-edge', x: Math.round(D.w - OW), y: 120 },
   { name: 'bottom-edge', x: Math.round(D.w * 0.3), y: Math.round(D.h - OH) },
   { name: 'odd-offset', x: 173, y: 97 },
-  // hangs over the left and bottom display edges (if the app lets it): clipped cells must follow the on-screen backdrop
   { name: 'off-screen-corner', x: -180, y: Math.round(D.h - OH + 110) },
 ];
 const BDS = has('--quick') ? BACKDROPS.slice(0, 2) : BACKDROPS;
-const latencies = []; // ms from layout ack to the painted scrim matching, one per backdrop change
+const latencies = [];
 
 try {
   await sleep(800);
@@ -200,7 +168,7 @@ try {
   await sleep(500);
   await cmd('exclusion off');
   mkdirSync(out, { recursive: true });
-  const tiles = []; // { bd, pos, w, h, rgb }
+  const tiles = [];
   const results = [];
   const NOTEXT = `.ov [data-blk], .ov [data-gt]{visibility:hidden!important}`;
   const TRANSP = `.ov [data-blk], .ov [data-blk] *, .ov [data-gt], .ov [data-gt] *{color:transparent!important;-webkit-text-fill-color:transparent!important}.ov svg{visibility:hidden!important}.ov .caret{visibility:hidden!important}.ov [data-grad]{background-image:none!important}`;
@@ -213,7 +181,6 @@ try {
       if (overBudget()) throw new Error(`ABORT: run budget of ${BUDGET_MS / 1000} s exceeded before ${bd.name} @ ${pos.name}; ${checks.filter((c) => !c.ok).length} checks failed so far (results.json holds the partial run)`);
       const fr = JSON.parse(await cmd('overlay-frame')).frame;
       const rects = bd.regions.map((r) => ({ x: fr.x + r.x0 * fr.w, y: fr.y + r.y0 * fr.h, w: (r.x1 - r.x0) * fr.w, h: (r.y1 - r.y0) * fr.h, c: RGB[r.c] }));
-      // painted scrim (text hidden) of the whole overlay, one lum per cell centre, as fast as a capture goes (latency probe)
       const probe = async () => {
         const pth = join(work, 'probe.png');
         const t = performance.now();
@@ -228,7 +195,6 @@ try {
       const tAck = performance.now();
       let latency = null;
       {
-        // a cell is a latency witness when its pure expectation is known and the painted polarity before the layout was the other one
         const cvz = browserCover();
         const wit = [];
         for (let i = 0; i < GC * GR; i++) {
@@ -253,17 +219,12 @@ try {
       add(!latency || (latency.ms != null && latency.ms <= 250), `${tag}: backdrop change reaches the painted scrim within 250 ms of the layout ack (Lowk side: harness grab time subtracted)`, latency ? JSON.stringify(latency) : 'no cell changed polarity: not measured');
       const ofr = JSON.parse(await cmd('overlay-frame'));
       const s = ofr.sampled, f2 = ofr.frame;
-      // Expected colour per cell from the REAL overlay frame vs the backdrop geometry: a cell is asserted only when it
-      // lies fully inside ONE colour region (inset INSET pt for the sampler's box filter) and inside what the backdrop
-      // really covers (outside it the stage is black / the desktop). Everything else is not asserted.
       const INSET = 8;
       const cw = f2.w / GC, ch = f2.h / GR;
       const cv = browserCover();
       const regs = bd.regions.map((r) => ({ c: r.c, x0: fr.x + r.x0 * fr.w, x1: fr.x + r.x1 * fr.w, y0: fr.y + r.y0 * fr.h, y1: fr.y + r.y1 * fr.h }));
-      // Cells hanging over the display edge are clipped to the display (and the cover): only their on-screen part is asserted,
-      // the sampler builds them from on-screen pixels only; cells fully off-screen are not asserted.
       const clipTo = { x0: Math.max(0, cv.x), y0: Math.max(0, cv.y), x1: Math.min(D.w, cv.x + cv.w), y1: Math.min(D.h, cv.y + cv.h) };
-      const spot = []; // asserted rectangle per cell (global points) or null
+      const spot = [];
       const expect = Array.from({ length: GC * GR }, (_, i) => {
         const gx0 = f2.x + (i % GC) * cw, gx1 = gx0 + cw, gy0 = f2.y + Math.floor(i / GC) * ch, gy1 = gy0 + ch;
         const clipped = gx0 < clipTo.x0 || gx1 > clipTo.x1 || gy0 < clipTo.y0 || gy1 > clipTo.y1;
@@ -277,17 +238,12 @@ try {
         spot[i] = { cx: (cx0 + cx1) / 2, cy: (cy0 + cy1) / 2, clipped };
         return rr[0].c;
       });
-      // Readiness: the first capture per backdrop used to be stale (the browser had not repainted yet). Poll the sampler's
-      // own cell_means until every pure cell shows its expected backdrop colour (or time out and fail loudly), then let the
-      // the 2-sample confirmation (2 x 100 ms polls) settle.
       const near = (m, c) => m && Math.abs(m[0] - c[0]) <= 14 && Math.abs(m[1] - c[1]) <= 14 && Math.abs(m[2] - c[2]) <= 14;
       const pureIdx = expect.map((c, i) => (c ? i : -1)).filter((i) => i >= 0);
-      // Only frames grabbed AFTER the layout ack and the overlay move count: remember the sampler's frame counter now and
-      // wait for it to advance by 2 before comparing (tone-diag.sampler.frames; a frame in flight at the ack may be stale).
       const frameNow = async () => { try { return JSON.parse(await cmd('tone-diag')).sampler?.frames ?? 0; } catch { return 0; } };
       const f0 = await frameNow();
       let sdiag = null, ready = pureIdx.length === 0, lastMeans = null, frames = f0, mism = [];
-      for (let t = 0; t < READY_MS / 250 && !ready; t++) { // 5 s
+      for (let t = 0; t < READY_MS / 250 && !ready; t++) {
         try { const d = JSON.parse(await cmd('tone-diag')); lastMeans = d.sampler?.cell_means ?? []; frames = d.sampler?.frames ?? frames; sdiag = d.sampler; } catch { lastMeans = []; }
         mism = pureIdx.filter((i) => !near(lastMeans[i], RGB[expect[i]]));
         ready = (frames >= f0 + 2 || (sdiag?.mode === 'stream' && frames >= f0 + 1)) && mism.length === 0;
@@ -295,19 +251,15 @@ try {
       }
       add(ready, `${tag}: backdrop on screen (sampler cell_means match the pattern)`, ready ? '' : JSON.stringify({ frames_at_ack: f0, frames_now: frames, mismatched_cells: mism.map((i) => ({ cell: i, row: Math.floor(i / GC), expected: RGB[expect[i]], got: lastMeans?.[i] })) }));
       await sleep(1500);
-      // 1. the sampler looks where the overlay is
       add(!!s && Math.abs(s.x - f2.x) < 1.5 && Math.abs(s.y - f2.y) < 1.5 && Math.abs(s.w - f2.w) < 1.5 && Math.abs(s.h - f2.h) < 1.5, `${tag}: sampler region == overlay frame`, JSON.stringify({ sampled: s, frame: f2 }));
       const nPure = pureIdx.length;
-      // edge positions (incl. clipped cells) legitimately leave few pure cells (the overlay straddles region borders or the cover): need at least one
       add(nPure >= 1, `${tag}: at least one pure cell to assert`, `${nPure}/${GC * GR} pure (others not asserted)`);
-      // 2. backend grid
       const diagRaw = JSON.parse(await cmd('tone-diag'));
       const tone = diagRaw.tone;
       const diag = { sampler: diagRaw.sampler, grab: diagRaw.grab };
       const grid = tone.grid?.cells ?? [];
       add(grid.length === GC * GR, `${tag}: backend sent a ${GC}x${GR} grid`, `${grid.length} cells`);
       if (diag.sampler?.mode === 'stream') {
-        // stream mode has no polled-grab object: assert on the stream's own health
         const sm = diag.sampler;
         add(sm.grab_errors === 0 && !sm.last_error && sm.frames_per_s > 0 && sm.last_frame_age_ms != null && sm.last_frame_age_ms < 5000, `${tag}: stream healthy (frames arriving, no errors)`, JSON.stringify({ mode: sm.mode, frames_per_s: sm.frames_per_s, last_frame_age_ms: sm.last_frame_age_ms, grab_errors: sm.grab_errors, last_error: sm.last_error }));
       } else {
@@ -315,11 +267,9 @@ try {
       }
       add((diag.sampler?.cell_means ?? []).some((m) => m[0] + m[1] + m[2] > 0), `${tag}: sampler image is not all black`, JSON.stringify(diag.sampler?.cell_means));
       const be = [];
-      // the polarity that matters is the scrim luminance (dark chromatic backdrops are tone kind "color")
       const scrimLum = (rgbStr) => lum(rgbStr.split(',').map(Number));
       expect.forEach((c, i) => { if (!c || !grid[i]) return; const L = scrimLum(grid[i].rgb); const ok = POL[c] === 'dark' ? L < 0.12 : L > 0.6; if (!ok) be.push(`cell ${i} ${c}: backend scrim ${grid[i].rgb} (lum ${L.toFixed(2)})`); });
       add(be.length === 0, `${tag}: backend cell polarity follows the backdrop`, be.join(' | '));
-      // 3. painted scrim, text hidden
       const reg = { x: Math.max(0, f2.x - 40), y: Math.max(0, f2.y - 40) };
       reg.w = Math.min(D.w, f2.x + f2.w + 40) - reg.x; reg.h = Math.min(D.h, f2.y + f2.h + 40) - reg.y;
       const grab = async (name) => { const p = join(work, name + '.png'); const r = await cmd(`region-png ${reg.x} ${reg.y} ${reg.w} ${reg.h} ${D.scale} ${p}`); if (r !== 'ok') throw new Error('capture failed: ' + r); return readPng(readFileSync(p)); };
@@ -343,7 +293,7 @@ try {
         if (dark ? L > 0.2 : L < 0.5) pa.push(`cell ${i} ${c}: painted rgb(${S.map(Math.round)}) lum ${L.toFixed(2)} is not ${POL[c]}`);
         const B = RGB[c];
         const sat = Math.max(...B) - Math.min(...B);
-        if (sat > 90 && dark) { // a saturated dark backdrop keeps its hue in the scrim: its strongest channel stays the strongest
+        if (sat > 90 && dark) {
           const bi = B.indexOf(Math.max(...B)), others = [0, 1, 2].filter((j) => j !== bi);
           const top = Math.max(...S);
           if (c === 'teal') { if (!(S[1] > S[0] + 8 && S[2] > S[0] + 8)) pa.push(`cell ${i} teal: painted rgb(${S.map(Math.round)}) lost the hue`); }
@@ -352,13 +302,12 @@ try {
         if (c === 'yellow' && !(S[2] < Math.min(S[0], S[1]) - 3)) pa.push(`cell ${i} yellow: painted rgb(${S.map(Math.round)}) lost the warm tint`);
       });
       add(pa.length === 0, `${tag}: painted scrim follows the backdrop under each cell`, pa.join(' | '));
-      // 3b. strict: bands 8-20 pt (off-grid backdrop: half a cell further out) on BOTH sides of every border inside the overlay
       const bandFail = []; const bandsOut = [];
       {
         const lo = bd.offGrid ? 0.5 * cw + 6 : 8, hi = lo + 12, trim = hi + 4;
         const cvz = browserCover();
         const clip = (a, b, lo2, hi2) => [Math.max(a, lo2), Math.min(b, hi2)];
-        const test = (side, c, x0, x1, y0, y1, lab) => { // rectangle in global points -> painted pixels of `bare`
+        const test = (side, c, x0, x1, y0, y1, lab) => {
           [x0, x1] = clip(x0, x1, Math.max(f2.x + 1, cvz.x), Math.min(f2.x + f2.w - 1, cvz.x + cvz.w));
           [y0, y1] = clip(y0, y1, Math.max(f2.y + 1, cvz.y), Math.min(f2.y + f2.h - 1, cvz.y + cvz.h));
           if (x1 - x0 < 4 || y1 - y0 < 4) return;
@@ -379,33 +328,31 @@ try {
         };
         for (const A of regs) for (const B2 of regs) {
           if (A === B2 || A.c === B2.c) continue;
-          if (Math.abs(A.x1 - B2.x0) < 0.5 && A.x1 > f2.x && A.x1 < f2.x + f2.w) { // vertical border at X
+          if (Math.abs(A.x1 - B2.x0) < 0.5 && A.x1 > f2.x && A.x1 < f2.x + f2.w) {
             const X = A.x1, ya = Math.max(A.y0, B2.y0) + trim, yb = Math.min(A.y1, B2.y1) - trim, lab = `v@${Math.round(X - f2.x)}`;
             if (yb - ya >= 12) { test('left', A.c, X - hi, X - lo, ya, yb, lab); test('right', B2.c, X + lo, X + hi, ya, yb, lab); }
           }
-          if (Math.abs(A.y1 - B2.y0) < 0.5 && A.y1 > f2.y && A.y1 < f2.y + f2.h) { // horizontal border at Y
+          if (Math.abs(A.y1 - B2.y0) < 0.5 && A.y1 > f2.y && A.y1 < f2.y + f2.h) {
             const Y = A.y1, xa = Math.max(A.x0, B2.x0) + trim, xb = Math.min(A.x1, B2.x1) - trim, lab = `h@${Math.round(Y - f2.y)}`;
             if (xb - xa >= 12) { test('above', A.c, xa, xb, Y - hi, Y - lo, lab); test('below', B2.c, xa, xb, Y + lo, Y + hi, lab); }
           }
         }
       }
       add(bandFail.length === 0, `${tag}: border bands follow the backdrop (no haze across borders)`, bandFail.join(' | ') || `${bandsOut.length} bands`);
-      // 4. text contrast against what is directly behind the glyph
       const ratios = []; const bad = [];
       for (let y = Math.round(oy); y < Math.round(oy + f2.h * k); y++) for (let x = Math.round(ox); x < Math.round(ox + f2.w * k); x++) {
         if (x < 0 || y < 0 || x >= full.w || y >= full.h) continue;
         const a = px(full, x, y), b = px(base, x, y);
-        if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) < 110) continue; // glyph core only
+        if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) < 110) continue;
         ratios.push(ratio(a, b));
         if (ratio(a, b) < 3) bad.push([x, y]);
       }
       ratios.sort((p, q) => p - q);
       const pct = (q) => ratios.length ? ratios[Math.floor(ratios.length * q)] : 0;
       add(ratios.length > 400 && pct(0.1) >= 3 && pct(0.5) >= 4.5, `${tag}: text contrast`, `${ratios.length} glyph px, p10 ${pct(0.1).toFixed(1)}:1, median ${pct(0.5).toFixed(1)}:1`);
-      // tile for the gallery (downscaled 2x by box filter to keep the sheet small)
       const dw = Math.floor(full.w / 2), dh = Math.floor(full.h / 2), t = Buffer.alloc(dw * dh * 3);
       for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) for (let c3 = 0; c3 < 3; c3++) { let sacc = 0; for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) sacc += full.px[((y * 2 + dy) * full.w + x * 2 + dx) * full.bpp + c3]; t[(y * dw + x) * 3 + c3] = sacc / 4; }
-      if (has('--grid')) { // gallery only: the 12x8 grid lines of the overlay frame (tile px = capture px / 2)
+      if (has('--grid')) {
         const dot = (x, y) => { if (x < 0 || y < 0 || x >= dw || y >= dh) return; for (const [c3, v] of [[0, 0], [1, 255], [2, 255]]) t[(y * dw + x) * 3 + c3] = (t[(y * dw + x) * 3 + c3] + v) >> 1; };
         for (let c = 0; c <= GC; c++) for (let y = Math.round(oy / 2); y <= Math.round((oy + f2.h * k) / 2); y++) dot(Math.round((ox + c * cw * k) / 2), y);
         for (let r = 0; r <= GR; r++) for (let x = Math.round(ox / 2); x <= Math.round((ox + f2.w * k) / 2); x++) dot(x, Math.round((oy + r * ch * k) / 2));
@@ -416,7 +363,6 @@ try {
       writeResults();
     }
   }
-  // gallery sheets
   const sheet = (list, file, cols) => {
     const tw = Math.max(...list.map((t) => t.w)) + 8, th = Math.max(...list.map((t) => t.h)) + 8, rows = Math.ceil(list.length / cols);
     const W = tw * cols, H = th * rows, buf = Buffer.alloc(W * H * 3, 32);

@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Call languages: compact toggle chips. Shows the selected languages and the common ones; «Ещё…» opens the
-  // rest of what the engine supports. At least one language stays selected.
   import { tm, type MKey } from './i18n';
   import { ALL_LANGS, COMMON_LANGS } from './langs';
 

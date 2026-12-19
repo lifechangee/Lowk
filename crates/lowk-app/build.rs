@@ -1,6 +1,3 @@
-/// Kept in sync with `src/commands/mod.rs` (append-only, one per line).
-/// Each command gets an `allow-<command>` permission; capability files reference
-/// only these (no `core:window:*` for either window).
 const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_patch",
@@ -138,7 +135,6 @@ const COMMANDS: &[&str] = &[
     "indicator_get",
 ];
 
-/// Short commit hash of the checkout, `unknown` without git (source tarball, CI without history).
 fn git_commit() -> String {
     println!("cargo:rerun-if-env-changed=LOWK_GIT_COMMIT");
     if let Some(c) = std::env::var("LOWK_GIT_COMMIT")
@@ -156,7 +152,6 @@ fn git_commit() -> String {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    // rebuild when HEAD moves (works for worktrees: the path comes from git itself)
     for p in ["HEAD", "logs/HEAD"] {
         if let Some(path) = git(&["rev-parse", "--git-path", p]) {
             println!("cargo:rerun-if-changed={path}");
@@ -165,7 +160,6 @@ fn git_commit() -> String {
     git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into())
 }
 
-/// UTC date `YYYY-MM-DD` (civil-from-days, no date crate). `SOURCE_DATE_EPOCH` makes it reproducible.
 fn build_date() -> String {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let secs = std::env::var("SOURCE_DATE_EPOCH")
@@ -193,11 +187,7 @@ fn build_date() -> String {
 fn main() {
     println!("cargo:rustc-env=LOWK_GIT_COMMIT={}", git_commit());
     println!("cargo:rustc-env=LOWK_BUILD_DATE={}", build_date());
-    // The Swift runtime rpath (screencapturekit, cidre) comes from .cargo/config.toml.
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
-    // Windows: common controls v6 plus `longPathAware` (vault/model paths > 260 chars). Embedded by the linker for
-    // every binary of this crate, test harnesses included: without it the test executables fail to start with
-    // STATUS_ENTRYPOINT_NOT_FOUND (comctl32 v6 entry points), so Tauri's own resource manifest is turned off.
     let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
     println!("cargo:rerun-if-changed=windows-app-manifest.xml");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

@@ -1,17 +1,5 @@
-/* Design tokens (single source). Seeded from docs/design/lowk-mockups-v3.html.
 
-   Main window: dark is the default (alpha). Light is opt-in via
-   <html data-theme="light">; there is no automatic light mode yet.
-   Overlay: uses only adaptive tokens derived from --rgb/--fg/--inv/--int/--mv/--k
-   (set by the overlay://tone event; presets below via data-tone).
-   No overlay component may use a fixed colour.
-
-   Spacing is a 4px grid. Colours: monochrome grey, one muted-blue accent,
-   and functional colours (--rec, --live, --move) only for indicators. */
-
-/* ---------- Main window: dark (default) ---------- */
 :root {
-  /* surfaces */
   --pg: #09090a;
   --bg: #111113;
   --side: #0d0d0f;
@@ -19,22 +7,18 @@
   --line: #27272b;
   --line-strong: #3a3a40;
 
-  /* text */
   --tx: #ececee;
   --tx2: #8e8e96;
   --tx3: #80808a;
 
-  /* interaction overlays */
   --hv: rgba(255, 255, 255, 0.05);
   --sel: rgba(255, 255, 255, 0.085);
   --focus: rgba(139, 166, 196, 0.6);
 
-  /* accent (the only accent) */
   --ac: #8ba6c4;
   --acbg: rgba(139, 166, 196, 0.15);
   --acfg: #0b1118;
 
-  /* functional indicators (recording, mode) */
   --rec: #ff4d4f;
   --recbg: rgba(255, 77, 79, 0.14);
   --live: #46d37a;
@@ -42,21 +26,17 @@
   --move: #ffc24a;
   --movebg: rgba(255, 194, 74, 0.14);
 
-  /* danger / warning text (non-indicator) */
   --warn: #c4c4ca;
   --warnbg: rgba(255, 255, 255, 0.04);
 
-  /* shadows */
   --sh: 0 30px 80px rgba(0, 0, 0, 0.5);
 
-  /* radii */
   --r-sm: 6px;
   --r: 8px;
   --r-lg: 12px;
   --r-xl: 16px;
   --r-pill: 999px;
 
-  /* spacing, 4px grid */
   --s0: 2px;
   --s1: 4px;
   --s2: 8px;
@@ -68,7 +48,6 @@
   --s10: 40px;
   --s12: 48px;
 
-  /* typography */
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, system-ui, sans-serif;
   --mono: ui-monospace, Menlo, 'Cascadia Mono', monospace;
   --fw-regular: 400;
@@ -80,10 +59,8 @@
   --fs-lg: 16px/24px;
   --fs-xl: 20px/28px;
   --fs-2xl: 24px/32px;
-  /* overlay text size is a setting (overlay.font_px) */
   --ov-fs: 14px;
 
-  /* motion */
   --dur-fast: 120ms;
   --dur: 200ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -91,7 +68,6 @@
   color-scheme: dark;
 }
 
-/* ---------- Main window: light (opt-in) ---------- */
 :root[data-theme='light'] {
   --pg: #f4f4f6;
   --bg: #fafafb;
@@ -127,19 +103,14 @@
   color-scheme: light;
 }
 
-/* ---------- Overlay: tone inputs ----------
-   Set by the overlay://tone event. Channel triples ("r g b") so that
-   rgb(var(--x) / alpha) works. Defaults = dark tone at 90% opacity. */
 :root {
-  --rgb: 9 9 10;          /* scrim colour (background under the overlay) */
-  --fg: 236 236 238;      /* text colour chosen for that background */
-  --inv: 11 17 24;        /* text on a solid chip */
-  --int: 139 166 196;     /* interactive-mode indicator */
-  --mv: 255 194 74;       /* moving-mode indicator */
-  --k: 0.9;               /* user opacity, 0..1 */
+  --rgb: 9 9 10;
+  --fg: 236 236 238;
+  --inv: 11 17 24;
+  --int: 139 166 196;
+  --mv: 255 194 74;
+  --k: 0.9;
 }
-/* Tone presets: match the mockup's three backgrounds
-   (dark code editor, light document, saturated slide). */
 :root[data-tone='dark'] {
   --rgb: 9 9 10;
   --fg: 236 236 238;
@@ -162,29 +133,25 @@
   --mv: 255 220 120;
 }
 
-/* ---------- Overlay: derived adaptive tokens ----------
-   Everything below is calc() over the inputs above, so that the whole
-   overlay (background, border, chips, menus) fades together with --k. */
 body.overlay {
-  --bgc: rgb(var(--rgb) / calc(var(--k) * 0.72));       /* background */
-  --bd: rgb(var(--fg) / calc(var(--k) * 0.16));         /* border */
-  --ln: rgb(var(--fg) / calc(var(--k) * 0.1));          /* dividers */
-  --chip: rgb(var(--fg) / calc(var(--k) * 0.1));        /* chip / button fill */
-  --menu: rgb(var(--rgb) / calc(var(--k) * 0.92));      /* in-page menus */
-  --shd: rgb(0 0 0 / calc(var(--k) * 0.35));            /* drop shadow */
-  --tx: rgb(var(--fg));                                 /* primary text: always opaque */
-  --tx2: rgb(var(--fg) / 0.66);                         /* secondary text */
-  --ts: rgb(var(--fg) / 0.46);                          /* tertiary / "system" text */
-  --intc: rgb(var(--int));                              /* interactive indicator */
-  --mvc: rgb(var(--mv));                                /* moving indicator */
-  --recc: var(--rec);                                   /* recording indicator (functional) */
-  --chipfg: rgb(var(--inv));                            /* text on an active chip */
+  --bgc: rgb(var(--rgb) / calc(var(--k) * 0.72));
+  --bd: rgb(var(--fg) / calc(var(--k) * 0.16));
+  --ln: rgb(var(--fg) / calc(var(--k) * 0.1));
+  --chip: rgb(var(--fg) / calc(var(--k) * 0.1));
+  --menu: rgb(var(--rgb) / calc(var(--k) * 0.92));
+  --shd: rgb(0 0 0 / calc(var(--k) * 0.35));
+  --tx: rgb(var(--fg));
+  --tx2: rgb(var(--fg) / 0.66);
+  --ts: rgb(var(--fg) / 0.46);
+  --intc: rgb(var(--int));
+  --mvc: rgb(var(--mv));
+  --recc: var(--rec);
+  --chipfg: rgb(var(--inv));
   background: transparent;
   color: var(--tx);
   font-size: var(--ov-fs);
 }
 
-/* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -197,5 +164,4 @@ body {
 body.overlay { background: transparent; user-select: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/* Any status/label container: strict text bounds in RU and EN (brief section 2.3). */
 .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

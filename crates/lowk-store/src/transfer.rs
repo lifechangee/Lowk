@@ -1,6 +1,3 @@
-//! Export / import = plain folder copy (architecture 4.1). Export skips the
-//! machine-local `.lowk/` unless asked; import merges another vault in and
-//! resolves id / name conflicts without ever overwriting.
 use crate::fm;
 use crate::util::*;
 use crate::vault::{Vault, FOLDER_FILE, SERVICE_DIR};
@@ -12,9 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub files_copied: usize,
-    /// Identical file already present.
     pub skipped: usize,
-    /// Imported file got a fresh id because its id clashed with different content.
     pub ids_reassigned: usize,
     pub folders_merged: usize,
 }
@@ -58,8 +53,6 @@ fn with_new_id(text: &str, id: &Ulid) -> String {
 }
 
 impl Vault {
-    /// Copy the vault to `dest` (must not exist or be empty). Trash and the
-    /// index live in `.lowk/` and are only included when `include_service`.
     pub fn export_vault(&self, dest: &Path, include_service: bool) -> Result<usize> {
         let _g = self.op_lock();
         if dest.exists() && fs::read_dir(dest)?.next().is_some() {
@@ -81,7 +74,6 @@ impl Vault {
         Ok(files.len())
     }
 
-    /// Merge the vault at `src` into this one.
     pub fn import_vault(&self, src: &Path) -> Result<ImportReport> {
         let _g = self.op_lock();
         if !src.is_dir() {
@@ -132,7 +124,6 @@ impl Vault {
                             continue;
                         }
                         if ids.contains(&id) {
-                            // clash with different content: import as a new item
                             let nid = Ulid::new();
                             out = with_new_id(&text, &nid).into_bytes();
                             ids.insert(nid);
@@ -168,8 +159,6 @@ impl Vault {
         Ok(rep)
     }
 }
-
-// ---- zip export / import (folder or whole vault) -------------------------------------------
 
 const MAX_ENTRIES: usize = 500_000;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024 * 1024;
@@ -235,8 +224,6 @@ impl Vault {
         }
     }
 
-    /// One folder (card, calls, documents with originals and assets) as `<Folder>/...` in a zip.
-    /// The layout is the vault layout, so the archive unzips into an Obsidian vault as is.
     pub fn export_folder_zip(&self, id: &Ulid, dest: &Path) -> Result<usize> {
         let _g = self.op_lock();
         let rec = self.find_folder(id)?;
@@ -247,7 +234,6 @@ impl Vault {
         self.zip_files(&self.root, &files, dest)
     }
 
-    /// The whole vault as a zip (`.lowk/` only when `include_service`).
     pub fn export_vault_zip(&self, dest: &Path, include_service: bool) -> Result<usize> {
         let _g = self.op_lock();
         let mut files = vec![];
@@ -256,8 +242,6 @@ impl Vault {
         self.zip_files(&self.root, &files, dest)
     }
 
-    /// Merges a folder or vault zip into this vault: never overwrites, ids reassigned on clash.
-    /// Hostile archives (path traversal, absolute paths, symlinks, bombs) are `ArchiveInvalid`.
     pub fn import_zip(&self, src: &Path) -> Result<ImportReport> {
         let f = fs::File::open(src)?;
         let mut z = zip::ZipArchive::new(f).map_err(zip_err)?;
@@ -319,7 +303,6 @@ impl Vault {
             }
             let mut top = stage.clone();
             if root_card {
-                // folder contents zipped without the folder directory
                 let stem = src
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())

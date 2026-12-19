@@ -1,26 +1,17 @@
-//! One timing line per Ask answer: from the moment the ask was triggered to the last token (or the
-//! cancel / error), split into our own time (policy check, screenshot grab and encode, retrieval,
-//! prompt build, inline compaction, request serialization) and network / provider time (retries,
-//! connect + headers, wait for the first token, generation). Sizes and durations only: no
-//! transcript, document, prompt or answer text, no keys.
 use lowk_llm::{estimate_text_tokens, PromptSizes, RequestTiming};
 use lowk_session::{AskPhases, HintRequest};
 use std::time::Instant;
 
-/// Collected while one Ask is generated (see `LlmHints::generate_ex`).
 pub struct AskRecord {
     pub qa_id: String,
     pub template: String,
     pub provider: String,
     pub model: String,
     pub first_turn: bool,
-    /// `reasoning` flag sent to the model (thinking tokens are not shown, but delay the first visible one).
     pub reasoning: bool,
     pub max_tokens: u32,
     pub phases: AskPhases,
-    /// The trigger moment (the session's `asked_at`; the start of generation when unknown).
     pub origin: Instant,
-    /// Trigger -> the model request starts.
     pub pre_ms: Option<u64>,
     pub route_ms: u64,
     pub image_encode_ms: u64,
@@ -30,11 +21,9 @@ pub struct AskRecord {
     pub delta_chars: usize,
     pub history_msgs: usize,
     pub history_chars: usize,
-    /// Earlier turns of this call's conversation that still carry a screenshot.
     pub history_images: usize,
     pub image_bytes: usize,
     pub sizes: Option<PromptSizes>,
-    /// The record of the last HTTP request (`None`: the Ask failed before any request).
     pub timing: Option<RequestTiming>,
 }
 
@@ -66,7 +55,6 @@ impl AskRecord {
         }
     }
 
-    /// The numbers of the line. `outcome` is `ok`, `cancelled` or the error code.
     pub fn compute(&self, outcome: &str) -> AskTiming {
         let now = self.origin.elapsed().as_millis() as u64;
         let t = self.timing.clone().unwrap_or_default();
@@ -144,21 +132,15 @@ impl AskRecord {
     }
 }
 
-/// The computed numbers of one ask line (all milliseconds counted from the ask trigger unless the
-/// name says otherwise).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskTiming {
     pub outcome: String,
     pub got_token: bool,
     pub ask_to_first_token_ms: u64,
     pub ask_to_done_ms: u64,
-    /// Our own time: everything before the request plus serializing it.
     pub ours_ms: u64,
-    /// Network and provider time: the request from serialized body to the end of the stream.
     pub net_ms: u64,
-    /// Trigger -> the request starts.
     pub pre_ms: u64,
-    /// `pre_ms` not explained by the measured phases (thread start, locks, settings, queueing).
     pub pre_other_ms: u64,
     pub retry_ms: u64,
     pub connect_ms: u64,

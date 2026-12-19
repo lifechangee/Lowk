@@ -23,12 +23,10 @@
   const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
   const order = ['question', 'hint', 'my'] as const;
   const idx = $derived(order.indexOf(store.stage));
-  // «Мой ответ» exists only in Assist: Listen and Run show the two-step chain
   const labels = $derived(store.scenario === 'assist' ? (['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const) : (['overlay.chain.question', 'overlay.chain.hint'] as const));
   const generic = $derived(errKey === 'overlay.answer.error');
   let body: HTMLDivElement | undefined = $state();
   let more = $state(false);
-  // Follows the stream; the person can scroll up (hold ⌃ / ⌘⇧I) and it then stays put until they scroll back to the end.
   const opts = $derived({ idleMs: Infinity, endSelector: '.bt', epoch: store.askSeq, done: !store.streaming && store.hasAnswered && !!store.answer, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => (more = s.overflow && !s.atEnd) });
   async function copy() {
     try {

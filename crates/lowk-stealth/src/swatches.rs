@@ -1,18 +1,10 @@
-//! The O4 swatch sheet: ~40 representative backdrops run through the REAL [`AdaptiveTone`], with the contrast of
-//! every text block verified per pixel. Used by the unit test below (every swatch must pass, and the committed
-//! `crates/lowk-stealth/tests/fixtures/swatches.json` must equal the current output) and by the `overlay_swatches`
-//! example that writes the JSON and the HTML sheet (the PNG is rendered from the HTML by the Playwright spec).
-
 use crate::palette::{self, Rgb};
 use crate::tone::{AdaptiveTone, SAMPLE_H, SAMPLE_W};
 use lowk_types::{Tone, ToneKind, ToneMode};
 use std::fmt::Write as _;
 
-/// Text bands per swatch (top / middle / bottom).
 pub const BANDS: usize = 3;
-/// CSS scrim opacity floor at the default 60 % transparency (`--floor`).
 pub const ALPHA: f32 = palette::SCRIM_FLOOR;
-/// Thresholds every swatch must reach (per pixel, worst pixel of the block).
 pub const MIN_BODY_WCAG: f32 = 4.5;
 pub const MIN_BODY_LC: f32 = 60.0;
 pub const MIN_MUTED_WCAG: f32 = 3.0;
@@ -43,7 +35,6 @@ fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [m(0), m(1), m(2)]
 }
 
-/// Deterministic xorshift noise in `[0, 1)`.
 struct Rng(u32);
 impl Rng {
     fn next(&mut self) -> f32 {
@@ -68,7 +59,6 @@ pub fn all() -> Vec<Backdrop> {
     let h = SAMPLE_H as usize;
     let mut v: Vec<Backdrop> = Vec::new();
     let mut add = |name: &'static str, rgba: Vec<u8>| v.push(Backdrop { name, rgba });
-    // neutrals
     add("Чистый чёрный", flat([0, 0, 0]));
     add("Почти чёрный", flat([8, 8, 10]));
     add("Графит", flat([34, 36, 42]));
@@ -77,21 +67,18 @@ pub fn all() -> Vec<Backdrop> {
     add("Светло-серый", flat([190, 190, 194]));
     add("Молочный", flat([240, 240, 236]));
     add("Чистый белый", flat([255, 255, 255]));
-    // blues
     add("Тёмно-синий (navy)", flat([0, 0, 128]));
     add("Глубокий синий", flat([10, 20, 90]));
     add("Королевский синий", flat([30, 60, 200]));
     add("Чистый синий", flat([0, 0, 255]));
     add("Небесно-голубой", flat([120, 190, 240]));
     add("Светло-голубой", flat([170, 205, 255]));
-    // greens / teals
     add("Бирюзовый (teal)", flat([0, 128, 128]));
     add("Циан", flat([0, 230, 240]));
     add("Тёмно-зелёный", flat([10, 70, 30]));
     add("Зелёный", flat([0, 170, 60]));
     add("Лайм", flat([160, 230, 40]));
     add("Оливковый", flat([110, 110, 30]));
-    // warm
     add("Жёлтый", flat([255, 235, 40]));
     add("Янтарный", flat([255, 170, 0]));
     add("Оранжевый", flat([240, 110, 20]));
@@ -99,7 +86,6 @@ pub fn all() -> Vec<Backdrop> {
     add("Тёмно-красный", flat([110, 10, 20]));
     add("Малиновый", flat([170, 20, 60]));
     add("Розовый", flat([255, 120, 190]));
-    // bright saturated colours: light tinted scrim, dark text (design decision)
     add("Жёлтый (замер вживую)", flat([240, 220, 40]));
     add("Чистый жёлтый", flat([255, 255, 0]));
     add("Золотой", flat([255, 215, 0]));
@@ -107,14 +93,12 @@ pub fn all() -> Vec<Backdrop> {
     add("Светло-зелёный", flat([144, 238, 144]));
     add("Ярко-зелёный", flat([0, 255, 0]));
     add("Светлый циан", flat([120, 240, 250]));
-    // purples / earth
     add("Пурпурный (magenta)", flat([210, 0, 190]));
     add("Фиолетовый", flat([128, 0, 160]));
     add("Глубокий фиолетовый", flat([60, 20, 110]));
     add("Лавандовый", flat([190, 170, 240]));
     add("Коричневый", flat([110, 70, 40]));
     add("Бежевый", flat([235, 220, 190]));
-    // gradients and busy content
     add(
         "Градиент navy → циан",
         px(|x, _| lerp([0, 0, 128], [0, 230, 240], x as f32 / (w - 1) as f32)),
@@ -156,7 +140,6 @@ pub fn all() -> Vec<Backdrop> {
     v
 }
 
-/// One text block (a row of the overlay) of one swatch.
 pub struct BlockResult {
     pub tone: Tone,
     pub scrim: Rgb,
@@ -206,7 +189,6 @@ fn parse(s: &str) -> Rgb {
     [v[0], v[1], v[2]]
 }
 
-/// The tone cells the overlay would receive for this backdrop (settled: the same bitmap fed 4 times).
 pub fn run(b: &Backdrop) -> SwatchResult {
     let mut t = AdaptiveTone::new(ToneMode::Auto);
     let mut out = None;
@@ -215,16 +197,13 @@ pub fn run(b: &Backdrop) -> SwatchResult {
             out = Some(x);
         }
     }
-    // A pure-black sample is "unknown" for the sampler: the overlay keeps its default dark tone.
     let tone = out.unwrap_or_else(|| t.current());
     let grid = tone.grid.clone().expect("the grid always rides on the tone");
     let (cols, rows) = (usize::from(grid.cols), usize::from(grid.rows));
     let (w, h) = (SAMPLE_W as usize, SAMPLE_H as usize);
     let mut blocks = Vec::new();
-    // The sheet keeps its three text bands (top / middle / bottom); each spans a third of the grid rows.
     for band in 0..BANDS {
         let (r0, r1) = (band * rows / BANDS, (band + 1) * rows / BANDS);
-        // Same rule as the UI's blockTone(): the cell whose scrim lightness is closest to the band average.
         let cells = &grid.cells[r0 * cols..r1 * cols];
         let y = |c: &Tone| palette::rel_luminance(parse(&c.rgb));
         let avg = cells.iter().map(y).sum::<f32>() / cells.len() as f32;
@@ -298,7 +277,6 @@ fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-/// A SAMPLE_W x SAMPLE_H backdrop as an SVG (horizontal runs merged), used as a CSS `background-image` or inline.
 pub fn backdrop_svg(rgba: &[u8]) -> String {
     let (w, h) = (SAMPLE_W as usize, SAMPLE_H as usize);
     let mut s = format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' preserveAspectRatio='none' shape-rendering='crispEdges'>");
@@ -342,7 +320,6 @@ fn json_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Machine-readable results (the committed `swatches.json`; also feeds the Playwright overlay spec).
 pub fn to_json(rs: &[SwatchResult]) -> String {
     let mut s = String::from("[\n");
     for (i, r) in rs.iter().enumerate() {
@@ -382,8 +359,6 @@ pub fn to_json(rs: &[SwatchResult]) -> String {
     s
 }
 
-/// The self-contained HTML sheet: each card = backdrop + the overlay's three rows (scrim at the CSS floor
-/// opacity, body text, muted text, the two accents) + the verified numbers. No scripts, no external files.
 pub fn to_html(rs: &[SwatchResult]) -> String {
     let pass = rs.iter().filter(|r| r.ok()).count();
     let mut s = String::new();
@@ -509,7 +484,6 @@ mod tests {
         assert_eq!(get("Светло-голубой").kind, ToneKind::Light);
     }
 
-    /// `crates/lowk-stealth/tests/fixtures/swatches.json` must be the current output (regenerate with the example).
     #[test]
     fn committed_json_matches_the_mapping() {
         let path = concat!(

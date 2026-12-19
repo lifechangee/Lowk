@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# AUDIBLE, opt-in (plays a quiet system sound ~25 s on the CURRENT output; volume untouched).
-# Regression for "capture silences playback": the output device's loopback energy must not drop
-# when a Lowk tap (whole-system, then per-app) starts. Needs `swiftc`; run: tools/audio/no-mute.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 T=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$T"' EXIT
@@ -21,7 +18,7 @@ sleep 1
 meas() { "$T/loopback" 2 | python3 -c 'import sys,json; print(json.load(sys.stdin).get("db",-200))'; }
 base=$(meas)
 fail=0
-check() { # name db
+check() {
   python3 - "$1" "$base" "$2" <<'P' || fail=1
 import sys; n,b,d=sys.argv[1],float(sys.argv[2]),float(sys.argv[3])
 ok = b > -40 and d > b - 6

@@ -1,27 +1,19 @@
-//! Privacy lint: every network host named in the source is on this list, so a new outbound
-//! connection cannot sneak in unnoticed. Adding a host here is a product decision (README network table).
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// (host, why it may be contacted)
 const ALLOWED: &[(&str, &str)] = &[
-    // local servers (user's machine only)
     ("localhost", "local LLM / embed servers"),
     ("127.0.0.1", "local LLM / embed servers, sidecars"),
-    // model downloads (on demand, user-triggered)
     ("huggingface.co", "model files"),
-    // providers the user configures with their own key
     ("openrouter.ai", "LLM / embeddings"),
     ("api.deepseek.com", "LLM"),
     ("api.deepgram.com", "cloud speech"),
     ("stt-rt.soniox.com", "cloud speech"),
-    // updates: the daily check (when enabled) and the release download
     ("github.com", "update manifest + release download"),
     (
         "objects.githubusercontent.com",
         "release assets (GitHub redirect target)",
     ),
-    // links the UI shows or opens, never fetched in the background
     ("openmdw.ai", "licence link"),
     ("ai.google.dev", "licence link"),
     ("soniox.com", "terms link"),
@@ -29,6 +21,8 @@ const ALLOWED: &[(&str, &str)] = &[
     ("www.w3.org", "XML namespace, not a request"),
     ("ollama.com", "docs link"),
     ("lmstudio.ai", "docs link"),
+    ("developer.apple.com", "OS documentation link in an `// OS:` note"),
+    ("learn.microsoft.com", "OS documentation link in an `// OS:` note"),
 ];
 
 fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -77,7 +71,6 @@ fn only_allowed_hosts_appear_in_source() {
     let allowed: BTreeSet<&str> = ALLOWED.iter().map(|(h, _)| *h).collect();
     let mut bad = vec![];
     for f in &files {
-        // production code only: integration-test dirs and `#[cfg(test)]` tails use fixture hosts
         if f.components().any(|c| c.as_os_str() == "tests") {
             continue;
         }

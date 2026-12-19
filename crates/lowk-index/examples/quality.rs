@@ -1,9 +1,3 @@
-//! Retrieval quality on the RU/EN/code-switch fixture (fixtures/index/eval.json).
-//!   cargo run --release -p lowk-index --example quality            # keyword vs hash-fake (no model)
-//!   LOWK_EVAL_MODEL=/path/embeddinggemma-2-Q8_0.gguf cargo run --release -p lowk-index --example quality
-//! Env: LOWK_EVAL_MODEL (gguf), LOWK_EMBED_WORKER (llama-server build), LOWK_EVAL_DIM (default 512),
-//!      LOWK_EVAL_MIN_COS (print what a cosine floor would drop).
-//! Metric: MRR@5 and recall@5 of the relevant document (hit = any chunk of it among the top 5).
 use lowk_index::embedder::local::find_worker;
 use lowk_index::embedder::{HashEmbedder, LocalEmbedder};
 use lowk_index::Index;

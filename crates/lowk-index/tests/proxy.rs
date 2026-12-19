@@ -1,5 +1,3 @@
-//! The cloud embedder and the embedder model download go through the system / manual proxy
-//! (local mock HTTP-CONNECT proxy, no real network); loopback is never proxied.
 use lowk_index::embedder::CloudEmbedder;
 use lowk_index::Embedder;
 use lowk_platform::download::{hex, DownloadSpec, ModelStore};
@@ -11,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 
-/// Answers every request: `/embeddings` with one 4-d vector, anything else with a 4 KiB file.
 fn backend() -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
@@ -86,7 +83,6 @@ fn embeddings_and_model_downloads_go_through_the_proxy() {
     assert_eq!(p.seen().len(), 2);
     assert_eq!(p.seen()[1], "models.mock.test:8080");
 
-    // loopback: direct
     let e = CloudEmbedder::new(&format!("http://{backend}/api/v1"), "sk-test", "m", 4);
     e.embed_docs(&["hello".to_string()]).unwrap();
     assert_eq!(p.seen().len(), 2);

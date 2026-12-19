@@ -1,7 +1,6 @@
 <script lang="ts" module>
   export type SizeStep = { id: 's' | 'm' | 'l' | 'xl'; label: string; px: number };
 
-  /** G1: text size presets. `px` is what lands in settings (`ui.font_px` / `overlay.font_px`). */
   export const MAIN_STEPS: SizeStep[] = [
     { id: 's', label: 'S', px: 13 },
     { id: 'm', label: 'M', px: 14 },
@@ -15,14 +14,12 @@
     { id: 'xl', label: 'XL', px: 18 },
   ];
 
-  /** The preset closest to a stored px value (older settings may hold any number). */
   export function nearestStep(steps: SizeStep[], px: number): SizeStep {
     return steps.reduce((a, b) => (Math.abs(b.px - px) < Math.abs(a.px - px) ? b : a));
   }
 </script>
 
 <script lang="ts">
-  // Segmented S / M / L / XL control, applied on click (no dragging, so nothing rescales under the pointer).
   let { value, steps, label, onpick }: { value: number; steps: SizeStep[]; label: string; onpick: (px: number) => void } = $props();
   const current = $derived(nearestStep(steps, value));
 </script>

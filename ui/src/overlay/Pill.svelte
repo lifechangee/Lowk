@@ -7,8 +7,6 @@
   const vertical = $derived(store.pillEdge === 'left' || store.pillEdge === 'right');
   const label = $derived(ot('overlay.pill.start', store.lang));
 
-  // G2: drag the pill anywhere (the ⌥ magnet works too, from the backend). A press that moves more than
-  // a few pixels is a drag and must not start a recording; a plain click still does.
   const THRESHOLD = 4;
   let down: { x: number; y: number; dragging: boolean } | null = null;
   let suppress = false;
@@ -19,7 +17,6 @@
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
-      /* synthetic pointers (QA) have no capturable id */
     }
   }
   function pmove(e: PointerEvent) {

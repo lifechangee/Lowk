@@ -1,16 +1,14 @@
 <script lang="ts">
-  // Renders a lazily loaded screen with the given props. Nothing is shown for the first 150 ms; a slow load gets a
-  // small spinner; a chunk that fails to load gets an error with a reload button (the hash route survives a reload).
+  import type { Component } from 'svelte';
   import { tm } from './i18n';
   import { LOADING_DELAY_MS, loadView, peekView, type Loader } from './lazy';
 
-  // `silent`: for overlays that have nothing to show while loading (palette, tour): no spinner at all.
   let { load, silent = false, ...rest }: { load: Loader; silent?: boolean; [k: string]: unknown } = $props();
 
   let version = $state(0);
   let slow = $state(false);
   let failed = $state(false);
-  const view = $derived(version >= 0 ? peekView(load) : undefined); // `version` makes the lookup re-run once a load finishes
+  const view = $derived(version >= 0 ? peekView(load) : undefined);
 
   $effect(() => {
     const l = load;
@@ -25,7 +23,7 @@
 </script>
 
 {#if view}
-  {@const View = view}
+  {@const View = view as Component<Record<string, unknown>>}
   <View {...rest} />
 {:else if failed}
   <div class="lz" role="alert" data-testid="lazy-error">

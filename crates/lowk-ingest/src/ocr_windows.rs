@@ -1,7 +1,3 @@
-//! Windows OCR: `Windows.Media.Ocr` (engine per installed language pack) and `Windows.Data.Pdf`
-//! for rasterising PDF pages. Verified by compilation in CI until a Windows machine is available;
-//! the WinRT calls are the documented ones and are blocking (`.join()`),
-//! which is fine: conversion runs on a worker thread.
 use crate::ocr::{languages_or_default, Ocr, OcrOutput};
 use lowk_types::{AppError, ErrorCode, Result};
 use std::path::Path;
@@ -23,7 +19,6 @@ fn werr(e: windows::core::Error) -> AppError {
     ocr_err(e.message())
 }
 
-/// First language with an installed OCR pack, else the user-profile languages.
 fn engine(languages: &[String]) -> Result<OcrEngine> {
     for l in languages_or_default(languages) {
         if let Ok(lang) = Language::CreateLanguage(&HSTRING::from(l.as_str())) {
@@ -52,7 +47,6 @@ fn recognize(engine: &OcrEngine, bmp: &SoftwareBitmap) -> Result<OcrOutput> {
     for l in lines {
         text.push(l.Text().map_err(werr)?.to_string());
     }
-    // Windows.Media.Ocr reports no confidence.
     Ok(OcrOutput {
         text: text.join("\n"),
         confidence: None,
@@ -72,7 +66,6 @@ fn bitmap_from_stream(stream: &windows::Storage::Streams::IRandomAccessStream) -
 }
 
 fn storage_file(path: &Path) -> Result<StorageFile> {
-    // canonicalize yields a `\\?\` path, which StorageFile rejects
     let abs = lowk_types::paths::canonicalize_plain(path)?;
     StorageFile::GetFileFromPathAsync(&HSTRING::from(abs.to_string_lossy().as_ref()))
         .map_err(werr)?
@@ -106,10 +99,7 @@ impl Ocr for WinOcr {
         let doc = PdfDocument::LoadFromFileAsync(&file)
             .map_err(werr)?
             .join()
-            .map_err(|e| {
-                // Windows.Data.Pdf reports password protected files as a load error
-                AppError::new(ErrorCode::OcrFailed).with_detail(e.message())
-            })?;
+            .map_err(|e| AppError::new(ErrorCode::OcrFailed).with_detail(e.message()))?;
         if doc.IsPasswordProtected().unwrap_or(false) {
             return Err(AppError::new(ErrorCode::DocEncrypted));
         }

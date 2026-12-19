@@ -6,7 +6,6 @@ shared content words: needs semantics), xl (other language than the passage, Eng
 as spoken in code-switched calls)."""
 import json, pathlib
 
-# (kind, title, text, kw, para, xl)
 T = [
 ("call","Поставка: оплата", "Клиент просит разбить оплату по договору поставки на три транша. Первый транш аванс тридцать процентов сразу после подписания, остальное после приёмки оборудования на складе.",
  "аванс тридцать процентов три транша", "заказчик хочет платить частями, а не вносить всю сумму заранее", "payment installments upfront deposit"),
@@ -78,7 +77,6 @@ T = [
  "Sev1 Sev2 Sev3 response fifteen minutes", "how urgent a failure is and how quickly the on-call person must react", "уровни критичности инцидентов время реакции"),
 ]
 
-# Passages that match nothing: hard negatives sharing vocabulary with the topics.
 D = [
 ("call","Обед", "Обсуждали, куда пойти на обед: итальянский ресторан рядом с офисом или столовая на первом этаже. Решили в итальянский, бронь на час дня на шесть человек."),
 ("call","Small talk", "We chatted about the weekend: a short hike near the lake, the weather was great, and somebody's kid finished the marathon. Nothing work related came up."),

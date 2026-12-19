@@ -1,5 +1,3 @@
-// Library management (mock IPC), both languages: rename a call / folder / document (in place with a click or F2,
-// from the list menus), refuse an empty name, move a document to another folder, trashed documents in the Trash.
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -30,14 +28,12 @@ for (const lang of ['en', 'ru'] as const) {
       await page.goto(`/main.html?lang=${lang}#/call/${CALL1}`);
       const title = page.getByTestId('call-title');
       const old = (await title.innerText()).trim();
-      // click -> edit -> Enter
       await title.getByRole('button').click();
       const input = page.getByTestId('call-title-input');
       await expect(input).toBeFocused();
       await input.fill('Первая версия');
       await input.press('Escape');
       await expect(title).toHaveText(old);
-      // F2 -> empty refused with a message, field stays
       await page.keyboard.press('F2');
       await input.fill('   ');
       await input.press('Enter');
@@ -46,10 +42,8 @@ for (const lang of ['en', 'ru'] as const) {
       await input.fill('  Итоговая встреча  ');
       await input.press('Enter');
       await expect(page.getByTestId('call-title')).toHaveText('Итоговая встреча');
-      // the sidebar-less lists follow: the folder list shows the new title
       await page.goto(`/main.html?lang=${lang}#/folder/${ACME}`);
       await expect(page.locator('.tbl .tr', { hasText: 'Итоговая встреча' })).toHaveCount(1);
-      // menu on the page
       await page.goto(`/main.html?lang=${lang}#/call/${CALL1}`);
       await page.getByTestId('call-menu').click();
       await page.getByRole('menuitem', { name: t.rename }).click();
@@ -94,33 +88,29 @@ for (const lang of ['en', 'ru'] as const) {
       await page.goto(`/main.html?lang=${lang}#/folder/sys:unsorted`);
       await expect(page.getByTestId('folder-title-input')).toHaveCount(0);
       await page.getByTestId('folder-title').click();
-      await expect(page.getByTestId('folder-title-input')).toHaveCount(0); // system folders have fixed names
+      await expect(page.getByTestId('folder-title-input')).toHaveCount(0);
     });
 
     test('a document: rename from the row menu and on its page, move to another folder, delete and restore from the Trash', async ({ page }) => {
       await page.goto(`/main.html?lang=${lang}#/folder/${EMPTY}/documents`);
       const row = await addDoc(page, 'Handbook.pdf');
-      // list menu -> dialog
       await row.getByRole('button', { name: t.docActions }).click();
       await page.getByRole('menuitem', { name: t.rename }).click();
       await page.getByTestId('rename-input').fill('Руководство');
       await page.getByTestId('rename-input').press('Enter');
       const renamed = page.locator('[data-doc]', { hasText: 'Руководство' });
       await expect(renamed).toBeVisible();
-      // page title, inline
       await renamed.locator('a.ttl').click();
       await page.getByTestId('doc-title').getByRole('button').click();
       await page.getByTestId('doc-title-input').fill('Руководство 2');
       await page.getByTestId('doc-title-input').press('Enter');
       await expect(page.getByTestId('doc-title')).toHaveText('Руководство 2');
-      // move from the page menu
       await page.getByTestId('doc-menu').click();
       await page.getByRole('menuitem', { name: t.moveTo }).click();
       await page.getByRole('menu', { name: /Move to…|Переместить в…/ }).getByRole('menuitem', { name: 'Acme Corp' }).click();
       await page.goto(`/main.html?lang=${lang}#/folder/${ACME}/documents`);
       const moved = page.locator('[data-doc]', { hasText: 'Руководство 2' });
       await expect(moved).toBeVisible();
-      // and from the row menu back
       await moved.getByRole('button', { name: t.docActions }).click();
       await page.getByRole('menuitem', { name: t.moveTo }).click();
       await page.getByRole('menu', { name: /Move to…|Переместить в…/ }).getByRole('menuitem', { name: 'Новый проект' }).click();
@@ -128,7 +118,6 @@ for (const lang of ['en', 'ru'] as const) {
       await page.goto(`/main.html?lang=${lang}#/folder/${EMPTY}/documents`);
       const back = page.locator('[data-doc]', { hasText: 'Руководство 2' });
       await expect(back).toBeVisible();
-      // delete -> Trash lists the document -> restore
       const badge = page.locator('.side a', { hasText: t.trash }).locator('.n');
       const before = Number(await badge.innerText());
       await back.getByRole('button', { name: t.docActions }).click();

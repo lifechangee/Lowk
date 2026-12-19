@@ -1,11 +1,3 @@
-//! «Перераспознать запись»: the offline re-transcription of a call's saved audio.
-//! Glue over `lowk_stt::retx` (the pass) and `lowk_store` (audio files, transcript
-//! revisions). One pass at a time, in a background thread; it waits while a recording runs, can be
-//! cancelled, and writes a NEW transcript revision (the live one is kept on disk, restorable).
-//!
-//! Local engine: Whisper large-v3-turbo in the sidecar worker (`correct` mode, lowest priority).
-//! Cloud engine: Deepgram's pre-recorded API, only when `stt.retranscribe_cloud` is on and the call's
-//! folder allows the cloud; the key comes from the existing store (`lowk_stt::cloud::resolve_key`).
 use super::{folder_allows_cloud, Services};
 use lowk_platform::download::ModelStore;
 use lowk_store::audio::{StreamAudio, WavReader};
@@ -19,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Builds the engine of a pass. The app uses [`SystemRetxEngines`]; tests inject fakes.
 pub trait RetxEngines: Send + Sync {
     fn make(
         &self,
@@ -81,14 +72,12 @@ impl RetxEngines for SystemRetxEngines {
 struct Job {
     call: CallId,
     cancel: Arc<AtomicBool>,
-    /// `(paused, done_s, total_s)`
     progress: Arc<Mutex<(bool, u32, u32)>>,
 }
 
 #[derive(Default)]
 pub(crate) struct RetxState {
     job: Mutex<Option<Job>>,
-    /// A call is being recorded: a running pass waits.
     recording: AtomicBool,
     engines: Mutex<Option<Arc<dyn RetxEngines>>>,
 }
@@ -104,12 +93,10 @@ impl PcmSource for Pcm {
 }
 
 impl Services {
-    /// The session started / ended a recording: a running re-transcription pauses / resumes.
     pub fn retx_set_recording(&self, on: bool) {
         self.retx.recording.store(on, Ordering::SeqCst);
     }
 
-    /// Replaces the engine factory (tests).
     pub fn retx_set_engines(&self, e: Arc<dyn RetxEngines>) {
         *self.retx.engines.lock() = Some(e);
     }
@@ -122,7 +109,6 @@ impl Services {
             .unwrap_or_else(|| Arc::new(SystemRetxEngines))
     }
 
-    /// What the call page needs: audio present, pass running / paused / progress, revisions.
     pub fn retx_status(&self, id: &CallId) -> Result<RetxStatus> {
         let doc = self.vault.read_call_doc(id)?;
         let mut st = RetxStatus {
@@ -138,9 +124,6 @@ impl Services {
         Ok(st)
     }
 
-    /// Starts a pass over the call's saved audio. Errors that can be known up front (no audio, a
-    /// local-only folder with the cloud engine, a missing model or key, a pass already running) are
-    /// returned here; everything later arrives as `retx://event`.
     pub fn retx_start(self: &Arc<Self>, id: CallId, automatic: bool) -> Result<()> {
         let call = self.vault.read_call(&id)?;
         if call.meta.deleted {
@@ -195,7 +178,6 @@ impl Services {
         }
     }
 
-    /// Sets an older transcript revision (the live one, typically) back as the current one.
     pub fn retx_restore(&self, id: &CallId, rev: u32) -> Result<()> {
         if self.retx.job.lock().as_ref().is_some_and(|j| j.call == *id) {
             return Err(AppError::new(ErrorCode::SessionBusy).with_detail("re-transcription is running"));
@@ -211,14 +193,11 @@ impl Services {
         Ok(())
     }
 
-    /// A recording just ended: re-transcribe it when the setting (or its folder's preset) says so
-    /// and the audio was kept. Never blocks; errors are logged (the manual action stays available).
     pub fn retx_after_recording(self: &Arc<Self>, id: CallId) {
         let svc = self.clone();
         let _ = std::thread::Builder::new()
             .name("lowk-retx-auto".into())
             .spawn(move || {
-                // the writer finishes the file just after the session goes idle
                 for _ in 0..50 {
                     match svc.vault.read_call(&id) {
                         Ok(c) if c.meta.ended.is_some() => break,
@@ -289,7 +268,6 @@ impl Services {
         self.env.emit(AppEvent::Retx(ev));
     }
 
-    /// `Some((revision, re-transcribed chunks))`, or `None` when cancelled.
     fn retx_run(
         &self,
         job: &Job,
@@ -358,7 +336,6 @@ impl Services {
                 .collect(),
         };
         if changed == 0 {
-            // nothing usable came back: no new revision, the live transcript stays as it is
             let rev = lowk_store::retx::transcript_rev(&self.vault.read_call_doc(&id)?);
             return Ok(Some((rev, 0)));
         }
@@ -440,7 +417,6 @@ mod tests {
         }
     }
 
-    /// A finished call with 12 s of "speech" saved on the System stream.
     fn call_with_audio(r: &Rig, folder: FolderRef, with_audio: bool) -> CallId {
         let clock = SessionClock {
             t0_mono: 0,
@@ -487,7 +463,6 @@ mod tests {
         if with_audio {
             let k = r.svc.vault.audio_keeper(&id, 0).unwrap();
             for i in 0..600u64 {
-                // 12 s of speech-level signal from t = 1 s .. 13 s
                 k.write(&Frame16k {
                     stream: Stream::System,
                     t_mono_ns: 1_000_000_000 + i * 20_000_000,
@@ -584,7 +559,6 @@ mod tests {
         let st = r.svc.retx_status(&id).unwrap();
         assert_eq!((st.rev, st.running, st.revisions.len()), (2, false, 1));
         assert_eq!(st.revisions[0].kind, "live");
-        // the live text is restorable
         r.svc.retx_restore(&id, 1).unwrap();
         let live = r.svc.vault.read_call(&id).unwrap().md;
         assert!(live.contains("живой текст") && !live.contains("Новый текст"));
@@ -618,7 +592,7 @@ mod tests {
     fn a_recording_pauses_the_pass_and_the_end_of_it_resumes() {
         let r = rig("pause");
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
-        r.svc.retx_set_recording(true); // a recording is already running when the pass starts
+        r.svc.retx_set_recording(true);
         r.svc.retx_set_engines(engines(0));
         r.svc.retx_start(id, false).unwrap();
         wait_for(&r, |e| {
@@ -672,11 +646,9 @@ mod tests {
             .unwrap();
         let fake = engines(0);
         r.svc.retx_set_engines(fake.clone());
-        // manual run: refused before any engine is built, nothing leaves the machine
         let e = r.svc.retx_start(id, false).unwrap_err();
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
         assert_eq!(fake.made.load(Ordering::SeqCst), 0);
-        // the automatic run stays local (FakeEngines asserts that no cloud engine is requested)
         r.svc.retx_start(id, true).unwrap();
         wait_for(&r, |e| {
             retx_events(e).iter().any(|x| matches!(x, RetxEvent::Done { .. }))
@@ -688,7 +660,6 @@ mod tests {
                 ..
             }
         ));
-        // a folder that allows the cloud, same setting: the cloud engine is requested
         let ok = call_with_audio(&r, FolderRef::Unsorted, true);
         struct WantsCloud(Arc<AtomicBool>);
         impl RetxEngines for WantsCloud {
@@ -737,12 +708,10 @@ mod tests {
             )
             .unwrap();
         r.svc.retx_set_engines(engines(0));
-        // global off + inherit: nothing starts
         let plain = call_with_audio(&r, FolderRef::Unsorted, true);
         r.svc.retx_after_recording(plain);
         std::thread::sleep(Duration::from_millis(500));
         assert!(retx_events(&r.sink.0.lock().unwrap()).is_empty());
-        // the folder says on: starts although the global setting is off
         let lecture = call_with_audio(&r, on.id.clone(), true);
         r.svc.retx_after_recording(lecture);
         wait_for(&r, |e| {
@@ -750,7 +719,6 @@ mod tests {
                 .iter()
                 .any(|x| matches!(x, RetxEvent::Done { call, .. } if *call == lecture))
         });
-        // global on: an inheriting folder starts too
         r.settings
             .patch(SettingsPatch(
                 serde_json::json!({ "stt": { "retranscribe_after": true } }),

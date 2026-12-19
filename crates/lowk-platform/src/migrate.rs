@@ -1,13 +1,9 @@
-//! Moving the data root: copy -> verify -> delete the old files, with byte progress.
-//! The old files are removed only after *every* file was copied and compared, so a failure or a
-//! cancel leaves the previous location intact.
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK: usize = 1 << 20;
-/// Sub-folders that move with the data root. Logs stay: the live log file is open and they are tiny.
 pub const MOVED_SUBDIRS: [&str; 2] = ["models", "engines"];
 
 #[derive(Debug)]
@@ -34,7 +30,6 @@ impl From<io::Error> for MigrateError {
     }
 }
 
-/// Total size of the files below `p` (0 when missing).
 pub fn dir_size(p: &Path) -> u64 {
     let Ok(rd) = fs::read_dir(p) else {
         return fs::metadata(p)
@@ -53,7 +48,6 @@ pub fn dir_size(p: &Path) -> u64 {
         .sum()
 }
 
-/// Free bytes on the volume that holds `p` (the nearest existing ancestor is used).
 pub fn free_bytes(p: &Path) -> u64 {
     let mut probe = p.to_path_buf();
     while !probe.exists() {
@@ -138,16 +132,12 @@ fn copy_file(
     Ok(())
 }
 
-/// Outcome of a finished move.
 #[derive(Debug, Default)]
 pub struct Moved {
     pub bytes: u64,
-    /// Old locations that could not be deleted (e.g. a file still held by a running worker).
     pub leftovers: Vec<PathBuf>,
 }
 
-/// Copies `subdirs` of `from` into `to`, verifies, then deletes the originals.
-/// `progress(done_bytes, total_bytes)` is called after every chunk.
 pub fn move_root(
     from: &Path,
     to: &Path,
@@ -157,7 +147,6 @@ pub fn move_root(
 ) -> Result<Moved, MigrateError> {
     let total: u64 = subdirs.iter().map(|s| dir_size(&from.join(s))).sum();
     let free = free_bytes(to);
-    // 5 % head-room for file-system overhead.
     let need = total + total / 20;
     if free < need {
         return Err(MigrateError::NoSpace { need, free });
@@ -201,21 +190,14 @@ pub fn move_root(
     })
 }
 
-/// What `first_run` decided.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FirstRun {
-    /// A root is already persisted (or isolated profile): nothing to do.
     Configured,
-    /// Fresh install: the default root was persisted.
     Fresh,
-    /// Existing models in the old location were moved into the new root.
     Migrated,
-    /// Not enough space for the move: the old location stays the root.
     KeptInPlace,
 }
 
-/// Upgrade handling, once. `legacy` is where older versions kept models (`<app data>`).
-/// Returns the decision and the root now in force.
 pub fn first_run(
     app_data: &Path,
     default_root: &Path,
@@ -323,7 +305,6 @@ mod tests {
         assert_eq!(root, new);
         assert!(new.join("models/embed/m.gguf").exists());
         assert_eq!(crate::dirs::read_pointer(&old), Some(new.clone()));
-        // second start: nothing happens
         assert_eq!(first_run(&old, &new, &mut |_, _| {}).0, FirstRun::Configured);
     }
 
@@ -339,7 +320,6 @@ mod tests {
     #[test]
     fn first_run_keeps_models_in_place_when_the_move_fails() {
         let (t, old, _new) = fixture();
-        // the target is below a regular file: it can never be created
         let blocker = t.path().join("file");
         fs::write(&blocker, b"x").unwrap();
         let (r, root) = first_run(&old, &blocker.join("data"), &mut |_, _| {});
@@ -352,8 +332,6 @@ mod tests {
     #[test]
     fn space_and_size_probes_work() {
         let (_t, old, new) = fixture();
-        // free_bytes of a real dir is finite; ask for more by faking a huge total is not possible,
-        // so check the arithmetic through the error type instead
         let e = MigrateError::NoSpace { need: 10, free: 1 };
         assert!(e.to_string().contains("not enough space"));
         assert!(free_bytes(&new) > 0 && dir_size(&old) > 0);

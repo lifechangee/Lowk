@@ -1,13 +1,3 @@
-//! Re-transcription accuracy on the bench clips: runs the OFFLINE pass (`lowk_stt::retx`, Whisper
-//! large-v3-turbo through the sidecar worker, chunked by the energy VAD) over each clip and reports
-//! CER against the reference text next to it. Files only, nothing is played.
-//!
-//! cargo run --release -p lowk-session --example retx_bench -- \
-//!     --audio <dir with NN_me_q.wav ... and the .txt references> --models <dir with whisper-turbo-local/> \
-//!     [--langs ru,en] [--out report.md] [--fail-above <live mean CER>]
-//! The worker is found like in the app (`LOWK_STT_WORKER`). Live CER for the same clips comes from
-//! `stt_replay` (its "CER live" / "CER corrected" columns); `--fail-above <live mean>` exits 1 unless the
-//! re-transcription is at least as good as live (the acceptance check).
 use lowk_platform::download::ModelStore;
 use lowk_stt::local;
 use lowk_stt::retx::{self, Hooks, MemSource, Outcome, PcmSource, WhisperBatch};

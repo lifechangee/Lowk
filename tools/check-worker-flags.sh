@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Static guard: both worker builds must use the portable x86 baseline (regression: workers built on an
-# AVX-512 runner died with STATUS_ILLEGAL_INSTRUCTION on older CPUs).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools/worker-isa-flags.sh | grep -q -- '-DGGML_NATIVE=OFF' || { echo "worker-isa-flags.sh must set GGML_NATIVE=OFF" >&2; exit 1; }

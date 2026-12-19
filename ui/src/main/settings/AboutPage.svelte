@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings -> About: version and build, licence, source, third-party licences, privacy, diagnostics export.
   import type { AboutInfo, DiagnosticsSaved } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';

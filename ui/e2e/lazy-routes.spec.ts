@@ -1,6 +1,3 @@
-// Lazy main-window screens (src/main/lazy.ts): every code-split route still renders, a slow chunk shows a spinner only
-// after 150 ms, a fast one never flashes, and a chunk that fails to load shows an error with a reload button.
-// Mock IPC, chromium + webkit (the real app is WKWebView). In dev the chunks are the .svelte modules themselves.
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -48,15 +45,13 @@ test('lazy tour: «?» in the sidebar offers and opens the tour', async ({ page 
 
 test('a fast chunk shows no spinner; a slow one shows it only after 150 ms, then the screen', async ({ page }) => {
   await page.goto('/main.html?lang=en#/');
-  // slow: hold the settings chunk for 700 ms
   await page.route('**/settings/SettingsView.svelte*', async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); });
   await page.evaluate(() => { location.hash = '#/settings/general'; });
   await page.waitForTimeout(60);
-  await expect(page.getByTestId('lazy-loading')).toHaveCount(0); // under 150 ms: nothing
+  await expect(page.getByTestId('lazy-loading')).toHaveCount(0);
   await expect(page.getByTestId('lazy-loading')).toBeVisible({ timeout: 2000 });
   await expect(page.getByRole('tab').first()).toBeVisible({ timeout: 5000 });
   await expect(page.getByTestId('lazy-loading')).toHaveCount(0);
-  // the screen is now cached: leaving and coming back renders at once, without a spinner
   await page.evaluate(() => { location.hash = '#/'; });
   await page.evaluate(() => { location.hash = '#/settings/hotkeys'; });
   await expect(page.getByRole('tab').first()).toBeVisible();
@@ -70,7 +65,6 @@ test('a chunk that fails to load shows an error with a reload button, and the re
   const err = page.getByTestId('lazy-error');
   await expect(err).toBeVisible();
   await expect(err.getByRole('button', { name: 'Reload' })).toBeVisible();
-  // the shell is alive: another route still opens
   await page.evaluate(() => { location.hash = '#/settings/general'; });
   await expect(page.getByRole('tab').first()).toBeVisible();
 });

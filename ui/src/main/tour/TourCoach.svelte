@@ -1,7 +1,4 @@
 <script lang="ts">
-  // First-run tour: 6 steps, skippable (button + Esc), progress «2 / 6», coach marks over the real UI.
-  // Steps 2-5 show a labelled miniature of the overlay (the real one is a hidden window); their «try it» demos
-  // are local only: no recording starts and nothing touches the network.
   import { tick } from 'svelte';
   import type { ActionId } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
@@ -51,7 +48,6 @@
     return () => { void s; clearInterval(timer); };
   });
 
-  // «Try it» 1: the ask bind streams a demo answer into the miniature (a local timer).
   function runAsk() {
     clearInterval(timer);
     const words = tm('tour.demo.answer').split(' ');
@@ -62,7 +58,6 @@
       if (i >= words.length) { clearInterval(timer); done = true; }
     }, 90);
   }
-  // «Try it» 2: hold the move key: the miniature follows the cursor.
   function moveTo(e: MouseEvent) {
     if (!moving || !stage) return;
     const r = stage.getBoundingClientRect();

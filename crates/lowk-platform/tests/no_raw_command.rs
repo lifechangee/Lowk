@@ -1,5 +1,3 @@
-//! Regression: a console window flashed on Windows because child processes were spawned with a raw
-//! `Command::new`. Every spawn goes through `lowk_platform::process`; this scan keeps it that way.
 use std::path::{Path, PathBuf};
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

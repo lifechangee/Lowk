@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Markdown editor on CodeMirror 6, loaded lazily (its own chunk) the first time a document is opened for editing.
-  // If the chunk cannot load, a plain textarea takes over, so editing never silently disappears.
   import { onMount } from 'svelte';
   import { tm } from '../i18n';
 
@@ -10,8 +8,7 @@
   let fallback = $state(false);
   let ready = $state(false);
   let local = $state('');
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let view: any = null;
+  let view: import('@codemirror/view').EditorView | null = null;
 
   onMount(() => {
     local = value;
@@ -61,7 +58,6 @@
     return () => { dead = true; view?.destroy(); };
   });
 
-  // The document was replaced from outside (revert): push it into the editor.
   $effect(() => {
     const v = value;
     if (view && view.state.doc.toString() !== v) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v } });

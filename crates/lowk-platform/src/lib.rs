@@ -1,7 +1,3 @@
-//! OS probing: permissions, keychain secrets, hardware probe, locale, app dirs.
-//! Everything here is synchronous; callers that must not block (Tauri commands)
-//! wrap calls in `spawn_blocking`.
-
 pub mod dirs;
 pub mod download;
 pub mod hw;

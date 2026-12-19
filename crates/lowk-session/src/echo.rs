@@ -1,27 +1,15 @@
-//! Transcript-level echo guard (S4 safety net).
-//!
-//! Without headphones the speakers play the System stream and the microphone hears it again,
-//! so the same sentence arrives as «Система» and as «Я». AEC removes most of it; this drops what
-//! is left: a Me sentence that fuzzy-matches System speech heard around the same audio time
-//! never reaches the transcript, the journal or «Мой ответ». Real double-talk survives because
-//! the test is per sentence and needs most of the words to be explained by System speech.
 use lowk_types::{MonoNs, Stream, SttEvent};
 use std::collections::VecDeque;
 
-/// System speech this far before / after the Me utterance can explain it.
 const BEFORE_NS: u64 = 3_000_000_000;
 const AFTER_NS: u64 = 5_000_000_000;
-/// Remember System speech this long (audio time).
 const KEEP_NS: u64 = 60_000_000_000;
-/// Share of a Me sentence's words found in System speech to call it echo.
 const COVERAGE: f32 = 0.6;
-/// Words shorter than this must match exactly; longer ones fuzzily.
 const FUZZY_MIN: usize = 4;
 const FUZZY_SIM: f32 = 0.72;
 
 #[derive(Default)]
 pub struct EchoGuard {
-    /// (utt, t_start, t_end, words) of System utterances, newest text per utt.
     sys: VecDeque<(u64, MonoNs, MonoNs, Vec<String>)>,
 }
 
@@ -62,7 +50,6 @@ fn same_word(a: &str, b: &str) -> bool {
     1.0 - lev(&ca, &cb) as f32 / m as f32 >= FUZZY_SIM
 }
 
-/// Sentences of `text`, each with its trailing punctuation.
 fn sentences(text: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut start = 0;
@@ -82,7 +69,6 @@ fn sentences(text: &str) -> Vec<&str> {
 }
 
 impl EchoGuard {
-    /// Records System speech (partials and finals; the newest text of an utterance wins).
     pub fn note_system(&mut self, ev: &SttEvent) {
         if ev.stream != Stream::System {
             return;
@@ -124,7 +110,6 @@ impl EchoGuard {
         hit as f32 / mine.len() as f32 >= COVERAGE
     }
 
-    /// The Me event without its echoed sentences; `None` when nothing real is left.
     pub fn filter_me(&self, ev: &SttEvent) -> Option<SttEvent> {
         if ev.stream != Stream::Me {
             return Some(ev.clone());
@@ -173,7 +158,6 @@ mod tests {
             6,
             "Привет, рад познакомиться. Расскажи коротко, чем занимался последние два года.",
         ));
-        // the mic hears it again, transcribed slightly differently, a bit later
         let echo = ev(
             Stream::Me,
             1,
@@ -213,13 +197,10 @@ mod tests {
     fn s4_time_alignment_and_short_utterances() {
         let mut g = EchoGuard::default();
         g.note_system(&ev(Stream::System, 1, 0, 3, "Хорошо, давай сразу к цифрам."));
-        // same words but minutes later: the user repeating on purpose is kept
         assert!(g
             .filter_me(&ev(Stream::Me, 1, 300, 303, "Хорошо, давай сразу к цифрам."))
             .is_some());
-        // a single word is never judged
         assert!(g.filter_me(&ev(Stream::Me, 2, 1, 2, "Хорошо.")).is_some());
-        // partials are judged with the same rule
         let mut p = ev(Stream::Me, 3, 1, 2, "Хорошо, давай сразу");
         p.kind = SttKind::Partial;
         assert!(g.filter_me(&p).is_none());

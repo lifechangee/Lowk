@@ -1,23 +1,7 @@
-//! Call languages and the script policy that follows from them.
-//!
-//! Std only on purpose: the STT worker (`workers/lowk-stt-worker`, its own cargo workspace) includes
-//! this very file with `#[path]`, so the policy cannot drift between the app and the worker.
-//!
-//! A call has a set of languages (BCP-47 primary tags: `ru`, `en`, `pl`, ...). The set drives
-//! * the decoder hint (one language -> its prompt tag, several -> the model's auto slot),
-//! * the allowed-letters guard: a letter is *foreign* when no selected language writes it
-//!   (`ł` is fine with `pl` selected and garbage with `ru+en`; Cyrillic is garbage with `en` only),
-//! * the Whisper correction rejection rule (same guard),
-//! * the call frontmatter `languages`.
-
-/// A language the local engine (Nemotron 3.5 ASR Streaming) can decode: the codes of the model's own
-/// prompt table (`<xx-XX>` tokens in the GGUF). `code` is the primary tag stored in settings and
-/// frontmatter, `tag` the decoder prompt, `latin` the non-ASCII Latin letters of its alphabet.
 pub struct Lang {
     pub code: &'static str,
     pub tag: &'static str,
     pub script: Script,
-    /// Lowercase non-ASCII letters this language writes (Latin scripts); empty otherwise.
     pub latin: &'static str,
 }
 
@@ -37,7 +21,6 @@ pub enum Script {
 
 const VI: &str = "àáạảãăằắặẳẵâầấậẩẫđèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹ";
 
-/// Order = the order shown in pickers after the user's own languages.
 pub const LANGS: &[Lang] = &[
     l("ru", "ru-RU", Script::Cyrillic, ""),
     l("en", "en-US", Script::Latin, ""),
@@ -84,7 +67,6 @@ const fn l(code: &'static str, tag: &'static str, script: Script, latin: &'stati
     }
 }
 
-/// Primary tag of a language tag: `ru-RU` -> `ru`, `nb` / `nn` -> `no`, `en_US.UTF-8` -> `en`.
 pub fn primary(tag: &str) -> String {
     let p = tag
         .split(['-', '_', '.', '@'])
@@ -102,77 +84,8 @@ pub fn lang(code: &str) -> Option<&'static Lang> {
     LANGS.iter().find(|x| x.code == code)
 }
 
-/// The codes the local engine supports.
-pub fn engine_codes() -> Vec<String> {
-    LANGS.iter().map(|x| x.code.to_owned()).collect()
-}
-
-/// Decoder prompt of a language (`ru` -> `ru-RU`).
 pub fn engine_tag(code: &str) -> Option<&'static str> {
     lang(code).map(|x| x.tag)
-}
-
-/// Decoder language argument for a language set: the prompt of a single known language, else `auto`.
-pub fn decoder_lang(langs: &[String]) -> String {
-    match langs {
-        [one] => engine_tag(one).map_or_else(|| "auto".into(), str::to_owned),
-        _ => "auto".into(),
-    }
-}
-
-/// Lowercase, primary subtag, de-duplicated, order kept; unknown junk (empty) dropped.
-pub fn normalize(codes: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for c in codes {
-        let p = primary(c);
-        if !p.is_empty() && !out.contains(&p) {
-            out.push(p);
-        }
-    }
-    out
-}
-
-/// What a call really uses: the requested set (or the default when none) limited to what the engine
-/// supports (`supported` empty = no limit). An empty result falls back to the default, then to the
-/// whole supported set's first entry, so a call never starts with no language.
-pub fn resolve(requested: Option<&[String]>, default: &[String], supported: &[String]) -> Vec<String> {
-    let keep = |v: &[String]| -> Vec<String> {
-        normalize(v)
-            .into_iter()
-            .filter(|c| supported.is_empty() || supported.iter().any(|s| s == c))
-            .collect()
-    };
-    let mut r = requested.map(keep).unwrap_or_default();
-    if r.is_empty() {
-        r = keep(default);
-    }
-    if r.is_empty() {
-        r = ["en".to_owned()]
-            .into_iter()
-            .filter(|c| supported.is_empty() || supported.contains(c))
-            .chain(supported.first().cloned())
-            .take(1)
-            .collect();
-    }
-    r
-}
-
-/// Default for a fresh install: the system language plus English (`ru_RU` -> ru+en, `en_US` -> en,
-/// `de` -> de+en). A system language the engine cannot decode gives English only.
-pub fn system_default(locale: &str, supported: &[String]) -> Vec<String> {
-    let sys = primary(locale);
-    let ok = |c: &str| supported.is_empty() || supported.iter().any(|s| s == c);
-    let mut v = Vec::new();
-    if !sys.is_empty() && ok(&sys) {
-        v.push(sys.clone());
-    }
-    if sys != "en" && ok("en") {
-        v.push("en".into());
-    }
-    if v.is_empty() {
-        v.push("en".into());
-    }
-    v
 }
 
 fn has_script(allowed: &[String], s: Script) -> bool {
@@ -194,10 +107,6 @@ fn latin_ok(c: char, allowed: &[String]) -> bool {
     })
 }
 
-/// Is `c` a letter the call's languages (`allowed`) cannot contain? ASCII is always fine (names, terms,
-/// code-switching into English words). Cyrillic needs a Cyrillic language (and і ї є ґ ў need `uk`/`be`),
-/// accented Latin needs a language that writes that letter, Greek/Hebrew/Arabic/CJK/... their language.
-/// An empty list allows everything.
 pub fn is_foreign_letter(c: char, allowed: &[String]) -> bool {
     if allowed.is_empty() || !c.is_alphabetic() || c.is_ascii() {
         return false;
@@ -220,13 +129,10 @@ pub fn is_foreign_letter(c: char, allowed: &[String]) -> bool {
     }
 }
 
-/// Number of letters outside the call's languages.
 pub fn foreign_letter_count(s: &str, allowed: &[String]) -> usize {
     s.chars().filter(|c| is_foreign_letter(*c, allowed)).count()
 }
 
-/// Last resort when a re-decode still has foreign letters: drops every word that contains one
-/// (a half-garbled word is worse than a gap) and tidies the punctuation left behind.
 pub fn strip_foreign(s: &str, allowed: &[String]) -> String {
     if foreign_letter_count(s, allowed) == 0 {
         return s.to_owned();
@@ -238,7 +144,6 @@ pub fn strip_foreign(s: &str, allowed: &[String]) -> String {
         .join(" ")
 }
 
-/// Prompts for the re-decode of a drifted utterance, in the user's order, at most `max`.
 pub fn rescue_tags(allowed: &[String], max: usize) -> Vec<&'static str> {
     allowed.iter().filter_map(|a| engine_tag(a)).take(max).collect()
 }
@@ -289,7 +194,7 @@ mod tests {
     fn polish_selected_allows_polish_letters_only() {
         let a = s(&["pl", "en"]);
         assert_eq!(foreign_letter_count("Bułżą źdźbło Łódź ęń ć", &a), 0);
-        assert_eq!(foreign_letter_count("Schöne Grüße", &a), 3); // ö ü ß
+        assert_eq!(foreign_letter_count("Schöne Grüße", &a), 3);
         assert_eq!(foreign_letter_count("Привет", &a), 6);
         assert_eq!(strip_foreign("to jest Bułżą über", &a), "to jest Bułżą");
     }
@@ -336,38 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn decoder_lang_single_known_language_else_auto() {
-        assert_eq!(decoder_lang(&s(&["ru"])), "ru-RU");
-        assert_eq!(decoder_lang(&s(&["en"])), "en-US");
-        assert_eq!(decoder_lang(&s(&["pl"])), "pl-PL");
-        assert_eq!(decoder_lang(&s(&["ru", "en"])), "auto");
-        assert_eq!(decoder_lang(&s(&["xx"])), "auto");
+    fn rescue_tags_take_the_first_known_languages() {
         assert_eq!(
             rescue_tags(&s(&["ru", "xx", "en", "pl"]), 2),
             vec!["ru-RU", "en-US"]
         );
-    }
-
-    #[test]
-    fn resolve_limits_to_engine_and_never_returns_empty() {
-        let sup = s(&["ru", "en", "pl"]);
-        assert_eq!(
-            resolve(Some(&s(&["pl", "RU-ru", "pl", "xx"])), &s(&["en"]), &sup),
-            s(&["pl", "ru"])
-        );
-        assert_eq!(resolve(None, &s(&["ru", "en"]), &sup), s(&["ru", "en"]));
-        assert_eq!(resolve(Some(&s(&["xx"])), &s(&["ru"]), &sup), s(&["ru"]));
-        assert_eq!(resolve(Some(&[]), &s(&["xx"]), &sup), s(&["en"]));
-        assert_eq!(resolve(Some(&s(&["xx"])), &s(&["yy"]), &[]), s(&["xx"]));
-    }
-
-    #[test]
-    fn system_default_is_system_plus_english() {
-        let sup = engine_codes();
-        assert_eq!(system_default("ru_RU.UTF-8", &sup), s(&["ru", "en"]));
-        assert_eq!(system_default("en-US", &sup), s(&["en"]));
-        assert_eq!(system_default("de", &sup), s(&["de", "en"]));
-        assert_eq!(system_default("sw-KE", &sup), s(&["en"]));
-        assert_eq!(system_default("nb-NO", &sup), s(&["no", "en"]));
     }
 }

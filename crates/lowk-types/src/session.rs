@@ -1,4 +1,3 @@
-//! Session DTOs.
 use crate::{CallId, FolderRef, MicMode, SessionClock, Target, TranscriptLine};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -13,7 +12,6 @@ pub enum SessionPhase {
     Stopping,
 }
 
-/// What the platform indicator should show while Lowk is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Indicator {
@@ -66,15 +64,11 @@ pub struct SessionState {
     #[serde(default)]
     pub scenario: Option<Scenario>,
     pub call: Option<CallId>,
-    /// True while the demo/replay feed drives the session.
     pub demo: bool,
-    /// The microphone is being recorded (false = muted for this call; system audio is unaffected).
     #[serde(default = "mic_default")]
     pub mic_on: bool,
-    /// What the user chose for this call: on / off / auto (auto = follow the call app's use of the microphone).
     #[serde(default)]
     pub mic_mode: MicMode,
-    /// Auto was chosen but cannot be detected here (whole-system source or no OS support): it records like "on".
     #[serde(default)]
     pub mic_auto_unsupported: bool,
 }
@@ -92,13 +86,10 @@ pub struct StartOpts {
     pub system: Option<Target>,
     pub mic: Option<String>,
     pub demo: bool,
-    /// Languages of this call (primary tags); `None` = the remembered/default set from settings.
-    /// Limited to what the engine supports; stored in the call frontmatter.
     #[serde(default)]
     pub languages: Option<Vec<String>>,
 }
 
-/// Full resync payload (`session_snapshot`): lagging subscribers rebuild from it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct SessionSnapshot {
     pub state: SessionState,
@@ -107,15 +98,12 @@ pub struct SessionSnapshot {
     pub queue: QueueState,
 }
 
-/// `queue://changed`: screenshots waiting for the next Ask.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct QueueState {
     pub shots: u32,
-    /// Small `data:` URI thumbnails, one per queued image.
     pub thumbs: Vec<String>,
 }
 
-/// `audio://level` payload (10 Hz, bypasses the bus).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct AudioLevel {
     pub me: f32,

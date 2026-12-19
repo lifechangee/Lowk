@@ -1,6 +1,3 @@
-//! In-memory live transcript: one line per (stream, utterance), revised in
-//! place. `seq` is assigned when an utterance is first seen and never changes,
-//! so the UI can patch lines by seq and a lagging subscriber can resync.
 use lowk_types::{SessionClock, Stream, SttEvent, SttKind, TranscriptLine, UttId};
 use std::collections::HashMap;
 
@@ -8,7 +5,6 @@ use std::collections::HashMap;
 pub enum Applied {
     Inserted(u64),
     Updated(u64),
-    /// Older revision, duplicate, or a partial after the final: ignored.
     Stale,
 }
 
@@ -32,7 +28,6 @@ impl TranscriptBuf {
         if let Some(&i) = self.index.get(&(ev.stream, ev.utt)) {
             let e = &mut self.entries[i];
             let accept = if e.line.is_final {
-                // Only a strictly newer final may revise a final line.
                 is_final && ev.rev > e.rev
             } else if is_final {
                 ev.rev >= e.rev
@@ -68,7 +63,6 @@ impl TranscriptBuf {
         self.entries.iter().map(|e| e.line.clone()).collect()
     }
 
-    /// Lines with `seq >= from_seq` (the LLM cursor: first seq not yet sent).
     pub fn since(&self, from_seq: u64) -> Vec<TranscriptLine> {
         self.entries
             .iter()
@@ -77,9 +71,6 @@ impl TranscriptBuf {
             .collect()
     }
 
-    /// What an Ask sends: everything since `from_seq`, **including the utterance that is
-    /// still being spoken** (its current partial text). Never waits for a final; the
-    /// partial is whatever the engine has shown on screen at this instant.
     pub fn snapshot_for_ask(&self, from_seq: u64) -> Vec<TranscriptLine> {
         self.since(from_seq)
             .into_iter()
@@ -87,12 +78,10 @@ impl TranscriptBuf {
             .collect()
     }
 
-    /// Non-empty utterances from the last five minutes of the call.
     pub fn recap(&self, now_s: u32) -> Vec<TranscriptLine> {
         self.last_secs(now_s, 300)
     }
 
-    /// The non-empty lines (partials included) spoken in the last `secs` seconds up to `now_s`.
     pub fn last_secs(&self, now_s: u32, secs: u32) -> Vec<TranscriptLine> {
         let cutoff = now_s.saturating_sub(secs);
         self.lines()
@@ -101,7 +90,6 @@ impl TranscriptBuf {
             .collect()
     }
 
-    /// Seq the next new utterance will get.
     pub fn next_seq(&self) -> u64 {
         self.next_seq
     }
@@ -110,7 +98,6 @@ impl TranscriptBuf {
         self.index.get(&(stream, utt)).map(|&i| &self.entries[i].line)
     }
 
-    /// Start time (monotonic ns) of the line with this seq.
     pub fn t_start(&self, seq: u64) -> Option<u64> {
         self.entries
             .iter()
@@ -216,17 +203,14 @@ mod tests {
         let mut t = TranscriptBuf::default();
         let c = clock();
         t.apply(&ev(Stream::Me, 1, 0, SttKind::Partial, "ну"), &c);
-        // A final may reuse the last partial rev.
         let f = SttKind::Final;
         assert_eq!(
             t.apply(&ev(Stream::Me, 1, 0, f, "Ну да."), &c),
             Applied::Updated(0)
         );
         assert!(t.lines()[0].is_final);
-        // A late partial (out-of-order delivery) cannot reopen it.
         let late = ev(Stream::Me, 1, 5, SttKind::Partial, "ну да ладно");
         assert_eq!(t.apply(&late, &c), Applied::Stale);
-        // Same-rev final again: stale; strictly newer final: revises.
         assert_eq!(t.apply(&ev(Stream::Me, 1, 0, f, "x"), &c), Applied::Stale);
         assert_eq!(
             t.apply(&ev(Stream::Me, 1, 1, f, "Ну да!"), &c),
@@ -262,7 +246,6 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert!(!s[1].is_final);
         assert_eq!(s[1].text, "а какие были метр");
-        // a correction that arrives later replaces the stored text but not what was sent
         t.apply(
             &ev(Stream::System, 1, 1, SttKind::Final, "Расскажи про проект!"),
             &c,

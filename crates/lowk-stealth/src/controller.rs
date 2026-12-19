@@ -1,6 +1,3 @@
-//! `OverlayCtl`: the `OverlayController` implementation (mode machine +
-//! magnet + guard), and `PillCtl`.
-
 use crate::backend::WindowBackend;
 use crate::guard::{run_main_sync, StealthGuard};
 use crate::magnet::Magnet;
@@ -16,7 +13,6 @@ pub const MAIN: &str = "main";
 pub const PILL: &str = "pill";
 pub const AREA: &str = "area";
 
-/// Window events the app forwards (Tauri `WindowEvent` equivalents).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowEventKind {
     Focused(bool),
@@ -75,8 +71,6 @@ impl OverlayCtl {
     pub(crate) fn set_main_backend(&self, b: Option<Arc<dyn WindowBackend>>) {
         *self.main_backend.lock() = b;
     }
-    /// Pixel layer of the self-test: a grab *without* window exclusion. The
-    /// overlay UI must paint a magenta sentinel (`r>170, b>170, g<100`) meanwhile.
     pub fn set_selftest_capture(&self, c: Arc<dyn ScreenGrab>) {
         *self.capture.lock() = Some(c);
     }
@@ -86,14 +80,12 @@ impl OverlayCtl {
         run_main_sync(&self.main, move || b.frame())
     }
 
-    /// Move the overlay (global top-left). Used to restore remembered positions.
     pub fn set_origin(&self, x: f64, y: f64) {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || b.set_origin(x, y));
         self.resample.store(true, Ordering::SeqCst);
     }
 
-    /// Visible frames of all displays (global top-left).
     pub fn display_frames(&self) -> Vec<Rect> {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || b.display_frames())
@@ -105,8 +97,6 @@ impl OverlayCtl {
         }
     }
 
-    /// Bring the native style in line with the machine (runs on the main
-    /// thread, callable from any). The machine lock is never held across native calls.
     fn sync_style(&self) -> Result<()> {
         let (b, machine, applied) = (self.backend.clone(), self.machine.clone(), self.applied.clone());
         run_main_sync(&self.main, move || {
@@ -127,13 +117,10 @@ impl OverlayCtl {
         let change = self.machine.lock().apply(i);
         let Some(c) = change else { return Ok(()) };
         if c.prev != c.now && (c.prev == OverlayMode::Interactive || c.now == OverlayMode::Interactive) {
-            // Interactive mode never ends silently: the log says what ended it.
             tracing::info!(prev = ?c.prev, now = ?c.now, cause = ?i, "overlay mode");
         }
         if c.style_changed {
             self.sync_style()?;
-            // Re-verify (and repair) the capture exclusion after the style change. This
-            // never hides or re-shows the window (F4): flags only.
             if self.guard.is_visible(OVERLAY) && self.guard.verify(OVERLAY) != StealthStatus::Verified {
                 let _ = self.guard.apply(OVERLAY);
             }
@@ -144,9 +131,7 @@ impl OverlayCtl {
         Ok(())
     }
 
-    /// G6: hold-Ctrl down / up. Never hides or re-shows the window (flags only).
     pub fn hover(&self, phase: Phase) {
-        // One line per hold: tells «the hold arrived but the overlay is hidden» from «the hold never arrived».
         tracing::info!(
             ?phase,
             overlay_visible = self.guard.is_visible(OVERLAY),
@@ -158,23 +143,15 @@ impl OverlayCtl {
         });
     }
 
-    /// Native click-through state (QA readback).
     pub fn ignores_mouse(&self) -> Option<bool> {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || b.ignores_mouse())
     }
 
-    /// Escape pressed in the interactive overlay.
     pub fn escape(&self) {
         let _ = self.input(ModeInput::Escape);
     }
 
-    /// Forwarded window events. Re-applies are throttled (never at 120 Hz while
-    /// moving; the release re-applies once).
-    ///
-    /// Losing focus never ends the interactive mode: it stays on until the user toggles it or
-    /// presses Escape. (The old blur exit switched it off silently whenever Windows moved the
-    /// foreground elsewhere, e.g. a call app or a notification.)
     pub fn on_window_event(&self, ev: WindowEventKind) {
         if ev == WindowEventKind::Focused(false) && self.machine.lock().style() == Interaction::Interactive {
             tracing::info!("overlay lost focus while interactive; staying interactive");
@@ -199,7 +176,6 @@ impl OverlayCtl {
         }
     }
 
-    /// Magnet with an explicit cursor for the follow loop (tests / custom sources).
     pub fn move_hold_with(&self, phase: Phase, cursor: Arc<dyn CursorSource>) {
         match phase {
             Phase::Down => {
@@ -217,10 +193,10 @@ impl OverlayCtl {
                     .name("lowk-magnet".into())
                     .spawn(move || {
                         while !stop2.load(Ordering::SeqCst) {
-                            std::thread::sleep(Duration::from_millis(8)); // ~120 Hz
+                            std::thread::sleep(Duration::from_millis(8));
                             *latest.lock() = cursor.position();
                             if pending.swap(true, Ordering::SeqCst) {
-                                continue; // coalesce: a move job is still queued
+                                continue;
                             }
                             let (latest, pending, backend) =
                                 (latest.clone(), pending.clone(), backend.clone());
@@ -242,7 +218,6 @@ impl OverlayCtl {
                     let _ = f.handle.join();
                 }
                 let _ = self.input(ModeInput::MoveUp);
-                // Re-apply stealth once after the move; resample the tone.
                 let _ = self.guard.apply(OVERLAY);
                 self.resample.store(true, Ordering::SeqCst);
             }
@@ -257,7 +232,6 @@ impl OverlayCtl {
 impl OverlayController for OverlayCtl {
     fn show(&self) -> Result<()> {
         self.guard.show(OVERLAY)?;
-        // show may reset style bits: re-sync the interaction style.
         *self.applied.lock() = Interaction::Passive;
         self.sync_style()
     }
@@ -350,7 +324,6 @@ impl OverlayController for OverlayCtl {
     }
 }
 
-/// Origin of the pill window docked to `edge` of `display` (centred along the edge).
 pub fn pill_origin(edge: PillEdge, size: (f64, f64), display: Rect) -> (f64, f64) {
     match edge {
         PillEdge::Left => (display.x, display.y + (display.h - size.1) / 2.0),
@@ -366,7 +339,6 @@ pub fn pill_origin(edge: PillEdge, size: (f64, f64), display: Rect) -> (f64, f64
     }
 }
 
-/// The edge strip. Same stealth guarantees as the overlay (label `pill`).
 pub struct PillCtl {
     guard: StealthGuard,
     main: Arc<dyn MainThread>,
@@ -387,12 +359,9 @@ impl PillCtl {
             follow: Mutex::new(None),
         }
     }
-    /// Dock to `edge` of the primary display, then show (apply -> verify -> show).
     pub fn show(&self, edge: PillEdge) -> Result<()> {
         self.show_with(edge, |_| None)
     }
-    /// Like [`PillCtl::show`], but a remembered origin for the display (`lookup` gets its
-    /// visible frame; G2) wins over the docked position. The origin is clamped to the display.
     pub fn show_with(
         &self,
         edge: PillEdge,
@@ -426,7 +395,6 @@ impl PillCtl {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || b.display_frames())
     }
-    /// Move to a global top-left origin, clamped to the display under the window's centre.
     pub fn set_origin(&self, x: f64, y: f64) {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || {
@@ -442,7 +410,6 @@ impl PillCtl {
             let _ = f.handle.join();
         }
     }
-    /// G2: hold-to-move magnet for the pill (same mechanism as the overlay's).
     pub fn move_hold(&self, phase: Phase, cursor: Arc<dyn CursorSource>) {
         match phase {
             Phase::Down => {
@@ -477,9 +444,6 @@ impl PillCtl {
     }
 }
 
-/// The area-selection window (label `area`): created hidden, stealth like the overlay (excluded from
-/// sharing and from our own grabs), shown only while a selection is open. While open it takes the mouse
-/// and, when the OS allows it without activating the app, the keyboard; closing gives focus back.
 pub struct AreaCtl {
     guard: StealthGuard,
     main: Arc<dyn MainThread>,
@@ -494,8 +458,6 @@ impl AreaCtl {
     ) -> Self {
         Self { guard, main, backend }
     }
-    /// apply -> verify -> show, then mouse + keys. `Ok(true)` = keys (Esc / Enter) reach the window;
-    /// `Ok(false)` = mouse only (right-click still cancels). Refused while panic hide is engaged.
     pub fn open(&self) -> Result<bool> {
         if self.guard.panic_active() {
             return Err(AppError::new(ErrorCode::StealthUnavailable).with_detail("panic hide is engaged"));
@@ -505,7 +467,6 @@ impl AreaCtl {
         let r = run_main_sync(&self.main, move || {
             match b.set_interaction(Interaction::Interactive) {
                 Ok(()) => Ok(true),
-                // No key window: still take the mouse, without the keyboard and without activating the app.
                 Err(_) => b.set_interaction(Interaction::Hover).map(|()| false),
             }
         });
@@ -514,7 +475,6 @@ impl AreaCtl {
         }
         r
     }
-    /// Back to click-through (restores the previously focused window), then hide.
     pub fn close(&self) {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || {
@@ -568,7 +528,6 @@ mod tests {
         assert_eq!(modes, vec![OverlayMode::Interactive, OverlayMode::Passive]);
     }
 
-    /// F4: mode flips (including Moving) never hide, re-show or re-order the window.
     #[test]
     fn mode_flips_never_hide_or_reshow() {
         let (c, fb, _) = setup();
@@ -590,7 +549,6 @@ mod tests {
         assert!(fb.0.lock().excluded);
     }
 
-    /// G6: the hold toggles click-through without hide/show and without ever becoming key.
     #[test]
     fn hover_hold_toggles_click_through_without_flicker_or_focus() {
         let (c, fb, sink) = setup();
@@ -632,14 +590,11 @@ mod tests {
         }
     }
 
-    /// Owner's Windows test: interactive switched itself off after a few minutes (the foreground
-    /// moved to another app) and the binds stopped working. Losing focus must change nothing.
     #[test]
     fn losing_focus_never_ends_interactive_mode() {
         let (c, fb, sink) = setup();
         c.show().unwrap();
         c.set_mode(OverlayMode::Interactive).unwrap();
-        // another window takes the foreground: the backend no longer reports the overlay as key
         fb.0.lock().interaction = Some(Interaction::Passive);
         let (calls_before, modes_before) = (fb.calls().len(), sink.0.lock().unwrap().len());
         for _ in 0..5 {
@@ -655,7 +610,6 @@ mod tests {
                 .all(|x| !x.starts_with("interaction:")),
             "the native style is left alone"
         );
-        // only the user ends it
         c.escape();
         assert_eq!(c.mode(), OverlayMode::Passive);
         c.set_mode(OverlayMode::Interactive).unwrap();
@@ -663,8 +617,6 @@ mod tests {
         assert_eq!(c.mode(), OverlayMode::Passive);
     }
 
-    /// Hold-to-move and click-hold while typing mode is on and the overlay is not focused: the mode
-    /// machine returns to Interactive afterwards and the native style follows.
     #[test]
     fn holds_while_interactive_and_unfocused_restore_interactive() {
         let (c, fb, _) = setup();
@@ -701,7 +653,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         c.move_hold_with(Phase::Up, Arc::new(FixedCursor(0.0, 0.0)));
         assert_eq!(c.mode(), OverlayMode::Interactive);
-        // grab offset (-50,-50) + cursor (400,300)
         assert_eq!(fb.0.lock().origin, (350.0, 250.0));
         assert!(fb.0.lock().excluded);
     }
@@ -751,7 +702,6 @@ mod tests {
         (PillCtl::new(guard, main, Arc::new(fb.clone())), fb)
     }
 
-    /// G2: the pill docks by default, honours a remembered origin (clamped), and the magnet moves it.
     #[test]
     fn pill_remembered_origin_and_magnet() {
         let (p, fb) = pill_setup();

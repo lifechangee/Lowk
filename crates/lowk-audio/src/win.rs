@@ -1,16 +1,3 @@
-//! Windows backend (WASAPI). Compile-checked from macOS (`just check-windows`); NOT run on real
-//! hardware yet, so treat timing, device-change handling and Win10 fallbacks as unverified.
-//!
-//! * App target: process loopback with `INCLUDE_TARGET_PROCESS_TREE` on the root of the app's
-//!   process tree (walk parents while the exe name matches).
-//! * Whole system: process loopback with `EXCLUDE_TARGET_PROCESS_TREE` on our own PID
-//!   (Windows 11 / Win10 build 20348+); older Windows falls back to classic endpoint loopback
-//!   on the default render device (includes our own sounds; we make none).
-//! * Mic: shared-mode event capture on the selected / default capture endpoint.
-//! * Loopback delivers nothing while the app is silent, so the capture loop zero-fills by the
-//!   wall clock to keep downstream time continuous.
-//! * Capture timestamps are approximated by the read time (QPC mapping TODO); latency numbers
-//!   measured on Windows are therefore lower bounds.
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
 use crate::{AudioBackend, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
@@ -35,7 +22,6 @@ fn err(what: &str, e: impl std::fmt::Debug) -> AppError {
     AppError::new(ErrorCode::AudioDevice).with_detail(format!("{what}: {e:?}"))
 }
 
-/// Root of the app's process tree (walk parents while the exe name matches).
 fn tree_root(sys: &System, pid: u32) -> u32 {
     crate::proc_tree::tree_root(pid, |p| {
         sys.process(Pid::from_u32(p)).map(|pr| {
@@ -47,8 +33,6 @@ fn tree_root(sys: &System, pid: u32) -> u32 {
     })
 }
 
-/// Human name of an exe: the version-resource FileDescription / ProductName ("Kontur Talk"),
-/// falling back to the file stem. Never fails.
 fn display_name(exe: &str, fallback: &str) -> String {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
@@ -57,6 +41,7 @@ fn display_name(exe: &str, fallback: &str) -> String {
     }
     let path = HSTRING::from(exe);
     let mut buf: Vec<u8>;
+    // SAFETY: Win32 version-info calls on a NUL-terminated path and a buffer of the size they reported.
     unsafe {
         let n = GetFileVersionInfoSizeW(&path, None);
         if n == 0 {
@@ -105,7 +90,6 @@ struct AppRow {
     producing: bool,
 }
 
-/// Audio sessions grouped by app (root pid of the process tree).
 fn sessions() -> Result<Vec<AppRow>> {
     let _ = initialize_mta();
     let mut sys = System::new();
@@ -154,16 +138,12 @@ fn sessions() -> Result<Vec<AppRow>> {
                 },
                 producing: false,
             });
-            // Active is also true for muted calls; a non-zero peak means real sound.
             e.producing |= active && peak > 0.0001;
         }
     }
     Ok(apps.into_values().collect())
 }
 
-/// «Microphone: auto»: every process (with its parent) plus whether it has an Active WASAPI capture
-/// session on any active capture endpoint (`IAudioSessionManager2`). `None` when the audio
-/// enumeration itself failed (the caller keeps its last state).
 pub(crate) fn capture_session_rows() -> Option<Vec<crate::mic_use::ProcRow>> {
     let _ = initialize_mta();
     let en = DeviceEnumerator::new().ok()?;
@@ -244,21 +224,20 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
     Ok(v)
 }
 
-/// Picker part 2: apps that own a visible, titled top-level window right now (a call app can be
-/// chosen before it plays anything). Start-Menu enumeration is not implemented; this covers
-/// "app is open, call not started yet". Apps that already have an audio session are left to
-/// `list_sources`, but are included here too (the UI merges by id).
 pub fn list_installed() -> Result<Vec<SourceInfo>> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
     };
+    // SAFETY: EnumWindows calls this with a valid window handle and the LPARAM passed below.
     unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the address of the Vec passed to EnumWindows below.
         let pids = unsafe { &mut *(l.0 as *mut Vec<u32>) };
+        // SAFETY: `h` is the window handle EnumWindows handed to the callback.
         if unsafe { IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 } {
             let mut pid = 0u32;
+            // SAFETY: `h` is the window handle EnumWindows handed to the callback.
             unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
             if pid != 0 {
                 pids.push(pid);
@@ -291,7 +270,7 @@ pub fn list_installed() -> Result<Vec<SourceInfo>> {
             .map(|e| e.to_string_lossy().into_owned())
             .unwrap_or_default();
         if exe.is_empty() || exe.to_lowercase().starts_with(&win_dir) {
-            continue; // shell, system UI, inaccessible processes
+            continue;
         }
         let stem = p.name().to_string_lossy().trim_end_matches(".exe").to_string();
         out.insert(
@@ -312,7 +291,6 @@ pub fn list_installed() -> Result<Vec<SourceInfo>> {
     Ok(v)
 }
 
-/// Windows backend.
 #[derive(Default)]
 pub struct Wasapi;
 
@@ -372,8 +350,6 @@ impl AudioBackend for Wasapi {
             .system
             .is_some()
             .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
-        // Headphone detection is not implemented on Windows: Auto means "on" when built in.
-        // The mic gate: while off, the WASAPI capture client is not even created (no tray mic icon).
         let mic_on = Arc::new(AtomicBool::new(cfg.mic_on));
         let (has_me, has_sys) = (me_w.is_some(), sys_w.is_some());
         let aec_mode = cfg.aec;
@@ -420,7 +396,6 @@ impl AudioBackend for Wasapi {
             }
             return Err(errs.remove(0));
         }
-        // 10 Hz meter.
         let (m_me, m_sys) = (
             me_w.as_ref().map(|w| w.shared.clone()),
             sys_w.as_ref().map(|w| w.shared.clone()),
@@ -451,12 +426,10 @@ impl AudioBackend for Wasapi {
 
 struct Handle {
     stop: Arc<AtomicBool>,
-    /// Gate read by the mic capture thread: false = release the WASAPI client, true = open a new one.
     mic_on: Arc<AtomicBool>,
     aec: AecLink,
     aec_for: Box<dyn Fn(bool) -> bool + Send>,
     joins: Vec<JoinHandle<()>>,
-    // dropped after the capture threads have been joined
     _workers: (Option<WorkerHandle>, Option<WorkerHandle>),
 }
 impl CaptureHandle for Handle {
@@ -464,7 +437,6 @@ impl CaptureHandle for Handle {
         if self.mic_on.swap(on, Ordering::SeqCst) == on {
             return Ok(());
         }
-        // fresh AEC state for the reopened device; bypassed (and reference dropped) while off
         self.aec.set_enabled((self.aec_for)(on));
         if on {
             self.aec.restart();
@@ -481,7 +453,6 @@ impl Drop for Handle {
     }
 }
 
-/// The client plus (for an app target) the root pid it is attached to, so a restart of the app is noticed.
 fn open_system(t: &Target) -> Result<(AudioClient, Option<u32>)> {
     match t {
         Target::App(id) => {
@@ -549,7 +520,6 @@ fn spawn_capture(
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
     let shared = w.shared.clone();
-    // The worker hands out a fresh ring per (re)start of the WASAPI client.
     let attach = {
         let w2 = RingFactory::new(w);
         move || w2.new_ring()
@@ -563,7 +533,6 @@ fn spawn_capture(
             let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
             while !stop.load(Ordering::Relaxed) {
                 if !allowed() {
-                    // Mic switched off: nothing is open. Report ready so `start` does not wait for us.
                     if first {
                         first = false;
                         let _ = ready.send(Ok(()));
@@ -572,9 +541,6 @@ fn spawn_capture(
                     continue;
                 }
                 let res = open().and_then(|(c, watch)| {
-                    // `c` (and its capture client) is dropped when the loop returns: the endpoint is released.
-                    // An app target whose root process died (app restarted) ends the loop with an error;
-                    // the retry below then re-resolves the app by its exe and re-attaches.
                     let checked = std::cell::Cell::new(Instant::now());
                     let alive = std::cell::Cell::new(true);
                     let keep = || {
@@ -606,7 +572,6 @@ fn spawn_capture(
                         let _ = ready.send(Err(e.clone()));
                     }
                     tracing::warn!(?e, "wasapi capture ended, retrying");
-                    // 2 s back-off, interruptible
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) {
                             return;
@@ -619,7 +584,6 @@ fn spawn_capture(
         .expect("spawn wasapi capture")
 }
 
-/// Clonable way to get fresh rings for one worker from another thread.
 struct RingFactory {
     shared: Arc<crate::pipeline::StreamShared>,
     attach: std::sync::mpsc::Sender<ringbuf::HeapCons<f32>>,
@@ -668,7 +632,7 @@ fn capture_loop(
         let n = match cap.get_next_packet_size() {
             Ok(n) => n.unwrap_or(0),
             Err(e) => {
-                result = Err(err("packet size", e)); // device removed / format change: caller retries
+                result = Err(err("packet size", e));
                 break;
             }
         };
@@ -688,7 +652,6 @@ fn capture_loop(
             ring.push(&mono, RATE, now_mono_ns());
             last_push = Instant::now();
         } else if last_push.elapsed() >= Duration::from_millis(20) {
-            // Loopback sends nothing during silence: fill with zeros by the clock.
             let ms = last_push.elapsed().as_millis().min(200) as usize;
             mono.clear();
             mono.resize(ms * RATE as usize / 1000, 0.0);

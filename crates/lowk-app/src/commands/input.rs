@@ -1,4 +1,3 @@
-//! binds: read, write, record.
 use crate::state::{AppState, Shared};
 use lowk_types::*;
 use std::time::Duration;
@@ -21,7 +20,6 @@ pub fn binds_get(st: State<'_, Shared>) -> BindsState {
 #[specta::specta]
 pub fn binds_set(st: State<'_, Shared>, binds: Vec<BindSpec>) -> Result<BindsState> {
     for b in &binds {
-        // A template bind must name its template (any id: built-in or user-created).
         if b.action == ActionId::AskTemplate && b.template.as_deref().is_none_or(str::is_empty) {
             return Err(
                 AppError::new(ErrorCode::InvalidArgument).with_detail("ask_template needs a template")
@@ -43,8 +41,6 @@ pub fn binds_set(st: State<'_, Shared>, binds: Vec<BindSpec>) -> Result<BindsSta
     Ok(state(&st))
 }
 
-/// Captures the next combo / lone modifier / mouse button through the
-/// low-level hook (Input Monitoring on macOS). `None` = timed out or stopped.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn binds_record_start(st: State<'_, Shared>) -> Result<Option<Trigger>> {

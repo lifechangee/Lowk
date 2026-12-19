@@ -1,6 +1,3 @@
-//! Vault: open / scan / CRUD / trash / rescan. The `.md` files are the source of
-//! truth; everything here is derived from a directory scan (no hidden state
-//! except the journal, the trash sidecars and a stat cache).
 use crate::call_codec::{self, CallDoc, CallFm};
 use crate::fm;
 use crate::folder_codec::{self, FolderDoc};
@@ -33,20 +30,15 @@ pub struct TrashItem {
     pub id: Ulid,
     pub kind: ItemKind,
     pub title: String,
-    /// Original path relative to the vault root.
     pub orig_path: String,
-    /// RFC 3339 (UTC).
     pub deleted_at: String,
-    /// Entry names inside `.lowk/trash/<id>/`.
     pub names: Vec<String>,
 }
 
-/// Fields of `_folder.md` the UI can change; `None` = keep.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FolderPatch {
     pub title: Option<String>,
     pub allow_cloud: Option<bool>,
-    /// `Some(None)` clears the default template.
     pub default_template: Option<Option<String>>,
     pub mic: Option<MicPreset>,
     pub retx: Option<RetxPreset>,
@@ -95,9 +87,6 @@ pub struct VaultInner {
     cache: Mutex<HashMap<PathBuf, CacheEntry>>,
     known: Mutex<HashMap<Ulid, Known>>,
     pub(crate) live: Arc<Mutex<HashSet<Ulid>>>,
-    /// Titles typed for calls that are being recorded: (title, hash of the file text that carries it).
-    /// The writer applies them to its model (and recognises the file as its own); the file gets
-    /// its name from the title when the call ends.
     pub(crate) pending_titles: Mutex<HashMap<Ulid, (String, String)>>,
 }
 
@@ -178,10 +167,8 @@ fn meta_of(doc: &CallDoc, rel: &str, folder: FolderRef, deleted: bool) -> Option
 }
 
 impl Vault {
-    /// Open (creating when needed) a vault rooted at `p`.
     pub fn open(p: &Path) -> Result<Self> {
         fs::create_dir_all(p)?;
-        // no `\\?\` prefix on Windows: the root is shown, revealed in Explorer and compared with plain paths
         let root = lowk_types::paths::canonicalize_plain(p).unwrap_or_else(|_| p.to_path_buf());
         for d in [
             root.join(SERVICE_DIR).join("trash"),
@@ -262,8 +249,6 @@ impl VaultInner {
     pub(crate) fn live_dir(&self) -> PathBuf {
         self.service().join("state").join("live")
     }
-
-    // ---- scanning -------------------------------------------------------
 
     fn read_rec(&self, path: &Path, folder: &FolderRef, deleted: bool, rel: String) -> Option<FileRec> {
         let md = fs::metadata(path).ok()?;
@@ -371,7 +356,6 @@ impl VaultInner {
                 hash,
             });
         }
-        // trash
         let tr = self.trash_root();
         for item in self.trash_items()? {
             let base = tr.join(item.id.to_string());
@@ -389,7 +373,6 @@ impl VaultInner {
         Ok(sc)
     }
 
-    /// Load `_folder.md`; adopt plain directories (writes a new `_folder.md`).
     fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<Option<(Ulid, FolderDoc, String)>> {
         let f = dir.join(FOLDER_FILE);
         let (mut doc, existing) = match fs::read_to_string(&f) {
@@ -413,8 +396,6 @@ impl VaultInner {
         Ok(Some((id, doc, hash)))
     }
 
-    /// Re-scan and replace the "known" snapshot without reporting changes
-    /// (used after our own mutations).
     pub(crate) fn resync(&self) -> Result<()> {
         let sc = self.scan()?;
         *self.known.lock() = Self::snapshot(&sc);
@@ -450,12 +431,8 @@ impl VaultInner {
         m
     }
 
-    /// Reconcile with the disk: report everything that changed since the last
-    /// API mutation or `rescan` (external edits, renames, sync). Use at start
-    /// and after watcher events.
     pub fn rescan(&self) -> Result<Vec<StoreChange>> {
         let _g = self.op.lock();
-        // files dropped into a Docs/ directory become queued documents (reported as Created below)
         if let Err(e) = self.adopt_external_docs_locked() {
             tracing::warn!("adopting external documents failed: {e}");
         }
@@ -517,8 +494,6 @@ impl VaultInner {
             FolderRef::User(id) => Ok(self.find_folder(id)?.dir),
         }
     }
-
-    // ---- folders --------------------------------------------------------
 
     pub fn folders(&self) -> Result<Vec<FolderMeta>> {
         let sc = self.scan()?;
@@ -614,7 +589,6 @@ impl VaultInner {
             .map(str::trim)
             .filter(|t| !t.is_empty() && *t != doc.title)
         {
-            // the folder directory is renamed with the title: a recording inside would lose its file
             {
                 let live = self.live.lock();
                 if self
@@ -655,7 +629,6 @@ impl VaultInner {
         }
         atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&doc).as_bytes())?;
         if retitled {
-            // the calls carry the folder title in their front-matter
             if let Ok(rd) = fs::read_dir(dir.join(CALLS_SUBDIR)) {
                 for e in rd.flatten() {
                     let path = e.path();
@@ -681,8 +654,6 @@ impl VaultInner {
             .ok_or_else(|| err(ErrorCode::NotFound, "folder"))
     }
 
-    // ---- calls ----------------------------------------------------------
-
     pub fn calls(&self, folder: Option<&Ulid>) -> Result<Vec<CallMeta>> {
         match folder {
             Some(id) => self.calls_in(&FolderRef::User(*id)),
@@ -690,8 +661,6 @@ impl VaultInner {
         }
     }
 
-    /// Active calls plus the trashed ones from ONE scan (two scans could disagree about a call being written).
-    /// `deleted` is true exactly for the calls in the trash.
     pub fn calls_with_trash(&self) -> Result<Vec<CallMeta>> {
         Ok(self
             .scan_calls()?
@@ -728,7 +697,6 @@ impl VaultInner {
         Ok(call_codec::parse(&self.read_call(id)?.md))
     }
 
-    /// Replace the whole file (UI editor). Rejected while the call is recording.
     pub fn save_md(&self, id: &Ulid, md: &str) -> Result<()> {
         let _g = self.op.lock();
         if self.live.lock().contains(id) {
@@ -748,7 +716,6 @@ impl VaultInner {
         self.resync()
     }
 
-    /// Mutate a call through the codec and write it back atomically.
     pub fn update_call(&self, id: &Ulid, f: impl FnOnce(&mut CallDoc)) -> Result<CallMeta> {
         let _g = self.op.lock();
         if self.live.lock().contains(id) {
@@ -767,9 +734,6 @@ impl VaultInner {
         })
     }
 
-    /// «Переименовать»: front-matter, the `# H1` and the file name follow the title. A call that is
-    /// being recorded gets the new title at once (front-matter and H1); its file is renamed when the
-    /// call ends. Empty titles are refused; equal titles of different calls are fine.
     pub fn rename_call(&self, id: &Ulid, title: &str) -> Result<CallMeta> {
         let title = title.trim().to_string();
         if title.is_empty() {
@@ -798,7 +762,6 @@ impl VaultInner {
             .ok_or_else(|| err(ErrorCode::NotFound, "call"))
     }
 
-    /// After the last write of a recording: the file takes its name from the (possibly renamed) title.
     pub(crate) fn rename_finished(&self, id: &Ulid) -> Result<()> {
         let _g = self.op.lock();
         self.pending_titles.lock().remove(id);
@@ -813,7 +776,6 @@ impl VaultInner {
         self.update_call(id, |d| d.set_summary(summary))
     }
 
-    /// Move a call to another folder (moving to `Trash` = `delete`).
     pub fn move_call(&self, id: &Ulid, to: &FolderRef) -> Result<CallMeta> {
         if *to == FolderRef::Trash {
             self.delete(id)?;
@@ -853,7 +815,6 @@ impl VaultInner {
             .ok_or_else(|| err(ErrorCode::NotFound, "call"))
     }
 
-    /// Rename `src.md` (+ `src.assets/`) to `dst.md`, rewriting asset embeds.
     fn move_with_assets(&self, src: &Path, dst: &Path) -> Result<()> {
         let stem = |p: &Path| {
             p.file_stem()
@@ -877,7 +838,6 @@ impl VaultInner {
         Ok(())
     }
 
-    /// Title edits rename the file (`YYYY-MM-DD HHMM Title.md`).
     fn rename_to_title(&self, path: &Path, f: &CallFm) -> Result<PathBuf> {
         let offset = lowk_types::clock::local_offset_secs().unwrap_or_else(|| {
             parse_rfc3339(&f.started).map_or(0, |started| started.offset().whole_seconds())
@@ -900,9 +860,6 @@ impl VaultInner {
         Ok(dst)
     }
 
-    // ---- trash ----------------------------------------------------------
-
-    /// Moves to the app-level Trash (`.lowk/trash`); never hard-deletes.
     pub fn delete(&self, id: &Ulid) -> Result<()> {
         let _g = self.op.lock();
         if self.live.lock().contains(id) {
@@ -910,7 +867,6 @@ impl VaultInner {
         }
         let sc = self.scan()?;
         if let Some(f) = sc.files.iter().find(|f| f.id == *id && f.kind == ItemKind::Doc) {
-            // documents move with their original and assets (docs.rs)
             return if f.deleted {
                 Ok(())
             } else {
@@ -946,7 +902,6 @@ impl VaultInner {
             }
             (f.kind, f.title.clone(), f.rel.clone(), names, moves)
         } else if let Some(fo) = sc.folders.iter().find(|f| f.fref == FolderRef::User(*id)) {
-            // a recording in this folder must finish first (its writer holds files inside the directory)
             {
                 let live = self.live.lock();
                 if sc
@@ -988,8 +943,6 @@ impl VaultInner {
         self.resync()
     }
 
-    /// `(calls, documents)` inside a user folder (active items only): the numbers the delete-folder
-    /// confirmation shows.
     pub fn folder_counts(&self, id: &Ulid) -> Result<(u32, u32)> {
         let sc = self.scan()?;
         let f = FolderRef::User(*id);
@@ -1004,15 +957,12 @@ impl VaultInner {
         Ok(n)
     }
 
-    /// Ids of the calls and documents inside a user folder (active items): the app re-indexes them
-    /// after the folder moved to the trash or came back.
     pub fn folder_item_ids(&self, id: &Ulid) -> Result<Vec<Ulid>> {
         let sc = self.scan()?;
         let f = FolderRef::User(*id);
         Ok(sc.files.iter().filter(|r| r.folder == f).map(|r| r.id).collect())
     }
 
-    /// Folders sitting in the Trash, with what they hold.
     pub fn trashed_folders(&self) -> Result<Vec<TrashedFolder>> {
         let items: Vec<TrashItem> = self
             .trash_items()?
@@ -1067,7 +1017,6 @@ impl VaultInner {
         Ok(out)
     }
 
-    /// Put a trashed item back where it was (name collision -> numeric suffix).
     pub fn restore(&self, id: &Ulid) -> Result<()> {
         let _g = self.op.lock();
         let item = self
@@ -1112,12 +1061,10 @@ impl VaultInner {
         self.resync()
     }
 
-    /// The only hard delete: "Empty trash". Removes everything under `.lowk/trash`.
     pub fn empty_trash(&self) -> Result<usize> {
         let _g = self.op.lock();
         let items = self.trash_items()?;
         let n = items.len();
-        // saved audio and transcript revisions go with their call (and with every call inside a trashed folder)
         for it in &items {
             self.purge_item_files(it);
         }
@@ -1130,9 +1077,6 @@ impl VaultInner {
         Ok(n)
     }
 
-    /// «Delete forever» for one trashed item: removes it from the trash together with its saved audio
-    /// (`.lowk/audio/<call>/`) and transcript revisions (`.lowk/revisions/<call>/`) - for a folder, those of
-    /// every call inside it. Moving to the trash keeps all of that so a restore is complete.
     pub fn delete_forever(&self, id: &Ulid) -> Result<()> {
         let _g = self.op.lock();
         let item = self
@@ -1146,7 +1090,6 @@ impl VaultInner {
         self.resync()
     }
 
-    /// Audio + revisions of a trashed item's call(s).
     fn purge_item_files(&self, it: &TrashItem) {
         let svc = self.service();
         let mut ids = vec![it.id];
@@ -1181,9 +1124,6 @@ impl VaultInner {
         }
     }
 
-    // ---- documents ------------------------------------------------------
-
-    /// Converted documents (`type: doc`) of a folder: `(id, title, path)`.
     pub fn folder_docs(&self, folder: &FolderRef) -> Result<Vec<(Ulid, String, String)>> {
         Ok(self
             .scan()?

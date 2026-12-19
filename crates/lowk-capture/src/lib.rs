@@ -1,5 +1,3 @@
-//! Screenshots and region grabs. `capture_all` (G7) grabs every monitor with our own windows
-//! excluded and encodes PNG + a small thumbnail; the region grabs feed the adaptive tone.
 use lowk_types::{AppError, CaptureMonitors, ErrorCode, Rect, Result};
 
 pub mod area;
@@ -13,7 +11,6 @@ pub use mac::{grab_scaled, keep_window_titled, last_grab_json, SckGrab, SckSampl
 #[cfg(windows)]
 mod win;
 
-/// Raw RGBA of one display (platform backends produce these).
 pub struct DisplayShot {
     pub primary: bool,
     pub rgba: Vec<u8>,
@@ -21,28 +18,20 @@ pub struct DisplayShot {
     pub height: u32,
 }
 
-/// One captured monitor, encoded.
 #[derive(Debug, Clone)]
 pub struct CapturedShot {
-    /// Unique per process (assigned by the queue); `0` until queued.
     pub id: u64,
     pub index: u32,
     pub primary: bool,
     pub width: u32,
     pub height: u32,
-    /// PNG bytes (long edge <= [`MAX_EDGE`]).
     pub png: std::sync::Arc<Vec<u8>>,
-    /// `data:image/png;base64,...`, <= [`THUMB_W`] px wide.
     pub thumb: String,
 }
 
 pub const MAX_EDGE: u32 = 2048;
 pub const THUMB_W: u32 = 160;
 
-/// Which displays a grab covers (pure; unit-tested). `displays` are the monitor frames in global
-/// top-left coordinates, `focus` the frame of the focused window (not ours), `mouse` the pointer.
-/// * `All`: every display. * `Primary`: the one at the origin (else the first).
-/// * `Active`: the display holding most of the focused window, else the one under the pointer, else the primary.
 pub fn select_displays(
     displays: &[Rect],
     mode: CaptureMonitors,
@@ -76,10 +65,6 @@ pub fn select_displays(
     }
 }
 
-/// Screenshots of the displays picked by `mode`, PrtScr style for `All`, with our own windows
-/// excluded. `own_windows` are raw native handles of this app's windows (HWND values) that a
-/// Windows grab must exclude; ignored on macOS, where every window of this process is excluded
-/// through ScreenCaptureKit. `mouse` is the pointer in global top-left coordinates.
 pub fn capture_all(
     own_windows: &[isize],
     mode: CaptureMonitors,
@@ -106,7 +91,6 @@ pub fn capture_all(
     }
 }
 
-/// One rectangle of the screen (global top-left points / pixels), e.g. from the area-selection overlay.
 pub fn capture_area(own_windows: &[isize], rect: Rect) -> Result<CapturedShot> {
     if rect.w < 4.0 || rect.h < 4.0 {
         return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("area too small"));
@@ -171,7 +155,6 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Standard base64 (RFC 4648) with padding.
 pub fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
@@ -205,7 +188,6 @@ mod tests {
 
     #[test]
     fn display_selection() {
-        // primary at the origin, a second monitor to the right, a third to the left (negative x)
         let d = [
             r(1920.0, 0.0, 1920.0, 1080.0),
             r(0.0, 0.0, 1920.0, 1080.0),
@@ -217,14 +199,11 @@ mod tests {
             vec![0, 1, 2]
         );
         assert_eq!(select_displays(&d, CaptureMonitors::Primary, None, None), vec![1]);
-        // focused window mostly on the left monitor (straddles the border)
         assert_eq!(
             select_displays(&d, m, Some(r(-900.0, 100.0, 1000.0, 600.0)), Some((1000.0, 10.0))),
             vec![2]
         );
-        // no focused window: the pointer decides
         assert_eq!(select_displays(&d, m, None, Some((2500.0, 500.0))), vec![0]);
-        // focus off every monitor falls through to the pointer, then to the primary
         assert_eq!(
             select_displays(&d, m, Some(r(9000.0, 9000.0, 10.0, 10.0)), Some((5.0, 5.0))),
             vec![1]
@@ -232,7 +211,6 @@ mod tests {
         assert_eq!(select_displays(&d, m, None, None), vec![1]);
         assert_eq!(select_displays(&d, m, None, Some((-5000.0, 0.0))), vec![1]);
         assert!(select_displays(&[], m, None, None).is_empty());
-        // single monitor not at the origin: primary falls back to the first
         assert_eq!(
             select_displays(
                 &[r(100.0, 0.0, 800.0, 600.0)],

@@ -9,15 +9,12 @@
   const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const store = new OverlayStore();
   store.isMac = /mac/i.test(navigator.platform);
-  // First paint must not wait for the backend: start from the last known look, then the bridge fills in.
   store.pillWindow = location.hash === '#pill';
   restoreSnapshot(store);
   const source = new LazyTauriSource();
-  // Dev harness (mock demo + test backgrounds) is tree-shaken from release builds.
   const dev = import.meta.env.DEV && !inTauri ? import('./DevStage.svelte') : null;
 
   onMount(() => {
-    // First content is on screen after the next frame; the marker is for tests and diagnostics.
     requestAnimationFrame(() => {
       performance.mark('overlay-first-content');
       document.documentElement.dataset.ready = '1';

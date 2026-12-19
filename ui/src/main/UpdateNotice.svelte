@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Non-intrusive update notice (bottom right of the main window, never the overlay).
   import Button from '../lib/components/Button.svelte';
   import { tm } from './i18n';
   import { session } from './state.svelte';
@@ -10,7 +9,6 @@
   const v = $derived(st?.available?.version ?? '');
   const recording = $derived(session.phase !== 'idle');
   const pct = $derived(st?.total ? Math.min(100, Math.round((st.downloaded / st.total) * 100)) : null);
-  // The tour offer / tour card share this corner and go first; the notice waits until they are gone.
   const show = $derived(!!st?.enabled && !tour.offer && !tour.open && (
     st.phase === 'downloading' || st.phase === 'ready' || (st.phase === 'error' && updates.dismissed !== 'err') || (st.phase === 'available' && updates.dismissed !== v)
   ));

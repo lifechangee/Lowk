@@ -127,7 +127,6 @@ fn live_lifecycle_pause_and_errors() {
     );
     assert_eq!(r.session.resume().unwrap_err().code, ErrorCode::SessionBusy);
 
-    // Frames flow while recording and are dropped while paused.
     assert!(r.audio.push_frame(frame(Stream::Me, 1)));
     r.session.pause().unwrap();
     assert_eq!(r.session.pause().unwrap_err().code, ErrorCode::SessionBusy);
@@ -146,7 +145,6 @@ fn live_lifecycle_pause_and_errors() {
         phases(&rx),
         vec![Starting, Recording, Paused, Recording, Stopping, Idle]
     );
-    // Session can be started again.
     r.session.start(opts(false)).unwrap();
     r.session.stop().unwrap();
 }
@@ -156,7 +154,6 @@ fn engine_output_reaches_transcript_bus_and_journal() {
     let r = rig(|_| {});
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
-    // 25 frames: partials at 10 and 20, final on flush (at stop).
     for i in 0..25 {
         r.audio.push_frame(frame(Stream::System, 1_000 + i));
     }
@@ -179,7 +176,6 @@ fn engine_output_reaches_transcript_bus_and_journal() {
         kinds,
         vec![(0, SttKind::Partial), (1, SttKind::Partial), (2, SttKind::Final)]
     );
-    // Only finals are journaled, and the flushed final made it before finish().
     let entries = r.store.entries.lock().unwrap();
     assert_eq!(entries.len(), 2);
     assert!(matches!(&entries[0], CallEntry::Marker { text, .. } if text == "Сценарий: Мне нужна помощь"));
@@ -206,7 +202,6 @@ fn background_correction_replaces_text_and_journals_only_the_better_one() {
     for i in 0..25 {
         r.audio.push_frame(frame(Stream::System, 1_000 + i));
     }
-    // The live text is on screen at once; Ask sees it without waiting for anything.
     let live = r.session.snapshot().transcript[0].text.clone();
     assert!(live.starts_with("fake utterance"));
     r.session.stop().unwrap();
@@ -221,7 +216,6 @@ fn background_correction_replaces_text_and_journals_only_the_better_one() {
             _ => None,
         })
         .collect();
-    // two partials, the engine final, then the correction as the next revision
     assert_eq!(revs.last(), Some(&(3, SttKind::Final)));
     let entries = r.store.entries.lock().unwrap();
     assert_eq!(entries.len(), 2);
@@ -247,7 +241,6 @@ fn unchanged_or_skipped_correction_keeps_the_live_text_in_the_journal() {
 
 #[test]
 fn ask_never_waits_for_correction() {
-    // a corrector that takes 3 s must not delay the Ask
     let r = correction_rig(|t| Some(t.to_uppercase()), 3000);
     r.session.start(opts(false)).unwrap();
     for i in 0..12 {
@@ -294,7 +287,6 @@ fn live_heartbeat_runs_for_silent_demo_and_engine_calls() {
     for demo in [true, false] {
         let r = rig(|_| {});
         r.session.start(opts(demo)).unwrap();
-        // wait for a beat at >= 2 s of call time; a loaded CI runner may be late, so poll instead of a fixed sleep
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while std::time::Instant::now() < deadline
             && !r.store.heartbeats.lock().unwrap().iter().any(|o| *o >= 2)
@@ -352,15 +344,12 @@ fn demo_feed_builds_transcript_and_links_my_answers() {
     assert_eq!(qa.len(), 2);
     assert!(qa[0].question.contains("EBITDA"));
     assert!(qa[0].hint.starts_with("EBITDA"));
-    // F14: «Мой ответ» runs from the hint to the user's NEXT Ask (System speech never closes it).
     assert!(qa[0].my_answer.contains("операционная прибыль"));
     assert!(qa[0].my_answer.contains("cash-proxy"));
     assert_eq!(qa[0].closed, Some(CloseReason::NextAsk));
     assert!(qa[1].my_answer.starts_with("Конечно"));
-    // The last link stays open until the session ends.
     assert_eq!(qa[1].closed, None);
 
-    // LLM events are well-formed: Start, Deltas, Done per question.
     let llm: Vec<_> = rx
         .try_iter()
         .filter_map(|e| match e {
@@ -381,7 +370,6 @@ fn demo_feed_builds_transcript_and_links_my_answers() {
         })
         .collect();
     assert_eq!(streamed, qa[0].hint);
-    // QA subscribers saw growing text and the closing update.
     let ups: Vec<_> = qa_rx.try_iter().collect();
     assert!(ups.iter().any(|u| u.state == MyAnswerState::Closed));
     assert!(ups
@@ -449,7 +437,6 @@ fn live_ask_streams_hint_and_collects_my_answer() {
         typed_text: None,
     };
     assert_eq!(r.session.ask(bad).unwrap_err().code, ErrorCode::NotFound);
-    // Question comes from the latest System final when no typed text is given.
     r.session
         .inject_stt(ev(Stream::System, 1, 0, 2, "Что такое EBITDA?"));
     let qa_id = r.session.ask(brief(None)).unwrap();
@@ -463,7 +450,6 @@ fn live_ask_streams_hint_and_collects_my_answer() {
     let rec = r.session.qa_records().remove(0);
     assert_eq!((rec.qa_id, rec.question.as_str()), (qa_id, "Что такое EBITDA?"));
     assert_eq!(rec.hint, "Короткий ответ: да.");
-    // The user answers after the hint (event time is "now" + a bit).
     let t = now_mono_ns() / 1_000_000_000 + 2;
     r.session
         .inject_stt(ev(Stream::Me, 1, t, t + 2, "Это прибыль до налогов."));
@@ -520,7 +506,6 @@ fn complement_requires_the_current_answer_and_qa_done_closes_it() {
         before,
         "empty answer must not reach the generator"
     );
-    // The previous non-empty answer is not reused after the second Ask.
     assert_eq!(r.session.my_answer(&first).as_deref(), Some("старый ответ"));
     r.session.qa_done().unwrap();
     assert_eq!(
@@ -611,8 +596,6 @@ fn stored_answers_carry_no_citation_markers() {
 
 #[test]
 fn ask_takes_the_question_from_the_utterance_still_being_spoken() {
-    // Regression: the user presses Ask while the interviewer is still mid-question. The question
-    // must be that partial, not the previous (final) sentence.
     let r = rig(|d| d.hints = Arc::new(StubHints("ok".into())));
     r.session.start(opts(false)).unwrap();
     r.session
@@ -626,7 +609,6 @@ fn ask_takes_the_question_from_the_utterance_still_being_spoken() {
     r.session.stop().unwrap();
 }
 
-/// Streams for a while, so the test can speak while the hint is still being generated.
 struct SlowHints;
 impl HintGenerator for SlowHints {
     fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
@@ -639,8 +621,6 @@ impl HintGenerator for SlowHints {
 
 #[test]
 fn my_answer_collects_speech_spoken_while_the_hint_is_still_streaming() {
-    // Regression: the user answers along with the generation. Speech that ends before the hint
-    // finishes must not be lost.
     let r = rig(|d| d.hints = Arc::new(SlowHints));
     r.session.start(opts(false)).unwrap();
     let qa_id = r.session.ask(brief(Some("Что такое EBITDA?"))).unwrap();
@@ -681,7 +661,6 @@ fn s4_echo_is_not_transcribed_journaled_or_collected_as_my_answer() {
             break;
         }
     }
-    // the speakers' echo of the question, transcribed a little differently, arrives as «Я»
     let tt = now_mono_ns() / 1_000_000_000 + 2;
     r.session.inject_engine_stt(ev(
         Stream::Me,
@@ -690,7 +669,6 @@ fn s4_echo_is_not_transcribed_journaled_or_collected_as_my_answer() {
         tt + 4,
         "Расскажи коротко чем занимался последние два года.",
     ));
-    // ...then the user really answers
     r.session.inject_engine_stt(ev(
         Stream::Me,
         2,
@@ -729,13 +707,10 @@ fn s5_target_lost_and_restored_reach_the_bus_as_notices() {
         })
         .collect();
     assert_eq!(got, vec![AudioNotice::TargetLost, AudioNotice::TargetRestored]);
-    // the call goes on
     assert_eq!(r.session.state().phase, SessionPhase::Recording);
     r.session.stop().unwrap();
 }
 
-/// Per-call languages: the call stores the picked set limited to what the engine supports
-/// (the fake engine decodes ru + en); no pick = the default set of the settings.
 #[test]
 fn call_languages_follow_the_pick_and_the_engine() {
     let start_with = |langs: Option<Vec<&str>>| {
@@ -750,14 +725,11 @@ fn call_languages_follow_the_pick_and_the_engine() {
     assert_eq!(start_with(None), vec!["ru", "en"]);
     assert_eq!(start_with(Some(vec!["en"])), vec!["en"]);
     assert_eq!(start_with(Some(vec!["ru"])), vec!["ru"]);
-    // "pl" is not decodable by the fake engine: dropped; nothing left -> the default set
     assert_eq!(start_with(Some(vec!["pl", "en"])), vec!["en"]);
     assert_eq!(start_with(Some(vec!["pl"])), vec!["ru", "en"]);
     assert_eq!(start_with(Some(vec!["EN-us", "en"])), vec!["en"]);
 }
 
-/// The last pick in the settings (`stt.last_languages`) is what a call without an explicit pick
-/// (record bind) uses; the default only applies while nothing was picked.
 #[test]
 fn remembered_languages_apply_without_an_explicit_pick() {
     let mut s = Settings::default();
@@ -768,7 +740,6 @@ fn remembered_languages_apply_without_an_explicit_pick() {
     r.session.stop().unwrap();
 }
 
-/// Records what the session asked the retriever and what the generator was given.
 #[derive(Default)]
 struct SpyRetriever {
     queries: Mutex<Vec<RetrievalQuery>>,
@@ -795,7 +766,6 @@ impl Retriever for SpyHandle {
 
 struct SeenHints {
     seen: Mutex<Vec<HintRequest>>,
-    /// `Some(code)`: preflight refuses (local-only without a local model, no key).
     refuse: Option<ErrorCode>,
     cloud: bool,
 }
@@ -898,13 +868,11 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
         unreachable!()
     };
     assert_eq!(sources.len(), 3, "instructions, pinned doc, relevant doc");
-    // first turn: folder context, cloud flag, folder scope, previous calls
     let q1 = spy.queries.lock().unwrap()[0].clone();
     assert!(q1.include_folder_context && q1.include_previous_calls && q1.cloud_provider);
     assert_eq!(q1.scope.folder, Some(Ulid::from_parts(5, 5)));
     assert_eq!(q1.scope.call, r.session.state().call);
     assert!(q1.exclude.is_empty());
-    // second turn: no folder context again, the first turn's chunks are excluded
     r.session.ask(brief(Some("А ARR?"))).unwrap();
     wait_llm_end(&rx);
     let q2 = spy.queries.lock().unwrap()[1].clone();
@@ -914,7 +882,6 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     r.session.stop().unwrap();
 }
 
-/// The citation numbering lives with the call: later Asks get it back, a new call starts empty.
 #[test]
 fn citation_numbering_persists_across_asks_and_resets_per_call() {
     let spy = Arc::new(SpyRetriever::default());
@@ -1008,14 +975,12 @@ fn mic_off_drops_me_frames_keeps_system_and_writes_markers() {
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
     assert!(r.session.state().mic_on, "default: the microphone records");
-    // mic on: both streams reach the engines (25 frames = partials + a final on flush)
     for i in 0..25 {
         r.audio.push_frame(frame(Stream::Me, 1_000 + i));
     }
     r.session.set_mic_enabled(false).unwrap();
     assert!(!r.session.state().mic_on);
     let transcript_len = r.session.snapshot().transcript.len();
-    // mic off: 40 Me frames go nowhere, System frames still transcribe
     for i in 0..40 {
         r.audio.push_frame(frame(Stream::Me, 2_000 + i));
     }
@@ -1033,7 +998,6 @@ fn mic_off_drops_me_frames_keeps_system_and_writes_markers() {
         transcript_len + 1,
         "System keeps transcribing"
     );
-    // idempotent: a repeated off adds no second marker
     r.session.set_mic_enabled(false).unwrap();
     r.session.set_mic_enabled(true).unwrap();
     assert!(r.session.state().mic_on);
@@ -1092,14 +1056,12 @@ fn mic_toggle_outside_a_recording_is_refused() {
 #[test]
 fn new_call_mic_follows_folder_preset_and_global_default() {
     let folder = FolderRef::User(Ulid::from_parts(7, 7));
-    // (preset of the folder, global record_mic) -> mic on at start
     let (on, off) = (MicMode::On, MicMode::Off);
     let cases = [
         (MicPreset::Inherit, on, true),
         (MicPreset::Inherit, off, false),
         (MicPreset::On, off, true),
         (MicPreset::Off, on, false),
-        // auto without detection (no probe / no app target) records like "on"
         (MicPreset::Auto, off, true),
         (MicPreset::Inherit, MicMode::Auto, true),
     ];
@@ -1118,7 +1080,6 @@ fn new_call_mic_follows_folder_preset_and_global_default() {
             })
             .unwrap();
         assert_eq!(r.session.state().mic_on, want, "{preset:?} / global {global:?}");
-        // a muted start really drops the Me frames
         for i in 0..25 {
             r.audio.push_frame(frame(Stream::Me, 1_000 + i));
         }
@@ -1144,7 +1105,6 @@ fn call_starting_with_mic_off_never_opens_the_mic_source() {
     assert!(r.audio.is_capturing(), "the system stream is started");
     assert_eq!(r.audio.mic_opens(), 0, "mic source never opened");
     assert!(!r.audio.mic_open());
-    // global setting off behaves the same
     r.session.stop().unwrap();
     assert_eq!((r.audio.mic_opens(), r.audio.mic_closes()), (0, 0));
 }
@@ -1175,7 +1135,6 @@ fn toggle_off_closes_the_source_and_toggle_on_reopens_it() {
         (r.audio.mic_open(), r.audio.mic_opens(), r.audio.mic_closes()),
         (false, 1, 1)
     );
-    // repeated off does nothing
     r.session.set_mic_enabled(false).unwrap();
     assert_eq!(r.audio.mic_closes(), 1);
     r.session.set_mic_enabled(true).unwrap();
@@ -1183,7 +1142,6 @@ fn toggle_off_closes_the_source_and_toggle_on_reopens_it() {
         (r.audio.mic_open(), r.audio.mic_opens(), r.audio.mic_closes()),
         (true, 2, 1)
     );
-    // Me speech after the reopen is transcribed again
     for i in 0..25 {
         r.audio.push_frame(frame(Stream::Me, 5_000 + i));
     }
@@ -1209,7 +1167,6 @@ fn mic_started_off_can_be_switched_on_later() {
 fn system_frames_stay_continuous_across_mic_toggles_and_me_is_flushed() {
     let r = rig(|_| {});
     r.session.start(opts(false)).unwrap();
-    // half-spoken Me utterance, then mic off: it ends with a clean final instead of hanging
     for i in 0..10 {
         r.audio.push_frame(frame(Stream::Me, 1_000 + i));
     }
@@ -1253,7 +1210,6 @@ fn keep_audio_taps_exactly_the_frames_the_engines_get() {
         r.session.start(opts(false)).unwrap();
         r.audio.push_frame(frame(Stream::Me, 1_000));
         r.audio.push_frame(frame(Stream::System, 2_000));
-        // a muted microphone and a pause leave holes (silence in the saved file), not audio
         r.session.set_mic_enabled(false).unwrap();
         r.audio.push_frame(frame(Stream::Me, 3_000));
         r.audio.push_frame(frame(Stream::System, 4_000));
@@ -1275,8 +1231,6 @@ fn keep_audio_taps_exactly_the_frames_the_engines_get() {
         }
     }
 }
-
-// ---- screenshots ----------------------------------------------------------------------------
 
 #[derive(Default)]
 struct FakeShots {
@@ -1308,7 +1262,6 @@ impl ShotSource for FakeShots {
     }
 }
 
-/// Echoes the images it was given as "sent"; `fail` makes the generator error after seeing them.
 struct ImgHints {
     seen: Mutex<Vec<(usize, bool)>>,
     fail: bool,
@@ -1470,7 +1423,6 @@ fn vision_template_with_an_empty_queue_grabs_the_screen() {
     });
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
-    // a plain template with an empty queue sends no image; the vision one grabs the screen
     r.session.ask(brief(Some("a"))).unwrap();
     wait_llm_end(&rx);
     r.session
@@ -1484,8 +1436,6 @@ fn vision_template_with_an_empty_queue_grabs_the_screen() {
     r.session.stop().unwrap();
 }
 
-// --- microphone: auto ----------------------------------------------------
-
 use lowk_audio::mic_use::FakeMicUseProbe;
 
 fn auto_opts() -> StartOpts {
@@ -1496,7 +1446,6 @@ fn auto_opts() -> StartOpts {
     }
 }
 
-/// A rig whose folder preset is auto and whose probe is scripted; timing shrunk (poll 5 ms, on 30 ms, off 90 ms).
 fn auto_rig(probe: &FakeMicUseProbe) -> Rig {
     let probe = probe.clone();
     rig(move |d| {
@@ -1533,15 +1482,12 @@ fn auto_opens_and_closes_the_mic_with_the_call_app_and_writes_markers() {
         0,
         "the mic is never opened while the app does not hold it"
     );
-    // the app opens its microphone: Lowk follows
     probe.set(Some(true));
     wait_for("mic on", || r.audio.mic_open());
     assert!(r.session.state().mic_on);
-    // a failed reading keeps the state
     probe.set(None);
     std::thread::sleep(std::time::Duration::from_millis(150));
     assert!(r.audio.mic_open());
-    // the app releases it: Lowk closes it too
     probe.set(Some(false));
     wait_for("mic off", || !r.audio.mic_open());
     assert!(!r.session.state().mic_on);
@@ -1553,7 +1499,6 @@ fn auto_opens_and_closes_the_mic_with_the_call_app_and_writes_markers() {
 #[test]
 fn auto_ignores_blips_shorter_than_the_hysteresis() {
     let probe = FakeMicUseProbe::new(false);
-    // a wide on delay: a slow CI runner can stretch the 10 ms blip well past the 30 ms of `auto_rig`
     let r = rig({
         let probe = probe.clone();
         move |d| {
@@ -1582,7 +1527,6 @@ fn auto_ignores_blips_shorter_than_the_hysteresis() {
 
 #[test]
 fn auto_without_detection_or_with_whole_system_behaves_like_on() {
-    // whole-system source: nothing to attribute the microphone to
     let probe = FakeMicUseProbe::new(false);
     let r = auto_rig(&probe);
     r.session.start(opts(false)).unwrap();
@@ -1590,7 +1534,6 @@ fn auto_without_detection_or_with_whole_system_behaves_like_on() {
     assert!(st.mic_on && st.mic_auto_unsupported && st.mic_mode == MicMode::Auto);
     assert!(r.audio.mic_open());
     r.session.stop().unwrap();
-    // unsupported OS: the default probe says so
     let r = rig(|d| d.folder_mic = Arc::new(|_| MicPreset::Auto));
     r.session.start(auto_opts()).unwrap();
     let st = r.session.state();
@@ -1614,11 +1557,9 @@ fn manual_choice_leaves_auto_and_auto_can_be_chosen_mid_call() {
     });
     r.session.start(auto_opts()).unwrap();
     assert_eq!(r.session.state().mic_mode, MicMode::On);
-    // switch to auto while the app is not using the mic: closes after the off delay
     r.session.set_mic_mode(MicMode::Auto).unwrap();
     assert_eq!(r.session.state().mic_mode, MicMode::Auto);
     wait_for("closes", || !r.audio.mic_open());
-    // a manual "on" leaves auto: the poller no longer closes it
     r.session.set_mic_enabled(true).unwrap();
     assert_eq!(r.session.state().mic_mode, MicMode::On);
     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1627,8 +1568,6 @@ fn manual_choice_leaves_auto_and_auto_can_be_chosen_mid_call() {
     assert_eq!(marker_texts(&r), vec!["Микрофон выключен", "Микрофон включён"]);
 }
 
-/// Regression: an image Ask with nothing typed and nothing said since the last Ask still records its Q&A
-/// (question «(скриншот)») next to the linked image.
 #[test]
 fn image_ask_without_question_text_still_writes_the_qa() {
     let (r, _shots, _h) = shot_rig(false);
@@ -1651,15 +1590,12 @@ fn image_ask_without_question_text_still_writes_the_qa() {
     r.session.stop().unwrap();
 }
 
-/// Fake STT engine whose `stop()` blocks until the test opens the gate: the slow worker flush that kept
-/// the macOS overlay on screen for 5-10 s after «Завершить».
 struct SlowStop {
     inner: lowk_stt::FakeEngine,
     gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
     sink: Option<Arc<dyn SttSink>>,
 }
 
-/// Opens the gate when dropped, so a failing assertion cannot leave `stop()` blocked forever.
 struct OpenGate(Arc<(Mutex<bool>, std::sync::Condvar)>);
 impl Drop for OpenGate {
     fn drop(&mut self) {
@@ -1690,7 +1626,6 @@ impl lowk_stt::SttEngine for SlowStop {
                 open = cv.wait(open).unwrap();
             }
         }
-        // The worker delivers what it still owed while stopping.
         if let Some(s) = &self.sink {
             s.emit(ev(Stream::Me, 99, 5, 6, TAIL_FINAL));
         }
@@ -1720,9 +1655,6 @@ impl lowk_stt::SttEngineFactory for SlowStopFactory {
     }
 }
 
-/// Regression (macOS «overlay hangs 5-10 s after Завершить»): the `Stopping` phase, which hides the
-/// overlay, is announced BEFORE the slow STT worker has finished, and the final transcript still lands
-/// in the call once the worker is done.
 #[test]
 fn stopping_is_announced_before_a_slow_stt_worker_finishes_and_nothing_is_lost() {
     let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
@@ -1741,7 +1673,6 @@ fn stopping_is_announced_before_a_slow_stt_worker_finishes_and_nothing_is_lost()
     let _ = phases(&rx);
     std::thread::scope(|sc| {
         let stopper = sc.spawn(|| r.session.stop());
-        // `Stopping` is delivered while the worker is still blocked.
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut seen = vec![];
         while !seen.contains(&SessionPhase::Stopping) {
@@ -1755,7 +1686,6 @@ fn stopping_is_announced_before_a_slow_stt_worker_finishes_and_nothing_is_lost()
         assert!(!stopper.is_finished(), "finalization must still be running");
         assert_eq!(r.session.state().phase, SessionPhase::Stopping);
         assert!(!seen.contains(&SessionPhase::Idle));
-        // The worker finishes: the call completes and Idle follows.
         drop(OpenGate(gate.clone()));
         stopper.join().unwrap().unwrap();
     });
@@ -1810,7 +1740,6 @@ fn pin_moment_keeps_the_last_minute_of_the_transcript_with_its_time() {
     let mut start = opts(true);
     start.scenario = Some(Scenario::Run);
     r.session.start(start).unwrap();
-    // the rig clock starts now: every injected line is at 0 s, so all of them are inside the window
     r.session
         .inject_stt(ev(Stream::System, 1, 0, 2, "Берём вариант Б."));
     r.session.inject_stt(ev(Stream::Me, 1, 0, 2, "Согласен."));

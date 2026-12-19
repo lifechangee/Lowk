@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Keyword only»: the semantic half of the index is off, missing or still building. Said out loud, never silent.
   import Icon from '../../lib/components/Icon.svelte';
   import { tm } from '../i18n';
   import { hrefs } from '../router.svelte';

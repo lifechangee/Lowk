@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Markdown installer size table (targets: dmg <= 25 MB, NSIS <= 20 MB). Over target = warning only.
-# Usage: tools/release/size-report.sh <dir>
 dir="${1:?dir}"
 echo "### Installer sizes"; echo; echo "| file | size | target | |"; echo "|---|---|---|---|"
 for f in "$dir"/*.dmg "$dir"/*-setup.exe; do

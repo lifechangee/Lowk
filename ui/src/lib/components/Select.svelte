@@ -1,5 +1,4 @@
 <script lang="ts" generics="V extends string">
-  // Styled native <select> (main window only; the overlay never uses native popups).
   type Opt = { value: V; label: string };
   let { value, options, label, size = 'md', onchange }: { value: V; options: Opt[]; label: string; size?: 'sm' | 'md' | 'lg'; onchange: (v: V) => void } = $props();
 </script>

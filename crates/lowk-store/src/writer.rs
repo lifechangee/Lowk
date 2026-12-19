@@ -1,7 +1,3 @@
-//! Live-call durability (architecture section 4.4): every entry is appended to a
-//! JSONL journal under `.lowk/state/live/`, the `.md` is materialized atomically
-//! on demand / every ~20 s / on finish, and an unfinished journal is recovered
-//! into a `.md` after a crash.
 use crate::call_codec::{self, Block, CallDoc, CallFm, ImageBlock, Part, QaBlock, Speaker};
 use crate::fm;
 use crate::util::*;
@@ -15,15 +11,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Consecutive same-speaker finals closer than this merge into one line, but only while the
-/// previous one ends mid-sentence (no `.?!…`): a finished sentence/utterance gets its own line.
 const MERGE_GAP_S: u32 = 2;
-/// A line spanning more than this starts a new timestamp; a longer final is split at sentence ends.
 const MAX_TURN_S: u32 = 15;
 type FinalPieces = Vec<(u32, Speaker, String)>;
 
-/// Splits one final that spans more than `MAX_TURN_S` into sentence groups of about equal length,
-/// each stamped by its character share of the audio span. Always returns at least one segment.
 pub(crate) fn segment(text: &str, at: u32, end: u32) -> Vec<(String, u32)> {
     let span = end.saturating_sub(at);
     if span <= MAX_TURN_S {
@@ -96,15 +87,11 @@ enum Line {
     },
 }
 
-/// Things the session may want to show the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WriterNotice {
-    /// The file was edited outside Lowk during the call; its non-transcript
-    /// content (summary, notes, tags) was kept and merged.
     ExternalEditMerged,
 }
 
-/// In-memory model of a call being recorded. Shared by the writer and recovery.
 pub(crate) struct Model {
     pub doc: CallDoc,
     clock: SessionClock,
@@ -288,14 +275,9 @@ impl Model {
         Ok(())
     }
 
-    /// Adds one finished line, ordered by audio time (S6) and merged into the previous one only
-    /// while that is the same speaker, mid-sentence, close in time and short (segmentation).
     fn add_turn(&mut self, sp: Speaker, at: u32, end: u32, text: &str) {
         let (last_end, _last_at) = (self.last_end, self.last_at);
         let blocks = self.doc.blocks_mut();
-        // S6: lines are ordered by audio time, not by when their final arrived. A Me final
-        // that lands after a later System line (or after a Q&A block asked meanwhile)
-        // goes back where it was spoken.
         let block_at = |b: &Block| match b {
             Block::Turn { at_s, .. } => Some(*at_s),
             Block::Qa(q) => Some(q.at_s),
@@ -421,7 +403,6 @@ impl CallWriter {
         self.id
     }
 
-    /// Vault-relative path of the call file.
     pub fn rel_path(&self) -> String {
         rel_string(&self.v.root, &self.path)
     }
@@ -446,9 +427,6 @@ impl CallWriter {
         Ok(())
     }
 
-    /// Writes `bytes` as `<call stem>.assets/<name>` next to the call file and returns the link used in
-    /// the call (`<stem>.assets/<name>`, relative to the call's folder, as in `![[...]]`). Moving or
-    /// renaming the call moves the folder and rewrites the embeds (`Vault::move_with_assets`).
     pub fn save_asset(&mut self, name: &str, bytes: &[u8]) -> Result<String> {
         let clean: String = name
             .chars()
@@ -472,9 +450,6 @@ impl CallWriter {
         Ok(format!("{stem}.assets/{clean}"))
     }
 
-    /// Append an entry. Partial STT events are ignored. Flush immediately; fsync is
-    /// rate-limited to at most once every ~2 s.
-    /// the `.md` is re-materialized every ~20 s.
     pub fn push(&mut self, e: CallEntry) -> Result<()> {
         if let CallEntry::Final { event } = &e {
             if event.kind != SttKind::Final {
@@ -493,8 +468,6 @@ impl CallWriter {
         Ok(())
     }
 
-    /// Journal call progress even when no speech or other content is emitted.
-    /// Heartbeats are coalesced to one per 2 s and share the journal's rate-limited fsync.
     pub fn heartbeat(&mut self, offset_s: u32) -> Result<()> {
         if offset_s < self.last_heartbeat.saturating_add(2) {
             return Ok(());
@@ -509,9 +482,7 @@ impl CallWriter {
     }
 
     fn write_md(&mut self) -> Result<()> {
-        // a title typed during the recording: the file already carries it (written by the vault)
         let pending = self.v.pending_titles.lock().get(&self.id).cloned();
-        // external edit detection: the file changed since our last write
         if let (Some(h), Ok(cur)) = (&self.written_hash, fs::read(&self.path)) {
             let ours = pending.as_ref().is_some_and(|(_, ph)| *ph == hash_bytes(&cur));
             if !ours && hash_bytes(&cur) != *h {
@@ -520,7 +491,6 @@ impl CallWriter {
                     let mine = std::mem::take(self.m.doc.blocks_mut());
                     let mut merged = ext;
                     *merged.blocks_mut() = mine;
-                    // keep what the machine owns
                     merged.fm.ended = self.m.doc.fm.ended.clone();
                     merged.fm.duration_s = self.m.doc.fm.duration_s;
                     merged.fm.languages = self.m.doc.fm.languages.clone();
@@ -540,7 +510,6 @@ impl CallWriter {
         Ok(())
     }
 
-    /// Atomically write the current state to the `.md`.
     pub fn materialize(&mut self) -> Result<()> {
         if self.unsynced {
             self.sync()?;
@@ -559,7 +528,6 @@ impl CallWriter {
         self.finish_at(ended)
     }
 
-    /// `finish` with an explicit end time (RFC 3339), for deterministic callers.
     pub fn finish_at(mut self, ended: String) -> Result<CallMeta> {
         self.m.doc.fm.duration_s = diff_secs(&self.m.doc.fm.started, &ended).or(Some(0));
         self.m.doc.fm.ended = Some(ended.clone());
@@ -579,7 +547,6 @@ impl CallWriter {
 
 impl Drop for CallWriter {
     fn drop(&mut self) {
-        // An unfinished writer leaves its journal behind: that is the recovery path.
         if !self.done {
             let _ = self.journal.flush();
             let _ = self.journal.sync_data();
@@ -588,7 +555,6 @@ impl Drop for CallWriter {
     }
 }
 
-/// A journal without an `End` line (crash / force quit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recoverable {
     pub id: Ulid,
@@ -607,7 +573,6 @@ fn read_journal(path: &std::path::Path) -> Option<JournalRead> {
     let mut heartbeat: Option<u32> = None;
     for (i, l) in BufReader::new(f).lines().enumerate() {
         let Ok(l) = l else { break };
-        // a torn trailing line (crash mid-write) is skipped
         let Ok(line) = serde_json::from_str::<Line>(&l) else {
             continue;
         };
@@ -625,7 +590,6 @@ fn read_journal(path: &std::path::Path) -> Option<JournalRead> {
 }
 
 impl Vault {
-    /// Journals of calls that never finished and are not being recorded now.
     pub fn recoverable_calls(&self) -> Result<Vec<Recoverable>> {
         let mut out = vec![];
         let Ok(rd) = fs::read_dir(self.live_dir()) else {
@@ -651,8 +615,6 @@ impl Vault {
         Ok(out)
     }
 
-    /// Rebuild the `.md` from the journal and mark the call finished at the
-    /// later of its last content offset and last heartbeat.
     pub fn recover_call(&self, id: &Ulid) -> Result<CallMeta> {
         let _g = self.op_lock();
         if self.live.lock().contains(id) {
@@ -680,7 +642,6 @@ impl Vault {
         m.doc.fm.duration_s = Some(duration as u64);
         m.doc.fm.ended = Some(ended);
         let mut path = self.root.join(&rel);
-        // keep user edits made to an already materialized file
         if let Ok(cur) = fs::read_to_string(&path) {
             let ext = call_codec::parse(&cur);
             if ext.fm.id == jid.to_string() {
@@ -706,15 +667,10 @@ impl Vault {
             .ok_or_else(|| err(ErrorCode::NotFound, "recovered call not found"))
     }
 
-    /// Startup reconcile: a call left in the recording state (`ended` unset) that no live writer owns
-    /// (the app crashed or was killed) is finished. A leftover journal is replayed (`recover_call`);
-    /// without one the end is the last timestamp found in the file. Returns the ids that were finished.
     pub fn reconcile_stale_recordings(&self) -> Result<Vec<Ulid>> {
         Ok(self.reconcile_recordings()?.into_iter().map(|r| r.id).collect())
     }
 
-    /// Same as `reconcile_stale_recordings`, with what the user needs to be told about each call:
-    /// its title and how much was saved.
     pub fn reconcile_recordings(&self) -> Result<Vec<RecoveredCall>> {
         let mut done = vec![];
         let note = |m: &CallMeta| RecoveredCall {
@@ -755,7 +711,6 @@ impl Vault {
         Ok(done)
     }
 
-    /// Drop a journal without recovering it (user chose "discard").
     pub fn discard_recovery(&self, id: &Ulid) -> Result<()> {
         let jp = self.live_dir().join(format!("{id}.jsonl"));
         if self.live.lock().contains(id) {
@@ -768,7 +723,6 @@ impl Vault {
     }
 }
 
-// silence unused warnings for items only used by the codec re-exports
 const _: fn() = || {
     let _ = fm::quote;
     let _ = Part::Other(String::new(), String::new());
@@ -824,8 +778,8 @@ mod segment_tests {
                 .unwrap();
             std::thread::sleep(Duration::from_millis(1_050));
         }
-        std::thread::sleep(Duration::from_secs(2)); // Every final is now over 2 s old.
-        std::mem::forget(writer); // Simulates SIGKILL: neither finish nor Drop runs.
+        std::thread::sleep(Duration::from_secs(2));
+        std::mem::forget(writer);
         drop(vault);
         let vault = Vault::open(dir.path()).unwrap();
 
@@ -887,8 +841,6 @@ mod segment_tests {
                 },
             })
             .unwrap();
-        // The call then runs silently for several seconds. Heartbeats are the only durable evidence
-        // after the last final, as happens in both demo replay and an idle local engine.
         for offset in [2, 4, 6] {
             writer.heartbeat(offset).unwrap();
         }

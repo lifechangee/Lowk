@@ -1,4 +1,3 @@
-// State matrix for the visual + layout suite. Ids are stable (baseline file names).
 export const LANGS = ['ru', 'en'] as const;
 export const SIZES = [
   { id: 'L', w: 1280, h: 800 },
@@ -22,8 +21,6 @@ export interface MainState {
   title: string;
   hash: string;
   query?: string;
-  /** After load: interactions */
-  /** Extra query string (mock switches), e.g. `&summary=hold`. */
   q?: string;
   act?: string;
   mockup: 'mn' | 'ob';
@@ -51,7 +48,6 @@ export const MAIN_STATES: MainState[] = [
   { id: 'source-picker', title: 'G3: source picker open (running apps, presets, Other…)', hash: '#/', act: 'source-picker', mockup: 'mn' },
   { id: 'source-other', title: 'G3: «Other…» installed-apps list', hash: '#/', act: 'source-other', mockup: 'mn' },
   { id: 'search', title: 'Search palette (Cmd+K), empty: recent calls', hash: '#/', act: 'search', mockup: 'mn' },
-  // ---- documents, search, summary ----
   { id: 'home-empty', title: 'home, empty library', hash: '#/', q: '&empty=1', mockup: 'mn' },
   { id: 'unsorted-empty', title: 'unsorted, empty', hash: '#/folder/sys:unsorted', q: '&empty=1', mockup: 'mn' },
   { id: 'trash-empty', title: 'trash, empty', hash: '#/folder/sys:trash', q: '&empty=1', mockup: 'mn' },
@@ -108,12 +104,9 @@ export interface OverlayState {
   id: string;
   title: string;
   q: Record<string, string>;
-  /** pill window viewport */
   pill?: boolean;
-  /** keyboard presses after load */
   keys?: string[];
-  full: boolean; // full bg x opacity grid
-  /** Only these backdrops (default: dark, light, color). */
+  full: boolean;
   bgs?: Bg[];
 }
 

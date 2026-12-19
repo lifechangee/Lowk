@@ -1,4 +1,3 @@
-// Main window: library, call workspace, folders. Keys: `main.*`.
 export const main = {
   'main.title': 'Библиотека',
   'main.newCall': 'Новый созвон',

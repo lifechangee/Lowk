@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  // Small uppercase section label (the mockup's `.h6` / `.sec h3`).
   let { title, children }: { title: string; children?: Snippet } = $props();
 </script>
 

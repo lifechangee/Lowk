@@ -1,6 +1,3 @@
-//! Post-call summary (`lowk-llm`), provider status, key test, and the one-time
-//! latency probe that pins the fastest upstream provider. A folder with `allow_cloud = false`
-//! is summarised by the local model or not at all (`LocalOnlyBlocked`), never by the cloud.
 use super::route::{self, Purpose};
 use super::{folder_allows_cloud, Services};
 use lowk_llm::{CloudLlm, ProbeOptions};
@@ -9,7 +6,6 @@ use lowk_types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-// Keep the run registered through the save, serializing it with cancellation.
 fn readable_run(
     runs: &parking_lot::Mutex<std::collections::HashMap<CallId, Arc<AtomicBool>>>,
     id: CallId,
@@ -37,7 +33,6 @@ fn readable_run(
     result
 }
 
-/// The transcript lines and the saved Q&A (call order, with «Мой ответ» where captured) a summary is built from.
 pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDigest>, Vec<PinDigest>) {
     let name = |s: &Speaker| match s {
         Speaker::Me => doc.fm.speaker_me.clone(),
@@ -133,11 +128,8 @@ impl Services {
         Ok((call.meta, input))
     }
 
-    /// Starts the summary in the background: streams `summary://event`; on success the Markdown is
-    /// written into `## Summary` of the call file.
     pub fn summarize(self: &Arc<Self>, id: CallId) -> Result<()> {
         let (meta, input) = self.summarize_input(&id)?;
-        // refuse before spawning: no key / local-only without a local model is an immediate error
         let route = self.summary_route(&meta)?;
         let cancel = Arc::new(AtomicBool::new(false));
         if self.summaries.lock().insert(id, cancel.clone()).is_some() {
@@ -246,18 +238,14 @@ impl Services {
         }
     }
 
-    /// Settings «Проверить ключ»: one tiny authenticated request.
     pub fn key_test(&self) -> Result<()> {
         let s = self.settings().llm;
         let route = route::resolve(&s, false, self.env.llm_key(s.provider), &Purpose::Summary)?;
         CloudLlm::new(route.cfg).test_key()
     }
 
-    /// Once per key: measures the upstream providers of the live model and pins the fastest
-    /// (`llm.pinned_provider`). Cheap (a few 8-token requests); runs in the background.
     pub fn spawn_provider_probe(self: &Arc<Self>) {
         let s = self.settings().llm;
-        // the pin names an upstream of one model: only probe when ask and summary share it
         if s.provider != LlmProvider::Openrouter || s.pinned_provider.is_some() || s.model != s.summary_model
         {
             return;

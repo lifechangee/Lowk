@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Search by meaning: the embedder (local EmbeddingGemma by default, cloud as an option, or off = keyword only).
-  // The licence is shown BEFORE the download; model change = background rebuild while keyword search keeps working.
   import { onMount } from 'svelte';
   import type { EmbedderInfo, EmbedderMode } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';

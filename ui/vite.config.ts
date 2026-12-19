@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
-// Three HTML entries (overlay, main, area) share src/lib. Tauri loads them by URL.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,

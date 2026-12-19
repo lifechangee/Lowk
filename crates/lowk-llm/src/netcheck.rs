@@ -1,13 +1,9 @@
-//! Settings -> Network "Check connection": one GET through the effective proxy.
 use lowk_platform::proxy::{self, ProxyUrl};
 use lowk_types::NetworkCheck;
 use std::time::{Duration, Instant};
 
 pub const CHECK_URL: &str = "https://openrouter.ai/api/v1/models";
 
-/// `manual`: the proxy typed in the field (empty = whatever the system / saved override resolves to).
-/// Any HTTP answer counts as reachable (`ok`), including 401/403; the status is reported so the user
-/// can tell a blocked network (403 «Access denied») from a working one.
 pub fn check(manual: &str, url: &str) -> NetworkCheck {
     let manual = manual.trim();
     let (proxy_url, via) = if manual.is_empty() {

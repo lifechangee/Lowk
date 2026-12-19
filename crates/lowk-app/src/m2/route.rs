@@ -1,30 +1,18 @@
-//! Where an LLM request goes, and whether it may go there (BRIEF: local-only folders never use
-//! the cloud). Pure functions over settings, so the policy is unit-tested without a network.
-//!
-//! * A folder with `allow_cloud = false` is served by a local model only: the configured provider
-//!   when it is local (Ollama / LM Studio / llama-server / a loopback custom URL), else
-//!   `llm.local_base_url` + `llm.local_model`. With neither, the request is refused with
-//!   `LocalOnlyBlocked` before anything is retrieved or sent.
-//! * Everything else uses the configured provider; OpenRouter needs the BYOK key (`ApiKeyMissing`).
 use lowk_llm::{LlmConfig, ProviderKind};
 use lowk_types::{AppError, ErrorCode, LlmProvider, LlmSettings, Result, Template};
 
 #[derive(Clone, Debug)]
 pub enum Purpose {
-    /// Live answer (`settings.llm.model`); `session_id` keeps OpenRouter's sticky routing per call.
     Ask { session_id: Option<String> },
-    /// Summary and tags (`settings.llm.summary_model`, reasoning off).
     Summary,
 }
 
 #[derive(Clone, Debug)]
 pub struct Route {
     pub cfg: LlmConfig,
-    /// True when the request leaves this machine (retrieval then withholds local-only folders).
     pub cloud: bool,
 }
 
-/// Host of an `http(s)://host[:port]/path` URL, lower-case, without brackets.
 fn host_of(url: &str) -> Option<String> {
     let rest = url.split("://").nth(1)?;
     let auth = rest.split(['/', '?', '#']).next()?;
@@ -37,7 +25,6 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// Loopback, private LAN and `.local` hosts: nothing that leaves the machine's own network.
 pub fn is_local_url(url: &str) -> bool {
     let Some(h) = host_of(url) else { return false };
     if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h == "::1" {
@@ -50,7 +37,6 @@ pub fn is_local_url(url: &str) -> bool {
     p[0] == 127 || p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16..=31).contains(&p[1]))
 }
 
-/// The configured provider runs on this machine / network.
 pub fn provider_is_local(s: &LlmSettings) -> bool {
     match s.provider {
         LlmProvider::Openrouter | LlmProvider::Deepseek => false,
@@ -59,8 +45,6 @@ pub fn provider_is_local(s: &LlmSettings) -> bool {
     }
 }
 
-/// Per-template reasoning: `Some(x)` on the template overrides the global `llm.reasoning` for this Ask,
-/// `None` keeps the global choice. (Local-only routes already run with reasoning off and a profile that never sends it.)
 pub fn apply_template_reasoning(cfg: &mut LlmConfig, t: &Template) {
     if let Some(r) = t.reasoning {
         cfg.reasoning = r;
@@ -74,14 +58,11 @@ fn base(s: &LlmSettings, key: Option<String>, purpose: &Purpose) -> LlmConfig {
     }
 }
 
-/// Picks the endpoint for one request. `local_only` = the folder has `allow_cloud = false`.
 pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpose) -> Result<Route> {
     if provider_is_local(s) {
         let mut cfg = base(s, None, purpose);
-        // no cloud fallback model, no key sent to a local server
         cfg.fallback_model = None;
         if matches!(purpose, Purpose::Summary) {
-            // the summary slug names a cloud model; a local server answers with the one it serves
             cfg.model = s.model.clone();
         }
         return Ok(Route { cfg, cloud: false });
@@ -119,15 +100,10 @@ pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: 
     })
 }
 
-/// Models known to read images, by slug. OpenRouter's model metadata (`architecture.input_modalities`)
-/// is not fetched by the app, so this is the capability source; a model not matched here is treated
-/// as text-only and image Asks are routed to `llm.vision_model` instead.
 pub fn model_has_vision(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
     let name = m.rsplit('/').next().unwrap_or(&m);
     if m.starts_with("anthropic/claude-")
-        // reads images (OpenRouter input_modalities) and answers a screenshot question in ~1.7 s vs ~2.5 s
-        // for claude-haiku, so image Asks stay on the default model
         || m.starts_with("deepseek/deepseek-v4.1-flash")
         || m.starts_with("google/gemini")
         || m.starts_with("openai/gpt-4o")
@@ -158,12 +134,6 @@ pub fn model_has_vision(model: &str) -> bool {
     .any(|k| name.contains(k))
 }
 
-/// Picks the endpoint for an Ask that carries screenshots. Same policy as [`resolve`] plus:
-/// * local provider / local-only folder: only a local vision model (`llm.local_vision_model`, or the
-///   local model itself when its name is a known vision model); none = `ImageLocalOnly` (local-only
-///   folder) or `NoVision`. Screenshots never reach the cloud from a local-only folder.
-/// * cloud: the configured model when it reads images, else `llm.vision_model` (default
-///   `DEFAULT_VISION_MODEL`); the upstream-provider pin of the text model does not apply to it.
 pub fn resolve_vision(
     s: &LlmSettings,
     local_only: bool,
@@ -261,7 +231,6 @@ mod tests {
 
     #[test]
     fn local_only_folder_never_gets_a_cloud_route() {
-        // cloud provider + local-only folder + no local LLM: refused, even with a valid key
         let e = resolve(
             &cloud(),
             true,
@@ -272,7 +241,6 @@ mod tests {
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
         let e = resolve(&cloud(), true, Some("sk-or-x".into()), &Purpose::Summary).unwrap_err();
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
-        // a non-local "local" URL is not a local LLM
         let mut s = cloud();
         s.local_base_url = "https://api.example.com/v1".into();
         s.local_model = "m".into();
@@ -282,14 +250,12 @@ mod tests {
                 .code,
             ErrorCode::LocalOnlyBlocked
         );
-        // model name missing
         s.local_base_url = "http://localhost:11434/v1".into();
         s.local_model = String::new();
         assert_eq!(
             resolve(&s, true, None, &Purpose::Summary).unwrap_err().code,
             ErrorCode::LocalOnlyBlocked
         );
-        // configured: routes to the local server, no key, not cloud
         s.local_model = "gemma3".into();
         let r = resolve(
             &s,
@@ -322,7 +288,6 @@ mod tests {
             assert_eq!(r.cfg.model, "qwen3");
             assert!(r.cfg.fallback_model.is_none());
         }
-        // a Custom provider on a public host is a cloud route (and blocked for local-only folders)
         s.provider = LlmProvider::Custom;
         s.base_url = "https://api.example.com/v1".into();
         assert!(resolve(&s, false, None, &Purpose::Summary).unwrap().cloud);
@@ -432,7 +397,6 @@ mod tests {
                 .model,
             "openai/gpt-5-mini"
         );
-        // a vision-capable chat model answers images itself
         s.model = "google/gemini-2.5-flash".into();
         assert_eq!(
             resolve_vision(&s, false, Some("k".into()), None)
@@ -453,7 +417,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::ImageLocalOnly);
         let mut s = cloud();
         s.local_base_url = "http://localhost:11434/v1".into();
-        s.local_model = "qwen3".into(); // text-only
+        s.local_model = "qwen3".into();
         assert_eq!(
             resolve_vision(&s, true, Some("k".into()), None).unwrap_err().code,
             ErrorCode::ImageLocalOnly
@@ -462,7 +426,6 @@ mod tests {
         let r = resolve_vision(&s, true, Some("k".into()), None).unwrap();
         assert!(!r.cloud && r.cfg.api_key.is_none());
         assert_eq!(r.cfg.model, "qwen3-vl");
-        // local provider without a vision model: NoVision
         let mut l = cloud();
         l.provider = LlmProvider::Ollama;
         l.base_url = "http://localhost:11434/v1".into();

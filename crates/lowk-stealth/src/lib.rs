@@ -1,11 +1,3 @@
-//! Stealth: WindowPolicy, StealthGuard, ModeMachine, magnet, panic hide,
-//! adaptive tone, self-test, per-OS native code.
-//!
-//! Rules: Rust owns every stealth call; every native
-//! window call runs on the main thread (injected [`MainThread`]); fail closed
-//! (apply -> verify -> show); focus (mode machine) is orthogonal to stealth.
-//! This crate takes `raw-window-handle` handles, never `tauri::Window`.
-
 pub mod backend;
 pub mod capture;
 mod controller;
@@ -34,29 +26,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// A native window handle that may cross threads. The handle is only
-/// dereferenced on the main thread, by the backend.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub struct RawWindow(RawWindowHandle);
 
 // SAFETY: the handle is an opaque pointer/integer; the crate only uses it on
 // the main thread, where the owning toolkit guarantees the window is alive
 // (windows are permanent: the overlay is never destroyed).
 unsafe impl Send for RawWindow {}
+// SAFETY: same invariant as `Send` above; the handle is never dereferenced off the main thread.
 unsafe impl Sync for RawWindow {}
 
 impl RawWindow {
     pub fn new(h: RawWindowHandle) -> Self {
         Self(h)
     }
-    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
-    pub(crate) fn handle(&self) -> RawWindowHandle {
+    pub fn handle(&self) -> RawWindowHandle {
         self.0
     }
 }
 
-/// Native handles of the labelled windows (`overlay` required).
 #[derive(Default)]
 pub struct RawWindows {
     pub overlay: Option<RawWindow>,
@@ -68,9 +56,7 @@ pub struct RawWindows {
 #[derive(Clone, Copy)]
 pub struct StealthConfig {
     pub hide_main: bool,
-    /// The user made the overlay and pill visible to screen capture (default false = excluded).
     pub overlay_capture_visible: bool,
-    /// Watchdog period while a stealth window is visible (default 1000 ms).
     pub verify_interval_ms: u32,
 }
 
@@ -86,14 +72,11 @@ impl Default for StealthConfig {
 
 pub struct Stealth {
     pub controller: Arc<dyn OverlayController>,
-    /// Concrete controller: events, escape, explicit-cursor magnet, geometry.
     pub overlay: Arc<OverlayCtl>,
     pub guard: StealthGuard,
     pub pill: Option<PillCtl>,
-    /// The area-selection window (macOS and Windows; absent when its window was not supplied).
     pub area: Option<AreaCtl>,
     tone: Arc<ToneShared>,
-    /// Overlay/pill capture visibility: the single owner of every transition (bind, settings).
     pub capture: CaptureSwitch,
     _watchdog: std::thread::JoinHandle<()>,
 }
@@ -101,9 +84,7 @@ pub struct Stealth {
 struct ToneShared {
     state: Mutex<AdaptiveTone>,
     cb: Mutex<Box<dyn Fn(Tone) + Send>>,
-    /// Region (global top-left points) of the last backdrop grab: QA reads it to prove the sampler looks where the overlay is.
     last_rect: Mutex<Option<Rect>>,
-    /// Sampler counters and the last raw result, so a silently failing sampler is visible (QA `tone-diag`).
     diag: Mutex<SamplerDiag>,
 }
 
@@ -114,27 +95,19 @@ struct SamplerDiag {
     last_error: Option<String>,
     admitted: u64,
     emitted: u64,
-    /// Successful grabs; QA waits for it to advance past a layout ack so it never compares a stale frame.
     frames: u64,
-    /// Raw mean colour of each grid cell of the last bitmap the sampler got.
     cell_means: Vec<[u8; 3]>,
-    /// `"stream"` (continuous capture), `"poll"` (fallback) or `"idle"` (not started / overlay hidden).
     mode: &'static str,
-    /// Frames the OS delivered / that changed and were analysed, per second over the last >= 1 s window
-    /// (poll mode: successful grabs / admitted bitmaps). CPU cost scales with `processed_per_s`.
     frames_per_s: f64,
     processed_per_s: f64,
-    /// Totals behind the rates (stream: `delivered`, `processed`).
     delivered: u64,
     processed: u64,
     rate_at: Option<Instant>,
     rate_base: (u64, u64),
-    /// When the last frame (stream) / bitmap (poll) arrived; `last_frame_age_ms` in the QA JSON.
     last_frame_at: Option<Instant>,
 }
 
 impl SamplerDiag {
-    /// Refresh the per-second rates from the running totals (called every loop turn, updates once per second).
     fn update_rates(&mut self, now: Instant) {
         match self.rate_at {
             None => {
@@ -153,7 +126,6 @@ impl SamplerDiag {
     }
 }
 
-/// Stops the tone sampler thread on drop.
 pub struct ToneSampler {
     stop: Arc<AtomicBool>,
 }
@@ -163,9 +135,6 @@ impl Drop for ToneSampler {
     }
 }
 
-/// Owns the running tone sampler (or nothing). The adaptive-scrim setting drives it: while the setting is off nothing
-/// is constructed and no screen is ever grabbed; turning it on starts the sampler, turning it off drops (stops) it.
-/// Generic over the handle so tests can use a stand-in for [`ToneSampler`].
 pub struct SamplerSlot<T = ToneSampler> {
     slot: Mutex<Option<T>>,
 }
@@ -177,13 +146,11 @@ impl<T> Default for SamplerSlot<T> {
     }
 }
 impl<T> SamplerSlot<T> {
-    /// Brings the slot in line with `on`. `start` runs only when the sampler has to be started (never while off,
-    /// never twice in a row). Returns whether a sampler is running afterwards.
     pub fn set_enabled(&self, on: bool, start: impl FnOnce() -> T) -> bool {
         let mut g = self.slot.lock();
         match (on, g.is_some()) {
             (true, false) => *g = Some(start()),
-            (false, true) => *g = None, // Drop stops the sampler thread
+            (false, true) => *g = None,
             _ => {}
         }
         g.is_some()
@@ -208,7 +175,6 @@ pub fn create_stealth(
     let mut main_be = None;
     let mut pill = None;
     let mut area = None;
-    // Register the main window first: its failure must never affect the overlay.
     if let Some(m) = win.main {
         let b = native::make_backend(&m)?;
         guard.protect_backend(MAIN, WindowPolicy::main(cfg.hide_main), b.clone())?;
@@ -265,14 +231,11 @@ pub fn create_stealth(
 }
 
 impl Stealth {
-    /// Where `AppEvent::Overlay(Mode)` and `AppEvent::Stealth` go.
     pub fn set_event_sink(&self, sink: Arc<dyn EventSink>) {
         self.guard.set_sink(sink.clone());
         self.overlay.set_sink(sink);
     }
 
-    /// Register the main window (created on demand, may be re-created). It is
-    /// never stealth unless `hide_main`; a failure never touches the overlay.
     pub fn register_main(&self, win: RawWindow, hide_main: bool) -> Result<()> {
         let b = native::make_backend(&win)?;
         self.guard
@@ -281,28 +244,23 @@ impl Stealth {
         Ok(())
     }
 
-    /// Drop the main window before it is destroyed.
     pub fn unregister_main(&self) {
         self.overlay.set_main_backend(None);
         self.guard.unprotect(MAIN);
     }
 
-    /// "Hide main from capture" setting; affects only the `main` label.
     pub fn set_hide_main(&self, on: bool) -> Result<()> {
         self.guard.set_policy(MAIN, WindowPolicy::main(on))
     }
 
-    /// Last emitted (or forced) tone, for a window that loads after the event.
     pub fn current_tone(&self) -> Tone {
         self.tone.state.lock().current()
     }
 
-    /// Region of the last backdrop grab (QA).
     pub fn last_sample_rect(&self) -> Option<Rect> {
         *self.tone.last_rect.lock()
     }
 
-    /// JSON: sampler counters, last grab error, raw per-cell mean colours of the last bitmap (QA).
     pub fn sampler_diag_json(&self) -> String {
         let d = self.tone.diag.lock();
         let cells: Vec<String> = d
@@ -329,7 +287,6 @@ impl Stealth {
         )
     }
 
-    /// Forced palette (`auto|light|dark`); emits the new tone immediately.
     pub fn set_tone_mode(&self, mode: ToneMode) {
         let mut s = self.tone.state.lock();
         s.set_mode(mode);
@@ -340,7 +297,6 @@ impl Stealth {
         }
     }
 
-    /// Forward a window event of `label` (Tauri `WindowEvent`).
     pub fn on_window_event(&self, label: &str, ev: WindowEventKind) {
         if label == OVERLAY {
             self.overlay.on_window_event(ev);
@@ -349,11 +305,6 @@ impl Stealth {
         }
     }
 
-    /// Start the sampler task. Preferred path: a continuous capture stream of the region under the overlay
-    /// ([`RegionSampler::open_stream`]); it exists only while the overlay is visible (hidden or sampler dropped =
-    /// stream dropped = fully stopped), follows the overlay when it moves or resizes, and delivers a frame only when
-    /// the pixels changed. Fallback (no stream support, start failure, stream error): every `tone::POLL_MS` (100 ms)
-    /// and at once after a move/resize/display change, unchanged bitmaps skipped. The sampler excludes our own windows.
     pub fn spawn_tone_sampler(&self, sampler: Arc<dyn RegionSampler>) -> ToneSampler {
         let stop = Arc::new(AtomicBool::new(false));
         let (stop2, ctl, tone) = (stop.clone(), self.overlay.clone(), self.tone.clone());
@@ -382,7 +333,6 @@ impl Stealth {
                 while !stop2.load(Ordering::SeqCst) {
                     let visible = ctl.guard.is_visible(OVERLAY);
                     if !visible {
-                        // Hidden: nothing may run (the stream is stopped, not paused).
                         if stream.take().is_some() {
                             stream_rect = None;
                         }
@@ -395,7 +345,6 @@ impl Stealth {
                         flagged |= ctl.resample.swap(false, Ordering::SeqCst);
                         continue;
                     }
-                    // -- stream path --
                     if stream.is_none() && Instant::now() >= retry_stream_at {
                         let frame = ctl.frame();
                         stream = sampler.open_stream(frame, tone::SAMPLE_W, tone::SAMPLE_H);
@@ -425,7 +374,7 @@ impl Stealth {
                             d.grab_errors += 1;
                             d.last_error = Some(e);
                             drop(d);
-                            stream = None; // stop it; poll for a while, then try the stream again
+                            stream = None;
                             retry_stream_at = Instant::now() + Duration::from_secs(10);
                             continue;
                         }
@@ -451,8 +400,6 @@ impl Stealth {
                         } else if last_frame_at.elapsed() >= Duration::from_millis(tone::SETTLE_MS)
                             && tone.state.lock().has_pending()
                         {
-                            // A stream sends nothing while the screen is still: confirm a pending change by re-feeding
-                            // the last bitmap (a blip would have been cancelled by a newer frame by now).
                             last_frame_at = Instant::now();
                             if let Some(b) = last_bmp.clone() {
                                 analyse(&b);
@@ -460,9 +407,7 @@ impl Stealth {
                         }
                         continue;
                     }
-                    // -- polled fallback --
                     std::thread::sleep(Duration::from_millis(25));
-                    // a move / resize / display change polls right away (debounced by the 25 ms tick)
                     flagged |= ctl.resample.swap(false, Ordering::SeqCst);
                     if !flagged && last_poll.elapsed() < Duration::from_millis(tone::POLL_MS) {
                         continue;
@@ -515,7 +460,6 @@ mod sampler_slot_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// Stand-in for the real capture: counts every grab.
     #[derive(Default)]
     struct CountingSampler(AtomicUsize);
     impl RegionSampler for CountingSampler {
@@ -524,7 +468,6 @@ mod sampler_slot_tests {
             Ok(vec![])
         }
     }
-    /// Stand-in for `ToneSampler`: "stops" when dropped.
     struct Handle(Arc<AtomicBool>);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -543,7 +486,6 @@ mod sampler_slot_tests {
         };
         let off = OverlaySettings::default();
         assert!(!off.adaptive_scrim, "default: off");
-        // startup with the default settings and repeated "off" applications: nothing is created, nothing grabbed
         for _ in 0..3 {
             assert!(!slot.set_enabled(off.sampler_wanted(), start));
         }
@@ -551,7 +493,6 @@ mod sampler_slot_tests {
         assert_eq!(sampler.0.load(Ordering::SeqCst), 0, "no screen grab while off");
         assert!(!slot.is_running());
 
-        // turned on at runtime: starts once (idempotent)
         let on = OverlaySettings {
             adaptive_scrim: true,
             ..OverlaySettings::default()
@@ -561,7 +502,6 @@ mod sampler_slot_tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         assert!(!stopped.load(Ordering::SeqCst));
 
-        // turned off again: the sampler is stopped
         assert!(!slot.set_enabled(off.sampler_wanted(), start));
         assert!(
             stopped.load(Ordering::SeqCst),

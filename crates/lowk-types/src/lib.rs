@@ -1,9 +1,3 @@
-//! `lowk-types`: the contract crate.
-//!
-//! Every type that crosses a crate or IPC boundary lives here, with `serde` and
-//! `specta::Type` derives. Changes are architect-gated: this
-//! crate is the seam that lets many engineers work in parallel.
-
 pub mod bind;
 pub mod clock;
 pub mod docs;
@@ -13,6 +7,7 @@ pub mod fakes;
 pub mod hw;
 pub mod ids;
 pub mod langpolicy;
+pub mod langselect;
 pub mod llm;
 pub mod overlay;
 pub mod paths;
@@ -49,11 +44,8 @@ pub use stt::*;
 pub use time::*;
 pub use traits::*;
 
-/// Crate-wide result alias; errors are [`AppError`] (code + params, never prose).
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
-/// Every DTO that must appear in the generated TypeScript bindings is
-/// registered here once so `cargo xtask bindings` cannot miss one.
 pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<AppEvent>();
     types.register_mut::<Settings>();
@@ -95,7 +87,6 @@ pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<SourceInfo>();
     types.register_mut::<SourceKind>();
     types.register_mut::<DeviceInfo>();
-    // document, search and ingest contracts
     types.register_mut::<Document>();
     types.register_mut::<DocKind>();
     types.register_mut::<IngestStatus>();
@@ -126,42 +117,30 @@ pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<LocalServer>();
 }
 
-/// Tauri event names (backend -> UI), one per [`AppEvent`] variant plus the
-/// high-rate streams that bypass the bus. `lowk-app` and the UI both use these.
 pub mod events {
     pub const STT_SEGMENT: &str = "stt://segment";
     pub const STT_ERROR: &str = "stt://error";
-    /// Payload `{ "loading": bool }`: the local engine is loading its model.
     pub const STT_LOADING: &str = "stt://loading";
-    /// Payload `{ "kind": "target_lost" | "target_restored" }`.
     pub const AUDIO_NOTICE: &str = "audio://notice";
     pub const STT_BEHIND: &str = "stt://behind";
     pub const APP_NOTICE: &str = "app://notice";
     pub const QA_MY_ANSWER: &str = "qa://my-answer";
     pub const SESSION_STATE: &str = "session://state";
     pub const INDICATOR_STATE: &str = "indicator://state";
-    /// A recording ended (any path); payload `{ "route": "home" }`. The app has just
-    /// shown/focused the main window; the UI navigates it to the library home.
     pub const SESSION_ENDED: &str = "session://ended";
     pub const AUDIO_LEVEL: &str = "audio://level";
     pub const LLM_START: &str = "llm://start";
     pub const LLM_DELTA: &str = "llm://delta";
     pub const LLM_DONE: &str = "llm://done";
     pub const LLM_ERROR: &str = "llm://error";
-    /// Payload `{ req_id, sources: SourceRef[], withheld }`.
     pub const LLM_SOURCES: &str = "llm://sources";
     pub const LLM_META: &str = "llm://meta";
-    /// Document ingest progress (`IngestProgress`), main window only.
     pub const DOC_PROGRESS: &str = "doc://progress";
-    /// `IndexStatus`, main window only.
     pub const INDEX_STATUS: &str = "index://status";
-    /// `SummaryEvent`, main window only.
     pub const SUMMARY_EVENT: &str = "summary://event";
-    /// `RetxEvent`, main window only.
     pub const RETX_EVENT: &str = "retx://event";
     pub const OVERLAY_MODE: &str = "overlay://mode";
     pub const OVERLAY_TONE: &str = "overlay://tone";
-    /// bool: the overlay and pill are APPLIED as visible to capture (not just saved); drives the badge and the pill dot.
     pub const STEALTH_CAPTURE: &str = "stealth://capture";
     pub const STEALTH_STATUS: &str = "stealth://status";
     pub const QUEUE_CHANGED: &str = "queue://changed";

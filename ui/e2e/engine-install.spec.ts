@@ -1,5 +1,3 @@
-// The speech-model download card (Settings > Providers). Before this the install commands had
-// no UI at all and the record bind silently played the scripted demo.
 import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -73,8 +71,6 @@ test('CPU fallback: a toast appears once the recording started and the worker re
   await expect(page.locator('.toast')).toContainText('облачный движок');
 });
 
-// Owner's Windows test: the download was running (started in onboarding) when a new call was started; the app said
-// «download the model» and a click started a second download of the same files, which corrupted the first.
 test('call cannot start while the model is downloading: the prompt shows the running download, not «download the model»', async ({ page }) => {
   await page.goto('/main.html?lang=en&needed=downloading#/');
   const dlg = page.getByTestId('engine-needed');
@@ -86,7 +82,6 @@ test('call cannot start while the model is downloading: the prompt shows the run
   await expect(card.getByRole('progressbar')).toBeVisible();
   await expect(card.getByTestId('model-progress')).toContainText(/Downloading [\d,. ]+ of [\d,. ]+ MB/);
   await expect(card.getByTestId('model-chip')).toHaveAttribute('data-state', 'downloading');
-  // no button that would start a second download
   await expect(card.getByRole('button', { name: /^Download/ })).toHaveCount(0);
   await expect(dlg.getByRole('button', { name: 'Show in settings' })).toBeVisible();
 });

@@ -1,6 +1,4 @@
 <script lang="ts">
-  // One-click «Turn on search by meaning» when the local embedding model is not installed (search page and home).
-  // Reuses the embedder install API and its progress events (same as Settings → Documents & search).
   import { onMount } from 'svelte';
   import type { EmbedderInfo, EngineProgress } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
@@ -36,7 +34,7 @@
     try { await api.embedderInstall(); }
     catch (e) { if (!cancelled && errCode(e) !== 'ingest_cancelled') error = error || errText(e); }
     busy = false;
-    try { info = await api.embedderInfo(); } catch { /* keep the old info */ }
+    try { info = await api.embedderInfo(); } catch { }
     void index.refresh();
   }
 </script>

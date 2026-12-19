@@ -1,4 +1,3 @@
-// A main window opened (or reopened after being closed) during a call must show that call as running.
 import { afterEach, describe, expect, it } from 'vitest';
 import { api } from './api';
 import { library, session } from './state.svelte';
@@ -13,7 +12,7 @@ describe('Session.hydrate', () => {
   it('takes a running call: phase, call id, folder and the real start time', async () => {
     const st = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
     await library.reload();
-    expect(session.phase).toBe('idle'); // this window never saw the start
+    expect(session.phase).toBe('idle');
     await session.hydrate();
     expect(session.phase).toBe('recording');
     expect(session.callId).toBe(st.call);

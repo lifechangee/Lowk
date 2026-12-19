@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGO = ROOT / "docs/design/logo/final"
-SS = 4  # supersampling for the mark
+SS = 4
 
 TOP, BOTTOM, GLOW = (0x14, 0x20, 0x36), (0x07, 0x0B, 0x13), (0x7F, 0xA3, 0xCF)
 
@@ -29,7 +29,6 @@ def hexcol(s):
     return tuple(int(s[i : i + 2], 16) for i in (0, 2, 4))
 
 
-# ---------- SVG mark -> polygons ----------
 def _arc(p0, rx, ry, rot, large, sweep, p1, n=24):
     (x1, y1), (x2, y2) = p0, p1
     phi = math.radians(rot)
@@ -124,7 +123,6 @@ def draw_mark(img, cx, top, width):
     return h
 
 
-# ---------- background, text ----------
 def background(w, h):
     img = Image.new("RGB", (w, h))
     px = img.load()
@@ -180,7 +178,6 @@ def text_center(img, cx, y, s, size, col):
     d.text((cx - d.textlength(s, font=f) / 2, y), s, font=f, fill=col)
 
 
-# ---------- outputs ----------
 def sidebar():
     img = background(164, 314)
     h = draw_mark(img, 82, 78, 104)
@@ -201,7 +198,6 @@ def dmg():
     img = background(w, hgt)
     wordmark(img, w / 2, 26, 34)
     d = ImageDraw.Draw(img)
-    # arrow between the app icon (x=180) and the Applications folder (x=480), both at y=210
     col, y = (0xA9, 0xC4, 0xE4), 210
     d.line([(250, y), (400, y)], fill=col, width=5)
     d.polygon([(412, y), (386, y - 16), (386, y + 16)], fill=col)
@@ -211,7 +207,7 @@ def dmg():
 
 def main():
     nsis, dmgdir = ROOT / "crates/lowk-app/windows/nsis", ROOT / "crates/lowk-app/windows/dmg"
-    sidebar().save(nsis / "sidebar.bmp", format="BMP")  # RGB -> 24-bit BMP
+    sidebar().save(nsis / "sidebar.bmp", format="BMP")
     header().save(nsis / "header.bmp", format="BMP")
     dmgdir.mkdir(parents=True, exist_ok=True)
     dmg().save(dmgdir / "background.png", format="PNG", optimize=True)

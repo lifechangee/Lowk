@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Folder tab «Инструкции»: free text that is ALWAYS sent with every question of a call in this folder.
-  // Stored in `_folder.md` under `## Instructions`; autosaved (typing pause and blur).
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { api } from '../api';

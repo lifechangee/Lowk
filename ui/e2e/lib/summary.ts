@@ -1,4 +1,3 @@
-// Prints a digest of e2e/out/records (what failed, grouped by rule). Used while developing.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 const dir = join(process.cwd(), 'e2e', 'out', 'records');

@@ -1,7 +1,3 @@
-//! The "ask timing" log line: one per Ask answer, with the split between our own time and the
-//! network / provider time, for success, cancel and error. Its own test binary: tracing caches
-//! call-site interest process-wide, so a capturing subscriber next to tests that run without one
-//! misses events. Offline: a local mock server stands in for the provider.
 use lowk_app::m2::hints::LlmHints;
 use lowk_app::m2::{Env, StaticKey};
 use lowk_llm::mock::{MockServer, Reply};
@@ -187,7 +183,7 @@ fn one_ask_line_for_a_streamed_answer_with_the_ours_vs_network_split() {
     });
     let r = rig("ok", srv.base_url());
     let req = request(Ulid::new(), true, vec![]);
-    std::thread::sleep(Duration::from_millis(30)); // our own time before the request
+    std::thread::sleep(Duration::from_millis(30));
     let (res, all) = captured(|| r.hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {}));
     assert!(res.is_ok());
     let lines = ask_lines(&all);
@@ -204,7 +200,6 @@ fn one_ask_line_for_a_streamed_answer_with_the_ours_vs_network_split() {
     assert!(first >= pre && first <= done, "monotonic: {l}");
     assert!(done >= pre + num(l, "gen_ms"), "{l}");
     assert!(ours >= pre && net > 0, "{l}");
-    // the parts add up to the whole (± a few ms of bookkeeping between the clocks)
     assert!(
         done.abs_diff(ours + net) <= 5,
         "ours {ours} + net {net} vs done {done}: {l}"
@@ -234,13 +229,11 @@ fn one_ask_line_for_a_streamed_answer_with_the_ours_vs_network_split() {
     assert!(l.contains("pool=\"cold\"") && l.contains("sections="), "{l}");
     assert!(l.contains("transcript="), "per-section sizes: {l}");
     assert_no_content(&all);
-    // the client's own per-request line still exists next to it
     assert!(all.iter().any(|l| l.contains("message=llm request finished")));
 }
 
 #[test]
 fn ask_line_for_cancel_and_for_error() {
-    // cancel while streaming
     let srv = MockServer::start(|_, _| Reply::stall_after(&["Answer text"]));
     let r = rig("cancel", srv.base_url());
     let req = request(Ulid::new(), true, vec![]);
@@ -260,7 +253,6 @@ fn ask_line_for_cancel_and_for_error() {
     assert!(num(lines[0], "ask_to_first_token_ms") <= num(lines[0], "ask_to_done_ms"));
     assert_no_content(&all);
 
-    // provider error before any token
     let srv = MockServer::start(|_, _| Reply::json(400, r#"{"error":{"message":"nope"}}"#));
     let r = rig("error", srv.base_url());
     let req = request(Ulid::new(), true, vec![]);
@@ -278,8 +270,6 @@ fn ask_line_for_cancel_and_for_error() {
     assert_no_content(&all);
 }
 
-/// Documents what is sent today: a screenshot of one Ask stays in the conversation, so every later
-/// Ask of the call uploads it again (until compaction). Proposed fix in docs/research.
 #[test]
 fn a_screenshot_stays_in_the_history_of_later_asks() {
     let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));

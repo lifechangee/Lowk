@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(fileURLToPath(new URL('./tokens.css', import.meta.url)), 'utf8');
 
-/** Custom property names declared anywhere in tokens.css. */
 const declared = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
 
 describe('tokens.css', () => {
@@ -29,7 +28,7 @@ describe('tokens.css', () => {
   it('spacing scale is on a 4px grid', () => {
     for (const m of css.matchAll(/--s(\d+):\s*(\d+)px/g)) {
       const px = Number(m[2]);
-      if (Number(m[1]) === 0) continue; // 2px half step
+      if (Number(m[1]) === 0) continue;
       expect(px % 4, `--s${m[1]}`).toBe(0);
     }
   });

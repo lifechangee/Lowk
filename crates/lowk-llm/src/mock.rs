@@ -1,6 +1,3 @@
-//! Offline OpenAI-compatible test server (std only). Used by this crate's tests and, through
-//! the `lowk-llm-stub` binary and a base-URL override, by `just qa-bundle`. Never part of a
-//! user-facing code path: nothing in the app constructs it.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -29,20 +26,16 @@ impl RecordedRequest {
 
 #[derive(Clone, Debug)]
 pub enum Reply {
-    /// `text/event-stream`; each piece is written (and flushed) separately, so pieces may cut
-    /// SSE events anywhere. After the last piece: close, or hang (never finishes).
     Sse {
         pieces: Vec<String>,
         piece_delay: Duration,
         hang_after: bool,
     },
-    /// A plain response with a body.
     Json {
         status: u16,
         body: String,
         headers: Vec<(String, String)>,
     },
-    /// Accept the request and never answer.
     Hang,
 }
 
@@ -55,7 +48,6 @@ impl Reply {
         }
     }
 
-    /// A normal streamed answer: one SSE event per text piece, a finish chunk with usage, `[DONE]`.
     pub fn answer(pieces: &[&str]) -> Self {
         Reply::Sse {
             pieces: sse_answer(pieces),
@@ -64,7 +56,6 @@ impl Reply {
         }
     }
 
-    /// Streams the pieces and then stalls forever (idle-timeout and cancellation tests).
     pub fn stall_after(pieces: &[&str]) -> Self {
         let mut p = vec![": OPENROUTER PROCESSING\n\n".to_string()];
         p.extend(pieces.iter().map(|t| content_event(t)));
@@ -106,7 +97,6 @@ pub struct MockServer {
 }
 
 impl MockServer {
-    /// `responder(request, index of this request)`.
     pub fn start(responder: impl Fn(&RecordedRequest, usize) -> Reply + Send + Sync + 'static) -> Self {
         Self::start_on(0, responder)
     }
@@ -140,13 +130,11 @@ impl MockServer {
         Self { addr, requests, stop }
     }
 
-    /// The nth request gets the nth reply; the last reply repeats.
     pub fn scripted(replies: Vec<Reply>) -> Self {
         assert!(!replies.is_empty());
         Self::start(move |_, i| replies[i.min(replies.len() - 1)].clone())
     }
 
-    /// `http://127.0.0.1:PORT/api/v1`
     pub fn base_url(&self) -> String {
         format!("http://{}/api/v1", self.addr)
     }
@@ -159,7 +147,6 @@ impl MockServer {
         self.requests.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
-    /// Requests to the chat endpoint only (probe GETs excluded).
     pub fn chat_requests(&self) -> Vec<RecordedRequest> {
         self.requests()
             .into_iter()
@@ -171,7 +158,7 @@ impl MockServer {
 impl Drop for MockServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(self.addr); // unblock accept
+        let _ = TcpStream::connect(self.addr);
     }
 }
 

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Builds workers/lowk-embed-worker (llama.cpp `llama-server`, pinned tag) for the host target and
-# stages it as the Tauri sidecar `binaries/lowk-embed-worker-<target-triple>[.exe]` (externalBin of
-# tauri.bundle.conf.json), next to lowk-stt-worker. Needs git + CMake (Metal on macOS).
-#   LOWK_EMBED_VULKAN=1   Windows/Linux GPU build (Vulkan SDK)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"

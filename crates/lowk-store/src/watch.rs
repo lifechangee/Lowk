@@ -1,6 +1,3 @@
-//! Vault watcher: `notify` events are debounced, then reconciled with a scan
-//! (`Vault::rescan`), so editors that write via temp+rename, sync clients and
-//! post-sleep gaps all end in the same place. Our own mutations never report.
 use crate::util::err;
 use crate::vault::{Vault, SERVICE_DIR};
 use lowk_types::*;
@@ -8,22 +5,18 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-/// Keep alive to keep watching. Dropping stops the thread.
 pub struct VaultWatcher {
     _w: RecommendedWatcher,
     rx: Receiver<Vec<StoreChange>>,
 }
 
 impl VaultWatcher {
-    /// Batches of changes, one per debounce window.
     pub fn changes(&self) -> &Receiver<Vec<StoreChange>> {
         &self.rx
     }
 }
 
 impl Vault {
-    /// Watch the vault root. `debounce` is the quiet period before reconciling
-    /// (architecture: 1-2 s in the app; tests use less).
     pub fn watch(&self, debounce: Duration) -> Result<VaultWatcher> {
         let (ev_tx, ev_rx) = channel::<()>();
         let svc = self.root().join(SERVICE_DIR);
@@ -45,7 +38,6 @@ impl Vault {
                 if ev_rx.recv().is_err() {
                     return;
                 }
-                // wait for a quiet period
                 loop {
                     match ev_rx.recv_timeout(debounce) {
                         Ok(()) => continue,

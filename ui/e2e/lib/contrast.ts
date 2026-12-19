@@ -9,17 +9,11 @@ export interface ContrastIssue {
   rect: { x: number; y: number; w: number; h: number };
 }
 
-/**
- * Pixel-based WCAG contrast. Text is made transparent, the page is screenshotted (pure
- * background incl. blur/scrims/images), then each text box is compared with its computed colour
- * against the worst background pixels. Works over translucent overlays where DOM-only tools cannot.
- */
 export async function measureContrast(page: Page, rootSel: string, ignore: string[] = []): Promise<ContrastIssue[]> {
   const boxes = await page.evaluate(
     ({ rootSel, ignore }) => {
       const root = document.querySelector(rootSel) ?? document.body;
       const res: { sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] = [];
-      // a modal scrim dims everything behind it: only the dialog itself is measured then
       const modal = document.querySelector('[role=dialog]');
       for (const el of root.querySelectorAll('*')) {
         if (ignore.some((s) => el.closest(s))) continue;
@@ -36,14 +30,12 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
           for (const r of rg.getClientRects()) if (r.width > 1 && r.height > 1) u = u ? new DOMRect(Math.min(u.left, r.left), Math.min(u.top, r.top), Math.max(u.right, r.right) - Math.min(u.left, r.left), Math.max(u.bottom, r.bottom) - Math.min(u.top, r.top)) : r;
         }
         if (!u) continue;
-        // ellipsized text: only what fits in the element's own box is painted
         if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible') {
           const own = el.getBoundingClientRect();
           const l = Math.max(u.left, own.left), r = Math.min(u.right, own.right);
           if (r - l < 2) continue;
           u = new DOMRect(l, u.top, r - l, u.height);
         }
-        // clip by scrolling/hidden ancestors: text scrolled out of view is not on screen
         let clipped = false;
         for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
           const pc = getComputedStyle(p);
@@ -54,13 +46,11 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
           u = new DOMRect(l, t, r - l, b - t);
         }
         if (clipped) continue;
-        // effective alpha: element opacity chain
         let op = 1;
         for (let p: Element | null = el; p; p = p.parentElement) op *= Number(getComputedStyle(p).opacity);
         const m = cs.color.match(/[\d.]+/g)!.map(Number);
         const a = (m[3] ?? 1) * op;
         const cls = [...el.classList].filter((c) => !c.startsWith('svelte-'))[0];
-        // per-cell text colour (`[data-grad]`: gradient clipped to the glyphs): the colour at a pixel is the cell colour behind it
         let cells: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } | undefined;
         const ge = el.closest('[data-grad]');
         if (ge && !el.matches('.spk, .caret')) {
@@ -123,7 +113,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
           ratios.push((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05));
         }
         ratios.sort((p, q) => p - q);
-        const ratio = ratios[Math.floor(ratios.length * 0.1)]!; // 10th percentile: the bad patches decide
+        const ratio = ratios[Math.floor(ratios.length * 0.1)]!;
         const large = b.size >= 24 || (b.size >= 18.66 && b.weight >= 700);
         const need = large ? 3 : 4.5;
         if (ratio < need) out.push({ sel: b.sel, text: b.text, ratio: Math.round(ratio * 100) / 100, need, color: b.color, rect: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) } });

@@ -1,4 +1,3 @@
-//! Latency bookkeeping for the debug page: bounded sample windows with percentiles.
 use lowk_types::{now_mono_ns, MonoNs, Percentiles, Stream, StreamDiag, SttEvent, SttKind};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -6,7 +5,6 @@ use std::sync::Mutex;
 
 const WINDOW: usize = 2000;
 
-/// Last `WINDOW` samples (milliseconds).
 #[derive(Default)]
 pub struct Window(Mutex<VecDeque<u32>>);
 
@@ -24,7 +22,6 @@ impl Window {
     }
 }
 
-/// p50 / p95 / max of `v` (sorted in place; nearest-rank).
 pub fn percentiles(v: &mut [u32]) -> Percentiles {
     if v.is_empty() {
         return Percentiles::default();
@@ -39,14 +36,11 @@ pub fn percentiles(v: &mut [u32]) -> Percentiles {
     }
 }
 
-/// Shared by an engine's threads and read by `SttEngine::stats`.
 #[derive(Default)]
 pub struct StreamStats {
     pub emit_lag: Window,
     pub final_lag: Window,
-    /// End time (mono ns) of the newest frame pushed to the engine.
     pub pushed_ns: AtomicU64,
-    /// End time of the newest audio the engine has confirmed consuming.
     pub acked_ns: AtomicU64,
     pub restarts: AtomicU32,
     pub dropped_frames: AtomicU64,
@@ -59,7 +53,6 @@ impl StreamStats {
     pub fn note_acked(&self, end_ns: MonoNs) {
         self.acked_ns.fetch_max(end_ns, Ordering::Relaxed);
     }
-    /// Records the lag of an event that the engine is emitting now.
     pub fn note_event(&self, ev: &SttEvent) {
         self.note_acked(ev.t_audio_end_ns);
         let lag = (ev.t_emit_ns.saturating_sub(ev.t_audio_end_ns) / 1_000_000) as u32;
@@ -85,7 +78,6 @@ impl StreamStats {
     }
 }
 
-/// Mono-ns "now" in ms for log lines.
 pub fn now_ms() -> u64 {
     now_mono_ns() / 1_000_000
 }
@@ -108,7 +100,7 @@ mod tests {
         s.note_pushed(3_000_000_000);
         s.note_acked(1_000_000_000);
         assert_eq!(s.backlog_ms(), 2000);
-        s.note_acked(500_000_000); // never goes back
+        s.note_acked(500_000_000);
         assert_eq!(s.backlog_ms(), 2000);
     }
 }

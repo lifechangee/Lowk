@@ -1,23 +1,11 @@
-//! Pure geometry of a region grab: window frame (global top-left POINTS) -> display + source rect + output size.
-//! No OS calls, so Retina / multi-display / negative-origin / edge cases are unit-tested everywhere.
-//!
-//! The tone grid (4x3) maps cell (col,row) to the SAME fractional box of the overlay window, so the grab must
-//! keep that proportion: when the window hangs over a display edge only the visible part can be captured, and
-//! it is placed at its proportional offset inside the output (edge pixels replicated into the uncovered part)
-//! instead of being stretched over the whole output (which shifted every cell).
 use lowk_types::Rect;
 
-/// What to ask the capture API for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrabPlan {
-    /// Index into the display list passed to [`plan`].
     pub display: usize,
-    /// Source rect in POINTS relative to that display's top-left origin.
     pub src: Rect,
-    /// Pixels to request for `src` (the visible part).
     pub cap_w: u32,
     pub cap_h: u32,
-    /// Final output size and where the captured part sits inside it.
     pub out_w: u32,
     pub out_h: u32,
     pub off_x: u32,
@@ -35,7 +23,6 @@ fn inter(a: &Rect, b: &Rect) -> Option<Rect> {
     })
 }
 
-/// The display holding most of `rect` (ties: the first). `None` when it overlaps no display.
 pub fn pick_display(rect: &Rect, displays: &[Rect]) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
     for (i, d) in displays.iter().enumerate() {
@@ -49,7 +36,6 @@ pub fn pick_display(rect: &Rect, displays: &[Rect]) -> Option<usize> {
     best.map(|(i, _)| i)
 }
 
-/// Plan a grab of `rect` into an `out_w` x `out_h` bitmap. Falls back to the first display when `rect` is off-screen.
 pub fn plan(rect: &Rect, displays: &[Rect], out_w: u32, out_h: u32) -> Option<GrabPlan> {
     let (out_w, out_h) = (out_w.max(1), out_h.max(1));
     let rect = Rect {
@@ -91,7 +77,6 @@ pub fn plan(rect: &Rect, displays: &[Rect], out_w: u32, out_h: u32) -> Option<Gr
     })
 }
 
-/// Place the captured RGBA (`cap_w` x `cap_h`) into the output bitmap, replicating edge pixels into uncovered area.
 pub fn compose(p: &GrabPlan, cap: &[u8]) -> Vec<u8> {
     let (cw, ch) = (p.cap_w as usize, p.cap_h as usize);
     let mut out = Vec::with_capacity((p.out_w * p.out_h * 4) as usize);
@@ -106,12 +91,6 @@ pub fn compose(p: &GrabPlan, cap: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Like [`compose`], but built for the tone grid (`cols` x `rows` cells over the output): every cell is built from its
-/// ON-SCREEN pixels only. The captured part (`off_*`, `cap_*`) is the overlay clipped to the display, so
-/// - a cell fully on screen is copied;
-/// - a cell partly on screen is filled by repeating (tiling) its on-screen pixels over the missing part, so neither
-///   black from beyond the display nor one smeared edge column enters its average or its dark/light majority;
-/// - a cell fully off screen is a copy of the nearest on-screen cell (clamped column / row).
 pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<u8> {
     let (ow, oh) = (p.out_w as usize, p.out_h as usize);
     let (cw, ch) = (p.cap_w as usize, p.cap_h as usize);
@@ -121,7 +100,6 @@ pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<
     if cols == 0 || rows == 0 || ow < cols || oh < rows || cap.len() < cw * ch * 4 || cw == 0 || ch == 0 {
         return compose(p, cap);
     }
-    // Cell c spans pixels [c*ow/cols, (c+1)*ow/cols); the on-screen part of a span is its overlap with [ox0, ox1).
     let span = |c: usize, n: usize, size: usize| (c * size / n, (c + 1) * size / n);
     let clip = |(a, b): (usize, usize), lo: usize, hi: usize| (a.max(lo), b.min(hi));
     let has = |(a, b): (usize, usize)| b > a;
@@ -144,7 +122,7 @@ pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<
             let xs = span(c, cols, ow);
             let xv = clip(xs, ox0, ox1);
             if !has(xv) || !has(yv) {
-                continue; // off-screen cell: second pass
+                continue;
             }
             let (vw, vh) = (xv.1 - xv.0, yv.1 - yv.0);
             for y in ys.0..ys.1 {
@@ -152,7 +130,6 @@ pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<
                     let sx = if x >= xv.0 && x < xv.1 {
                         x
                     } else {
-                        // tile the on-screen part over the missing part
                         xv.0 + (x as isize - xv.0 as isize).rem_euclid(vw as isize) as usize
                     };
                     let sy = if y >= yv.0 && y < yv.1 {
@@ -179,7 +156,6 @@ pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<
             let (sxs, sys) = (span(cc, cols, ow), span(rr, rows, oh));
             for y in ys.0..ys.1 {
                 for x in xs.0..xs.1 {
-                    // same offset inside the cell, clamped to the source cell's size
                     let sx = (sxs.0 + (x - xs.0)).min(sxs.1 - 1);
                     let sy = (sys.0 + (y - ys.0)).min(sys.1 - 1);
                     let (o, i) = ((y * ow + x) * 4, (sy * ow + sx) * 4);
@@ -192,7 +168,6 @@ pub fn compose_cells(p: &GrabPlan, cap: &[u8], cols: usize, rows: usize) -> Vec<
     out
 }
 
-/// Pixels per point of a captured image of `px_w` pixels for a `pt_w`-wide source (Retina = 2).
 pub fn scale_of(px_w: u32, pt_w: f64) -> f64 {
     if pt_w <= 0.0 {
         1.0
@@ -201,8 +176,6 @@ pub fn scale_of(px_w: u32, pt_w: f64) -> f64 {
     }
 }
 
-/// Copy `h` rows of `w` RGBA pixels out of a buffer whose rows are `bytes_per_row` apart (CGImage rows are padded to
-/// 16/32/64 bytes). A tightly packed buffer is returned as is. `None` when the buffer is too short.
 pub fn unpad_rows(buf: &[u8], w: usize, h: usize, bytes_per_row: usize) -> Option<Vec<u8>> {
     let row = w.checked_mul(4)?;
     if bytes_per_row < row || h == 0 {
@@ -221,15 +194,12 @@ pub fn unpad_rows(buf: &[u8], w: usize, h: usize, bytes_per_row: usize) -> Optio
     Some(out)
 }
 
-/// Swap B and R in place (BGRA <-> RGBA).
 pub fn swap_rb(px: &mut [u8]) {
     for p in px.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
 }
 
-/// Resample RGBA `iw` x `ih` to `ow` x `oh`: a box average when shrinking (so one stray source pixel cannot decide a
-/// tone cell), nearest when enlarging. Channels are averaged in sRGB space, which is what the tone analysis expects.
 pub fn box_down(px: &[u8], iw: u32, ih: u32, ow: u32, oh: u32) -> Vec<u8> {
     let (iw, ih, ow, oh) = (iw as usize, ih as usize, ow as usize, oh as usize);
     let mut out = Vec::with_capacity(ow * oh * 4);
@@ -255,10 +225,6 @@ pub fn box_down(px: &[u8], iw: u32, ih: u32, ow: u32, oh: u32) -> Vec<u8> {
     out
 }
 
-/// Pixel size to request from ScreenCaptureKit for a `src_w` x `src_h` pt source rect so that the answer is at least
-/// `cap_w*ss` x `cap_h*ss`. The request MUST have the source's aspect ratio: SCK keeps the aspect of `sourceRect` and
-/// letterboxes the rest with black (top-anchored), so a 24x18 (4:3) request for a 600x384 pt window used to come back
-/// with the top ~85% filled and black below, which `box_down` then averaged in (lower tone rows dimmed to 0.5625).
 pub fn request_px(src_w: f64, src_h: f64, cap_w: u32, cap_h: u32, ss: u32) -> (u32, u32) {
     let (tw, th) = (f64::from(cap_w * ss), f64::from(cap_h * ss));
     if src_w <= 0.0 || src_h <= 0.0 {
@@ -271,7 +237,6 @@ pub fn request_px(src_w: f64, src_h: f64, cap_w: u32, cap_h: u32, ss: u32) -> (u
     )
 }
 
-/// Mean RGB of an RGBA bitmap (diagnostics).
 pub fn mean_rgb(px: &[u8]) -> [u8; 3] {
     let n = (px.len() / 4).max(1) as u64;
     let mut s = [0u64; 3];
@@ -283,7 +248,6 @@ pub fn mean_rgb(px: &[u8]) -> [u8; 3] {
     [(s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8]
 }
 
-/// What the last tone grab did (QA diagnostics; the sampler loop swallows errors, so this is the only trace).
 #[derive(Debug, Clone, Default)]
 pub struct GrabDiag {
     pub path: &'static str,
@@ -300,7 +264,6 @@ pub struct GrabDiag {
 }
 
 impl GrabDiag {
-    /// JSON for the qa channel.
     pub fn json(&self) -> String {
         let r = self.src_pts.map_or("null".to_string(), |r| {
             format!("{{\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}", r.x, r.y, r.w, r.h)
@@ -318,7 +281,6 @@ impl GrabDiag {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// What SCK does with a request whose aspect differs from the source: scale to fit, top-left anchored, black rest.
     fn sck_fit(src: &[u8], sw: usize, sh: usize, rw: usize, rh: usize) -> (Vec<u8>, usize, usize) {
         let k = (rw as f64 / sw as f64).min(rh as f64 / sh as f64);
         let (fw, fh) = (
@@ -336,7 +298,6 @@ mod tests {
         (out, rw, rh)
     }
 
-    /// A 600x384 pt window, top half yellow, bottom half navy (the harness backdrop), rendered at 1 px/pt.
     fn split_src() -> (Vec<u8>, usize, usize) {
         let (w, h) = (600usize, 384usize);
         let mut v = Vec::new();
@@ -353,7 +314,6 @@ mod tests {
     }
 
     fn row_means(px: &[u8], w: usize, h: usize) -> Vec<[u8; 3]> {
-        // 3 tone rows of an RGBA bitmap
         (0..3)
             .map(|r| {
                 let (y0, y1) = (r * h / 3, (r + 1) * h / 3);
@@ -373,7 +333,6 @@ mod tests {
 
     #[test]
     fn mismatched_aspect_request_letterboxes_and_dims_the_bottom_row() {
-        // The bug: ask 8x the 24x18 output for a 600x384 source -> black bars -> bottom row 0.5625 of the truth.
         let (src, sw, sh) = split_src();
         let (img, iw, ih) = sck_fit(&src, sw, sh, 192, 144);
         let px = box_down(&img, iw as u32, ih as u32, 24, 18);
@@ -402,7 +361,6 @@ mod tests {
 
     #[test]
     fn lower_rows_only_changes_reach_every_cell_through_padded_buffers() {
-        // frames where ONLY the lower two tone rows change; strides padded to 16/64/256 bytes
         let (w, h) = (24usize, 18usize);
         for pad in [0usize, 8, 40, 232] {
             let bpr = w * 4 + pad;
@@ -426,7 +384,6 @@ mod tests {
         }
     }
 
-    /// Local 4x3 mean (this crate does not depend on lowk-stealth; same math as `tone::cell_means`).
     fn lowk_stealth_free_cell_means(px: &[u8], w: usize, h: usize) -> Vec<[u8; 3]> {
         (0..12)
             .map(|i| {
@@ -450,7 +407,6 @@ mod tests {
         Rect { x, y, w, h }
     }
     fn two() -> Vec<Rect> {
-        // primary 1440x900 and a second one to the LEFT and slightly UP (negative origin in top-left space)
         vec![r(0.0, 0.0, 1440.0, 900.0), r(-1920.0, -180.0, 1920.0, 1080.0)]
     }
 
@@ -477,7 +433,6 @@ mod tests {
 
     #[test]
     fn most_area_wins_straddling_two_displays() {
-        // 600 wide: 100 on the primary, 500 on the left display
         let p = plan(&r(-500.0, 0.0, 600.0, 300.0), &two(), 24, 18).unwrap();
         assert_eq!(p.display, 1);
         assert_eq!((p.off_x, p.cap_w), (0, 20));
@@ -527,7 +482,6 @@ mod tests {
         assert_eq!(reds, vec![10, 10, 20, 20]);
     }
 
-    /// Output 48x32 bitmap, 12x8 cells of 4x4 px; `cap` coloured by column so every cell's source is identifiable.
     fn cells_plan(off_x: u32, cap_w: u32, off_y: u32, cap_h: u32) -> (GrabPlan, Vec<u8>) {
         let p = GrabPlan {
             display: 0,
@@ -542,7 +496,6 @@ mod tests {
         let mut cap = Vec::new();
         for y in 0..cap_h {
             for x in 0..cap_w {
-                // red = on-screen x (global px), green = on-screen y, blue = 7 (never black)
                 cap.extend_from_slice(&[(off_x + x) as u8 * 5 + 1, (off_y + y) as u8 * 7 + 1, 7, 255]);
             }
         }
@@ -557,7 +510,6 @@ mod tests {
 
     #[test]
     fn partly_off_screen_cell_uses_only_its_on_screen_pixels() {
-        // overlay hangs over the left edge: cell column 1 spans px 4..8, only 6..8 are on screen
         let (p, cap) = cells_plan(6, 42, 0, 32);
         let out = compose_cells(&p, &cap, 12, 8);
         for y in 0..32usize {
@@ -575,7 +527,6 @@ mod tests {
 
     #[test]
     fn fully_off_screen_cells_inherit_the_nearest_on_screen_cell() {
-        // 10 px hang over the left edge: cells 0 and 1 (px 0..8) are off screen, cell 2 (8..12) is partly on screen
         let (p, cap) = cells_plan(10, 38, 0, 32);
         let out = compose_cells(&p, &cap, 12, 8);
         let cell = |c: usize, r: usize| -> Vec<u8> {
@@ -598,15 +549,12 @@ mod tests {
         let out = compose_cells(&p, &cap, 12, 8);
         assert!(out.chunks_exact(4).all(|px| px[2] == 7), "no black anywhere");
         let at = |x: usize, y: usize| out[(y * 48 + x) * 4..(y * 48 + x) * 4 + 3].to_vec();
-        // last visible cell column is 7 (px 28..32, on screen up to 30), last visible row is 4 (px 16..20)
         assert_eq!(at(44, 17), at(28, 17));
         assert_eq!(at(45, 29), at(29, 17));
     }
 
     #[test]
     fn border_cell_at_the_edge_keeps_its_majority_side() {
-        // 2 px of a 4 px cell are on screen: left px light, right px dark -> after tiling the cell is half/half,
-        // never grey-averaged with black
         let p = GrabPlan {
             display: 0,
             src: r(0.0, 0.0, 1.0, 1.0),
@@ -635,7 +583,6 @@ mod tests {
 
     #[test]
     fn dark_left_stays_left_wherever_the_window_is() {
-        // Backdrop: x < 700 dark, else light. After any move, output column c must sample the point under cell c.
         let disp = [r(0.0, 0.0, 1440.0, 900.0)];
         for x in [-100.0, 0.0, 300.0, 500.0, 650.0, 1000.0, 1200.0] {
             let rect = r(x, 300.0, 400.0, 300.0);
@@ -672,7 +619,6 @@ mod tests {
 
     #[test]
     fn unpad_removes_row_padding() {
-        // 3 px wide, rows padded to 16 bytes: a wrong stride would smear colours into the next row
         let mut buf = Vec::new();
         for y in 0..2u8 {
             for x in 0..3u8 {
@@ -699,7 +645,6 @@ mod tests {
 
     #[test]
     fn box_down_keeps_left_right_split_at_retina_sizes() {
-        // 1200x768 px (a 600x384 pt overlay at 2x): left half black, right half white -> 24x18 keeps the split
         let img = scene(
             1200,
             768,
@@ -742,7 +687,6 @@ mod tests {
 
     #[test]
     fn full_pipeline_quadrants_through_plan_and_compose() {
-        // backdrop: navy | red over yellow | teal on a 1440x900 display, window straddling the middle
         let disp = [r(0.0, 0.0, 1440.0, 900.0)];
         let win = r(420.0, 258.0, 600.0, 384.0);
         let colour = |px: f64, py: f64| match (px < 720.0, py < 450.0) {

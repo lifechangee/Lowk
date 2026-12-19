@@ -1,4 +1,3 @@
-// OS-specific wording: one place for the strings that name a platform feature (key store, file manager, shortcuts).
 import { api } from './api';
 import { tm } from './i18n';
 import type { MKey } from './i18n';

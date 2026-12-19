@@ -1,5 +1,4 @@
 <script lang="ts">
-  // A call page whose file is gone (deleted outside Lowk, vault moved), or could not be read: a clear state with a way back.
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { tm } from '../i18n';

@@ -1,6 +1,3 @@
-//! Host side of the sidecar protocol: a worker process that
-//! owns the model; PCM goes in as length-prefixed binary frames, events come back as JSON
-//! lines. A crashed or hung worker is restarted without touching the session.
 use crate::diag::StreamStats;
 use crate::{SttConfig, SttEngine};
 use lowk_types::*;
@@ -17,9 +14,9 @@ pub const KIND_AUDIO: u8 = 1;
 pub const KIND_CONTROL: u8 = 2;
 pub const KIND_UTTERANCE: u8 = 3;
 
-/// Worker restarts before the engine gives up (and reports a non-recoverable error).
+const UTTERANCE_IDS_PER_WORKER_RUN: u64 = 1_000_000;
+
 const MAX_RESTARTS: u32 = 3;
-/// 20 s of 20 ms frames.
 const QUEUE_FRAMES: usize = 1000;
 const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
 const STOP_SLACK: Duration = Duration::from_secs(3);
@@ -32,7 +29,6 @@ pub fn stop_grace(backlog_ms: u32) -> Duration {
 pub struct SidecarSpec {
     pub exe: PathBuf,
     pub args: Vec<String>,
-    /// `nice` increment on unix (background correction runs at low priority).
     pub nice: i32,
 }
 
@@ -75,8 +71,6 @@ pub fn spawn_worker(spec: &SidecarSpec) -> std::io::Result<Child> {
                 nice(n);
                 #[cfg(target_os = "macos")]
                 {
-                    // PRIO_DARWIN_PROCESS / PRIO_DARWIN_BG: background QoS (efficiency cores,
-                    // throttled I/O) so the correction worker never competes with live streams.
                     setpriority(4, 0, 0x1000);
                 }
                 #[cfg(not(target_os = "macos"))]
@@ -88,9 +82,6 @@ pub fn spawn_worker(spec: &SidecarSpec) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
-/// One line per worker start: which compute backend the model landed on. A CPU run on a machine that
-/// should have a GPU (Windows builds ship Vulkan) is called out explicitly: it is the first thing to check
-/// when the live text lags.
 pub fn backend_note(backend: &str) -> (bool, String) {
     if backend_is_cpu(backend) {
         (
@@ -117,7 +108,6 @@ fn log_backend(stream: Stream, backend: &str) {
 const STDERR_TAIL_LINES: usize = 20;
 pub use lowk_platform::process::{tail_text, StderrTail};
 
-/// Drains a child's stderr into the debug log (never into user-visible errors) and returns its tail.
 pub fn drain_stderr(child: &mut Child, tag: &'static str) -> StderrTail {
     match child.stderr.take() {
         Some(e) => lowk_platform::process::tail_stderr(
@@ -131,7 +121,6 @@ pub fn drain_stderr(child: &mut Child, tag: &'static str) -> StderrTail {
     }
 }
 
-/// Pass-through reader that also writes each stderr line to the debug log.
 struct LogLines<R: BufRead> {
     inner: R,
     tag: &'static str,
@@ -159,7 +148,6 @@ struct Shared {
     utt_base: AtomicU64,
     ready: AtomicBool,
     alive: AtomicBool,
-    /// Compute backend the worker reported in its `ready` event (empty until then).
     backend: Mutex<Option<String>>,
     child: Mutex<Option<Child>>,
     stop_requested: AtomicBool,
@@ -187,7 +175,6 @@ pub struct SidecarEngine {
     sink: Option<Arc<dyn SttSink>>,
     ready_timeout: Duration,
     stop_deadline: Option<Duration>,
-    /// Extra args appended after the spec args (language etc. from `SttConfig`).
     lang_arg: Mutex<Option<String>>,
 }
 
@@ -217,11 +204,9 @@ impl SidecarEngine {
     }
 }
 
-/// How long a worker may take to report `ready` before the start is declared failed.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl SidecarEngine {
-    /// Overrides the readiness deadline ([`READY_TIMEOUT`]); tests use a short one.
     pub fn with_ready_timeout(mut self, d: Duration) -> Self {
         self.ready_timeout = d;
         self
@@ -234,9 +219,8 @@ impl SidecarEngine {
     }
 }
 
-/// `["ru","en"]` -> `auto`; `["ru"]` -> `ru-RU`; `["pl"]` -> `pl-PL`.
 pub fn worker_lang(langs: &[LangTag]) -> String {
-    lowk_types::langpolicy::decoder_lang(langs)
+    lowk_types::langselect::decoder_lang(langs)
 }
 
 impl SttEngine for SidecarEngine {
@@ -352,7 +336,6 @@ fn parse_event(v: &serde_json::Value, stream: Stream, base: u64) -> Option<SttEv
     if v["ev"] != "stt" {
         return None;
     }
-    // S1: a token boundary inside a multi-byte letter must never reach the transcript as «�».
     let text = lowk_types::text::clean_speech(v["text"].as_str()?);
     if text.is_empty() {
         return None;
@@ -496,7 +479,6 @@ fn supervise(
             let _ = reader.join();
             return;
         }
-        // crashed or hung up
         let exit = if timed_out {
             kill_child(&sh)
         } else {
@@ -510,7 +492,6 @@ fn supervise(
         } else {
             exit.and_then(|st| lowk_platform::process::exit_cause(&st))
         };
-        // A missing instruction set or a model that never loads does not heal by restarting.
         let recoverable = cause.is_none() && restarts <= MAX_RESTARTS;
         tracing::warn!(
             ?stream,
@@ -532,7 +513,6 @@ fn supervise(
             code: cause,
         });
         if !recoverable {
-            // keep draining so push() never blocks, until stop
             while let Ok(m) = rx.recv() {
                 if matches!(m, Out::Stop) {
                     break;
@@ -540,9 +520,9 @@ fn supervise(
             }
             return;
         }
-        sh.utt_base.fetch_add(1_000_000, Ordering::Relaxed);
+        sh.utt_base
+            .fetch_add(UTTERANCE_IDS_PER_WORKER_RUN, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(500));
-        // audio queued while the worker was down is stale: drop it
         let mut stop = false;
         while let Ok(m) = rx.try_recv() {
             if matches!(m, Out::Stop) {
@@ -589,8 +569,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fake_worker_events_and_restart() {
-        // A shell "worker": prints ready, one partial and one final per run, then exits
-        // when stdin closes. The first run exits at once (crash) so the host must restart.
         let dir = std::env::temp_dir().join(format!("lowk-sidecar-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let marker = dir.join("ran");
@@ -647,7 +625,6 @@ mod tests {
         let evs = sink.events.lock().unwrap().clone();
         assert_eq!(evs.len(), 2, "events: {evs:?}");
         assert_eq!(evs[1].kind, SttKind::Final);
-        // utterance ids after a restart live in a new range
         assert!(evs[0].utt >= 1_000_000);
         assert_eq!(sink.errors.lock().unwrap().len(), 1);
         assert!(sink.errors.lock().unwrap()[0].recoverable);
@@ -657,8 +634,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn not_ready_while_the_worker_loads_and_audio_is_queued() {
-        // A shell "worker" that needs 1.2 s to load: not ready until then; the audio pushed
-        // meanwhile is still delivered afterwards (it waits in the pipe, nothing is dropped).
         let dir = std::env::temp_dir().join(format!("lowk-sidecar-load-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("w.sh");

@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Stealth capture-probe regression against the REAL Lowk app (macOS, debug build).
-#
-#   tools/stealth-probe/run-app.sh [outdir]
-#
-# Builds the UI and the app (embedded assets), launches it in probe mode
-# (LOWK_PROBE=1: overlay = solid magenta page, main = solid green page; LOWK_PROBE_CTL: scenario
-# control file), drives the capture-exclusion scenarios and captures the
-# screen four ways per scenario. Needs Screen Recording for the terminal / host app.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-$(mktemp -d)}"
@@ -27,8 +19,8 @@ sleep 4
 front() { osascript -e 'tell application "System Events" to set frontmost of first process whose name is "lowk" to true' >/dev/null 2>&1; sleep 0.6; }
 ctl() { echo "$1" >> "$CTL"; sleep "${2:-0.8}"; case "$1" in main-show) front;; esac; }
 FAILS=0
-check() { # label expectation
-  [ "${2#*main=visible}" != "$2" ] && front   # the real app must be frontmost, or other windows cover the green page
+check() {
+  [ "${2#*main=visible}" != "$2" ] && front
   if "$OUT/probe" "$OUT" "$1" --app lowk --expect "$2" > "$OUT/$1.txt" 2>&1; then
     echo "PASS  $1  ($2)"
   else

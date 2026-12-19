@@ -1,4 +1,3 @@
-//! Shared application state managed by Tauri (`State<'_, AppState>`).
 use crate::emitter::UiEmitter;
 use lowk_input::InputManager;
 use lowk_session::Session;
@@ -15,9 +14,6 @@ use tauri::AppHandle;
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// One worker thread that runs UI-side effects (window show/hide, visibility)
-/// strictly in order, off every event-producing thread. This keeps session and
-/// input threads from ever blocking on the main thread while holding locks.
 pub struct Driver {
     tx: Sender<Job>,
 }
@@ -42,7 +38,6 @@ impl Driver {
 
 pub type Shared = Arc<AppState>;
 
-/// Overlay geometry at the start of a resize drag.
 #[derive(Clone, Copy, Debug)]
 pub struct ResizeStart {
     pub size: (f64, f64),
@@ -58,55 +53,55 @@ pub struct AppState {
     pub emitter: Arc<UiEmitter>,
     pub driver: Driver,
     pub stealth: OnceLock<Arc<Stealth>>,
-    /// The adaptive-scrim sampler; empty (and never constructed) while the setting is off.
     pub tone: SamplerSlot,
     pub binds_report: Mutex<BindReport>,
     pub applied_binds: Mutex<Vec<BindSpec>>,
     pub drag_origin: Mutex<Option<(f64, f64)>>,
-    /// Bottom-edge / corner resize of the overlay: its size (logical points) and top-left origin when the press began.
     pub resize_origin: Mutex<Option<ResizeStart>>,
-    /// G2: pointer-drag origin of the pill window.
     pub pill_drag_origin: Mutex<Option<(f64, f64)>>,
-    /// G6: generation counter that debounces the click-hold key (a quick Ctrl+C is not a hold).
-    /// 1 while the ⌥ magnet moves the pill (so its release is routed to the pill).
     pub pill_moving: std::sync::atomic::AtomicU8,
     pub hover_gen: std::sync::atomic::AtomicU64,
-    /// Template chosen in the overlay chip (per run, not persisted).
     pub template: Mutex<String>,
-    /// The user hid the overlay by hand (ToggleOverlay) during this recording.
     pub overlay_user_hidden: AtomicBool,
-    /// Speech engines (local sidecar + cloud) and the running model download, if any.
     pub engines: Arc<lowk_stt::EngineRegistry>,
-    /// The model download in flight (one at a time) and the signal that it ended.
     pub install: Mutex<Option<crate::engines::ActiveInstall>>,
     pub install_ended: parking_lot::Condvar,
-    /// G7: screenshots waiting for the next Ask (in memory only).
     pub shots: Arc<crate::commands::capture::ShotQueue>,
-    /// Documents environment (settings, event sink, keys, model store) and the per-vault services.
     pub env: crate::m2::Env,
     pub m2: RwLock<Option<Arc<crate::m2::Services>>>,
-    /// The open vault's index, shared with the session's retriever.
     pub index_slot: Arc<RwLock<Option<lowk_index::Index>>>,
     watcher_stop: Mutex<Option<Arc<AtomicBool>>>,
     open_vault_lock: Mutex<()>,
-    /// Calls finished after a crash that the user has not been told about yet (`recovered_take`).
     recovered: Mutex<Vec<RecoveredCall>>,
 }
 
+pub struct AppStateInit {
+    pub app: AppHandle,
+    pub settings: Arc<FileSettingsStore>,
+    pub vault: Arc<RwLock<Option<Vault>>>,
+    pub session: Arc<Session>,
+    pub input: InputManager,
+    pub emitter: Arc<UiEmitter>,
+    pub engines: Arc<lowk_stt::EngineRegistry>,
+    pub env: crate::m2::Env,
+    pub index_slot: Arc<RwLock<Option<lowk_index::Index>>>,
+    pub shots: Arc<crate::commands::capture::ShotQueue>,
+}
+
 impl AppState {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        app: AppHandle,
-        settings: Arc<FileSettingsStore>,
-        vault: Arc<RwLock<Option<Vault>>>,
-        session: Arc<Session>,
-        input: InputManager,
-        emitter: Arc<UiEmitter>,
-        engines: Arc<lowk_stt::EngineRegistry>,
-        env: crate::m2::Env,
-        index_slot: Arc<RwLock<Option<lowk_index::Index>>>,
-        shots: Arc<crate::commands::capture::ShotQueue>,
-    ) -> Self {
+    pub fn new(init: AppStateInit) -> Self {
+        let AppStateInit {
+            app,
+            settings,
+            vault,
+            session,
+            input,
+            emitter,
+            engines,
+            env,
+            index_slot,
+            shots,
+        } = init;
         let template = settings.get().llm.default_template;
         Self {
             app,
@@ -153,9 +148,6 @@ impl AppState {
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))
     }
 
-    /// Pre-connects what the first Ask needs, in the background: the LLM provider connection (TLS)
-    /// and the local query embedder. Sends no user data. Called at app start, when a recording
-    /// starts and when a new key is saved.
     pub fn spawn_ask_warmup(&self, folder: Option<FolderRef>) {
         if std::env::var_os("LOWK_NO_WARMUP").is_some() {
             return;
@@ -172,7 +164,6 @@ impl AppState {
             });
     }
 
-    /// The services of the open vault (documents, index, summary); opens the configured vault on first use.
     pub fn svc(&self) -> Result<Arc<crate::m2::Services>> {
         if let Some(s) = self.m2.read().clone() {
             return Ok(s);
@@ -184,7 +175,6 @@ impl AppState {
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))
     }
 
-    /// The calls recovered after a crash, once: the next call returns nothing until another recovery.
     pub fn recovered_take(&self) -> Vec<RecoveredCall> {
         std::mem::take(&mut *self.recovered.lock())
     }
@@ -194,8 +184,6 @@ impl AppState {
         self.emitter.emit(ev);
     }
 
-    /// Open the vault at `path` (default: `settings.vault.path`) and start
-    /// watching it. Persists a non-default path back to the settings.
     pub fn open_vault(&self, path: Option<String>) -> Result<VaultInfo> {
         let want = path.unwrap_or_else(|| self.settings.get().vault.path);
         let dir = resolve_vault_path(&want)?;
@@ -212,8 +200,6 @@ impl AppState {
             });
         }
         let vault = Vault::open(&dir)?;
-        // A call left in the recording state by a crash / kill must not stay «идёт запись» forever.
-        // Never while a session is running: a re-open of the same vault would finish the live call.
         if self.session.state().phase == SessionPhase::Idle {
             match vault.reconcile_recordings() {
                 Ok(done) if !done.is_empty() => {
@@ -239,7 +225,6 @@ impl AppState {
                 *self.m2.write() = Some(svc);
             }
             Err(e) => {
-                // never a silent fallback: search and documents report this error
                 tracing::error!(?e, "index services could not start");
                 *self.index_slot.write() = None;
                 *self.m2.write() = None;
@@ -277,7 +262,6 @@ impl AppState {
     }
 }
 
-/// Add recovered calls to the not-yet-announced list (a call is announced once, also when the vault is re-opened).
 pub(crate) fn queue_recovered(queue: &mut Vec<RecoveredCall>, new: Vec<RecoveredCall>) {
     for r in new {
         if !queue.iter().any(|q| q.id == r.id) {
@@ -286,8 +270,6 @@ pub(crate) fn queue_recovered(queue: &mut Vec<RecoveredCall>, new: Vec<Recovered
     }
 }
 
-/// Settings store the commands see (read-only filtered view for the overlay is
-/// not needed: the overlay capability only grants `settings_get`).
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("LOWK_DATA_DIR") {
         return Ok(PathBuf::from(p));

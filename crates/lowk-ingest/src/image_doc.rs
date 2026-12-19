@@ -1,5 +1,3 @@
-//! Images (PNG/JPEG/HEIC/WebP/TIFF): OCR text plus the pixel size. No OCR engine or OCR switched
-//! off is an error (`OcrFailed`), an image with no recognizable text is `DocEmpty`.
 use crate::md::{alnum_count, sanitize, tidy, warn};
 use crate::ocr::{languages_or_default, Ocr};
 use crate::Progress;
@@ -26,7 +24,6 @@ pub fn convert(
         return Err(crate::ocr::unavailable());
     }
     progress.report(0, 1)?;
-    // pixel size when the `image` crate can read the header (HEIC cannot; that is fine)
     let dims = image::ImageReader::open(path)
         .ok()
         .and_then(|r| r.with_guessed_format().ok())

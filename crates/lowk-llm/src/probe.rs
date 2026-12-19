@@ -1,6 +1,3 @@
-//! Latency probe: picks the fastest upstream OpenRouter provider for the pinned model
-//! (`llm.pinned_provider`), measured as in the early LLM research (A1.4): time to the first
-//! content token of a tiny streamed request with the provider forced and no fallbacks.
 use crate::client::OpenAiClient;
 use crate::config::{ChatOptions, LlmConfig, ProviderKind};
 use crate::ledger::ChatLedger;
@@ -10,9 +7,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProbeSample {
-    /// Slug usable in `provider.order`.
     pub provider: String,
-    /// Best of the runs; `None` = every run failed.
     pub ttft_ms: Option<u32>,
     pub error: Option<String>,
 }
@@ -20,7 +15,6 @@ pub struct ProbeSample {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProbeResult {
     pub model: String,
-    /// Fastest provider (smallest best-of-N TTFT).
     pub best: String,
     pub samples: Vec<ProbeSample>,
 }
@@ -39,7 +33,6 @@ impl Default for ProbeOptions {
     }
 }
 
-/// Providers that serve `model` according to `/models/{id}/endpoints`.
 pub fn list_providers(client: &OpenAiClient, model: &str) -> Result<Vec<String>> {
     let v = client.get_json(&format!("models/{model}/endpoints"))?;
     let eps = v
@@ -95,7 +88,6 @@ pub fn probe_fastest_provider(
         if !should_continue() {
             return Err(AppError::new(ErrorCode::LlmCancelled));
         }
-        // One client per provider: the pin lives in the profile, no fallback, no retries.
         let mut c = cfg.clone();
         c.model = model.to_string();
         c.pinned_provider = Some(p.clone());

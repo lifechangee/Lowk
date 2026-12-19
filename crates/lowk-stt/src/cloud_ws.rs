@@ -1,4 +1,3 @@
-//! WebSocket runtime of the cloud engines (rustls + the pure-Rust graviola crypto provider).
 use super::{deepgram_url, descriptor, resolve_key, Parser, Vendor, SONIOX_MODEL, SONIOX_URL};
 use crate::diag::StreamStats;
 use crate::sidecar::pcm_i16;
@@ -16,9 +15,6 @@ use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
 const POLL: Duration = Duration::from_millis(20);
 const MAX_RECONNECTS: u32 = 3;
-// ---------------------------------------------------------------------------------------
-// Engine
-// ---------------------------------------------------------------------------------------
 
 enum Out {
     Audio(MonoNs, Vec<f32>),
@@ -75,7 +71,6 @@ fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, S
         );
     }
     let host = req.uri().host().ok_or("no host")?.to_owned();
-    // direct, HTTP CONNECT or SOCKS5 per the system / manual proxy settings, read on every connect
     let tcp = lowk_platform::proxy::connect(
         &host,
         req.uri().port_u16().unwrap_or(443),
@@ -108,7 +103,6 @@ impl CloudEngine {
     }
 }
 
-/// Soniox start message: the call's languages become `language_hints`.
 pub(crate) fn soniox_config(key: &str, langs: &[LangTag]) -> serde_json::Value {
     let hints: Vec<&str> = langs.iter().map(String::as_str).collect();
     json!({
@@ -161,7 +155,6 @@ fn is_timeout(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
 }
 
-/// Reads whatever is available; returns false when the socket is closed.
 fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, err_msg: &mut Option<String>) -> bool {
     loop {
         match c.ws.read() {
@@ -246,7 +239,6 @@ fn run(
                     }
                     buf.clear();
                     pcm_i16(&pcm, &mut buf);
-                    // coalesce whatever is already queued
                     while let Ok(Out::Audio(_, more)) = rx.try_recv() {
                         pcm_i16(&more, &mut buf);
                     }
@@ -264,7 +256,6 @@ fn run(
                     let _ = conn.ws.send(Message::text(m.to_string()));
                 }
                 Ok(Out::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                    // end of audio, then collect the trailing results
                     let _ = match vendor {
                         Vendor::Soniox => conn.ws.send(Message::text("")),
                         Vendor::Deepgram => conn
@@ -295,14 +286,12 @@ fn run(
                 break;
             }
         }
-        // connection lost (or vendor error)
         utt_base += 1_000_000;
         for ev in conn.parser.flush(now_mono_ns()) {
             sink.emit(ev);
         }
         reconnects += 1;
         stats.restarts.store(reconnects, Ordering::Relaxed);
-        // 4xx from the vendor (bad key, no balance, bad request) will not fix itself
         let fatal = err_msg
             .as_deref()
             .is_some_and(|m| m.starts_with("40") || m.contains("HTTP error: 40"));
@@ -427,10 +416,8 @@ mod proxy_tests {
     };
     use std::net::TcpListener;
 
-    /// The manual proxy is process-wide: these tests take turns.
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// A plain `ws://` server that greets every client with "hello".
     fn ws_server() -> std::net::SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
@@ -446,8 +433,6 @@ mod proxy_tests {
         addr
     }
 
-    /// The streaming-STT dial (Deepgram / Soniox) goes through the system / manual proxy, HTTP CONNECT
-    /// and SOCKS5, is re-read per connection, and never proxies loopback.
     #[test]
     fn websocket_stt_connects_through_the_proxy() {
         let _g = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -461,7 +446,6 @@ mod proxy_tests {
             };
             assert_eq!(t.as_str(), "hello");
             assert_eq!(p.seen(), vec!["stt.mock.test:4443".to_string()], "{kind:?}");
-            // loopback bypasses the proxy even though one is configured
             let mut ws = connect(&format!("ws://{backend}/x"), None).unwrap();
             assert!(matches!(ws.read().unwrap(), Message::Text(_)));
             assert_eq!(p.seen().len(), 1, "{kind:?}: loopback went direct");
@@ -469,7 +453,6 @@ mod proxy_tests {
         assert!(proxy::set_manual(""));
     }
 
-    /// Model downloads (resumable `.part` requests) go through the proxy too.
     #[test]
     fn model_download_goes_through_the_proxy() {
         let _g = TURN.lock().unwrap_or_else(|e| e.into_inner());

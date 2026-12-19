@@ -1,5 +1,3 @@
-// In-memory backend used in a plain browser (vite dev, tests) and as the stand-in
-// for every command the backend has not wired yet. Mutations are real within the page's life.
 import type { AboutInfo, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
@@ -7,7 +5,6 @@ import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, ma
 import { CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
-/** QA switches (browser mock only): `?summary=hold|nokey|offline`, `?embedder=missing|building|off|fail|hold`, `?docs=hold`, `?empty=1`, `?warnmb=1`. */
 const qp = (name: string): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
 const appErr = (code: AppError['code']): CommandError => new CommandError({ code, params: {}, detail: null });
 type Searchable = { kind: ChunkKind; text: string; source: SourceRef; folder: FolderMeta | null; when: string; tags: string[]; id: string };
@@ -15,11 +12,9 @@ const docUlid = (n: number): string => `01JC8Z3K6Q9X2M4N7R5T0V${String(n).padSta
 
 export class MockBackend implements Backend {
   readonly isMock: boolean = true;
-  /** QA switch: `?os=windows|macos` picks the platform variant (default: from the user agent). */
   #os: Os = ((): Os => { const o = qp('os'); return o === 'windows' || o === 'macos' || o === 'linux' ? o : detectOs(); })();
   #now = Date.now();
   #folders: FolderMeta[] = makeFolders();
-  /** Folders in the Trash (their calls keep `deleted: true`, their documents too). */
   #trashedFolders: Array<{ meta: FolderMeta; at: string; calls: string[]; docs: string[] }> = [];
   #calls: CallMeta[] = makeCalls(this.#now);
   #details = new Map<string, CallDetail>();
@@ -31,7 +26,6 @@ export class MockBackend implements Backend {
   #live = new Set<(l: LiveLine) => void>();
   #liveTimer: ReturnType<typeof setInterval> | null = null;
   #session: SessionState = { phase: 'idle', call: null, demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false };
-  // ---- documents, search, summary ----
   #documents: Document[] = makeDocuments(this.#now);
   #docMds = new Map<string, string>();
   #docSubs = new Set<(p: IngestProgress) => void>();
@@ -57,7 +51,6 @@ export class MockBackend implements Backend {
       ui: { language: 'auto', font_px: 14 },
       onboarding: { step: Number(qp('step') ?? 0), done: !fresh, recording_notice_ack: !fresh || qp('ack') !== null, tour_done: !fresh },
       vault: { path: '~/Documents/Lowk', unsorted_dir: 'Unsorted', trash_dir: 'Trash' },
-      // ?src=system mirrors the real backend's fresh default (no default_source stored yet) for the QA suite.
       audio: { default_source: typeof location !== 'undefined' && /[?&]src=system\b/.test(location.search) ? null : { kind: 'app', id: 'us.zoom.xos' }, last_source: qp('last') === 'app' ? { kind: 'app', id: 'com.spotify.client' } : null, aec: 'auto', keep_audio: false },
       stt: { engine: 'whisper-large-v3-turbo', languages: ['ru', 'en'], cloud_vendor: 'soniox' },
       llm: { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4.1-flash-1017', reasoning: false, data_collection_deny: true, default_template: 'brief', summary_model: 'deepseek/deepseek-v4.1-flash-1017', pinned_provider: 'DeepInfra', local_base_url: '', local_model: '', vision_model: 'anthropic/claude-haiku-5.5', local_vision_model: '', ask_context_tokens: 0 },
@@ -90,8 +83,6 @@ export class MockBackend implements Backend {
   }
   async settingsGet(): Promise<Settings> { await delay(); return structuredClone(this.#settings); }
 
-  // Updater. `?update=` picks the scenario: (none) = this build has no signing key; idle = up to date; available;
-  // offline = the check fails; badsig = the download fails the signature check; recording = a recording is running.
   #upd: UpdateStatus = (() => {
     const mode = qp('update');
     const base: UpdateStatus = { enabled: !!mode, current: '0.1.0', phase: 'idle', available: null, downloaded: 0, total: null, error: null, restart_pending: false, blocked_by_recording: false, last_checked: null };
@@ -156,7 +147,6 @@ export class MockBackend implements Backend {
     if (!meta) return null;
     return { meta, instructions: this.#instructions.get(key) ?? '' };
   }
-  /** QA hook: `?recovered=1` simulates a call finished after a crash (announced once). */
   #recoveredShown = false;
   async recoveredTake(): Promise<RecoveredCall[]> {
     if (this.#recoveredShown || qp('recovered') === null) return [];
@@ -170,7 +160,6 @@ export class MockBackend implements Backend {
     let d = this.#details.get(id);
     const scenario = this.#callScenario();
     if (!d) { d = makeDetail(meta, scenario); this.#details.set(id, d); }
-    // `?callScenario=assist` shows the call as a finished Assist call: its summary (main points) is already there.
     const summarized = this.#summaries.has(id) || ((scenario === 'assist' || scenario === 'run') && !!d.summary);
     return { ...structuredClone(d), meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
   }
@@ -245,7 +234,6 @@ export class MockBackend implements Backend {
   }
 
   async sourceList(): Promise<SourceInfo[]> {
-    // ?apps=none mirrors a machine where nothing plays audio right now.
     if (typeof location !== 'undefined' && /[?&]apps=none\b/.test(location.search)) return [];
     const app = (id: string, name: string, producing: boolean, pid: number): SourceInfo => ({ id, name, bundle_id: id, pid, icon_png_b64: null, producing_audio: producing, kind: 'app' });
     return [app('us.zoom.xos', 'Zoom', true, 4121), app('com.spotify.client', 'Spotify', true, 3310)];
@@ -266,7 +254,6 @@ export class MockBackend implements Backend {
   #engineInstalled = new Set<string>();
   #engineSubs = new Set<(p: EngineProgress) => void>();
   #installCancel = false;
-  /** QA hook: `?cpu=1` makes the mock worker report the CPU backend (GPU expected). */
   async sttDiagnostics(): Promise<SttDiagnostics | null> {
     const cpu = typeof location !== 'undefined' && /[?&]cpu=1\b/.test(location.search);
     const p = { samples: 0, p50_ms: 0, p95_ms: 0, max_ms: 0 };
@@ -280,7 +267,6 @@ export class MockBackend implements Backend {
       recommended: d.id === 'whisper-large-v3-turbo',
       needs_key: d.kind === 'cloud',
       license_url: 'https://openmdw.ai/license/1-1/',
-      // Like the backend: the correction model counts only while it is missing (an install brings it too).
       extra_mb: d.id === 'whisper-large-v3-turbo' && !this.#engineInstalled.has(d.id) ? 620 : 0,
       installing: qp('needed') === 'downloading' && d.id === 'whisper-large-v3-turbo' ? { engine: d.id, file: 'model.gguf', phase: 'downloading' as const, done_bytes: 580 * 1048576, total_bytes: 1371 * 1048576, message: null } : null,
       runtime_missing: d.kind === 'local' && typeof location !== 'undefined' && /[?&]runtime=missing\b/.test(location.search),
@@ -295,11 +281,9 @@ export class MockBackend implements Backend {
       await delay(mode === 'slow' || mode === 'jitter' || mode === 'repair' ? 320 : 60);
       if (this.#installCancel) throw new Error('cancelled');
       const phase = i === 10 ? 'verifying' : 'downloading';
-      // QA: `?install=jitter` also emits stale (lower) counts after the real one, like the backend did
       if (mode === 'jitter' && phase === 'downloading') for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i - 3 * 1048576, total_bytes: total, message: null });
       for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i, total_bytes: total, message: null });
       if (mode === 'jitter' && phase === 'downloading') for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i - 8 * 1048576, total_bytes: total, message: null });
-      // QA: `?install=repair` shows the transient states the backend reports: a dropped connection, then a damaged part fetched again
       if (mode === 'repair' && i === 4) for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase: 'retrying', done_bytes: (total / 10) * i, total_bytes: total, message: null });
       if (mode === 'repair' && i === 6) {
         for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase: 'repairing', done_bytes: 0, total_bytes: total, message: null });
@@ -330,7 +314,6 @@ export class MockBackend implements Backend {
   }
   async permRequest(kind: PermKind): Promise<PermState> { await delay(200); this.#perms[kind] = 'granted'; return 'granted'; }
   async permOpenSettings(kind: PermKind): Promise<void> { const g = globalThis as { __permOpened?: PermKind[] }; g.__permOpened = [...(g.__permOpened ?? []), kind]; await delay(); }
-  /** QA switch: `?stealth=degraded|unavailable` (default verified); a re-check with `?stealth=flip` turns green after the first run. */
   #stealth: StealthStatus = ((): StealthStatus => {
     const q = qp('stealth');
     return q === 'degraded' || q === 'flip' ? { state: 'degraded', reason: 'sharing_type_not_none' } : q === 'unavailable' ? { state: 'unavailable', reason: 'no_window_backend' } : { state: 'verified' };
@@ -345,9 +328,7 @@ export class MockBackend implements Backend {
   }
   onStealthStatus(cb: (s: StealthStatus) => void): () => void { this.#stealthSubs.add(cb); return () => this.#stealthSubs.delete(cb); }
   async appRelaunch(): Promise<void> { await delay(); }
-  /** Backend asks for the «download the model / choose cloud» prompt (a real call cannot start). */
   onEngineNeeded(cb: (e: EngineNeeded) => void): () => void {
-    // QA: `?needed=1` raises the «download the model» prompt, `?needed=downloading` the one for a download already running
     const q = qp('needed');
     if (q) setTimeout(() => cb({ engine: 'whisper-large-v3-turbo', kind: 'local', size_mb: 751, downloading: q === 'downloading' }), 150);
     return () => undefined;
@@ -404,7 +385,6 @@ export class MockBackend implements Backend {
     };
   }
 
-  // ================= documents =================
   #doc(id: string): Document {
     const d = this.#documents.find((x) => x.id === id);
     if (!d) throw appErr('not_found');
@@ -420,7 +400,6 @@ export class MockBackend implements Backend {
   async docList(folder: FolderKey): Promise<Document[]> {
     await delay();
     if (folder === SYS_TRASH) {
-      // documents trashed on their own; those of a trashed folder come back with it
       const withFolder = new Set(this.#trashedFolders.flatMap((t) => t.docs));
       return structuredClone(this.#documents.filter((d) => d.deleted && !withFolder.has(d.id)).sort((a, b) => b.added.localeCompare(a.added)));
     }
@@ -441,7 +420,6 @@ export class MockBackend implements Backend {
     });
   }
   onFileDrop(_cb: (files: PickedFile[]) => void): () => void { return () => undefined; }
-  /** Mock identity of a file: name + size (the real backend compares SHA-256 of the content). */
   #same(folder: FolderKey, f: PickedFile): Document[] {
     return f.size_bytes > 0 ? this.#documents.filter((d) => !d.deleted && folderKey(d.folder) === folder && d.file_name === f.name && d.size_bytes === f.size_bytes) : [];
   }
@@ -477,7 +455,6 @@ export class MockBackend implements Backend {
     }
     return out;
   }
-  /** Fake conversion: queued -> converting (page by page) -> indexing -> ready, or a failure keyed on the file name. */
   #run(id: string): void {
     const first = this.#doc(id);
     const sizes: Partial<Record<Document['kind'], number>> = { pdf: 12, pptx: 10, keynote: 10, xlsx: 3 };
@@ -552,7 +529,6 @@ export class MockBackend implements Backend {
   }
   onDocProgress(cb: (p: IngestProgress) => void): () => void {
     this.#docSubs.add(cb);
-    // Late subscribers learn where the in-flight conversions stand (the real backend repeats `doc://progress` often enough).
     queueMicrotask(() => {
       for (const [id, p] of this.#docProgress) {
         const d = this.#documents.find((x) => x.id === id);
@@ -562,7 +538,6 @@ export class MockBackend implements Backend {
     return () => this.#docSubs.delete(cb);
   }
 
-  // ================= search + embedder =================
   #semantic(): SemanticState {
     if (this.#settings.embedder?.mode === 'off') return { state: 'off' };
     if (!this.#embInstalled) return { state: 'model_missing' };
@@ -680,9 +655,6 @@ export class MockBackend implements Backend {
   }
   async embedderInstallCancel(): Promise<void> { this.#embCancel = true; }
 
-  // ================= M3: re-transcription =================
-  // QA switches: `?retx=none` (no saved audio), `?retx=hold` (progress never finishes), `?retx=pause` (a recording interrupts it),
-  // `?retx=localonly` (the cloud engine is refused), `?retx=nomodel`.
   #retxEmit(e: RetxEvent): void { for (const f of this.#retxSubs) f(e); }
   onRetxEvent(cb: (e: RetxEvent) => void): () => void { this.#retxSubs.add(cb); return () => this.#retxSubs.delete(cb); }
   async retxStatus(call: string): Promise<RetxStatus> {
@@ -739,7 +711,6 @@ export class MockBackend implements Backend {
     this.#retxRev.set(call, (this.#retxRev.get(call) ?? 1) + 1);
   }
 
-  // ================= summary, provider =================
   #callScenario(): CallDetail['scenario'] { const v = qp('callScenario'); return v === 'listen' || v === 'assist' || v === 'run' ? v : null; }
   #summaryFor(meta: CallMeta): string {
     const en = meta.languages[0] === 'en';
@@ -820,7 +791,6 @@ export class MockBackend implements Backend {
 
   async llmModels(): Promise<string[]> { return ['deepseek-chat', 'deepseek-reasoner']; }
 
-  // ================= export / import =================
   async pickSavePath(defaultName: string): Promise<string | null> { return `~/Downloads/${defaultName}`; }
   async pickOpenPath(extension: string): Promise<string | null> { return `~/Downloads/lowk-export.${extension}`; }
   async folderExport(_folder: string, _dest: string): Promise<number> { await delay(400); return 14; }
@@ -842,10 +812,8 @@ export class MockBackend implements Backend {
       id, title: opts.title ?? 'Новый созвон', folder: opts.folder ?? { kind: 'unsorted' }, started: new Date().toISOString(), ended: null, duration_s: null,
       languages: opts.languages?.length ? opts.languages : ['ru'], tags: [], sources: { me: 'Microphone', system: null }, stt_engine: 'whisper-large-v3-turbo', path: '', deleted: false,
     });
-    // QA hook: what the window asked for (languages of the call), like the real backend's frontmatter.
     (globalThis as { __lowkStartOpts?: StartOpts }).__lowkStartOpts = opts;
     if (opts.languages?.length) this.#settings = mergePatch(this.#settings, { stt: { last_languages: opts.languages } });
-    // like the backend: the folder preset (inherit = settings) decides if the mic starts on
     const preset = opts.folder?.kind === 'user' ? (this.#folders.find((f) => f.id.kind === 'user' && f.id.id === (opts.folder as { id: string }).id)?.mic ?? 'inherit') : 'inherit';
     const g = this.#settings.audio?.record_mic as unknown;
     const globalMode: MicMode = g === false || g === 'off' ? 'off' : g === 'auto' ? 'auto' : 'on';
@@ -863,7 +831,6 @@ export class MockBackend implements Backend {
     this.#session = { phase: 'idle', call: null, demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false };
   }
   #autoApp = false;
-  /** Mic fields for a mode like the backend: auto starts closed, or records like «on» when it cannot be detected. */
   #micState(mode: MicMode, canDetect: boolean, base: Pick<SessionState, 'phase' | 'call' | 'demo' | 'scenario'>): SessionState {
     this.#autoApp = canDetect;
     const unsupported = mode === 'auto' && !canDetect;
@@ -874,7 +841,7 @@ export class MockBackend implements Backend {
     const { phase, call, demo, scenario } = this.#session;
     const prev = this.#session.mic_on;
     this.#session = this.#micState(mode, this.#autoApp, { phase, call, demo, scenario });
-    if (mode === 'auto' && !this.#session.mic_auto_unsupported) this.#session.mic_on = prev; // keeps the state until the app lets go
+    if (mode === 'auto' && !this.#session.mic_auto_unsupported) this.#session.mic_on = prev;
     return this.#session;
   }
   async sessionSetMic(on: boolean): Promise<SessionState> {

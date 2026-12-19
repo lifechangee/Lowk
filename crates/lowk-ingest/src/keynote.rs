@@ -1,7 +1,3 @@
-//! Keynote (`.key`): Apple publishes no open parser, so on macOS Keynote itself exports the deck
-//! to PDF (AppleScript, `osascript`), and the PDF path takes over. Everywhere else, and when
-//! Keynote is not installed or refuses, the file fails with `DocUnsupported` and the hint
-//! `export_to=pdf|pptx`; it is never converted to an empty document.
 use crate::ocr::Ocr;
 #[cfg(target_os = "macos")]
 use crate::pdf;

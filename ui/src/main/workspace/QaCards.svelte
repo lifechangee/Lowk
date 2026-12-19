@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Разбор вопросов»: every question of the call in order → the AI hint → «Мой ответ». Built from the saved Q&A.
   import { tick } from 'svelte';
   import { tm } from '../i18n';
   import { clock } from '../fmt';
@@ -8,7 +7,6 @@
 
   let { qa, onjump }: { qa: QaItem[]; onjump: (at_s: number) => void } = $props();
 
-  // Cards whose hint is expanded, and the ones whose hint is longer than the three visible lines.
   let open = $state<Record<string, boolean>>({});
   let long = $state<Record<string, boolean>>({});
   function measure(node: HTMLElement, id: string) {

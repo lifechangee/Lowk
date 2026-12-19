@@ -1,5 +1,3 @@
-//! Hybrid search: FTS top-50 + vector top-50, RRF (k = 60), boosts, filters, neighbour merge,
-//! facets, snippets with UTF-16 highlights.
 use crate::db::{db_err, folder_key, parse_folder_key};
 use crate::index::{chunk_kind_str, parse_chunk_kind, when_ms, Inner};
 use crate::text::{query_stems, utf16_offset, words};
@@ -16,11 +14,8 @@ use std::time::Instant;
 
 pub const RRF_K: f32 = 60.0;
 pub const TOP_EACH: usize = 50;
-/// A stem is never dropped as "very common" while it occurs in at most this many chunks.
 const COMMON_STEM_FLOOR: i64 = 50;
-/// Vector hits below this cosine are noise (set from the eval).
 pub const SEMANTIC_MIN_COSINE: f32 = 0.0;
-/// RRF list weights (tuned on the eval).
 pub const W_FTS: f32 = 0.7;
 pub const W_VEC: f32 = 1.0;
 const QA_WEIGHT: f32 = 0.6;
@@ -100,7 +95,6 @@ pub(crate) fn map_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
-/// SQL conditions over alias `f` (files) and `c` (chunks) plus their parameters.
 fn filter_sql(f: &SearchFilters, skip_kinds: bool) -> (String, Vec<Value>) {
     let mut sql = String::new();
     let mut p: Vec<Value> = vec![];
@@ -120,7 +114,6 @@ fn filter_sql(f: &SearchFilters, skip_kinds: bool) -> (String, Vec<Value>) {
         p.push(Value::Integer(from));
     }
     if let Some(to) = f.to.as_deref().and_then(when_ms) {
-        // a plain date means the whole day
         let end = if f.to.as_deref().is_some_and(|s| s.len() <= 10) {
             to + 86_400_000 - 1
         } else {
@@ -139,7 +132,6 @@ fn filter_sql(f: &SearchFilters, skip_kinds: bool) -> (String, Vec<Value>) {
     (sql, p)
 }
 
-/// Share of the query stems present in each chunk (`ids` order).
 fn coverage(r: &rusqlite::Connection, ids: &[i64], stems: &[String]) -> Result<Vec<f32>> {
     if ids.is_empty() {
         return Ok(vec![]);
@@ -188,7 +180,6 @@ impl Inner {
         ready
     }
 
-    /// Candidate chunks with fused scores (boosts applied), best first, and the mode used.
     pub(crate) fn candidates(
         &self,
         text: &str,
@@ -201,7 +192,6 @@ impl Inner {
         if stems.is_empty() {
             return Ok((vec![], mode));
         }
-        // Local-only policy: the query of a local-only folder never goes to a cloud embedder.
         let blocked = no_cloud_query && self.embedder.read().as_ref().is_some_and(|e| e.is_cloud());
         let use_vec = mode != SearchMode::Keyword && !blocked && self.semantic_ready();
         let used = if use_vec { mode } else { SearchMode::Keyword };
@@ -214,8 +204,6 @@ impl Inner {
             let ids = self.fts_ranked(&r, &stems, &cond, &params, per_list)?;
             let cov = coverage(&r, &ids, &stems)?;
             for (rank, (id, c)) in ids.into_iter().zip(cov).enumerate() {
-                // a hit that matches only one of many query words is mostly noise: weight by the
-                // squared share of query words it contains
                 *fused.entry(id).or_default() += w_fts * c * c / (RRF_K + rank as f32 + 1.0);
             }
         }
@@ -283,7 +271,6 @@ impl Inner {
                         }
                     }
                     Err(e) => {
-                        // the vector half failed: say so (mode_used) and keep serving keywords
                         tracing::warn!(code = ?e.code, "query embedding failed; keyword only");
                         *self.last_error.lock() = Some(e);
                         drop(r);
@@ -325,10 +312,6 @@ impl Inner {
         Ok((out, used))
     }
 
-    /// BM25 top `k` for the stemmed query. Very common stems (more than 20% of all chunks) carry
-    /// no signal and make an OR query score the whole index, so they are dropped unless nothing
-    /// else is left. All remaining stems are tried as AND first (cheap and precise when one is
-    /// rare), then as OR to fill the list; AND hits rank first.
     fn fts_ranked(
         &self,
         r: &rusqlite::Connection,
@@ -351,8 +334,6 @@ impl Inner {
             }
         }
         df.sort();
-        // "Very common" only means something in a big index: below COMMON_STEM_FLOOR chunks every
-        // stem is allowed, so a tiny vault still answers ordinary words.
         let limit = (total as f64 * 0.2) as i64;
         let mut keep: Vec<&String> = df
             .iter()
@@ -399,7 +380,6 @@ impl Inner {
         let (cands, used) = self.candidates(&q.text, &q.filters, q.mode, TOP_EACH, false)?;
         let qstems: HashSet<String> = query_stems(&q.text).into_iter().collect();
 
-        // merge neighbouring chunks of one file into one hit
         struct Group {
             members: Vec<usize>,
             score: f32,
@@ -486,8 +466,6 @@ impl Inner {
     }
 }
 
-/// ~280 characters around the first match, newlines flattened; highlight ranges are UTF-16
-/// offsets into the returned snippet.
 pub fn make_snippet(text: &str, qstems: &HashSet<String>) -> (String, Vec<(u32, u32)>) {
     const LEN: usize = 280;
     const LEAD: usize = 60;
@@ -501,7 +479,6 @@ pub fn make_snippet(text: &str, qstems: &HashSet<String>) -> (String, Vec<(u32, 
     let idx: Vec<usize> = flat.char_indices().map(|(i, _)| i).collect();
     let pos = idx.partition_point(|&b| b < first);
     let mut s = pos.saturating_sub(LEAD);
-    // start on a word boundary
     while s > 0 && s < idx.len() && !flat[idx[s - 1]..idx[s]].chars().all(char::is_whitespace) {
         s -= 1;
         if pos - s > LEAD + 25 {

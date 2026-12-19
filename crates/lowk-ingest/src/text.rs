@@ -1,12 +1,8 @@
-//! TXT / MD: encoding detection (UTF-8/16 BOM, valid UTF-8, otherwise a statistical guess so
-//! Russian windows-1251 / KOI8-R / cp866 files read correctly), frontmatter kept as a fenced block.
 use crate::md::{alnum_count, failed, sanitize, tidy};
 use lowk_types::{AppError, ErrorCode, Result};
 use std::path::Path;
 
-/// Decodes raw bytes to text. Returns `(text, encoding name)`.
 pub fn decode(bytes: &[u8]) -> Result<(String, &'static str)> {
-    // NUL bytes in the first 8 KiB (outside UTF-16, handled by its BOM) mean a binary file.
     let utf16_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
     if !utf16_bom && bytes.iter().take(8192).any(|&b| b == 0) {
         return Err(AppError::new(ErrorCode::DocUnsupported)
@@ -30,7 +26,6 @@ pub fn decode(bytes: &[u8]) -> Result<(String, &'static str)> {
     Ok((s.into_owned(), enc.name()))
 }
 
-/// Splits a leading `---` frontmatter block; returns `(frontmatter, body)`.
 fn split_frontmatter(t: &str) -> (Option<&str>, &str) {
     let Some(rest) = t.strip_prefix("---\n") else {
         return (None, t);
@@ -76,7 +71,6 @@ pub fn convert(path: &Path, is_md: bool) -> Result<(String, &'static str)> {
     Ok((tidy_keep_code(&md), if is_md { "md" } else { "txt" }))
 }
 
-/// Like `tidy` but leaves the user's own line structure alone (only trailing blank lines).
 fn tidy_keep_code(s: &str) -> String {
     if s.contains("```") {
         format!("{}\n", s.trim_end())

@@ -1,4 +1,3 @@
-// Settings screens (app, recording, folders, storage). Keys: `settings.*`.
 export const settings = {
   'settings.title': 'Settings',
   'settings.language': 'Interface language',

@@ -1,4 +1,3 @@
-// Reference frames from the visual source of truth (docs/design/lowk-mockups-v3.html) for the gallery.
 import { test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';

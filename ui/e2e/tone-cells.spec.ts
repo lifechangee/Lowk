@@ -1,6 +1,3 @@
-// Cell -> element mapping of the adaptive overlay (regression: a subtitle row was light across its full width although
-// only the right part of the backdrop was light). A synthetic 12x8 tone grid with ONLY the left column dark is injected
-// through the mock; only the left parts of the scrim / text may darken, whole rows must never take one colour.
 import { expect, test } from '@playwright/test';
 
 const DARK = { tone: 'dark', rgb: '8,10,40', fg: '247,247,249', inv: '0,0,0', int: '120,160,255', mv: '255,190,90', luma: null, busy: null, scrim_min: 0 };
@@ -20,7 +17,6 @@ async function open(page: import('@playwright/test').Page, tone: unknown) {
   await page.waitForTimeout(600);
 }
 
-// red channel per hard-stop cell; engines serialise `c a% b%` as one stop (webkit) or two (chromium)
 const hard = (row: string) => {
   const r = [...row.matchAll(/rgb\((\d+),/g)].map((m) => +m[1]!);
   return r.length === 24 ? r.filter((_, i) => i % 2 === 0) : r;
@@ -34,7 +30,7 @@ test('only the LEFT column dark: scrim cell variables map by column and row', as
     return Array.from({ length: 96 }, (_, i) => getComputedStyle(el).getPropertyValue(`--c${i}`).trim());
   });
   vars.forEach((v, i) => {
-    const dark = i % 12 === 0; // index = row * 12 + col: column 0 of every row
+    const dark = i % 12 === 0;
     expect(v, `--c${i}`).toContain(dark ? '8' : '240');
   });
 });
@@ -43,7 +39,6 @@ test('only the LEFT column dark: painted scrim is dark on the left, light on the
   await open(page, grid((c) => c === 0));
   const box = await page.locator('.frame').boundingBox();
   expect(box).toBeTruthy();
-  // hide all content so only the scrim is painted, then sample real pixels
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
   const buf = await page.screenshot({ clip: box! });
   const px = await page.evaluate(async (b64) => {
@@ -80,7 +75,6 @@ test('only the LEFT column dark: a long text line is light-on-dark at the left a
   });
   expect(g.length).toBeGreaterThan(0);
   for (const e of g) {
-    // each row-gradient lists the dark cell's text colour (247,247,249) first and the light cell's (12,12,15) after it
     const rows = e.img.split(/\), (?=linear-gradient)/);
     expect(rows.length, e.text).toBeGreaterThanOrEqual(1);
     expect(rows.length, e.text).toBeLessThanOrEqual(8);
@@ -90,7 +84,6 @@ test('only the LEFT column dark: a long text line is light-on-dark at the left a
       expect(stops[0], `${e.text}: left stop`).toBe(247);
       for (const s of stops.slice(1)) expect(s, `${e.text}: right stops`).toBe(12);
     }
-    // layer width equals the whole overlay, offset by the element's own left: the glyph at x takes the colour of the column at x
     expect(e.size.split(',')[0]).toContain(`${e.rootW}px`);
     const xs = e.pos.split(',')[0]!.trim().split(' ')[0]!;
     expect(Math.abs(parseFloat(xs) + e.left)).toBeLessThan(1.5);
@@ -120,7 +113,6 @@ test('only the last cell dark: rows are independent', async ({ page }) => {
   }
 });
 
-// Painted scrim profile across a cell edge: the colour switches within <= 10 px (the 8 px band), not across a whole cell (~50 px).
 async function profile(page: import('@playwright/test').Page, axis: 'x' | 'y', at: number) {
   const box = await page.locator('.frame').boundingBox();
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
@@ -162,7 +154,7 @@ test('sharp borders: the painted scrim switches dark -> light within 10 px, on b
   expect(Math.max(...flat) - Math.min(...flat), 'dark side is flat up to the band').toBeLessThan(6);
   const t = transitionWidth(h.lum, Math.floor(n * 0.25), Math.floor(n * 0.75));
   expect(t.w / h.scale, `x transition ${t.a}..${t.b}`).toBeLessThanOrEqual(10);
-  expect(Math.abs((t.a + t.b) / 2 / n - 0.5)).toBeLessThan(0.02); // sits at the cell edge (x = 50 %)
+  expect(Math.abs((t.a + t.b) / 2 / n - 0.5)).toBeLessThan(0.02);
 });
 
 test('sharp borders vertically: top rows dark, bottom rows light', async ({ page }) => {

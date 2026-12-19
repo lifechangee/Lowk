@@ -188,13 +188,11 @@ fn s6_lines_are_ordered_by_audio_time_not_by_final_arrival() {
             text: text.into(),
             lang: None,
             lang_src: None,
-            // audio time relative to the call start, on the shared monotonic clock
             t_start_ns: 5_000_000_000 + a * 1_000_000_000,
             t_audio_end_ns: 5_000_000_000 + b * 1_000_000_000,
             t_emit_ns: 0,
         },
     };
-    // arrival order: System 40 s, Q&A asked at 50 s, then the Me final that started at 20 s
     w.push(fin(Stream::System, 1, 40, 44, "Вопрос про метрики."))
         .unwrap();
     w.push(CallEntry::Qa {
@@ -372,7 +370,6 @@ fn a_pinned_excerpt_roundtrips_through_the_codec_and_the_writer() {
             "[00:00:03] Система: Берём вариант Б.\n[00:01:00] Я: Согласен.".to_string()
         )]
     );
-    // the turn after the pin is still a turn, not swallowed by the quote
     assert!(matches!(doc.blocks().last(), Some(Block::Turn { at_s: 80, .. })));
     let out = call_codec::render(&doc);
     assert!(

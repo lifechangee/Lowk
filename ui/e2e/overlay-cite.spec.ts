@@ -40,7 +40,6 @@ test('answer markers are superscript buttons that open their source; chips are n
   await expect(body.locator('.bt b')).toHaveText('5%');
   const vertical = await cites.first().evaluate((e) => getComputedStyle(e).verticalAlign);
   expect(vertical).toBe('super');
-  // the first marker hugs the word, adjacent markers are separate pills with a small gap, the comma follows the last one directly
   const gaps = await body.evaluate((root) => {
     const bt = root.querySelector('.bt')!;
     const walker = document.createTreeWalker(bt, NodeFilter.SHOW_TEXT);
@@ -103,7 +102,6 @@ test('a marker still being streamed is not shown, and an earlier answer\'s numbe
     s.applyLlm({ type: 'done', req_id: 'c2', truncated: false, usage: null });
   });
   await expect(page.getByTestId('cite')).toHaveText(['3']);
-  // the earlier turn's document has its chip in this answer's footer
   await expect(page.locator('.ans .srcs button')).toHaveText(['3 · Прайс']);
   await expect(text).not.toContainText('[');
 });

@@ -1,12 +1,3 @@
-//! Offline prompt-size analysis of the Ask flow: builds the real prompts with `PromptBuilder` /
-//! `ChatLedger` for synthetic calls (no network, no key, no fixtures) and prints per-section sizes
-//! and how they grow with the length of the call.
-//!
-//! `cargo run -p lowk-llm --example prompt_size`
-//!
-//! Token numbers are estimates: `est` is the app's own budget estimate (3.5 chars per token),
-//! `ru` assumes ~2.6 chars per token, closer to what BPE tokenizers do with Cyrillic. The real
-//! `prompt_tokens` of a request is in the `ask timing` log line.
 use lowk_llm::{
     estimate_text_tokens, estimate_tokens, BuildInput, BuiltTurn, ChatLedger, ImagePart, PromptBuilder,
     SYSTEM_PROMPT,
@@ -15,10 +6,8 @@ use lowk_types::test_support::fake_source;
 use lowk_types::{ChunkKind, ContextChunk, ContextPack, RefKind, Stream, TranscriptLine};
 
 const MODEL: &str = "deepseek/deepseek-v4.1-flash-1017";
-/// Spoken words per minute (both sides together) and words per transcript line.
 const WORDS_PER_MIN: usize = 130;
 const WORDS_PER_LINE: usize = 12;
-/// A 1568 px JPEG q85 of a busy screen is about 250 KB; base64 makes it 4/3 of that.
 const SCREENSHOT_DATA_URL_CHARS: usize = 333_000;
 
 const VOCAB: [&str; 40] = [
@@ -82,7 +71,6 @@ fn words(rng: &mut Rng, n: usize) -> String {
         .join(" ")
 }
 
-/// Synthetic transcript of `minutes` minutes starting at minute `from`.
 fn transcript(rng: &mut Rng, from_min: usize, minutes: usize) -> Vec<TranscriptLine> {
     let lines = minutes * WORDS_PER_MIN / WORDS_PER_LINE;
     (0..lines)
@@ -116,8 +104,6 @@ fn chunk(rng: &mut Rng, id: &str, doc: &str, kind: RefKind, chars: usize, pinned
     }
 }
 
-/// Folder instructions (~800 chars), two pinned documents (~9k chars each, the default pinned
-/// budget is 6000 tokens) and five relevant chunks (~1.4k chars each).
 fn pack(rng: &mut Rng, first: bool, n_relevant: usize) -> ContextPack {
     let mut p = ContextPack::default();
     if first {
@@ -232,7 +218,6 @@ fn main() {
         brief.chars().count()
     );
 
-    // 1. The first Ask of a call, early and late (the transcript since the call start is sent whole).
     for (min, docs) in [(5, false), (5, true), (60, false), (60, true)] {
         let lines = transcript(&mut rng, 0, min);
         let p = pack(&mut rng, true, 5);
@@ -248,7 +233,6 @@ fn main() {
         );
     }
 
-    // 2. A 60-minute call with an Ask every 5 minutes: the append-only conversation grows.
     for docs in [false, true] {
         println!(
             "\n## 60-minute call, Ask every 5 min, {} (Assist, `brief`)",
@@ -287,7 +271,6 @@ fn main() {
         println!("conversation budget estimate (compaction soft limit is 60% of a 128k window = 76800 tokens): final ledger ~{} est tokens", estimate_tokens(&l));
     }
 
-    // 3. A screenshot in the history.
     println!("\n## Screenshot on ask 3 of the same kind of call");
     {
         let shot = [ImagePart {
@@ -322,7 +305,6 @@ fn main() {
         );
     }
 
-    // 4. Scenarios: Listen (`explain`), Assist (`brief`), Run (`say`, `recap`).
     println!("\n## Scenario templates at minute 60 (text only, history empty, 1 minute of transcript)");
     let templates = lowk_types::default_templates();
     let lines = transcript(&mut rng, 59, 1);

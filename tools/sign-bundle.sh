@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Signs the macOS bundle so TCC (Microphone, Screen Recording, Input Monitoring, Accessibility, System
-# Audio) recognises it as the SAME app across rebuilds, and the signing Identifier equals the bundle id.
-#   LOWK_SIGN_IDENTITY  name of a code-signing certificate in the login keychain ("Lowk Dev", see
-#                       docs/setup/macos-signing.md). Unset -> ad-hoc signature with an explicit
-#                       identifier and a designated requirement pinned to the bundle id.
-# Usage: tools/sign-bundle.sh [path/to/Lowk.app]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 APP="${1:-target/release/bundle/macos/Lowk.app}"
@@ -18,7 +12,6 @@ if [ "$IDENT" != "-" ] && ! security find-identity -p codesigning | grep -q "\"$
   exit 1
 fi
 
-# Nested executables first (the STT sidecar), each with its own stable identifier.
 for f in "$APP"/Contents/MacOS/*; do
   [ -f "$f" ] || continue
   name="$(basename "$f")"
@@ -27,8 +20,6 @@ for f in "$APP"/Contents/MacOS/*; do
   /usr/bin/codesign --force --sign "$IDENT" --identifier "$BID.$name" "$f"
 done
 
-# The app itself. Ad-hoc: pin the designated requirement to the identifier (the default would be the
-# cdhash, which changes every build and orphans every TCC grant).
 if [ "$IDENT" = "-" ]; then
   /usr/bin/codesign --force --sign - --identifier "$BID" --entitlements "$(dirname "$0")/../crates/lowk-app/Entitlements.plist" -r="designated => identifier \"$BID\"" "$APP"
 else

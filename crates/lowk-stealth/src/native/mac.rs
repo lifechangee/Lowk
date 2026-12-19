@@ -1,10 +1,3 @@
-//! macOS backend (AppKit via objc2). Every method runs on the main thread.
-//!
-//! Ported from an earlier stealth spike. The overlay's class is
-//! swapped to `LowkPanel` (an `NSPanel` subclass) so that `.nonactivatingPanel`
-//! is honoured and `canBecomeKeyWindow` can be turned on for typing
-//! (interactive mode) without activating the app.
-
 use crate::backend::{unavailable, Readback, WindowBackend};
 use crate::mode::Interaction;
 use crate::policy::{WindowPolicy, WindowRole};
@@ -25,14 +18,13 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, LazyLock};
 
-const SCREEN_SAVER_LEVEL: isize = 1000; // NSScreenSaverWindowLevel
+const SCREEN_SAVER_LEVEL: isize = 1000;
 
 extern "C" {
     fn object_setClass(obj: *mut c_void, cls: *const c_void) -> *const c_void;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut c_void;
 }
 
-/// Windows (by pointer) currently allowed to become key.
 static CAN_KEY: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 define_class!(
@@ -41,6 +33,7 @@ define_class!(
     #[name = "LowkPanel"]
     struct LowkPanel;
 
+    // SAFETY: LowkPanel only overrides the two window-key predicates and adds no state.
     unsafe impl NSObjectProtocol for LowkPanel {}
 
     impl LowkPanel {
@@ -61,6 +54,7 @@ struct Win {
 }
 // SAFETY: only touched on the main thread (guaranteed by the guard / controller).
 unsafe impl Send for Win {}
+// SAFETY: same invariant as `Send` above.
 unsafe impl Sync for Win {}
 
 fn mtm() -> MainThreadMarker {
@@ -90,7 +84,6 @@ fn primary_height() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Synchronize the WindowServer side of a panel converted after NSWindow initialization.
 fn prevent_panel_activation(w: &(impl NSObjectProtocol + objc2::Message)) -> bool {
     if !w.respondsToSelector(sel!(_setPreventsActivation:)) {
         tracing::warn!("overlay may activate the app on click: panel activation SPI unavailable");
@@ -110,7 +103,6 @@ impl Win {
     }
 
     fn sharing_state(&self) -> Option<bool> {
-        // kCGWindowListOptionIncludingWindow = 1<<3
         let num = self.win.windowNumber() as u32;
         // SAFETY: CF "copy" function returns +1 or null; we release it.
         unsafe {
@@ -136,12 +128,7 @@ impl Win {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
         w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-        // This window was initialized by Tao as an NSWindow, then class-swapped to NSPanel.
-        // NSPanel normally sets the WindowServer prevents-activation tag during initialization;
-        // setStyleMask does not update it (FB16484811). The mask alone therefore still lets a
-        // mouse-down activate Lowk and order its main window forward, even in mouse-only Hover.
-        // Synchronize the tag for ALL panel modes: a nonactivating panel can still become key
-        // for typing. This SPI is needed only for the runtime conversion, never for main.
+        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
         prevent_panel_activation(&**w);
         let p = self.panel();
         p.setFloatingPanel(true);
@@ -174,7 +161,7 @@ impl WindowBackend for Win {
             let is_panel = self.win.isKindOfClass(NSPanel::class());
             if !is_panel {
                 let cls = mtm().alloc::<LowkPanel>();
-                let _ = cls; // ensure the class is registered before the swap
+                let _ = cls;
                 let target = LowkPanel::class();
                 // SAFETY: LowkPanel only overrides two methods and adds no ivars,
                 // so the instance layout is identical (spike-proven).
@@ -201,6 +188,7 @@ impl WindowBackend for Win {
         } else {
             NSWindowSharingType::ReadOnly
         };
+        // OS: `NSWindowSharingNone` keeps the window out of screen capture and sharing https://developer.apple.com/documentation/appkit/nswindow/sharingtype
         if self.win.sharingType() != want {
             self.win.setSharingType(want);
         }
@@ -240,7 +228,6 @@ impl WindowBackend for Win {
                     .frontmostApplication()
                     .map(|a| a.processIdentifier());
                 self.win.setIgnoresMouseEvents(false);
-                // Key without activating the app: the underlying app stays frontmost.
                 self.win.makeKeyAndOrderFront(None);
                 if !self.win.isKeyWindow() {
                     CAN_KEY.lock().remove(&key);
@@ -249,7 +236,6 @@ impl WindowBackend for Win {
                 }
             }
             Interaction::Hover => {
-                // Mouse events only: never key, never activates (the app below keeps focus).
                 CAN_KEY.lock().remove(&key);
                 self.win.setIgnoresMouseEvents(false);
             }
@@ -257,10 +243,6 @@ impl WindowBackend for Win {
                 CAN_KEY.lock().remove(&key);
                 self.win.setIgnoresMouseEvents(true);
                 if self.win.isKeyWindow() {
-                    // Drop key status WITHOUT leaving the screen (F4): orderOut/orderFront
-                    // flickered. Sending the window to the back of its (screen-saver) level
-                    // makes AppKit resign key; the window stays on-screen and on top of
-                    // every normal window, and the still-active app below gets key back.
                     let _ = self.win.makeFirstResponder(None);
                     self.win.orderBack(None);
                     self.win.orderFrontRegardless();
@@ -319,7 +301,6 @@ impl WindowBackend for Win {
     }
 }
 
-/// Space change, display reconfiguration and wake re-apply everything.
 pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
     let add = |center: &objc2_foundation::NSNotificationCenter,
                name: &objc2_foundation::NSNotificationName| {
@@ -362,6 +343,7 @@ mod tests {
         #[ivars = Cell<bool>]
         struct ActivationProbe;
 
+        // SAFETY: the test double adds only an ivar and one method.
         unsafe impl NSObjectProtocol for ActivationProbe {}
 
         impl ActivationProbe {
@@ -372,11 +354,10 @@ mod tests {
         }
     );
 
-    // No NSApplication, NSWindow, event loop or permissions: exercise the actual SPI dispatch
-    // against an NSObject double. The style-mask readback alone cannot test this regression.
     #[test]
     fn converted_panel_explicitly_prevents_window_server_activation() {
         let probe = ActivationProbe::alloc().set_ivars(Cell::new(false));
+        // SAFETY: `probe` was allocated just above and `init` is the NSObject initialiser.
         let probe: Retained<ActivationProbe> = unsafe { msg_send![super(probe), init] };
         for _ in 0..2 {
             assert!(prevent_panel_activation(&*probe));

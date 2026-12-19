@@ -1,52 +1,19 @@
-//! Adaptive tone: colour of the pixels under the overlay -> palette tokens (O4: OKLab colour base, see
-//! [`crate::palette`]).
-//!
-//! Pure functions plus a small state machine ([`AdaptiveTone`]); no OS code, so
-//! it is unit-tested with synthetic bitmaps. The sampler (a task in the app
-//! layer driving a `RegionSampler`) feeds it a 48x32 RGBA bitmap every 100 ms (see POLL_MS).
-//!
-//! Algorithm:
-//! 1. linear-light luminance per pixel; median, p10, p90, "busyness"; the mean colour in OKLab;
-//! 2. fast smoothing ([`Chan::smooth`]): small drifts are followed at once, a large change is adopted when a
-//!    second consecutive sample agrees (one-frame flashes are rejected, a step costs two polls);
-//! 3. polarity: Schmitt trigger on OKLab lightness, its upper gate rising with chroma
-//!    ([`palette::polarity`]); light backdrop = dark text on a light scrim, otherwise white text on a dark one;
-//! 4. the scrim keeps the backdrop's hue with lower chroma and a lightness set for contrast, the accents are
-//!    re-derived for it ([`palette::scheme`]); the `Color` kind marks a clearly tinted dark scrim (with hysteresis);
-//! 5. a new [`Tone`] is only emitted when it differs enough
-//!    ([`ToneParams::deadband`], scrim colour distance) so the UI never animates on noise.
-//! 6. (F5) the same pipeline runs per cell of a 12 x 8 grid; the result rides on
-//!    the emitted tone as [`Tone::grid`], the global tone stays as the fallback. A cell that straddles a
-//!    backdrop border (bimodal lightness) is judged by its MAJORITY side only ([`dominant_pixels`]) instead of
-//!    the grey average of both, so a dark region never gets a light haze from the cells on its edge.
-
 use crate::palette::{self, Oklab, Rgb};
 use lowk_types::{Tone, ToneGrid, ToneKind, ToneMode};
 
-/// Sample bitmap size requested from the sampler.
 pub const SAMPLE_W: u32 = 48;
 pub const SAMPLE_H: u32 = 32;
-/// F5: the sample is split into `GRID_COLS` x `GRID_ROWS` regions (4x4 px each at the
-/// default sample size), each with its own smoothed, hysteretic tone.
 pub const GRID_COLS: usize = 12;
 pub const GRID_ROWS: usize = 8;
-/// A cell whose perceptual-lightness spread (max - min of sqrt(luminance)) exceeds this is a border cell.
 const MIXED_SPREAD: f32 = 0.30;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ToneParams {
-    /// Minimum luma change that justifies emitting a new tone.
     pub deadband: f32,
-    /// Minimum OKLab distance of the scrim colour that justifies emitting a new tone.
     pub scrim_delta: f32,
-    /// Backdrop chroma (OKLCH C) to enter / leave the `Color` kind.
     pub color_on: f32,
     pub color_off: f32,
-    /// Target WCAG contrast for the scrim computation.
     pub target_contrast: f32,
-    /// A pure-black FRAME is a real black backdrop (macOS: a denied grab is an error, never a black frame).
-    /// Windows returns black for protected surfaces, so there it means "unknown, keep the previous tone".
-    /// A pure-black CELL inside a frame that is not black is always real black: never "unknown".
     pub black_known: bool,
 }
 
@@ -63,16 +30,12 @@ impl Default for ToneParams {
     }
 }
 
-/// Statistics of one sample bitmap.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SampleStats {
-    /// Median linear luminance 0..1.
     pub median: f32,
     pub p10: f32,
     pub p90: f32,
-    /// Spread of perceptual lightness between p90 and p10, 0..1.
     pub busy: f32,
-    /// Mean colour (averaged in linear light) in OKLab.
     pub lab: Oklab,
 }
 
@@ -80,14 +43,10 @@ pub fn luminance(r: u8, g: u8, b: u8) -> f32 {
     palette::rel_luminance([r, g, b])
 }
 
-/// Analyse an RGBA8 bitmap. Returns `None` for an unusable sample: wrong
-/// length, empty, or pure black (the sampler's "unknown, keep previous" value,
-/// e.g. a GDI grab of a protected surface or no Screen Recording permission).
 pub fn analyze(rgba: &[u8], w: u32, h: u32) -> Option<SampleStats> {
     analyze_opts(rgba, w, h, false)
 }
 
-/// [`analyze`], with `black_known` accepting an all-black bitmap as real black.
 pub fn analyze_opts(rgba: &[u8], w: u32, h: u32, black_known: bool) -> Option<SampleStats> {
     let n = (w as usize).checked_mul(h as usize)?;
     if n == 0 || rgba.len() < n * 4 {
@@ -122,18 +81,11 @@ pub fn analyze_opts(rgba: &[u8], w: u32, h: u32, black_known: bool) -> Option<Sa
     })
 }
 
-/// WCAG contrast ratio of two relative luminances.
 pub fn contrast(a: f32, b: f32) -> f32 {
     palette::wcag(a, b)
 }
 
-/// Smallest scrim opacity (0..1) such that text of luminance `fg` over a
-/// background of luminance `bg_worst` seen through a scrim of luminance
-/// `scrim` reaches `target` contrast. `bg_worst` is the brightest backdrop
-/// pixel for light text (p90) and the darkest for dark text (p10). Result is
-/// clamped to `[0.0, 0.95]` (a fully opaque scrim defeats the overlay).
 pub fn required_scrim_alpha(scrim: f32, fg: f32, bg_worst: f32, target: f32) -> f32 {
-    // Composite luminance (linear light blend) is monotonic in alpha, so bisect.
     let comp = |a: f32| a * scrim + (1.0 - a) * bg_worst;
     let ok = |a: f32| contrast(fg, comp(a)) >= target;
     if ok(0.0) {
@@ -154,14 +106,10 @@ pub fn required_scrim_alpha(scrim: f32, fg: f32, bg_worst: f32, target: f32) -> 
     hi
 }
 
-/// User opacity slider (0..=90 percent) to the `--k` CSS variable (0..0.9).
-/// `k` scales *every* adaptive token (background, border, chips, menu, shadow,
-/// text alpha floors), i.e. the whole overlay; there is no window-level alpha.
 pub fn opacity_k(percent: u8) -> f32 {
     f32::from(percent.min(90)) / 100.0
 }
 
-/// Original neutral look (docs/design/lowk-mockups-v3.html); the accents of the neutral presets.
 struct Preset {
     rgb: &'static str,
     fg: &'static str,
@@ -185,8 +133,6 @@ const LIGHT: Preset = Preset {
 };
 
 fn tone_from(kind: ToneKind, sch: &palette::Scheme, stats: &SampleStats, target: f32) -> Tone {
-    // Neutral dark backdrops keep the exact original look; everything else uses the derived colours
-    // (the neutral light accents are re-derived too: the old ones fell below 3:1 over a dark pixel under the scrim).
     let (rgb, fg, inv, int, mv) = if sch.tinted || sch.dark_text {
         (
             palette::fmt(sch.scrim),
@@ -224,30 +170,21 @@ fn tone_from(kind: ToneKind, sch: &palette::Scheme, stats: &SampleStats, target:
     }
 }
 
-/// Smoothing + polarity Schmitt trigger + colour gate for one region.
 #[derive(Default)]
 struct Chan {
-    /// Accepted [median luma, L, a, b].
     cur: Option<[f32; 4]>,
-    /// A large change seen once, waiting for a second agreeing sample.
     pend: Option<[f32; 4]>,
     dark_text: Option<bool>,
     color: bool,
 }
 
-/// OKLab distance of two smoothing vectors (components 1..4).
 fn vdist(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) + (a[3] - b[3]).powi(2)).sqrt()
 }
-/// Below this a sample is a drift/noise and is followed directly (the deadband and the Schmitt trigger damp it).
 const FOLLOW_DIST: f32 = 0.04;
-/// Two samples this close count as "the same new backdrop".
 const CONFIRM_DIST: f32 = 0.06;
 
 impl Chan {
-    /// Latency-first smoothing: first sample and small changes pass at once; a large change is adopted at once when
-    /// `coherent` (a block of adjacent cells agrees, see [`coherent_cells`]), else on the second consecutive sample
-    /// that agrees with it (a one-frame flash of a single cell never gets that second sample).
     fn smooth(&mut self, v: [f32; 4], coherent: bool) -> [f32; 4] {
         let Some(cur) = self.cur else {
             self.cur = Some(v);
@@ -263,7 +200,6 @@ impl Chan {
         self.cur.unwrap_or(v)
     }
 
-    /// Feed one analysed sample; returns the tone (grid unset) built from the smoothed state.
     fn select(&mut self, params: &ToneParams, stats: SampleStats, coherent: bool) -> Tone {
         let sm = self.smooth([stats.median, stats.lab.l, stats.lab.a, stats.lab.b], coherent);
         let lab = Oklab {
@@ -295,7 +231,6 @@ impl Chan {
     }
 }
 
-/// Does `new` differ enough from `prev` to be worth emitting (ignores `grid`)?
 fn differs(prev: &Tone, new: &Tone, params: &ToneParams) -> bool {
     prev.tone != new.tone
         || (prev.luma - new.luma).abs() >= params.deadband
@@ -303,17 +238,10 @@ fn differs(prev: &Tone, new: &Tone, params: &ToneParams) -> bool {
         || scrim_dist(&prev.rgb, &new.rgb) >= params.scrim_delta
 }
 
-/// Two large changes whose new colours are this close count as the same new backdrop (spatial agreement).
 const AGREE_DIST: f32 = 0.10;
-/// A block of at least this many adjacent, agreeing, changed cells is a real backdrop change: adopted on the FIRST
-/// frame (the "several adjacent cells agree" rule); a smaller group (one or two cells) waits for a second sample.
 pub const COHERENT_CELLS: usize = 3;
-/// A change touching this many cells is certainly the backdrop (drives the global channel).
 const COHERENT_GLOBAL: usize = 4;
 
-/// Which `changed` cells (row-major `GRID_COLS` x `GRID_ROWS`, with their new colour `v`) belong to a connected
-/// (8-neighbour) group of at least [`COHERENT_CELLS`] cells whose new colours agree. Also returns the size of
-/// the largest group. Pure; unit-tested.
 pub fn coherent_cells(changed: &[bool], v: &[[f32; 4]]) -> (Vec<bool>, usize) {
     let n = changed.len().min(v.len());
     let mut group = vec![usize::MAX; n];
@@ -358,7 +286,6 @@ pub fn coherent_cells(changed: &[bool], v: &[[f32; 4]]) -> (Vec<bool>, usize) {
     (flags, sizes.into_iter().max().unwrap_or(0))
 }
 
-/// RGBA8 sub-bitmap of grid cell (`col`, `row`).
 fn cell_bitmap(rgba: &[u8], w: usize, h: usize, col: usize, row: usize) -> (Vec<u8>, u32, u32) {
     let (x0, x1) = (col * w / GRID_COLS, (col + 1) * w / GRID_COLS);
     let (y0, y1) = (row * h / GRID_ROWS, (row + 1) * h / GRID_ROWS);
@@ -369,10 +296,6 @@ fn cell_bitmap(rgba: &[u8], w: usize, h: usize, col: usize, row: usize) -> (Vec<
     (out, (x1 - x0) as u32, (y1 - y0) as u32)
 }
 
-/// Border cells: when a cell's lightness is bimodal (spread of sqrt-luminance above [`MIXED_SPREAD`]) only the
-/// pixels on its MAJORITY side of the midpoint are kept (a tie goes to the darker side), so a cell on a
-/// dark/light border is judged by what mostly lies behind it, never by the grey mean of both. Returns the
-/// cell unchanged when it is not bimodal.
 fn dominant_pixels(cell: Vec<u8>) -> Vec<u8> {
     let v: Vec<f32> = cell
         .chunks_exact(4)
@@ -396,7 +319,6 @@ fn dominant_pixels(cell: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// Raw mean sRGB colour of each grid cell of a sample bitmap (row-major, GRID_COLS x GRID_ROWS); diagnostics only.
 pub fn cell_means(rgba: &[u8], w: u32, h: u32) -> Vec<[u8; 3]> {
     let (wu, hu) = (w as usize, h as usize);
     if wu < GRID_COLS || hu < GRID_ROWS || rgba.len() < wu * hu * 4 {
@@ -433,21 +355,10 @@ fn fixed_with_grid(kind: ToneKind, p: &Preset) -> Tone {
     t
 }
 
-/// Fallback polling period (stream start failed, Windows). The stream path (macOS) is event driven: SCK delivers a
-/// frame within one `minimumFrameInterval` (40 ms) of a change and none while the screen is still. Latency budget of
-/// a coherent backdrop step: frame <= 40 ms (avg 20) + convert/analysis ~1 ms + IPC ~5 ms + CSS fade 70 ms
-/// = ~0.1 s typical, <= ~0.15 s worst; a small group waits [`SETTLE_MS`] more. Polling: <= 100 ms (avg 50) + 35 ms
-/// capture + 5 + 70 = ~0.16 s typical.
 pub const POLL_MS: u64 = 100;
-/// A pending (unconfirmed) large change is confirmed by re-feeding the last bitmap after this long without a new
-/// frame: if the screen really moved on, a new frame (cancelling the blip) would have arrived by then.
 pub const SETTLE_MS: u64 = 50;
-/// A bitmap is fed to [`AdaptiveTone`] when it changed, and this many more times after a change even
-/// though it is identical, so the confirming sample of a large change arrives without waiting for
-/// the next change (the old 2 s sampler + skip-unchanged made a step take 4-6 s).
 pub const SETTLE_POLLS: u8 = 1;
 
-/// Cheap change detector in front of the analysis: skips identical bitmaps once the smoothing settled.
 #[derive(Default)]
 pub struct ChangeGate {
     last: Option<u64>,
@@ -455,7 +366,6 @@ pub struct ChangeGate {
 }
 
 impl ChangeGate {
-    /// `true` when `bmp` should be analysed now.
     pub fn admit(&mut self, bmp: &[u8]) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -474,7 +384,6 @@ impl ChangeGate {
     }
 }
 
-/// Stateful tone selector with smoothing and hysteresis.
 pub struct AdaptiveTone {
     params: ToneParams,
     mode: ToneMode,
@@ -482,7 +391,6 @@ pub struct AdaptiveTone {
     cells: Vec<Chan>,
     cell_last: Vec<Option<Tone>>,
     last: Option<Tone>,
-    /// Scrim and text luminance of the last global decision + its worst backdrop luma (for [`Self::min_scrim_alpha`]).
     last_floor: Option<f32>,
 }
 
@@ -502,8 +410,6 @@ impl AdaptiveTone {
         }
     }
 
-    /// Change the forced mode. The next [`update`](Self::update) /
-    /// [`current`](Self::current) reflects it.
     pub fn set_mode(&mut self, mode: ToneMode) {
         if self.mode != mode {
             self.mode = mode;
@@ -511,13 +417,10 @@ impl AdaptiveTone {
         }
     }
 
-    /// A large change is waiting for a confirming sample (a stream sends no repeat frame, so the sampler re-feeds the
-    /// last bitmap after [`SETTLE_MS`] when this is set).
     pub fn has_pending(&self) -> bool {
         self.global.pend.is_some() || self.cells.iter().any(|c| c.pend.is_some())
     }
 
-    /// Last emitted tone, or the dark default.
     pub fn current(&self) -> Tone {
         match (&self.last, self.mode) {
             (_, ToneMode::Dark) => fixed_with_grid(ToneKind::Dark, &DARK),
@@ -527,18 +430,12 @@ impl AdaptiveTone {
         }
     }
 
-    /// Scrim opacity floor (0..1) that keeps the contrast target for the last
-    /// sample, for the UI to use as a lower bound of `--k * .85`.
     pub fn min_scrim_alpha(&self) -> f32 {
         self.last_floor.unwrap_or(0.0)
     }
 
-    /// Feed one sample. Returns the new tone to emit, or `None` when the
-    /// sample is unusable or the result is within the deadband of the last one
-    /// (global and every grid cell).
     pub fn update(&mut self, rgba: &[u8], w: u32, h: u32) -> Option<Tone> {
         if self.mode != ToneMode::Auto {
-            // Forced palette: emit once after a mode change, never again.
             if self.last.is_none() {
                 let t = self.current();
                 self.last = Some(t.clone());
@@ -548,8 +445,6 @@ impl AdaptiveTone {
         }
         let stats = analyze_opts(rgba, w, h, self.params.black_known)?;
 
-        // Per-region analysis first (F5), so a large change can be judged for spatial coherence before any
-        // channel decides. Skipped when the bitmap does not tile evenly.
         let (wu, hu) = (w as usize, h as usize);
         let tiled = wu % GRID_COLS == 0 && hu % GRID_ROWS == 0;
         let mut cell_stats: Vec<Option<SampleStats>> = Vec::new();
@@ -584,7 +479,6 @@ impl AdaptiveTone {
             for i in 0..GRID_COLS * GRID_ROWS {
                 let fresh = match cell_stats[i] {
                     Some(cs) => self.cells[i].select(&self.params, cs, coherent[i]),
-                    // Unknown cell (pure black): keep what we had, else the global tone.
                     None => self.cell_last[i].clone().unwrap_or_else(|| tone.clone()),
                 };
                 let kept = match &self.cell_last[i] {
@@ -612,7 +506,6 @@ impl AdaptiveTone {
             self.last = Some(tone.clone());
             Some(tone)
         } else if grid_changed {
-            // Global tone unchanged (stay inside its deadband): only the grid moved.
             let mut out = self.last.clone().expect("last set when global unchanged");
             out.grid = tone.grid;
             self.last = Some(out.clone());
@@ -643,7 +536,6 @@ fn parse_rgb(s: &str) -> Option<Rgb> {
     <[u8; 3]>::try_from(v).ok()
 }
 
-/// OKLab distance of two `r,g,b` strings (large when either does not parse).
 fn scrim_dist(a: &str, b: &str) -> f32 {
     match (parse_rgb(a), parse_rgb(b)) {
         (Some(a), Some(b)) => palette::rgb_to_oklab(a).dist(&palette::rgb_to_oklab(b)),
@@ -662,8 +554,6 @@ mod tests {
         t.update(bmp, SAMPLE_W, SAMPLE_H)
     }
 
-    /// Latency check: a background that jumps from dark to light at poll 0 must reach the UI within
-    /// `LATENCY_POLLS` polls (x `POLL_MS`), and the same for light to dark and for a single cell of the grid.
     #[test]
     fn step_reaches_the_ui_within_two_polls() {
         const LATENCY_POLLS: usize = 2;
@@ -700,11 +590,9 @@ mod tests {
             up * POLL_MS as usize <= 200 && down * POLL_MS as usize <= 200,
             "{up} {down}"
         );
-        // a coherent step is adopted on the FIRST frame (no confirming sample)
         assert_eq!((up, down), (1, 1));
     }
 
-    /// `base` with the cells `(col, row)` painted `rgb`.
     fn with_cells(base: [u8; 3], cells: &[(usize, usize)], rgb: [u8; 3]) -> Vec<u8> {
         let mut v = flat(base[0], base[1], base[2]);
         let (cw, ch) = (SAMPLE_W as usize / GRID_COLS, SAMPLE_H as usize / GRID_ROWS);
@@ -723,7 +611,6 @@ mod tests {
     fn coherent_block_of_cells_is_adopted_on_the_first_frame() {
         let mut t = AdaptiveTone::new(ToneMode::Auto);
         feed(&mut t, &flat(20, 20, 24)).unwrap();
-        // right half turns white in ONE frame
         let block: Vec<(usize, usize)> = (6..12).flat_map(|c| (0..8).map(move |r| (c, r))).collect();
         let g = feed(&mut t, &with_cells([20, 20, 24], &block, [240, 240, 240]))
             .unwrap()
@@ -743,7 +630,6 @@ mod tests {
             .grid
             .is_none_or(|g| g.cells[4 + 3 * GRID_COLS].tone == ToneKind::Dark)));
         assert!(t.has_pending(), "a confirming sample is awaited");
-        // gone again in the next frame: never adopted
         let back = feed(&mut t, &flat(20, 20, 24));
         assert!(back.is_none_or(|x| x
             .grid
@@ -781,16 +667,14 @@ mod tests {
             0,
             "pair"
         );
-        ch[11 + GRID_COLS] = true; // diagonal/adjacent third
+        ch[11 + GRID_COLS] = true;
         let (f, big) = coherent_cells(&ch, &v);
         assert_eq!((f.iter().filter(|b| **b).count(), big), (3, 3));
-        // far apart cells are not a group
         let mut far = vec![false; n];
         far[0] = true;
         far[50] = true;
         far[95] = true;
         assert_eq!(coherent_cells(&far, &v).1, 1);
-        // adjacent but disagreeing colours are not a group
         let mut w = v.clone();
         w[11][1] = 0.1;
         w[11 + GRID_COLS][1] = 0.5;
@@ -829,8 +713,6 @@ mod tests {
         assert!(analyze(&[], 0, 0).is_none());
     }
 
-    /// Regression (only the LEFT of the backdrop changed): a pure-black cell used to be "unknown" and kept the
-    /// previous (light) scrim forever. Black next to white must be a dark cell next to a light one, and a black frame is dark.
     #[test]
     fn black_cells_and_black_frames_are_real_black() {
         let mut t = AdaptiveTone::new(ToneMode::Auto);
@@ -894,7 +776,6 @@ mod tests {
         t.rgb.split(',').map(|x| x.parse().unwrap()).collect()
     }
 
-    /// O4: dark / saturated blue used to fall through to the black preset; light blue was fine.
     #[test]
     fn navy_and_dark_blue_keep_their_hue() {
         for navy in [
@@ -913,10 +794,8 @@ mod tests {
                 "{navy:?} -> {rgb:?} is not blue"
             );
             assert_ne!(c.rgb, "12,12,15", "{navy:?} fell back to the black preset");
-            // the accents are re-derived for the tinted scrim and stay readable on it
             assert_ne!(c.int, "94,224,138");
         }
-        // light blue: dark text on a pale blue-ish scrim
         let mut t = AdaptiveTone::new(ToneMode::Auto);
         let c = feed(&mut t, &flat(170, 205, 255)).unwrap();
         assert_eq!(c.tone, ToneKind::Light);
@@ -939,7 +818,7 @@ mod tests {
         want([200, 30, 30], 0);
         want([160, 20, 40], 0);
         want([0, 150, 60], 1);
-        want([0, 128, 128], 2); // teal: blue and green channels lead
+        want([0, 128, 128], 2);
     }
 
     #[test]
@@ -948,11 +827,10 @@ mod tests {
         for _ in 0..4 {
             feed(&mut t, &flat(20, 40, 150));
         }
-        // a slow drift of the blue backdrop must not flip polarity back and forth around the gate
         let mut flips = 0;
         let mut last = ToneKind::Color;
         for i in 0..40 {
-            let v = 40 + (i % 5) as u8 * 3; // 40..52 jitter around the gate
+            let v = 40 + (i % 5) as u8 * 3;
             if let Some(x) = feed(&mut t, &flat(v, v + 30, 175)) {
                 if x.tone != last {
                     flips += 1;
@@ -961,7 +839,6 @@ mod tests {
             }
         }
         assert!(flips <= 1, "{flips} flips");
-        // a one-frame flash of white in one cell does not move the scrim
         let before = t.current();
         let flash = feed(&mut t, &with_cells([52, 82, 175], &[(3, 3)], [255, 255, 255]));
         assert!(flash.is_none() || flash.unwrap().tone != ToneKind::Light);
@@ -970,7 +847,6 @@ mod tests {
 
     #[test]
     fn photo_like_noise_gets_a_stable_legible_tone() {
-        // deterministic pseudo-random "photo": mid brightness, strong local contrast, warm cast
         let mut x = 0x2545_f491_u32;
         let mut r = || {
             x ^= x << 13;
@@ -996,18 +872,15 @@ mod tests {
 
     #[test]
     fn schmitt_hysteresis_no_flapping() {
-        // sRGB gray with linear luma ~0.18 sits inside the 0.14..0.22 band.
         let mid = |v: u8| flat(v, v, v);
         let mut t = AdaptiveTone::new(ToneMode::Auto);
-        feed(&mut t, &mid(20)).unwrap(); // dark
-                                         // Alternate between two in-band levels: the polarity must not flip.
+        feed(&mut t, &mid(20)).unwrap();
         for i in 0..20 {
-            let v = if i % 2 == 0 { 118 } else { 108 }; // luma ~0.18 / ~0.15
+            let v = if i % 2 == 0 { 118 } else { 108 };
             if let Some(tn) = feed(&mut t, &mid(v)) {
                 assert_eq!(tn.tone, ToneKind::Dark);
             }
         }
-        // Clearly bright for 3 samples (a large change is adopted on the 2nd) -> light.
         let mut got = None;
         for _ in 0..3 {
             if let Some(tn) = feed(&mut t, &mid(200)) {
@@ -1015,13 +888,11 @@ mod tests {
             }
         }
         assert_eq!(got.unwrap().tone, ToneKind::Light);
-        // Back inside the band: stays light.
         for _ in 0..4 {
             if let Some(tn) = feed(&mut t, &mid(118)) {
                 assert_eq!(tn.tone, ToneKind::Light);
             }
         }
-        // Below `down`: flips back.
         let mut got = None;
         for _ in 0..3 {
             if let Some(tn) = feed(&mut t, &mid(40)) {
@@ -1036,7 +907,6 @@ mod tests {
         let mut t = AdaptiveTone::new(ToneMode::Auto);
         feed(&mut t, &flat(20, 20, 20)).unwrap();
         feed(&mut t, &flat(20, 20, 20));
-        // one frame with a single white cell must not flip it
         let r = feed(&mut t, &with_cells([20, 20, 20], &[(5, 4)], [255, 255, 255]));
         assert!(r.is_none_or(|x| x
             .grid
@@ -1087,16 +957,13 @@ mod tests {
 
     #[test]
     fn scrim_alpha_reaches_target_contrast() {
-        // Bright backdrop under light text needs a scrim; dark backdrop needs none.
         assert_eq!(required_scrim_alpha(0.004, 0.93, 0.01, 4.5), 0.0);
         let a = required_scrim_alpha(0.004, 0.93, 0.9, 4.5);
         assert!(a > 0.3 && a < 0.95, "{a}");
         let comp = a * 0.004 + (1.0 - a) * 0.9;
         assert!(contrast(0.93, comp) >= 4.49);
-        // Dark text on a dark backdrop: needs a strong white scrim.
         let b = required_scrim_alpha(1.0, 0.004, 0.05, 4.5);
         assert!(b > 0.1 && b < 0.5, "{b}");
-        // Impossible -> clamped.
         assert_eq!(required_scrim_alpha(0.5, 0.5, 0.5, 4.5), 0.95);
     }
 
@@ -1116,7 +983,6 @@ mod tests {
         assert!(t2.min_scrim_alpha() >= calm);
     }
 
-    /// Left half bright, right half dark.
     fn split_lr(l: u8, r: u8) -> Vec<u8> {
         (0..SAMPLE_W * SAMPLE_H)
             .flat_map(|i| {
@@ -1152,7 +1018,6 @@ mod tests {
             feed(&mut t, &split_lr(31, 30)).is_none(),
             "noise stays inside every deadband"
         );
-        // Only the left half turns bright for 3 samples; the global median stays dark.
         let mut got = None;
         for _ in 0..3 {
             if let Some(x) = feed(&mut t, &split_lr(250, 30)) {
@@ -1178,7 +1043,6 @@ mod tests {
         assert!((opacity_k(200) - 0.9).abs() < 1e-6);
     }
 
-    // ---- regression: "every cell dark whatever the backdrop" (live check, qa-tone) ----
     fn quad(tl: [u8; 3], tr: [u8; 3], bl: [u8; 3], br: [u8; 3]) -> Vec<u8> {
         let mut v = Vec::new();
         for y in 0..SAMPLE_H {
@@ -1227,7 +1091,6 @@ mod tests {
         let (hc, hr) = (GRID_COLS / 2, GRID_ROWS / 2);
         for c in 0..GRID_COLS {
             for r in 0..GRID_ROWS {
-                // cells on the quadrant borders may go either way (<= 1 cell of slack); the rest must be exact
                 if c + 1 == hc || c == hc || r + 1 == hr || r == hr {
                     continue;
                 }
@@ -1283,7 +1146,6 @@ mod tests {
         assert!(cell_means(&[0; 8], 2, 1).is_empty());
     }
 
-    // ---- 12x8 grid: sharp borders, latency, cost ----
     const NAVY: [u8; 3] = [10, 20, 90];
     const RED: [u8; 3] = [200, 30, 30];
     const YELLOW: [u8; 3] = [240, 220, 40];
@@ -1303,7 +1165,6 @@ mod tests {
     fn is_light(c: [u8; 3]) -> bool {
         luminance(c[0], c[1], c[2]) > 0.3
     }
-    /// Polarity (light?) the pixels of a cell vote for; a tie goes to dark (same rule as `dominant_pixels`).
     fn cell_vote(bmp: &[u8], col: usize, row: usize) -> bool {
         let (cw, ch) = (SAMPLE_W as usize / GRID_COLS, SAMPLE_H as usize / GRID_ROWS);
         let mut light = 0;
@@ -1318,7 +1179,6 @@ mod tests {
     fn light_cells(g: &ToneGrid) -> Vec<bool> {
         g.cells.iter().map(|c| c.tone == ToneKind::Light).collect()
     }
-    /// Every cell follows the majority of its own pixels; returns the settled grid.
     fn assert_follows_pixels(bmp: &[u8], what: &str) -> ToneGrid {
         let g = settle(bmp).grid.expect("grid");
         for (i, l) in light_cells(&g).into_iter().enumerate() {
@@ -1328,7 +1188,6 @@ mod tests {
         g
     }
 
-    /// A live-check case: navy | red over yellow | teal with borders that are NOT on cell edges.
     #[test]
     fn quadrants_with_off_grid_borders_follow_the_pixels() {
         for (bx, by) in [(22usize, 13usize), (21, 14), (27, 9), (19, 21)] {
@@ -1339,7 +1198,6 @@ mod tests {
                 (false, false) => TEAL,
             });
             let g = assert_follows_pixels(&bmp, &format!("border ({bx},{by})"));
-            // no light cell on the dark (navy/red) top side beyond the one cell row that straddles the border
             let (cw, ch) = (SAMPLE_W as usize / GRID_COLS, SAMPLE_H as usize / GRID_ROWS);
             for (i, l) in light_cells(&g).into_iter().enumerate() {
                 let (c, r) = (i % GRID_COLS, i / GRID_COLS);
@@ -1357,7 +1215,6 @@ mod tests {
                 }
                 let _ = x0;
             }
-            // border position error <= 1 cell: in the top and bottom rows the dark -> light switch sits at bx
             let row_switch = |r: usize, a: bool| {
                 (0..GRID_COLS)
                     .find(|c| light_cells(&g)[r * GRID_COLS + c] == a)
@@ -1368,7 +1225,6 @@ mod tests {
                 (bottom_first_dark as i64 - bx as i64).abs() <= cw as i64,
                 "teal edge {bottom_first_dark} vs {bx}"
             );
-            // vertical position: column 0 turns light at by
             let col0_light_from = (0..GRID_ROWS).find(|r| light_cells(&g)[r * GRID_COLS]).unwrap() * ch;
             assert!(
                 (col0_light_from as i64 - by as i64).abs() <= ch as i64,
@@ -1385,7 +1241,6 @@ mod tests {
             let cw = SAMPLE_W as usize / GRID_COLS;
             for (i, c) in g.cells.iter().enumerate() {
                 let col = i % GRID_COLS;
-                // never a mid-grey scrim: every cell is clearly dark or clearly light
                 let y = scrim_l(c);
                 assert!(
                     y < 0.15 || y > 0.55,
@@ -1410,18 +1265,15 @@ mod tests {
 
     #[test]
     fn thin_stripes_do_not_haze_a_dark_field() {
-        // 1 px light stripes (less than half a 4 px cell) are ignored: the field stays dark everywhere
         let bmp = paint(|x, _| if x % 8 == 3 { WHITE } else { NAVY });
         let g = assert_follows_pixels(&bmp, "1px stripes");
         assert!(
             light_cells(&g).iter().all(|l| !l),
             "1 px stripes must not light any cell"
         );
-        // the same on a light field: dark hairlines do not darken it
         let bmp = paint(|x, _| if x % 8 == 3 { NAVY } else { WHITE });
         let g = assert_follows_pixels(&bmp, "1px dark hairlines");
         assert!(light_cells(&g).iter().all(|l| *l));
-        // a 4 px wide stripe (exactly one cell) lights exactly its own column
         let bmp = paint(|x, _| if (24..28).contains(&x) { WHITE } else { NAVY });
         let g = assert_follows_pixels(&bmp, "cell wide stripe");
         for (i, l) in light_cells(&g).into_iter().enumerate() {
@@ -1429,7 +1281,6 @@ mod tests {
         }
     }
 
-    /// Number of polls (each = one admitted frame) until the cell/global tone reaches `want`.
     fn polls_to(
         t: &mut AdaptiveTone,
         gate: &mut ChangeGate,
@@ -1449,8 +1300,6 @@ mod tests {
         None
     }
 
-    /// Latency budget: a backdrop step (whole frame, or one region of it) is painted-ready after 2 polls
-    /// (= 2 x POLL_MS), a first sample after 1.
     #[test]
     fn region_step_settles_in_two_polls() {
         let mut t = AdaptiveTone::new(ToneMode::Auto);
@@ -1461,7 +1310,6 @@ mod tests {
                 feed(&mut t, &dark);
             }
         }
-        // the right-hand quarter of the frame turns white
         let part = paint(|x, _| if x >= 36 { WHITE } else { NAVY });
         let n = polls_to(&mut t, &mut gate, &part, 4, |x| {
             let g = x.grid.as_ref().unwrap();
@@ -1470,13 +1318,11 @@ mod tests {
         .expect("region step reaches the UI");
         assert!(n <= 2, "{n} polls");
         assert!(n as u64 * POLL_MS <= 200);
-        // and back
         let n = polls_to(&mut t, &mut gate, &dark, 4, |x| {
             x.grid.as_ref().unwrap().cells[GRID_COLS - 1].tone != ToneKind::Light
         })
         .expect("step back");
         assert!(n <= 2, "{n} polls");
-        // a first sample is adopted at once
         let mut t = AdaptiveTone::new(ToneMode::Auto);
         assert!(feed(&mut t, &part).is_some());
     }
@@ -1509,9 +1355,6 @@ mod tests {
         );
     }
 
-    /// Cost of one analysis tick (all 96 cells + global) on a busy changing frame. The release number is
-    /// documented in docs/architecture.md (well under 1 ms on an M4); here the bound is generous so a
-    /// debug build on a slow CI runner does not flake.
     #[test]
     fn tick_cost_is_small() {
         let mut x = 0x1234_5678_u32;

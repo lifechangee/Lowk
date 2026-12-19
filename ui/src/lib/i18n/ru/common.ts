@@ -1,4 +1,3 @@
-// Generic strings shared by every window. Keys: `common.*`.
 export const common = {
   'app.name': 'Lowk',
   'common.ok': 'ОК',

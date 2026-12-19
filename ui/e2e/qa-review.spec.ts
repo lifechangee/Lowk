@@ -1,4 +1,3 @@
-// «Разбор вопросов»: the Assist result of a call (main points + every question → hint → «Мой ответ»), mock IPC.
 import { expect, test } from '@playwright/test';
 
 const CALL = '01JC8Z3K6Q9X2M4N7R5T0V0101';
@@ -28,13 +27,10 @@ for (const lang of ['ru', 'en'] as const) {
 
       const cards = page.getByTestId('qa-card');
       await expect(cards).toHaveCount(3);
-      // origins: system speech, typed, screenshot
       for (let i = 0; i < 3; i++) await expect(cards.nth(i).getByTestId('qa-origin')).toHaveText(t.origins[i]!);
       await expect(cards.nth(0).getByTestId('qa-question')).toContainText('EBITDA');
-      // my answer present vs. missing
       await expect(cards.nth(0).getByTestId('qa-mine')).toContainText('двадцати трёх');
       await expect(cards.nth(2).getByTestId('qa-no-answer')).toHaveText(t.none);
-      // a short hint has no «ещё»; the long one is clamped to ~3 lines and expands
       await expect(cards.nth(0).getByTestId('qa-more')).toHaveCount(0);
       const hint = cards.nth(2).getByTestId('qa-hint');
       const more = cards.nth(2).getByTestId('qa-more');
@@ -47,7 +43,6 @@ for (const lang of ['ru', 'en'] as const) {
       await expect.poll(() => hint.evaluate((e) => e.clientHeight)).toBeGreaterThan(clamped);
       await page.screenshot({ path: `${SHOTS}/review-${lang}-expanded.png`, fullPage: false });
 
-      // copy: the whole review as plain text
       await box.getByRole('button', { name: lang === 'ru' ? 'Копировать' : 'Copy' }).click();
       const copied = await page.evaluate(() => (window as unknown as { __copied: string }).__copied);
       expect(copied.startsWith(`${t.tab}:`)).toBe(true);

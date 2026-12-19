@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Real-app QA (macOS). Builds + launches the `qa` build of Lowk, drives it over the local control
-// channel and checks the REAL WKWebView windows:
-//   - layout lint inside the real webview (same rules as the browser suite)
-//   - F1/F2/F6/F10/F4/F13 detectors (expected-fail until the fix lands)
-//   - ScreenCaptureKit captures of main + overlay (exclusion lifted only for the capture)
-//   - >=30 Hz overlay presence sampler across overlay mode switches
-// Output: docs/qa/real/results.json + PNGs (consumed by tools/qa/report.mjs).
-//   node tools/qa/app-qa.mjs [--no-build]
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
@@ -42,7 +34,6 @@ if (!existsSync(bin)) { console.error('missing binary', bin); process.exit(2); }
 const sw = spawnSync('swiftc', ['-O', '-o', cap, join(root, 'tools/qa/qa-cap.swift')], { stdio: ['ignore', 'ignore', 'ignore'] });
 if (sw.status !== 0) { console.error('swiftc failed'); process.exit(2); }
 
-// ---- launch ----
 const work = mkdtempSync(join(tmpdir(), 'lowk-qa-'));
 const data = join(work, 'data');
 mkdirSync(data, { recursive: true });
@@ -69,7 +60,6 @@ async function ev(win, expr) {
   const t = await cmd(`eval ${win} ${expr}`);
   try { const j = JSON.parse(t); if (!j.ok) throw new Error(j.v); return j.v; } catch (e) { throw new Error(`eval failed: ${e.message} :: ${t.slice(0, 200)}`); }
 }
-/** Minimal PNG reader (8-bit RGB/RGBA, non-interlaced): enough to count sentinel-coloured pixels. */
 function pngPixels(buf) {
   let o = 8, w = 0, h = 0, ct = 6; const idat = [];
   while (o < buf.length) {
@@ -111,7 +101,6 @@ try {
   const pid = await cmd('pid');
   await sleep(2500);
 
-  // ---- main window, real WKWebView ----
   await cmd('nav #/');
   await sleep(1200);
   const mainShots = [];
@@ -131,7 +120,6 @@ try {
     lintCheck(`Main settings/${page}: layout lint (real webview)`, is, `settings-${page}`, s.ok ? [s.name] : []);
   }
 
-  // F2 + G5: the header button and its popover on a non-home screen
   await cmd('nav #/settings/general');
   await sleep(600);
   const hl = (await lint({ root: '.tb' })).filter((i) => i.rule === 'flex-gap' && /button\.btn > span\.lbl/.test(i.sel));
@@ -141,7 +129,6 @@ try {
   const np = await ev('main', `(()=>{const p=document.querySelector('.np');return p?{selects:p.querySelectorAll('select').length,picker:p.querySelectorAll('[data-source-value]').length,hash:location.hash}:null})()`);
   const npShot = await shot('main', 'main-newcall-popover.png');
   add({ name: 'G5 header «New call» opens a compact popover (folder + source + Start) instead of jumping home', ok: opened === 'clicked' && !!np && np.selects === 1 && np.picker === 1 && np.hash === '#/settings/general', detail: JSON.stringify(np), shots: npShot.ok ? [npShot.name] : [] });
-  // G3 in the real webview: presets listed, no free-text identifier field
   await ev('main', `document.querySelector('.np .trig').click()`);
   await sleep(500);
   const pk = await ev('main', `(()=>{const l=document.querySelector('[role=listbox]');return l?{opts:[...l.querySelectorAll('[role=option]')].map(o=>o.innerText.trim()),inputs:l.querySelectorAll('input').length}:null})()`);
@@ -163,8 +150,7 @@ try {
   await cmd('nav #/');
   await sleep(500);
 
-  // ---- overlay ----
-  await cmd('exclusion off'); // QA only: SCK cannot see an NSWindowSharingNone window (see qa-cap.swift)
+  await cmd('exclusion off');
   await cmd('overlay-show');
   await sleep(800);
   await cmd('demo-start');
@@ -187,7 +173,6 @@ try {
   add({ name: 'Overlay passive: no clipping / overlap in the real 600x384 window', ok: ovBad.length === 0, detail: ovBad.map((i) => `${i.rule}: ${i.sel} ${i.msg}`).join(' | ').slice(0, 500) || 'clean', shots: ov.ok ? [ov.name] : [] });
   add({ name: 'Overlay capture via per-window ScreenCaptureKit (exclusion lifted for QA)', ok: ov.ok, detail: ov.ok ? 'captured' : ov.err, shots: ov.ok ? [ov.name] : [] });
 
-  // F6: text size
   const f0 = await ev('overlay', `parseFloat(getComputedStyle(document.querySelector('.ov')).fontSize)`);
   await cmd('font 18');
   await sleep(600);
@@ -204,7 +189,6 @@ try {
   await cmd('font 14');
   add({ name: 'F6 main window text size follows ui.font_px (live)', ok: m1f > m0f || mt1 > mt0 * 1.15, detail: `body ${m0f}px -> ${m1f}px, content ${mt0}px -> ${mt1}px after font_px 14 -> 18` });
 
-  // opacity states
   const opShots = [];
   for (const t of [0, 60, 90]) {
     await cmd(`opacity ${t}`);
@@ -215,7 +199,6 @@ try {
   await cmd('opacity 60');
   add({ name: 'Overlay captures at opacity 0 / 60 / 90', ok: opShots.length === 3, detail: `${opShots.length}/3 captured`, shots: opShots });
 
-  // F4: presence sampler while the mode flips
   const flips = (async () => {
     await sleep(700);
     for (let i = 0; i < 20; i++) { await cmd('mode interactive'); await sleep(200); await cmd('mode passive'); await sleep(200); }
@@ -230,12 +213,10 @@ try {
   const f4ok = s.ok === true && s.presenceHz >= 30 && s.absentSamples === 0;
   add({ name: 'F4 overlay never disappears during 20 Interactive/Passive switches (>=30 Hz sampler, 0 absent)', ok: f4ok, detail: s.presenceHz === undefined ? `sampler failed: ${s.error ?? so}` : `${Math.round(s.presenceHz)} Hz presence, ${s.absentSamples} absent samples${s.absentRuns?.length ? ' (' + s.absentRuns.map((r) => `${(r.from).toFixed(2)}-${r.to.toFixed(2)}s`).join(', ') + ')' : ''}; stream ${s.frames} frames, ${s.blankFrames} blank`, shots: existsSync(join(out, 'f4-sample-last.png')) ? ['f4-sample-last.png'] : [] });
 
-  // ---- Round 2 (G1 G2 G6 G7), real app ----
   const hs = async () => JSON.parse(await cmd('hover-state'));
   const pillState = async () => JSON.parse(await cmd('pill-state'));
   const sess = () => ev('main', `window.__TAURI_INTERNALS__.invoke('session_state')`);
 
-  // G1: the REAL settings control (click in the main window) -> settings_patch -> settings://changed -> overlay
   await cmd('overlay-show');
   await cmd('nav #/settings/appearance');
   await sleep(800);
@@ -252,7 +233,6 @@ try {
   add({ name: 'G1 main window text size presets zoom the window and the control never moves/resizes under the pointer', ok: Math.abs(mainZoom[0][0] - 18 / 14) < 0.01 && Math.abs(mainZoom[1][0] - 13 / 14) < 0.01 && mainZoom.every(([, w]) => Math.abs(w - w0) < 1) && /font_px = 14/.test(toml), detail: `zoom XL ${mainZoom[0][0].toFixed(3)} S ${mainZoom[1][0].toFixed(3)}, control width ${w0}->${mainZoom.map(([, w]) => w).join(',')}` });
   const g1shot = await shot('main', 'main-settings-size-presets.png');
 
-  // G6: hold Ctrl through the real dispatcher: overlay takes mouse events, never hides, never key
   await cmd('overlay-show');
   await sleep(400);
   const h0 = await hs();
@@ -275,7 +255,6 @@ try {
   let s6 = {}; try { s6 = JSON.parse(so6); } catch {}
   const downs = stateLog.filter((_, i) => i % 2 === 0), ups = stateLog.filter((_, i) => i % 2 === 1);
   add({ name: 'G6 hold-Ctrl: 20x the overlay turns clickable (ignoresMouseEvents=false) and back, 0 absent frames', ok: h0.mode === 'passive' && h0.ignores_mouse === true && downs.every((x) => x.mode === 'hover' && x.ignores_mouse === false) && ups.every((x) => x.mode === 'passive' && x.ignores_mouse === true) && s6.ok === true && s6.absentSamples === 0 && s6.presenceHz >= 30, detail: `start ${JSON.stringify(h0)}; hover ${downs.filter((x) => x.mode === 'hover' && x.ignores_mouse === false).length}/20, release ${ups.filter((x) => x.mode === 'passive' && x.ignores_mouse === true).length}/20; sampler ${s6.presenceHz === undefined ? 'failed ' + (s6.error ?? so6) : Math.round(s6.presenceHz) + ' Hz, ' + s6.absentSamples + ' absent'}` });
-  // a quick tap (< debounce) is not a hold; move wins over hover; both released = click-through
   await cmd('bind click_hold down'); await sleep(30); await cmd('bind click_hold up'); await sleep(300);
   const tap = await hs();
   await cmd('bind click_hold down'); await sleep(280);
@@ -286,7 +265,6 @@ try {
   await cmd('bind click_hold up'); await sleep(150);
   const fin = await hs();
   add({ name: 'G6 a quick Ctrl tap is not a hold; move (hold-Alt) wins over hold-Ctrl and Ctrl resumes after', ok: tap.mode === 'passive' && mv.mode === 'moving' && back.mode === 'hover' && fin.mode === 'passive' && fin.ignores_mouse === true, detail: `tap ${tap.mode}, both ${mv.mode}, after move ${back.mode}, released ${fin.mode}/${fin.ignores_mouse}` });
-  // template binds: Ask-with-complement works with no mode switch while recording
   await cmd('demo-start');
   await sleep(1500);
   await cmd('bind ask_complement down');
@@ -296,17 +274,15 @@ try {
   await cmd('demo-stop');
   await sleep(1500);
 
-  // G7: screenshot queue: all monitors, our own windows excluded
   await cmd('nav #/');
   await cmd('main-show');
   await sleep(800);
-  await cmd('exclusion off'); // so a plain capturer COULD see the overlay: the queue still must not
+  await cmd('exclusion off');
   await cmd('overlay-show');
   await sleep(500);
   await ev('main', `(()=>{const s=document.createElement('div');s.style.cssText='position:fixed;inset:0;z-index:99999;background:#00ff00';document.body.appendChild(s);return true})()`);
   await ev('overlay', `(()=>{const s=document.createElement('div');s.style.cssText='position:fixed;inset:0;z-index:99999;background:#ff00ff';document.body.appendChild(s);return true})()`);
   await sleep(700);
-  // control: per-window ScreenCaptureKit captures (the QA run lifted the overlay exclusion) must SEE the sentinels
   const cm = await shot('main', 'g7-control-main.png');
   const co = await shot('overlay', 'g7-control-overlay.png');
   const ctlGreen = cm.ok ? countPx(pngPixels(readFileSync(join(out, cm.name))), isGreen) : 0;
@@ -320,7 +296,7 @@ try {
   await ev('overlay', `document.querySelector('.head .chip .clr')?.click()`);
   await sleep(500);
   const cleared = await ev('overlay', `document.querySelectorAll('.head .chip').length`);
-  const qAfter = await cmd('screenshot'); // a second grab proves the queue appends, then clear again
+  const qAfter = await cmd('screenshot');
   let qs2 = []; try { qs2 = JSON.parse(qAfter); } catch {}
   await cmd('queue-clear');
   add({ name: 'G7 capture_screenshot queues one PNG per monitor (queue://changed -> overlay chip with count + thumbnails, clear empties it)', ok: qs.length >= 1 && qs.every(([w, h, n]) => w > 200 && h > 200 && n > 5000) && chip?.thumbs === Math.min(qs.length, 3) && chip?.n === `×${qs.length}` && cleared === 0 && qs2.length === qs.length, detail: `${qs.length} monitor(s) ${JSON.stringify(qs)}; overlay chip ${JSON.stringify(chip)}; after clear chips=${cleared}` });
@@ -328,7 +304,6 @@ try {
   await cmd('nav #/');
   await cmd('exclusion on');
 
-  // G2: the pill is draggable (pointer drag, through the real overlay_* IPC), the spot is remembered per display
   await cmd('overlay-hide');
   await cmd(`settings-patch {"overlay":{"visibility":"pill"}}`);
   await sleep(1200);
@@ -349,7 +324,6 @@ try {
   await cmd(`settings-patch {"overlay":{"visibility":"recording_only"}}`);
   await sleep(600);
 
-  // F8: stop button in the overlay header -> recording ends -> main window on library home
   await cmd('demo-start');
   await sleep(1500);
   await cmd('nav #/settings/general');
@@ -362,8 +336,6 @@ try {
   const hash = await ev('main', 'location.hash').catch(() => '?');
   add({ name: 'F8 overlay stop button ends the recording and opens main on library home (real app)', ok: clicked === true && w.exists && w.visible && (hash === '#/' || hash === ''), detail: `clicked=${clicked} main visible=${w.visible} hash=${hash}` });
 
-  // O6 / O7: a long call replayed through the real event bus (accelerated: one utterance per ~4 s of call time,
-  // 45 = 3 min, 150 = 10 min). The newest line must be visible inside the subtitle viewport, ids restart at 80.
   await cmd('overlay-show');
   await sleep(800);
   const subVisible = (last) => ev('overlay', `(()=>{const h=document.querySelector('.sub .hist');if(!h)return {err:'no hist'};const l=[...document.querySelectorAll('.sub .ln')].pop();const hb=h.getBoundingClientRect(),lb=l.getBoundingClientRect();return {text:l.innerText,bottom:lb.bottom,histBottom:hb.bottom,histTop:hb.top,n:document.querySelectorAll('.sub .ln').length,subH:document.querySelector('.sub').getBoundingClientRect().height}})()`).then((r) => ({ ...r, ok: r.text?.includes(last.slice(-30)) && r.bottom <= r.histBottom + 1.5 && r.bottom > r.histTop + 4 && r.subH === 56 && r.n <= 60 }));

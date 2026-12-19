@@ -1,19 +1,3 @@
-//! Lowk document ingest: a pure function of one file to Markdown with
-//! `<!-- p:N -->` markers (page / slide / sheet). Implements [`lowk_types::DocIngestor`].
-//!
-//! Rules this crate keeps:
-//! * No silent fallbacks: a file either converts, or fails with a typed `AppError`
-//!   (`DocUnsupported`, `DocEncrypted`, `DocTooLarge`, `DocEmpty`, `OcrFailed`, `IngestFailed`,
-//!   `IngestCancelled`); findings that do not fail the file are `IngestWarning`s.
-//! * Never an empty document: no text at all is `DocEmpty`.
-//! * Conversion is page/slide/sheet at a time with progress and cancellation between units.
-//! * Malformed input must not panic; every converter runs behind `catch_unwind` as a last line of
-//!   defence (release builds use `panic = "abort"`, so parsers also return errors on their own).
-//! * OCR is a trait ([`Ocr`]): Apple Vision on macOS, `Windows.Media.Ocr` on Windows, a stub in tests.
-//!
-//! `converter` values: `pdf-text`, `pdf-ocr` (some pages OCR'd), `keynote-pdf`, `docx`, `pptx`,
-//! `xlsx`, `csv`, `txt`, `md`, `image-ocr`. The store derives the frontmatter `unit`
-//! (`page` | `slide` | `sheet`) from it with [`unit_of`].
 mod docx;
 mod image_doc;
 mod keynote;
@@ -40,21 +24,14 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Conversion limits (the app maps `Settings.docs` onto these).
 #[derive(Clone, Debug)]
 pub struct Limits {
-    /// Larger files fail with `DocTooLarge`.
     pub max_bytes: u64,
-    /// Larger files convert but carry a `LargeFile` warning.
     pub warn_bytes: u64,
-    /// Rows kept per sheet / CSV; more gives `SheetTruncated`.
     pub max_rows: usize,
     pub max_cols: usize,
-    /// Data rows per table chunk in big sheets (header repeated per chunk).
     pub chunk_rows: usize,
-    /// Largest uncompressed XML part of an Office file (zip bomb guard).
     pub max_xml_bytes: u64,
-    /// A PDF page with fewer letters/digits than this is treated as scanned.
     pub scanned_min_chars: usize,
 }
 
@@ -73,7 +50,6 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// From `Settings.docs` values in megabytes.
     pub fn from_mb(warn_slow_mb: u32, max_file_mb: u32) -> Self {
         Self {
             warn_bytes: u64::from(warn_slow_mb) * 1024 * 1024,
@@ -83,7 +59,6 @@ impl Limits {
     }
 }
 
-/// Progress + cancellation in one place: `report` is the only way converters advance.
 pub struct Progress<'a> {
     cb: &'a mut dyn FnMut(u32, u32),
     cont: &'a dyn Fn() -> bool,
@@ -93,7 +68,6 @@ impl<'a> Progress<'a> {
     pub fn new(cb: &'a mut dyn FnMut(u32, u32), cont: &'a dyn Fn() -> bool) -> Self {
         Self { cb, cont }
     }
-    /// Checks for cancellation, then reports.
     pub fn report(&mut self, done: u32, total: u32) -> Result<()> {
         self.check()?;
         (self.cb)(done, total);
@@ -108,7 +82,6 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// `page` | `slide` | `sheet`: what the `<!-- p:N -->` markers count, for the frontmatter.
 pub fn unit_of(converter: &str) -> &'static str {
     match converter {
         "pptx" | "keynote-pdf" => "slide",
@@ -129,7 +102,6 @@ impl Default for Ingestor {
 }
 
 impl Ingestor {
-    /// Platform OCR, default limits.
     pub fn new() -> Self {
         Self {
             ocr: Arc::from(platform_ocr()),
@@ -203,8 +175,6 @@ impl Ingestor {
 
 impl DocIngestor for Ingestor {
     fn supports(&self, _kind: DocKind) -> bool {
-        // Every kind is supported; Keynote and OCR-dependent inputs fail with a typed error where
-        // the platform lacks the means (never silently).
         true
     }
 

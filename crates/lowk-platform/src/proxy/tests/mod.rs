@@ -40,11 +40,9 @@ fn windows_proxy_server_forms() {
         (h.unwrap().display(), s.unwrap().display()),
         ("http://a:1".into(), "http://b:2".into())
     );
-    // socks only
     let (h, s) = parse_proxy_server("socks=127.0.0.1:10808");
     assert_eq!(h.unwrap().display(), "socks5://127.0.0.1:10808");
     assert_eq!(s.unwrap().scheme, Scheme::Socks5);
-    // http preferred over socks
     let (h, s) = parse_proxy_server("http=127.0.0.1:10809;https=127.0.0.1:10809;socks=127.0.0.1:10808");
     assert_eq!(h.unwrap().scheme, Scheme::Http);
     assert_eq!(s.unwrap().scheme, Scheme::Http);
@@ -121,7 +119,6 @@ fn macos_dictionary() {
         assert!(c.for_target(h, true).is_none(), "{h}");
     }
     assert!(c.for_target("api.deepgram.com", true).is_some());
-    // socks only
     let d = mac(vec![
         ("SOCKSEnable", n(1)),
         ("SOCKSProxy", s("127.0.0.1")),
@@ -132,7 +129,6 @@ fn macos_dictionary() {
         c.for_target("openrouter.ai", true).unwrap().scheme,
         Scheme::Socks5
     );
-    // disabled / incomplete
     assert!(parse_macos(&mac(vec![
         ("HTTPEnable", n(0)),
         ("HTTPProxy", s("h")),
@@ -165,17 +161,14 @@ fn env_precedence_and_case() {
     assert_eq!(c.for_target("x.com", false).unwrap().display(), "http://b:2");
     let c = env(&[("ALL_PROXY", "socks5://c:3")]).unwrap();
     assert_eq!(c.for_target("x.com", true).unwrap().display(), "socks5://c:3");
-    // lower case names
     let c = env(&[("https_proxy", "127.0.0.1:9")]).unwrap();
     assert_eq!(c.source, Source::Env);
     assert_eq!(
         c.for_target("x.com", true).unwrap().display(),
         "http://127.0.0.1:9"
     );
-    // an https target falls back to the http proxy and vice versa
     let c = env(&[("HTTP_PROXY", "http://b:2")]).unwrap();
     assert!(c.for_target("x.com", true).is_some());
-    // garbage is ignored
     assert!(env(&[("HTTPS_PROXY", "ftp://x:1")]).is_none());
 }
 
@@ -266,7 +259,6 @@ fn dialer_tunnels_through_http_connect_and_socks5() {
         assert_eq!(&r, b"pong", "{kind:?}");
         assert_eq!(p.seen(), vec!["api.example.test:443".to_string()], "{kind:?}");
     }
-    // a refused CONNECT is an error that names the proxy's answer
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let a = l.local_addr().unwrap();
     std::thread::spawn(move || {

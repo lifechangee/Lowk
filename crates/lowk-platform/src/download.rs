@@ -1,17 +1,3 @@
-//! On-demand model downloads into app data: resumable, SHA-256 pinned, with progress.
-//! Nothing is bundled with the installer.
-//!
-//! How a file is fetched (each rule exists because of a failure seen in the field):
-//! - the file is requested in bounded `Range` slices, so every request has a hard time limit and a
-//!   dead connection costs one slice, not the whole file;
-//! - a stream that delivers nothing for `stall` is abandoned and resumed from the last byte on disk
-//!   (the old code had no body timeout at all: a stalled connection sat at 0 MB/s);
-//! - a `206` is accepted only when its `Content-Range` starts exactly at the bytes already on disk,
-//!   a `200` (the server ignores `Range`) restarts the file from byte 0;
-//! - failures back off (1 s, 2 s, 4 s, ... capped) and only count while no new byte arrives;
-//! - a checksum mismatch drops the file and downloads it again (bounded), reported as `Repairing`;
-//! - one destination is downloaded by one installer at a time: two concurrent installs of the same
-//!   `.part` file corrupt it (two writers, and one deletes the file under the other).
 use lowk_types::{AppError, ErrorCode, InstallPhase, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -25,10 +11,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct DownloadSpec {
-    /// File name inside the engine's model directory.
     pub file: String,
     pub url: String,
-    /// Lower-case hex SHA-256 pinned in the app.
     pub sha256: String,
     pub size_bytes: u64,
     pub license: String,
@@ -41,22 +25,15 @@ impl DownloadSpec {
     }
 }
 
-/// Progress callback: (file, phase, done_bytes_of_file, size_of_file).
 pub type ProgressFn<'a> = &'a mut dyn FnMut(&str, InstallPhase, u64, u64);
 
-/// Network behaviour of a download (tests shrink the times).
 #[derive(Clone, Copy, Debug)]
 pub struct Tuning {
-    /// No byte for this long = the connection is dead: reconnect and resume.
     pub stall: Duration,
-    /// Size of one `Range` slice.
     pub slice: u64,
-    /// First retry delay; doubles up to `backoff_max`.
     pub backoff: Duration,
     pub backoff_max: Duration,
-    /// Failures in a row without a single new byte before giving up on the file.
     pub max_failures: u32,
-    /// How many times a file that fails its checksum is downloaded again.
     pub max_repairs: u32,
 }
 
@@ -73,9 +50,6 @@ impl Default for Tuning {
     }
 }
 
-/// Overall progress of one install that downloads several files (the live model, the VAD model and,
-/// with background correction, Whisper). The total is the sum of every file, known up front; the
-/// reported figure never goes down, also when a file is downloaded again after a failed checksum.
 #[derive(Debug)]
 pub struct InstallTotals {
     total: u64,
@@ -97,7 +71,6 @@ impl InstallTotals {
     pub fn total(&self) -> u64 {
         self.total
     }
-    /// Feeds one per-file event; returns `(done, total)` of the whole install.
     pub fn update(&mut self, file: &str, phase: InstallPhase, done: u64, size: u64) -> (u64, u64) {
         if phase == InstallPhase::Ready {
             self.finished.insert(file.to_owned(), size);
@@ -113,7 +86,6 @@ impl InstallTotals {
     }
 }
 
-/// Destinations being downloaded right now by this process.
 fn inflight() -> &'static Mutex<HashSet<PathBuf>> {
     static S: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
     S.get_or_init(Default::default)
@@ -139,10 +111,8 @@ impl Drop for Claim {
     }
 }
 
-/// `<data root>/models/<engine id>/`.
 #[derive(Clone, Debug)]
 pub struct ModelStore {
-    /// `None` = follow the app's data root (it can be moved at runtime), `Some` = a fixed folder.
     root: Option<PathBuf>,
     tuning: Tuning,
 }
@@ -158,7 +128,6 @@ impl ModelStore {
         self.tuning = t;
         self
     }
-    /// Follows the data root (`<data root>/models`), also after the user moves it.
     pub fn default_location() -> Option<Self> {
         crate::dirs::models().map(|_| Self {
             root: None,
@@ -175,8 +144,6 @@ impl ModelStore {
         self.dir(engine).join(file)
     }
 
-    /// Present with the pinned size. (The hash was verified when the file was installed;
-    /// re-hashing 750 MB on every start would cost seconds.)
     pub fn installed(&self, engine: &str, specs: &[DownloadSpec]) -> bool {
         specs.iter().all(|s| {
             fs::metadata(self.path(engine, &s.file))
@@ -185,7 +152,6 @@ impl ModelStore {
         })
     }
 
-    /// Full integrity check (hashes every file).
     pub fn verify(&self, engine: &str, specs: &[DownloadSpec]) -> bool {
         specs
             .iter()
@@ -200,8 +166,6 @@ impl ModelStore {
         Ok(())
     }
 
-    /// Downloads whatever is missing, resuming `.part` files, then verifies each file. A file that
-    /// fails its checksum is downloaded again (`max_repairs` times) before the install fails.
     pub fn install(
         &self,
         engine: &str,
@@ -258,7 +222,6 @@ impl ModelStore {
         }
     }
 
-    /// Makes `part` exactly `size_bytes` long, resuming whatever it already holds.
     fn fetch_bytes(
         &self,
         s: &DownloadSpec,
@@ -268,16 +231,15 @@ impl ModelStore {
     ) -> Result<()> {
         let t = self.tuning;
         let agent = agent_for(s.url.as_str());
-        // Whether the OS proxy is used (never its address): a stalling proxy and a stalling CDN look alike.
         let via_proxy = crate::proxy::for_url(s.url.as_str()).is_some();
         let started = Instant::now();
         let mut retries = 0u32;
         let mut fails = 0u32;
-        // Only bytes retained on disk count as progress. A 200 response can move a full
-        // slice and then force a truncate; counting those bytes would make retries unbounded.
         let mut high_water = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-        // The server answered a `Range` request with the whole file once: stop asking for slices.
-        let mut ranges_ignored = false;
+        let mut slice = SliceState {
+            have: 0,
+            ranges_ignored: false,
+        };
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(cancelled());
@@ -288,8 +250,6 @@ impl ModelStore {
                 have = 0;
             }
             if have == s.size_bytes {
-                // Complete (a previous run died while verifying): a Range past the end would be
-                // answered with 416. Go straight to the checksum.
                 progress(&s.file, InstallPhase::Downloading, have, s.size_bytes);
                 tracing::info!(
                     file = %s.file,
@@ -301,18 +261,10 @@ impl ModelStore {
                 );
                 return Ok(());
             }
-            let mut moved = 0u64;
-            let r = fetch_slice(
-                &agent,
-                s,
-                part,
-                have,
-                &t,
-                &mut ranges_ignored,
-                cancel,
-                &mut moved,
-                &mut |done| progress(&s.file, InstallPhase::Downloading, done, s.size_bytes),
-            );
+            slice.have = have;
+            let r = fetch_slice(&agent, s, part, &t, &mut slice, cancel, &mut |done| {
+                progress(&s.file, InstallPhase::Downloading, done, s.size_bytes)
+            });
             let mut failed = false;
             let retained = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
             fails = retained_failure_streak(fails, &mut high_water, retained);
@@ -395,13 +347,9 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Why one request ended early.
 enum Fail {
-    /// Network trouble: resume from the bytes on disk after a pause.
     Transient(String),
-    /// The bytes on disk cannot be trusted (server answered from another offset): start over.
     Restart(String),
-    /// Retrying will not help (404, the file changed on the server, cancelled).
     Fatal(AppError),
 }
 
@@ -426,7 +374,6 @@ enum Msg {
     Err(String),
 }
 
-/// `Content-Range: bytes a-b/total` -> (a, b, total).
 fn parse_content_range(v: &str) -> Option<(u64, u64, Option<u64>)> {
     let v = v.trim().strip_prefix("bytes")?.trim();
     let (range, total) = v.split_once('/')?;
@@ -434,31 +381,30 @@ fn parse_content_range(v: &str) -> Option<(u64, u64, Option<u64>)> {
     Some((a.parse().ok()?, b.parse().ok()?, total.trim().parse().ok()))
 }
 
-/// One request: the slice starting at `have` (the whole file when the server ignores `Range`).
-/// Writes into `part`; `moved` counts the bytes that arrived, also when the request fails.
-#[allow(clippy::too_many_arguments)]
+struct SliceState {
+    have: u64,
+    ranges_ignored: bool,
+}
+
 fn fetch_slice(
     agent: &ureq::Agent,
     s: &DownloadSpec,
     part: &Path,
-    have: u64,
     t: &Tuning,
-    ranges_ignored: &mut bool,
+    state: &mut SliceState,
     cancel: &AtomicBool,
-    moved: &mut u64,
     on_progress: &mut dyn FnMut(u64),
 ) -> std::result::Result<(), Fail> {
+    let have = state.have;
     let expect = s.size_bytes;
-    let slice_end = (have + t.slice).min(expect); // exclusive
-                                                  // The body budget bounds a connection nobody notices is dead: a slice at >= 64 KiB/s, or the
-                                                  // whole file at >= 32 KiB/s once the server is known to ignore `Range`.
-    let budget = if *ranges_ignored {
+    let slice_end = (have + t.slice).min(expect);
+    let budget = if state.ranges_ignored {
         Duration::from_secs((expect / (32 * 1024)).max(120))
     } else {
         Duration::from_secs(((slice_end - have) / (64 * 1024)).max(30))
     };
     let mut req = agent.get(&s.url).config().timeout_recv_body(Some(budget)).build();
-    if !*ranges_ignored {
+    if !state.ranges_ignored {
         req = req.header("Range", format!("bytes={have}-{}", slice_end - 1));
     }
     let resp = match req.call() {
@@ -474,7 +420,6 @@ fn fetch_slice(
         Err(e) => return Err(Fail::Transient(format!("{e} (asking for byte {have})"))),
     };
     let status = resp.status().as_u16();
-    // Where the bytes come from after redirects (the model host hands off to a CDN): host only, no query.
     let host = ureq::ResponseExt::get_uri(&resp)
         .host()
         .unwrap_or("?")
@@ -490,7 +435,6 @@ fn fetch_slice(
                 return Err(Fail::Restart("206 without a usable Content-Range".into()));
             };
             if a != have || b < a || b >= expect {
-                // Appending this would corrupt the file: the bytes are not the ones we asked for.
                 return Err(Fail::Restart(format!("206 for bytes {a}-{b}, asked for {have}-")));
             }
             if total.is_some_and(|n| n != expect) {
@@ -499,8 +443,7 @@ fn fetch_slice(
             (have, (b - a + 1).min(slice_end - have))
         }
         200 => {
-            // `Range` ignored: the body is the whole file.
-            *ranges_ignored = true;
+            state.ranges_ignored = true;
             let cl = resp
                 .headers()
                 .get("content-length")
@@ -523,8 +466,6 @@ fn fetch_slice(
     out.seek(SeekFrom::Start(start))
         .map_err(|e| Fail::Fatal(io_err(e)))?;
 
-    // The body is read on its own thread so that a silent connection can be abandoned: the thread
-    // ends by itself when its read fails (body budget) or it finds nobody listening.
     let (tx, rx) = sync_channel::<Msg>(8);
     let mut reader = resp.into_body().into_reader();
     let spawned = std::thread::Builder::new()
@@ -566,7 +507,6 @@ fn fetch_slice(
                     break Err(Fail::Fatal(io_err(e)));
                 }
                 got += take as u64;
-                *moved += take as u64;
                 if last_report.elapsed() >= Duration::from_millis(200) {
                     last_report = Instant::now();
                     on_progress(start + got);
@@ -627,18 +567,12 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
 
-    /// What the mock server does with one request.
     #[derive(Clone, Default)]
     struct Plan {
-        /// Answer `200` with the whole body even though a range was asked for.
         ignore_range: bool,
-        /// Flip every served byte (a corrupt transfer).
         corrupt: bool,
-        /// Close the connection after this many body bytes (declared length stays the full one).
         cut_after: Option<usize>,
-        /// Send this many body bytes, then go silent for a few seconds.
         stall_after: Option<usize>,
-        /// Answer a range request with a 206 that starts at this offset instead.
         wrong_offset: Option<usize>,
     }
 
@@ -648,7 +582,6 @@ mod tests {
         ranges: Arc<Mutex<Vec<String>>>,
     }
 
-    /// HTTP server with `Range` support; `plan(n)` decides how request number `n` (from 0) is served.
     fn serve(body: Vec<u8>, plan: impl Fn(usize) -> Plan + Send + Sync + 'static) -> Mock {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -780,7 +713,6 @@ mod tests {
         assert!(st.installed("e", &specs) && st.verify("e", &specs));
         assert_eq!(ev.last().map(|e| e.0), Some(InstallPhase::Ready));
         assert!(ev.iter().any(|e| e.0 == InstallPhase::Verifying));
-        // 450 000 bytes in slices of 100 000 = 5 requests, each asking for its own range
         assert_eq!(m.requests.load(Ordering::SeqCst), 5);
         assert_eq!(m.ranges.lock().unwrap()[1], "100000-199999");
         let _ = fs::remove_dir_all(st.root());
@@ -808,13 +740,11 @@ mod tests {
             max_failures: 0,
             ..fast()
         });
-        // the server is never contacted: a dead URL proves it
         let specs = vec![spec("http://127.0.0.1:1/none".into(), &body, None)];
         fs::create_dir_all(st.dir("e")).unwrap();
         fs::write(st.path("e", "m.part"), &body).unwrap();
         run(&st, &specs).0.unwrap();
         assert!(st.verify("e", &specs));
-        // a corrupt complete part is rejected and removed
         let _ = fs::remove_file(st.path("e", "m.bin"));
         fs::write(st.path("e", "m.part"), vec![0u8; body.len()]).unwrap();
         let e = run(&st, &specs).0.unwrap_err();
@@ -825,8 +755,6 @@ mod tests {
 
     #[test]
     fn server_that_ignores_range_restarts_the_file_instead_of_appending() {
-        // The corruption the old code was exposed to: a 200 answer to a resume request appended
-        // after the bytes already on disk gives a wrong file.
         let body = data(300_000, 247);
         let m = serve(body.clone(), |_| Plan {
             ignore_range: true,
@@ -847,7 +775,6 @@ mod tests {
     #[test]
     fn a_206_from_the_wrong_offset_is_never_appended() {
         let body = data(300_000, 239);
-        // the second request is answered from byte 0 although a later range was asked for
         let m = serve(body.clone(), |n| Plan {
             wrong_offset: (n == 1).then_some(0),
             ..Plan::default()
@@ -857,7 +784,6 @@ mod tests {
         let (r, ev) = run(&st, &specs);
         r.unwrap();
         assert!(st.verify("e", &specs));
-        // no checksum round happened: the bad slice was rejected before it touched the file
         assert!(!ev.iter().any(|e| e.0 == InstallPhase::Repairing));
         let _ = fs::remove_dir_all(st.root());
     }
@@ -875,7 +801,6 @@ mod tests {
         r.unwrap();
         assert!(st.verify("e", &specs));
         assert!(ev.iter().any(|e| e.0 == InstallPhase::Retrying));
-        // the retry asked for the bytes after the 40 000 that had arrived: 100 000 + 40 000
         assert!(m.ranges.lock().unwrap().iter().any(|r| r.starts_with("140000-")));
         let _ = fs::remove_dir_all(st.root());
     }
@@ -892,7 +817,6 @@ mod tests {
         let t0 = Instant::now();
         let (r, ev) = run(&st, &specs);
         r.unwrap();
-        // far less than the 4 s the silent server would have held the connection
         assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
         assert!(st.verify("e", &specs));
         assert!(ev.iter().any(|e| e.0 == InstallPhase::Retrying));
@@ -901,8 +825,6 @@ mod tests {
 
     #[test]
     fn a_stall_says_where_it_happened() {
-        // Field reports said only «no data for 20 s»: the offset, the serving host and the status tell a
-        // stalling CDN slice from a stalling proxy.
         let body = data(200_000, 239);
         let m = serve(body.clone(), |_| Plan {
             stall_after: Some(0),
@@ -921,7 +843,6 @@ mod tests {
     #[test]
     fn checksum_mismatch_downloads_the_file_again_and_succeeds() {
         let body = data(200_000, 229);
-        // the first complete pass (2 slices) is corrupt, the second one is clean
         let m = serve(body.clone(), |n| Plan {
             corrupt: n < 2,
             ..Plan::default()
@@ -946,7 +867,6 @@ mod tests {
         assert_eq!(e.code, ErrorCode::DownloadFailed);
         assert_eq!(e.params.get("reason").map(String::as_str), Some("checksum"));
         assert!(!st.path("e", "m.bin").exists() && !st.path("e", "m.part").exists());
-        // first pass + max_repairs more
         assert_eq!(m.requests.load(Ordering::SeqCst), 3);
         let _ = fs::remove_dir_all(st.root());
     }
@@ -1002,7 +922,6 @@ mod tests {
         let mut high_water = 0;
         let mut fails = 0;
         for _ in 0..3 {
-            // Each ignored-range response moves 20 KB, then the 200 restart truncates it.
             fails = retained_failure_streak(fails, &mut high_water, 0);
             fails += 1;
         }
@@ -1018,14 +937,12 @@ mod tests {
         let t0 = Instant::now();
         let e = run(&st, &specs).0.unwrap_err();
         assert_eq!(e.code, ErrorCode::Network);
-        // bounded, not instant: a refused connect takes ~2 s per attempt on Windows (SYN retries)
         assert!(t0.elapsed() < Duration::from_secs(30));
         let _ = fs::remove_dir_all(st.root());
     }
 
     #[test]
     fn two_installs_of_the_same_file_do_not_run_together() {
-        // The field failure: the same model started twice wrote one `.part` from two threads.
         let body = data(300_000, 227);
         let m = serve(body.clone(), |_| Plan {
             stall_after: Some(10_000),
@@ -1068,12 +985,10 @@ mod tests {
         assert_eq!(t.update("a", InstallPhase::Downloading, 100, 600), (100, 1000));
         assert_eq!(t.update("a", InstallPhase::Downloading, 600, 600), (600, 1000));
         assert_eq!(t.update("a", InstallPhase::Verifying, 600, 600), (600, 1000));
-        // the checksum failed: the file starts again from 0, the figure holds
         assert_eq!(t.update("a", InstallPhase::Repairing, 0, 600), (600, 1000));
         assert_eq!(t.update("a", InstallPhase::Downloading, 300, 600), (600, 1000));
         assert_eq!(t.update("a", InstallPhase::Downloading, 600, 600), (600, 1000));
         assert_eq!(t.update("a", InstallPhase::Ready, 600, 600), (600, 1000));
-        // a repeated Ready does not count twice
         assert_eq!(t.update("a", InstallPhase::Ready, 600, 600), (600, 1000));
         assert_eq!(t.update("b", InstallPhase::Downloading, 100, 400), (700, 1000));
         assert_eq!(t.update("b", InstallPhase::Ready, 400, 400), (1000, 1000));

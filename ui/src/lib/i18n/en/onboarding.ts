@@ -1,4 +1,3 @@
-// First-run onboarding (9 steps, every step skippable). Keys: `onboarding.*`.
 export const onboarding = {
   'onboarding.welcome': 'Hi! Let’s set up Lowk quickly',
   'onboarding.welcomeHint': 'This takes about two minutes. You can skip any step. Everything can be changed later in Settings. Your data stays on your computer; there is no telemetry.',

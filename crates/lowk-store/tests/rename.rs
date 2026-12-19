@@ -1,4 +1,3 @@
-//! Library management: rename calls / folders / documents, trashed documents, moving documents.
 use lowk_store::*;
 use lowk_types::*;
 use std::fs;
@@ -147,7 +146,6 @@ fn rename_while_recording_shows_now_and_renames_the_file_after_stop() {
         "the file keeps its name while the call is recorded"
     );
     assert!(r.ended.is_none());
-    // the writer's next write neither loses the title nor reports an outside edit
     w.push(final_entry(6, "два")).unwrap();
     w.materialize().unwrap();
     assert!(w.take_notice().is_none());
@@ -196,7 +194,6 @@ fn rename_folder_updates_directory_card_and_calls() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].id, c.id);
     assert!(text_of(&v, &calls[0]).contains("folder: New folder"));
-    // an empty title changes nothing
     let same = v
         .update_folder(
             &id,
@@ -293,7 +290,6 @@ fn trashed_documents_list_alone_and_restore_but_folder_contents_do_not() {
     v.delete_doc(&a.id).unwrap();
     let trash = v.list_docs(&FolderRef::Trash).unwrap();
     assert_eq!(trash.iter().map(|d| d.id).collect::<Vec<_>>(), vec![a.id]);
-    // a document inside a trashed folder is listed with its folder, not on its own
     v.delete(&fid).unwrap();
     let trash = v.list_docs(&FolderRef::Trash).unwrap();
     assert_eq!(
@@ -337,7 +333,6 @@ fn move_document_between_folders_and_back_keeps_title_and_original() {
     assert!(v.list_docs(&fa).unwrap().is_empty());
     assert_eq!(v.list_docs(&fb).unwrap().len(), 1);
     assert_eq!(fs::read(v.root().join(&moved.original_path)).unwrap(), b"hello");
-    // to Unsorted too
     let u = v
         .patch_doc(
             &d.id,

@@ -1,4 +1,3 @@
-//! `cargo xtask <task>`: repo automation.
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -27,7 +26,6 @@ fn main() -> Result<()> {
     }
 }
 
-/// Regenerates `ui/src/lib/ipc/bindings.ts` from the Rust types and commands.
 fn bindings() -> Result<()> {
     let out = root().join("ui/src/lib/ipc/bindings.ts");
     std::fs::create_dir_all(out.parent().unwrap())?;
@@ -52,9 +50,6 @@ fn bindings() -> Result<()> {
     Ok(())
 }
 
-/// Enforces section 1.2: feature crates depend only on `lowk-types` /
-/// `lowk-platform`; `lowk-session` may use traits only (no feature crates yet);
-/// only `lowk-app` (and xtask) may depend on `tauri*`.
 fn check_deps() -> Result<()> {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .current_dir(root())
@@ -100,8 +95,6 @@ fn check_deps() -> Result<()> {
     }
 }
 
-/// Cargo packages that ship: the normal-dependency closure of `root_pkg` in the resolve graph
-/// (all platforms and features, so the result is the same on every host). `(name, version, license, repository)`.
 fn crate_licenses(
     manifest: Option<&str>,
     root_pkg: &str,
@@ -171,7 +164,6 @@ fn esc(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
 
-/// Production frontend dependencies (`pnpm licenses`): `(name, version, license, homepage)`.
 fn frontend_licenses() -> Result<BTreeSet<(String, String, String, String)>> {
     let out = Command::new("pnpm")
         .current_dir(root())
@@ -208,7 +200,6 @@ fn link(url: &str) -> String {
     }
 }
 
-/// Builds the text of THIRD_PARTY.md.
 fn third_party() -> Result<String> {
     use std::fmt::Write as _;
     let comp: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
@@ -285,7 +276,6 @@ fn third_party() -> Result<String> {
     Ok(o)
 }
 
-/// `cargo xtask licenses` writes THIRD_PARTY.md; `--check` fails when the committed file differs.
 fn licenses(check: bool) -> Result<()> {
     let text = third_party()?;
     let path = root().join("THIRD_PARTY.md");

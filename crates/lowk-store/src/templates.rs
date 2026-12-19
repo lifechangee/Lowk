@@ -1,12 +1,9 @@
-//! Prompt templates (architecture 5.4). Stored in `settings.toml`
-//! (`[[templates]]`); this is the editing/lookup layer.
 use lowk_types::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateSet(Vec<Template>);
 
 impl TemplateSet {
-    /// «Кратко», «Дополни мой ответ», «Резюме».
     pub fn defaults() -> Self {
         Self(default_templates())
     }
@@ -27,8 +24,6 @@ impl TemplateSet {
         self.0.iter().find(|t| t.id == id)
     }
 
-    /// Template for a folder: its `default_template` when it exists, else the
-    /// global default (`llm.default_template`), else `brief`.
     pub fn resolve<'a>(&'a self, folder_default: Option<&str>, global_default: &str) -> Option<&'a Template> {
         folder_default
             .and_then(|i| self.get(i))
@@ -37,7 +32,6 @@ impl TemplateSet {
             .or_else(|| self.0.first())
     }
 
-    /// Insert or replace by id.
     pub fn upsert(&mut self, t: Template) -> Result<()> {
         if t.id.trim().is_empty() || t.instruction.trim().is_empty() {
             return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("template needs id and text"));
@@ -49,7 +43,6 @@ impl TemplateSet {
         Ok(())
     }
 
-    /// Remove a user template. Built-ins cannot be removed (edit them instead).
     pub fn remove(&mut self, id: &str) -> Result<()> {
         if Self::defaults().get(id).is_some() {
             return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("built-in template"));
@@ -58,7 +51,6 @@ impl TemplateSet {
         Ok(())
     }
 
-    /// Add built-ins that are missing (e.g. after an upgrade); user edits stay.
     pub fn ensure_builtin(&mut self) {
         for d in Self::defaults().0 {
             if self.get(&d.id).is_none() {
@@ -67,14 +59,12 @@ impl TemplateSet {
         }
     }
 
-    /// Restore one built-in to its shipped text.
     pub fn reset(&mut self, id: &str) {
         if let Some(d) = Self::defaults().get(id).cloned() {
             let _ = self.upsert(d);
         }
     }
 
-    /// Copy of a template under a new id with a name suffix (« (копия)» / « (copy)»), inserted right after it.
     pub fn duplicate(&mut self, id: &str, new_id: &str) -> Result<()> {
         let i = self
             .0
@@ -101,7 +91,6 @@ impl TemplateSet {
         Ok(())
     }
 
-    /// Move a template to position `to` (the order is the overlay's cycle order).
     pub fn move_to(&mut self, id: &str, to: usize) -> Result<()> {
         let i = self
             .0
@@ -113,8 +102,6 @@ impl TemplateSet {
         Ok(())
     }
 
-    /// «Сбросить к стандартным»: built-ins get their shipped text back (missing ones return, order kept),
-    /// user templates stay.
     pub fn restore_builtins(&mut self) {
         for d in Self::defaults().0 {
             match self.0.iter_mut().find(|t| t.id == d.id) {

@@ -1,9 +1,8 @@
-// Microphone on/off (overlay button, main-window control, folder preset, bind) and the adaptive scrim toggle.
 import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
 
-const ACME = '01JC8Z3K6Q9X2M4N7R5T0V0001'; // folder fixture «Acme Corp»
+const ACME = '01JC8Z3K6Q9X2M4N7R5T0V0001';
 
 async function startCall(page: import('@playwright/test').Page) {
   await page.locator('.side .nc button.btn.primary').click();
@@ -44,7 +43,7 @@ test('main window: the live bar mic control switches the microphone without stop
   await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await expect(mic).toHaveAttribute('aria-label', 'Turn microphone on');
-  await expect(page.locator('.recpill')).toHaveCount(1); // still recording
+  await expect(page.locator('.recpill')).toHaveCount(1);
   await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
 });
@@ -63,7 +62,7 @@ test('folder preset «off» starts new calls with the microphone off; «inherit�
 test('global «record my microphone» off + inherit starts muted, and the setting is in General', async ({ page }) => {
   await page.goto('/main.html?lang=en#/settings/general');
   const tg = page.getByLabel('Record my microphone');
-  await expect(tg).toHaveValue('on'); // default: on
+  await expect(tg).toHaveValue('on');
   await tg.selectOption('off');
   await expect(tg).toHaveValue('off');
   await page.evaluate(() => (location.hash = '#/'));
@@ -106,10 +105,10 @@ test('auto mode: folder + settings options, live control shows Auto and the limi
   await openLive(page);
   const auto = page.getByTestId('mic-auto');
   await expect(auto).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('mic-toggle')).toHaveAttribute('aria-pressed', 'false'); // closed until the app uses it
+  await expect(page.getByTestId('mic-toggle')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('mic-auto-hint')).toContainText('not using the microphone');
   await expect(page.getByTestId('mic-auto-hint')).toContainText('mute button inside Zoom/Tolk is not visible');
-  await page.getByTestId('mic-toggle').click(); // manual choice leaves auto
+  await page.getByTestId('mic-toggle').click();
   await expect(auto).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('mic-toggle')).toHaveAttribute('aria-pressed', 'true');
   await auto.click();

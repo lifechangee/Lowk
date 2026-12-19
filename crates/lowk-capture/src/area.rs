@@ -1,32 +1,21 @@
-//! Area selection geometry (pure, unit-tested): drag corners -> rectangle, clamp to the display,
-//! window-local CSS pixels (= points) -> global points and physical pixels, display under the pointer.
-//! The selection window covers exactly one display; every coordinate the page sends is relative to it.
 use lowk_types::Rect;
 
-/// A drag shorter than this (both axes, window px) is a click and cancels.
 pub const CLICK_PX: f64 = 5.0;
-/// Smallest selection edge in points / pixels (same floor as `capture_area`).
 pub const MIN_EDGE: f64 = 4.0;
 
-/// One display as the selection window covers it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaDisplay {
-    /// Global top-left points (negative origins are normal on multi-monitor setups).
     pub points: Rect,
-    /// Physical pixels per point.
     pub scale: f64,
-    /// Global physical-pixel origin of the display (the virtual desktop on Windows).
     pub px_origin: (f64, f64),
 }
 
-/// The picked area in both units; macOS grabs `points`, Windows grabs `pixels`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaPick {
     pub points: Rect,
     pub pixels: Rect,
 }
 
-/// Rectangle between two drag corners (any direction).
 pub fn normalize(a: (f64, f64), b: (f64, f64)) -> Rect {
     Rect {
         x: a.0.min(b.0),
@@ -36,12 +25,10 @@ pub fn normalize(a: (f64, f64), b: (f64, f64)) -> Rect {
     }
 }
 
-/// True when press and release are so close that it was a click, not a drag.
 pub fn is_click(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0).abs() < CLICK_PX && (a.1 - b.1).abs() < CLICK_PX
 }
 
-/// Clamp `r` (window-local) to a `w` x `h` window. `None` when nothing is left or a non-finite value came in.
 pub fn clamp(r: Rect, w: f64, h: f64) -> Option<Rect> {
     if ![r.x, r.y, r.w, r.h, w, h].iter().all(|v| v.is_finite()) {
         return None;
@@ -56,8 +43,6 @@ pub fn clamp(r: Rect, w: f64, h: f64) -> Option<Rect> {
     })
 }
 
-/// Window-local `local` (points) on `d` -> global points and physical pixels. Edges are rounded as
-/// edges (not as sizes) so adjacent areas never overlap by a pixel. `None` when smaller than [`MIN_EDGE`].
 pub fn resolve(d: &AreaDisplay, local: Rect) -> Option<AreaPick> {
     let l = clamp(local, d.points.w, d.points.h)?;
     if l.w < MIN_EDGE || l.h < MIN_EDGE || !(d.scale.is_finite() && d.scale > 0.0) {
@@ -83,8 +68,6 @@ pub fn resolve(d: &AreaDisplay, local: Rect) -> Option<AreaPick> {
     })
 }
 
-/// Index of the display holding the pointer (`cursor` in the grab's native unit: points on macOS,
-/// pixels on Windows, see `native`); the first display when the pointer is on none; `None` without displays.
 pub fn display_at(displays: &[AreaDisplay], cursor: (f64, f64), native_px: bool) -> Option<usize> {
     let hit = displays.iter().position(|d| {
         let f = native(d, native_px);
@@ -93,7 +76,6 @@ pub fn display_at(displays: &[AreaDisplay], cursor: (f64, f64), native_px: bool)
     hit.or(if displays.is_empty() { None } else { Some(0) })
 }
 
-/// The display frame in the unit the platform grabs and reports the pointer in.
 pub fn native(d: &AreaDisplay, px: bool) -> Rect {
     if px {
         Rect {
@@ -167,7 +149,6 @@ mod tests {
 
     #[test]
     fn negative_origin_display_to_the_left_and_above() {
-        // a 1920x1080 @1x monitor left of the primary and a 1440x900 @2x one above it
         let left = disp(-1920.0, 100.0, 1920.0, 1080.0, 1.0);
         let p = resolve(&left, r(10.0, 20.0, 300.0, 200.0)).unwrap();
         assert_eq!(p.points, r(-1910.0, 120.0, 300.0, 200.0));
@@ -223,7 +204,6 @@ mod tests {
             "off every display: the first"
         );
         assert_eq!(display_at(&[], (0.0, 0.0), false), None);
-        // Windows: the pointer is in physical pixels (the 2x primary spans 2880 px)
         assert_eq!(display_at(&ds, (2000.0, 100.0), true), Some(0));
         assert_eq!(display_at(&ds, (-100.0, 100.0), true), Some(1));
     }

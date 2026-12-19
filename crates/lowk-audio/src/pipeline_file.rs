@@ -1,11 +1,3 @@
-//! `PipelineFileSource`: replays files as the *raw device* signals of the Me and System streams
-//! (48 kHz native rate, optionally louder / clipped / with System leaking into the mic) through
-//! the REAL capture pipeline: SPSC ring -> stream worker -> resampler -> AEC3 -> `Frame16k`.
-//!
-//! [`crate::FileAudioSource`] hands finished 16 kHz frames to the sink and therefore never
-//! touches the ring, the resampler or the echo canceller; this one does, which makes it the
-//! silent stand-in for "I spoke into the built-in mic while the speakers play the call"
-//! (regression A). No sound is produced; no permissions are needed.
 use crate::aec::AecLink;
 use crate::file::{decode_mono, FileDone};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
@@ -16,19 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Native rate the fake "device" delivers (a MacBook's built-in mic and speakers run at 48 kHz).
 pub const DEVICE_RATE: u32 = 48_000;
 
 #[derive(Clone, Debug)]
 pub struct PipelineOpts {
-    /// Linear gain on the mic signal (> 1 clips like a hot mic; samples are NOT clamped, a real
-    /// HAL delivers floats outside [-1, 1] too).
     pub mic_gain: f32,
-    /// Share of the System signal that leaks into the mic (speakers -> room -> microphone).
     pub echo_gain: f32,
-    /// Loop the files until this many seconds of audio were played (0 = play each file once).
     pub seconds: f32,
-    /// 1.0 = real time, 0.0 = as fast as the pipeline accepts audio.
     pub speed: f64,
 }
 
@@ -64,7 +50,6 @@ impl PipelineFileSource {
     }
 }
 
-/// Linear interpolation to the device rate (test signal generator, not a product resampler).
 fn to_device_rate(x: &[f32], rate: u32) -> Vec<f32> {
     if rate == DEVICE_RATE || x.is_empty() {
         return x.to_vec();
@@ -81,8 +66,6 @@ fn to_device_rate(x: &[f32], rate: u32) -> Vec<f32> {
         .collect()
 }
 
-/// A device signal: `base` repeated up to `total` samples, produced chunk by chunk, so a
-/// multi-hour soak never holds the whole signal in memory (only the short base clip).
 struct LoopedPcm {
     base: Vec<f32>,
     total: usize,
@@ -97,7 +80,6 @@ impl LoopedPcm {
         };
         Self { base, total }
     }
-    /// Samples `[at, at + n)` (clipped to `total`).
     fn chunk(&self, at: usize, n: usize, out: &mut Vec<f32>) {
         out.clear();
         let end = (at + n).min(self.total);
@@ -149,8 +131,6 @@ impl AudioBackend for PipelineFileSource {
         if me.is_none() && sys.is_none() {
             return Err(AppError::new(ErrorCode::FormatInvalid).with_detail("no input files"));
         }
-        // the mic hears the room: its own signal plus a share of the speakers (this one is
-        // materialized; the System signal alone streams lazily)
         let me = me.map(|m| {
             let mut v = m.materialize();
             for (i, x) in v.iter_mut().enumerate() {
@@ -188,7 +168,7 @@ impl AudioBackend for PipelineFileSource {
                     .name("audio-pipe-file".into())
                     .spawn(move || {
                         let t0 = Instant::now();
-                        const CHUNK: usize = 480; // 10 ms at 48 kHz, like a HAL buffer
+                        const CHUNK: usize = 480;
                         let mut sent = 0usize;
                         let mut ch: Vec<f32> = Vec::with_capacity(CHUNK);
                         for i in 0..pcm.total.div_ceil(CHUNK) {
@@ -203,7 +183,6 @@ impl AudioBackend for PipelineFileSource {
                                     std::thread::sleep(due - now);
                                 }
                             } else {
-                                // unthrottled: never outrun the worker (the ring would drop audio)
                                 while sent > 0 && ring_backlog_high(&ring) && !stop.load(Ordering::Relaxed) {
                                     std::thread::sleep(Duration::from_millis(1));
                                 }
@@ -237,7 +216,6 @@ impl AudioBackend for PipelineFileSource {
     }
 }
 
-/// True when the ring holds more than ~1 s (the producer should wait).
 fn ring_backlog_high(r: &RingIn) -> bool {
     r.backlog() > DEVICE_RATE as usize
 }
@@ -270,9 +248,6 @@ mod tests {
         d
     }
 
-    /// Regression A, silent: 60 s of Me + System through ring/resampler/AEC with a hot (clipping)
-    /// mic and a strong echo must deliver every frame, finite, in order, without panics.
-    /// (The AEC build runs the real AEC3; without the feature the same path runs with AEC inert.)
     #[test]
     fn sixty_seconds_hot_mic_with_echo_through_the_real_pipeline() {
         let d = dir("60s");
@@ -311,7 +286,6 @@ mod tests {
         let g = got.lock().unwrap();
         for st in [Stream::Me, Stream::System] {
             let f: Vec<&Frame16k> = g.iter().filter(|f| f.stream == st).collect();
-            // 60 s = 3000 frames of 20 ms (the resampler delay eats a few)
             assert!(f.len() >= 2900, "{st:?}: {} frames", f.len());
             assert!(f
                 .iter()

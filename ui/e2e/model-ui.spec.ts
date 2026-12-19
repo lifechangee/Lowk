@@ -1,5 +1,3 @@
-// Windows tester feedback, UI side: hardware numbers/GPU, OS wording, model states, smooth download progress,
-// tab-bar wheel/arrows. Mock IPC; both languages; the layout/truncation lint on the touched screens.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 
@@ -37,9 +35,9 @@ for (const lang of ['ru', 'en'] as Lang[]) {
       await page.goto(`/main.html?lang=${lang}&os=windows&fresh`);
       await page.waitForSelector('.win');
       const next = page.locator('.nav').getByRole('button', { name: lang === 'ru' ? 'Продолжить' : 'Continue', exact: true });
-      await next.click(); // language -> legal
+      await next.click();
       await page.getByRole('checkbox').click();
-      for (let i = 0; i < 3; i++) await next.click(); // legal -> capture -> permissions -> hardware
+      for (let i = 0; i < 3; i++) await next.click();
       await expect(page.getByRole('heading', { level: 1 })).toContainText(lang === 'ru' ? 'железо' : 'hardware', { ignoreCase: true });
       const hw = page.getByTestId('hw-card');
       await expect(hw.getByTestId('hw-gpu')).toContainText(t.gpu);
@@ -56,7 +54,6 @@ for (const lang of ['ru', 'en'] as Lang[]) {
         await page.getByTestId('hw-card').waitFor();
         await page.evaluate(() => undefined);
         const body = page.locator('.set main');
-        // store a key to see the "stored in …" chip and the hint
         const input = body.locator('input[type=password]').first();
         await input.fill('sk-or-v1-test');
         await body.getByRole('button', { name: lang === 'ru' ? 'Сохранить' : 'Save' }).first().click();
@@ -70,7 +67,6 @@ for (const lang of ['ru', 'en'] as Lang[]) {
         }
         await page.goto(`/main.html?lang=${lang}&os=${os}#/settings/storage`);
         const reveal = page.locator('.set main').getByRole('button', { name: os === 'windows' ? (lang === 'ru' ? 'Показать в Проводнике' : 'Show in File Explorer') : (lang === 'ru' ? 'Показать в Finder' : 'Show in Finder') });
-        // the vault folder and the models folder each have a reveal button, both worded for the OS
         await expect(reveal.first()).toBeVisible();
         expect(await reveal.count()).toBeGreaterThanOrEqual(1);
         await page.goto(`/main.html?lang=${lang}&os=${os}#/settings/templates`);
@@ -120,7 +116,6 @@ for (const lang of ['ru', 'en'] as Lang[]) {
       const rows = page.getByTestId('model-rows');
       await expect(rows.getByTestId('model-row-stt').getByTestId('model-chip')).toHaveText(t.missing);
       await expect(rows.getByTestId('model-row-embedder').getByTestId('model-chip')).toHaveText(t.missing);
-      // alignment: chip text is vertically centred inside the chip, and the chip centre sits on the card title's centre line
       const card = page.getByTestId('engine-card');
       const [chip, name] = await Promise.all([card.getByTestId('model-chip').boundingBox(), card.locator('.name').boundingBox()]);
       expect(Math.abs(chip!.y + chip!.height / 2 - (name!.y + name!.height / 2))).toBeLessThanOrEqual(2);
@@ -157,7 +152,6 @@ test.describe('tab bar', () => {
     for (let i = 0; i < 6 && (await page.getByTestId('tabs-next').isEnabled()); i++) { await page.getByTestId('tabs-next').click(); await page.waitForTimeout(350); }
     await expect.poll(() => list.evaluate((e) => e.scrollLeft + e.clientWidth >= e.scrollWidth - 2)).toBe(true);
     await expect(page.getByTestId('tabs-next')).toBeDisabled();
-    // the open tab is kept in view
     await page.goto('/main.html?lang=en#/settings/about');
     const on = page.locator('.set [role=tab][aria-selected=true]');
     await expect(on).toBeInViewport();

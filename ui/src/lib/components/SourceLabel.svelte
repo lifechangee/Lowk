@@ -1,6 +1,4 @@
 <script lang="ts">
-  // One «source» chip under an AI answer: document p. N, call mm:ss, screenshot, folder instructions.
-  // A link when `href` is given (main window), a plain chip otherwise (overlay: the click is handled there).
   import type { SourceRef } from '../ipc';
   import { t } from '../i18n/locale.svelte';
   import { sourceHint, sourceHref, sourceText } from '../sourceLabel';

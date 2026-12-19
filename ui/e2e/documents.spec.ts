@@ -1,4 +1,3 @@
-// Documents behaviour (mock IPC): documents, search, summary, tour, embedder, export/import. Both languages for the tour.
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -9,7 +8,6 @@ const CALL1 = '01JC8Z3K6Q9X2M4N7R5T0V0101';
 const CALL4 = '01JC8Z3K6Q9X2M4N7R5T0V0104';
 const file = (name: string, size = 2000) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(size, 1) });
 
-/** The mock picks Meta binds on a Mac user agent (webkit) and Ctrl elsewhere (chromium reports Windows). */
 const mod = (page: Page) => page.evaluate(() => (/Macintosh|Mac OS/.test(navigator.userAgent) ? 'Meta' : 'Control'));
 
 async function addFile(page: Page, f: ReturnType<typeof file>) {
@@ -64,14 +62,11 @@ test.describe('documents', () => {
     await expect(dlg).toContainText('Already uploaded');
     await expect(dlg).toContainText('Contract.pdf');
     await expect(page.locator('[data-doc]')).toHaveCount(1);
-    // copy
     await dlg.getByRole('button', { name: 'Upload as a copy' }).click();
     await expect(page.locator('[data-doc]')).toHaveCount(2);
-    // replace: the old pair goes, one stays
     await addFile(page, file('Contract.pdf'));
     await page.getByRole('dialog').getByRole('button', { name: 'Replace' }).click();
     await expect(page.locator('[data-doc]')).toHaveCount(1);
-    // open goes to the existing document
     await addFile(page, file('Contract.pdf'));
     await page.getByRole('dialog').getByRole('button', { name: 'Open' }).click();
     await expect(page).toHaveURL(/#\/doc\//);
@@ -222,7 +217,6 @@ for (const lang of ['ru', 'en'] as const) {
     }
     await expect(card).toHaveCount(0);
     expect(await page.evaluate(() => location.hash)).toBe('#/');
-    // replay from «?», skip with Esc at step 2
     await page.getByTestId('tour-open').click();
     await card.locator('.foot button.primary').click();
     await page.keyboard.press('Escape');
@@ -275,7 +269,7 @@ test.describe('local model detect', () => {
       await expect(page.getByTestId('local-model').filter({ hasText: vision })).toHaveCount(1);
       await expect(page.getByPlaceholder('http://localhost:11434/v1')).toHaveValue('http://127.0.0.1:11434/v1');
       const values = () => page.locator('input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
-      await expect.poll(async () => (await values()).filter((v) => v === 'gemma3:4b').length).toBe(2); // local model + local vision model
+      await expect.poll(async () => (await values()).filter((v) => v === 'gemma3:4b').length).toBe(2);
     });
   }
 

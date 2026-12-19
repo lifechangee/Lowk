@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Export / import: the whole vault and single folders as zip. Import never overwrites (ids are reassigned on collision).
   import type { ImportSummary } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';

@@ -1,18 +1,12 @@
-//! Local provider auto-detect: probes the usual loopback ports of Ollama (`/api/tags`), LM Studio and
-//! llama-server (`/v1/models`) with a short timeout and lists their models. Plain HTTP on loopback:
-//! no prompts, nothing leaves the machine. Parsers are pure; the probe takes its targets so tests
-//! use their own mock servers instead of the machine's real ones.
 use lowk_types::{LocalModel, LocalServer, LocalServerKind};
 use serde_json::Value;
 use std::time::Duration;
 
-/// Per-request budget (connect + response); the three servers are probed in parallel.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalTarget {
     pub kind: LocalServerKind,
-    /// `http://127.0.0.1:11434` (no path).
     pub origin: String,
 }
 
@@ -46,7 +40,6 @@ impl LocalTarget {
     }
 }
 
-/// Embedding-only models cannot answer chat requests.
 fn is_embedding(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("embed") || n.contains("rerank")
@@ -62,7 +55,6 @@ fn dedup_chat_models(names: impl Iterator<Item = String>) -> Vec<String> {
     out
 }
 
-/// Ollama `GET /api/tags`: `{"models":[{"name":"qwen3:8b",..}]}`. `None` = not an Ollama answer.
 pub fn parse_ollama_tags(body: &str) -> Option<Vec<String>> {
     let v: Value = serde_json::from_str(body).ok()?;
     let arr = v.get("models")?.as_array()?;
@@ -74,7 +66,6 @@ pub fn parse_ollama_tags(body: &str) -> Option<Vec<String>> {
     })))
 }
 
-/// OpenAI-style `GET /v1/models`: `{"data":[{"id":"..."}]}` (LM Studio, llama-server).
 pub fn parse_openai_models(body: &str) -> Option<Vec<String>> {
     let v: Value = serde_json::from_str(body).ok()?;
     let arr = v.get("data")?.as_array()?;
@@ -114,7 +105,6 @@ fn probe_one(t: &LocalTarget, timeout: Duration, vision: &dyn Fn(&str) -> bool) 
     })
 }
 
-/// Probes all targets in parallel; returns the reachable ones in target order. `vision` flags models.
 pub fn detect_local(
     targets: &[LocalTarget],
     timeout: Duration,
@@ -174,7 +164,7 @@ mod tests {
             r#"{"models":[{"name":"gemma3:4b"},{"name":"qwen3:8b"}]}"#,
         );
         let lms = json_server("/v1/models", r#"{"data":[{"id":"llama-3.2-3b"}]}"#);
-        let wrong = json_server("/nothing", "{}"); // answers 404 on /v1/models
+        let wrong = json_server("/nothing", "{}");
         let dead = {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let p = l.local_addr().unwrap().port();

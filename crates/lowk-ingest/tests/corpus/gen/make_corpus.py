@@ -68,13 +68,13 @@ def scanned_pdf(name, pages, size=22):
     font = ImageFont.truetype(FONT, size)
     imgs = []
     for page in pages:
-        im = Image.new("L", (1240, 1754), 245)   # 150 dpi A4, paper grey
+        im = Image.new("L", (1240, 1754), 245)
         d = ImageDraw.Draw(im); y = 110
         for para in page:
             for line in textwrap.wrap(para, 70):
                 d.text((100, y), line, fill=20, font=font); y += size + 12
             y += 14
-        imgs.append(im.rotate(0.4, fillcolor=245))  # a little skew like a real scan
+        imgs.append(im.rotate(0.4, fillcolor=245))
     imgs[0].save(out / name, save_all=True, append_images=imgs[1:], resolution=150)
     (out / "truth" / (name + ".txt")).write_text("\n".join("\n".join(p) for p in pages), encoding="utf-8")
 
@@ -84,7 +84,6 @@ text_pdf("sla-bilingual.pdf", MIX_PAGES)
 scanned_pdf("scan-contract-ru.pdf", RU_PAGES[:2])
 scanned_pdf("scan-nda-en.pdf", EN_PAGES[:1])
 
-# ---- DOCX ----
 def docx(name, title, paras, table, bullets):
     d = Document(); d.add_heading(title, 1)
     for t in paras: d.add_paragraph(t)
@@ -107,7 +106,6 @@ docx("services-en.docx", "Master Services Agreement",
      [["Deliverable", "Fee (USD)"], ["Discovery workshop", "12,500"], ["Implementation", "48,000"], ["Support retainer", "3,200"]],
      ["Either party may terminate for convenience on sixty days notice.", "Liability is capped at the fees paid in the prior twelve months."])
 
-# ---- PPTX ----
 def pptx(name, slides):
     pr = Presentation(); truth = []
     for title, body, notes in slides:
@@ -127,7 +125,6 @@ pptx("board-update-en.pptx", [
     ("Litigation Overview", ["Three open matters, none material", "Settlement reserve unchanged"], "Counsel is available for questions."),
 ])
 
-# ---- XLSX ----
 wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Платежи"
 rows_ru = [["Контрагент", "Договор", "Сумма, руб.", "Дата оплаты"],
            ["ООО «Северный ветер»", "17/2026", 744000, "2026-03-21"],

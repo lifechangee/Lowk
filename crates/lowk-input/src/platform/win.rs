@@ -1,6 +1,3 @@
-//! Windows: WH_KEYBOARD_LL + WH_MOUSE_LL on one message-loop thread. Callbacks
-//! only normalise the event and call the engine (hook timeout); swallowing is
-//! `return 1`. No permission is needed.
 use super::{
     clear_rehook_request, confirm_stale, hook_dropped, reconcile_mods, rehook_due, rehook_requested,
     take_resync, HookError, HookHandle, HookInfo, PermSnapshot,
@@ -45,8 +42,6 @@ fn only_our_injected_mask_is_ignored() {
     assert!(!ignore_mask(0x41, LLKHF_INJECTED, MASK_TAG));
 }
 
-/// Called under the matcher lock when an Alt modifier-only hold actually starts, before it can
-/// process the release. The hook ignores these tagged events even when QA accepts injected input.
 pub(crate) fn mask_alt_hold() {
     if HOOK_TID.load(Ordering::SeqCst) == 0 {
         return;
@@ -69,8 +64,6 @@ pub(crate) fn mask_alt_hold() {
     }
 }
 
-/// Injected input (SendInput, remote tools) is ignored for users. A qa build accepts it only when the run
-/// opts in with `LOWK_QA_ACCEPT_INJECTED=1`, so scripts can drive modifier-only binds; read once.
 fn injected_setting(feature_on: bool, env: Option<&str>) -> bool {
     feature_on && env == Some("1")
 }
@@ -88,13 +81,9 @@ fn accept_injected() -> bool {
 #[derive(Default)]
 struct State {
     engine: Option<Arc<Engine>>,
-    /// lshift, rshift, lctrl, rctrl, lalt, ralt, lwin, rwin
     mods: [bool; 8],
     down: Vec<u16>,
-    /// Inputs whose down was swallowed. Windows does not expose their physical state through
-    /// GetAsyncKeyState, so the watchdog must not infer a release from that API.
     swallowed_keys: Vec<u16>,
-    /// Mouse buttons (virtual-key, button) believed down.
     btns: Vec<(u16, MouseBtn)>,
     swallowed_btns: Vec<u16>,
 }
@@ -108,11 +97,9 @@ static STATE: Mutex<State> = Mutex::new(State {
     swallowed_btns: Vec::new(),
 });
 
-/// Thread id of the hook thread (0 = not running), so a mode change can wake it.
 static HOOK_TID: AtomicU32 = AtomicU32::new(0);
 const WM_RESYNC: u32 = WM_USER + 1;
 
-/// Wakes the hook thread to re-check its key state against the OS now (overlay mode changed).
 pub fn wake() {
     let tid = HOOK_TID.load(Ordering::SeqCst);
     if tid != 0 {
@@ -137,11 +124,6 @@ fn button_vk(b: MouseBtn) -> u16 {
     }
 }
 
-/// Keys to check against the OS: the hook's own list plus what the matcher believes is held. The matcher
-/// is what blocks modifier-only binds (they fire only with no key held), and its set can outlive the
-/// hook's (a key-up handled while the two disagreed): checking only the hook's list then left a key held
-/// in the matcher for good, silently (field report: Ctrl / Alt holds dead after Ctrl+\, combos fine, until
-/// `\` was pressed again). macOS checks the matcher's set too.
 fn tracked_keys(hook_down: &[u16], matcher_held: &[&str]) -> Vec<u16> {
     let mut out = hook_down.to_vec();
     for vk in matcher_held.iter().filter_map(|c| to_win_vk(c)) {
@@ -160,11 +142,8 @@ fn repairable<T: Copy + PartialEq>(tracked: &[T], swallowed: &[T]) -> Vec<T> {
         .collect()
 }
 
-/// A modifier held while the matcher believes a key is down (so modifier-only binds cannot fire) for this
-/// long is reported, once per episode.
 const BLOCKED_REPORT_AFTER: Duration = Duration::from_secs(2);
 
-/// One «modifier-only binds blocked by a held key» episode: when it started, whether it was reported.
 #[derive(Default)]
 struct BlockedEpisode {
     since: Option<std::time::Instant>,
@@ -172,7 +151,6 @@ struct BlockedEpisode {
 }
 
 impl BlockedEpisode {
-    /// True exactly once per episode, when it has lasted `BLOCKED_REPORT_AFTER`.
     fn tick(&mut self, blocked: bool, now: std::time::Instant) -> bool {
         if !blocked {
             *self = Self::default();
@@ -187,8 +165,6 @@ impl BlockedEpisode {
     }
 }
 
-/// Releases keys / buttons whose key-up never reached the hook (see `confirm_stale`), telling the engine so
-/// the held binds end. Returns how many were released.
 fn heal_stuck_input(
     sus_keys: &mut Vec<u16>,
     sus_btns: &mut Vec<u16>,
@@ -198,12 +174,10 @@ fn heal_stuck_input(
     let Some(engine) = STATE.lock().unwrap_or_else(|e| e.into_inner()).engine.clone() else {
         return 0;
     };
-    // The engine lock is released before STATE is taken: no nesting here.
     let (matcher_held, _) = engine.held();
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let tracked = tracked_keys(&st.down, &matcher_held);
     let matcher_only: Vec<u16> = tracked.iter().copied().filter(|k| !st.down.contains(k)).collect();
-    // Counts only, never which keys: nothing here may read like a keystroke log.
     let held = matcher_held.len();
     if blocked.tick(
         held > 0 && os_mods().iter().any(|m| *m),
@@ -254,7 +228,6 @@ fn heal_stuck_input(
     }
     let n = keys.len() + btns.len();
     if n > 0 {
-        // Names no key: only that a key-up went missing and was made up.
         tracing::warn!(
             keys = keys.len(),
             buttons = btns.len(),
@@ -264,7 +237,6 @@ fn heal_stuck_input(
     n
 }
 
-/// Nothing is held: the hooks can be re-registered without losing a key-up.
 fn input_idle() -> bool {
     let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     !st.mods.iter().any(|m| *m) && st.down.is_empty() && st.btns.is_empty()
@@ -279,10 +251,6 @@ fn mods_of(m: &[bool; 8]) -> Mods {
     }
 }
 
-/// Slot in the modifier table for a key event. Besides the sided VKs, some keyboards, remappers and
-/// remote-desktop clients deliver the generic VK_SHIFT / VK_CONTROL / VK_MENU: those are sided by the
-/// extended flag (right Ctrl / Alt) or the scan code (right Shift). Treating them as ordinary keys
-/// would leave a «held key» behind that blocks every modifier-only bind.
 fn mod_slot(vk: u16, scan: u32, flags: u32) -> Option<usize> {
     let extended = flags & LLKHF_EXTENDED != 0;
     match vk {
@@ -343,7 +311,7 @@ fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
         drop(st);
         tracing::debug!(vk, down, mods = ?m, "hook: modifier");
         engine.on_raw(Raw::Mods(m));
-        return false; // modifier keys are never swallowed
+        return false;
     }
     let pos = st.down.iter().position(|k| *k == vk);
     let repeat = match (down, pos) {
@@ -411,6 +379,8 @@ fn on_mouse(msg: u32, ms: &MSLLHOOKSTRUCT) -> bool {
     swallowed
 }
 
+// SAFETY: the OS calls this hook procedure with valid arguments on the hook thread.
+// OS: Windows silently removes a low-level hook whose callback exceeds the timeout https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc
 unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == 0 {
         // SAFETY: for WH_KEYBOARD_LL lparam points to a KBDLLHOOKSTRUCT.
@@ -419,9 +389,11 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
             return LRESULT(1);
         }
     }
+    // SAFETY: forwarding the unchanged hook arguments to the next hook.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+// SAFETY: the OS calls this hook procedure with valid arguments on the hook thread.
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == 0 {
         // SAFETY: for WH_MOUSE_LL lparam points to an MSLLHOOKSTRUCT.
@@ -430,12 +402,12 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             return LRESULT(1);
         }
     }
+    // SAFETY: forwarding the unchanged hook arguments to the next hook.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 const HEALTH_TICK_MS: u32 = 750;
 
-/// Is this message the watchdog tick? `timer` is the id `SetTimer` returned (0 = no timer).
 fn is_health_tick(message: u32, wparam: usize, timer: usize) -> bool {
     timer != 0 && message == WM_TIMER && wparam == timer
 }
@@ -448,6 +420,7 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
             ..State::default()
         };
     }
+    // SAFETY: hook installation and the message loop run on this one thread; handles stay on it.
     unsafe {
         let hmod = match GetModuleHandleW(None) {
             Ok(h) => HINSTANCE(h.0),
@@ -478,12 +451,6 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
                 return;
             }
         };
-        // Watchdog. Windows removes a low-level hook silently when a callback was too slow, and a
-        // non-modifier key whose key-up never arrives silences every modifier-only bind. So, every tick:
-        //  * modifier state polled from the OS must agree with what the hook delivered, else the hooks are
-        //    re-installed (a modifier is held, so only every 10 s);
-        //  * keys / buttons believed down while the OS says they are up are released;
-        //  * the hooks are re-registered every 30 s while nothing is held, and after an overlay mode change.
         let mut last_rehook = std::time::Instant::now();
         let mut last_mod_rehook = std::time::Instant::now() - Duration::from_secs(60);
         let (mut sus_keys, mut sus_btns): (Vec<u16>, Vec<u16>) = (vec![], vec![]);
@@ -495,18 +462,14 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
             }
             match install() {
                 Ok(h) => *hooks = Some(h),
-                // Not fatal: the next tick tries again (the thread used to end here, for good).
                 Err(e) => tracing::error!(%e, "could not re-install the input hooks; will retry"),
             }
         };
-        // A thread timer (no window): Windows ignores the requested id and returns its own, so the
-        // tick is matched on the returned id. Matching the requested one meant the tick never ran.
         let health_timer = SetTimer(None, 0, HEALTH_TICK_MS, None);
         if health_timer == 0 {
             tracing::error!("input hook: watchdog timer could not be created");
         }
         let mut first_tick = true;
-        // Force creation of this thread's message queue before announcing the id.
         let mut msg = MSG::default();
         let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
         let tid = GetCurrentThreadId();
@@ -520,7 +483,6 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
             if tick && std::mem::take(&mut first_tick) {
                 tracing::info!("input hook: watchdog running, {HEALTH_TICK_MS} ms");
             }
-            // A mode change: compare with the OS at once (what the user holds right now is true).
             let immediate = !tick && take_resync();
             if hooks.is_none() {
                 reinstall(&mut hooks);
@@ -543,7 +505,6 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
                 if let Some(e) = engine {
                     e.on_raw(Raw::Mods(now));
                 }
-                // Injected modifiers (remote tools) legitimately disagree with the hook: at most every 10 s.
                 if last_mod_rehook.elapsed() >= Duration::from_secs(10) {
                     last_mod_rehook = std::time::Instant::now();
                     last_rehook = std::time::Instant::now();
@@ -591,6 +552,7 @@ pub fn start(engine: Arc<Engine>, _want_swallow: bool) -> Result<(HookHandle, Ho
         Err(_) => return Err(HookError::Failed("hook thread did not start".into())),
     };
     let stop = Box::new(move || {
+        // SAFETY: posting `WM_QUIT` to the hook thread id received from it.
         unsafe {
             let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
         }
@@ -671,7 +633,6 @@ mod tests {
 
     #[test]
     fn generic_modifier_vks_are_modifiers_not_held_keys() {
-        // A generic VK_CONTROL down/up must land in the modifier table, never in the held-key list.
         assert_eq!(super::mod_slot(0x11, 0x1D, 0), Some(2));
         assert_eq!(super::mod_slot(0x11, 0x1D, 0x01), Some(3));
         assert_eq!(super::mod_slot(0x12, 0x38, 0), Some(4));
@@ -691,8 +652,6 @@ mod tests {
     #[test]
     fn the_watchdog_tick_is_matched_on_the_id_windows_returned() {
         use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_TIMER};
-        // A windowless SetTimer ignores the requested id and returns its own (say 0x7ff0): the tick
-        // must match that one, or the watchdog never runs.
         assert!(super::is_health_tick(WM_TIMER, 0x7ff0, 0x7ff0));
         assert!(!super::is_health_tick(WM_TIMER, 0x4c6b, 0x7ff0));
         assert!(!super::is_health_tick(WM_KEYDOWN, 0x7ff0, 0x7ff0));
@@ -701,8 +660,6 @@ mod tests {
 
     #[test]
     fn a_key_held_only_in_the_matcher_is_checked_against_the_os() {
-        // The hook's list lost `\` but the matcher still holds it: it must be a repair candidate, or
-        // every modifier-only bind stays blocked (field report, Ctrl+\).
         let tracked = super::tracked_keys(&[0x41], &["Backslash", "KeyA"]);
         assert_eq!(tracked, [0x41, 0xDC]);
         let mut suspects = vec![];

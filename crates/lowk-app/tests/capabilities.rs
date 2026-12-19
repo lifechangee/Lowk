@@ -1,7 +1,3 @@
-//! Regression: «Добавить документ» showed «неизвестная ошибка» because `doc_find_duplicates` was
-//! registered but not allowed in the main window's capability, so Tauri rejected the call with a
-//! plain string. Every command must be allowed somewhere, and every command the main UI calls must
-//! be allowed for the main window.
 use std::collections::BTreeSet;
 
 fn perms(file: &str) -> BTreeSet<String> {
@@ -38,7 +34,6 @@ fn every_command_is_allowed_by_some_capability() {
         .chain(perms("area.json").iter())
         .cloned()
         .collect();
-    // driven from Rust only (hotkeys, tray); no webview ever invokes them
     const BACKEND_ONLY: &[&str] = &["overlay_show", "overlay_hide"];
     let missing: Vec<String> = commands()
         .into_iter()

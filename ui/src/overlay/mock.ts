@@ -1,5 +1,3 @@
-// Mock event source: replays a demo call with RU/EN code-switching through the same handlers
-// the real IPC events use. Runs in `vite dev`; never bundled into the app entry (dynamic import).
 import type { LlmIn, OverlayStore } from './store.svelte';
 import type { OverlaySource } from './source';
 import { ot } from './i18n';
@@ -40,7 +38,6 @@ const OPENING: Beat[] = [
   { stream: 'me', text: 'Да, я подготовил отчёт, сейчас покажу слайды.' },
 ];
 
-/** A recognisable fake monitor thumbnail (an SVG data URI, like the real PNG ones). */
 export function fakeThumb(i: number): string {
   const c = ['#4b6a9b', '#7a5c9e', '#4f8f7a'][i % 3];
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="${c}"/><rect x="12" y="14" width="96" height="8" fill="#fff" opacity=".8"/><rect x="12" y="32" width="136" height="6" fill="#fff" opacity=".5"/><rect x="12" y="46" width="120" height="6" fill="#fff" opacity=".5"/></svg>`;
@@ -58,7 +55,6 @@ export class MockSource implements OverlaySource {
   #tick: ReturnType<typeof setInterval> | undefined;
   #autoplay: boolean;
 
-  /** Test switch: deliver every LLM event twice (double subscription), the F10 failure mode. */
   #dup: boolean;
 
   constructor(opts: { autoplay?: boolean; duplicate?: boolean } = {}) {
@@ -144,7 +140,6 @@ export class MockSource implements OverlaySource {
         await this.#sleep(2500, g);
       }
     } catch {
-      /* cancelled */
     }
   }
 
@@ -201,12 +196,10 @@ export class MockSource implements OverlaySource {
     s.flash(s.lang === 'ru' ? 'Запись остановлена' : 'Recording stopped');
   }
 
-  /** QA hook: the opened sources are recorded on `window.__ovOpened`. */
   openSource(s: SourceRef): void {
     ((window as unknown as { __ovOpened?: SourceRef[] }).__ovOpened ??= []).push(s);
   }
 
-  /** QA hook: window resizing is native in the app; the dev stage records the calls on `window.__ovResize`. */
   #resize(call: string) {
     ((window as unknown as { __ovResize?: string[] }).__ovResize ??= []).push(call);
   }

@@ -3,7 +3,6 @@ import type { Lang } from '../lib/i18n/types';
 import { mmss } from '../lib/sourceLabel';
 import { ot } from './i18n';
 
-/** Presentation only: preserve retrieval order and the first ref's opening target. */
 export function groupSources(sources: readonly SourceRef[], lang: Lang): { ref: SourceRef; label: string }[] {
   const groups = new Map<string, { ref: SourceRef; pages: Set<number>; times: Set<number> }>();
   for (const ref of sources) {
@@ -27,10 +26,6 @@ export function groupSources(sources: readonly SourceRef[], lang: Lang): { ref: 
   });
 }
 
-/**
- * The footer chips of one answer: its own sources plus every cited number that only the call-level map still
- * knows (documents of earlier turns), one chip per document, numbered ones first in number order.
- */
 export function answerChips(
   sources: readonly SourceRef[],
   citeRefs: Readonly<Record<number, SourceRef>>,

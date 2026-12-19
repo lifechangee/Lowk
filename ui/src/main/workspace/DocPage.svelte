@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Document viewer + Markdown editor. Opens at a page when a search hit or a source label points there (`#/doc/ID?p=N`).
   import { onMount, tick, untrack } from 'svelte';
   import type { Document, IngestProgress } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
@@ -89,7 +88,6 @@
     editing = !editing;
   }
   function discardNow() { md = saved; discard = false; editing = false; }
-  // Unsaved edits: leaving the document by any route asks Save / Discard / Stay first.
   $effect(() => router.guard({ doc: id, dirty: () => dirty }));
   const leaving = $derived(router.pending !== null);
   async function saveAndLeave() {

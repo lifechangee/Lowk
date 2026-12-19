@@ -1,5 +1,3 @@
-//! Core Audio process objects, grouped by owning app, plus app metadata (name, bundle id,
-//! icon) for the source picker.
 use cidre::core_audio as ca;
 use lowk_types::{AppError, ErrorCode, Result, SourceInfo, SourceKind};
 use std::collections::{BTreeMap, HashMap};
@@ -7,7 +5,6 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone)]
 pub struct ProcInfo {
-    /// Core Audio process object id (what `CATapDescription` takes).
     pub obj: u32,
     pub pid: i32,
     pub bundle_id: String,
@@ -18,11 +15,9 @@ pub struct ProcInfo {
 
 #[derive(Debug, Clone)]
 pub struct Group {
-    /// Outermost `.app` path, or `pid:N` for a bare process.
     pub key: String,
     pub name: String,
     pub bundle_id: String,
-    /// Main process (the app's own executable, else the lowest pid).
     pub main_pid: i32,
     pub members: Vec<ProcInfo>,
 }
@@ -31,7 +26,6 @@ impl Group {
     pub fn any_output(&self) -> bool {
         self.members.iter().any(|m| m.running_output)
     }
-    /// Sorted process object ids: the tap membership signature.
     pub fn objs(&self) -> Vec<u32> {
         let mut v: Vec<u32> = self.members.iter().map(|m| m.obj).collect();
         v.sort_unstable();
@@ -54,8 +48,6 @@ pub fn pid_path(pid: i32) -> String {
 }
 
 extern "C" {
-    // Private but long-stable libsystem symbol (used by Activity Monitor, `launchctl`):
-    // the process that "owns" an XPC helper, e.g. com.apple.WebKit.GPU -> Safari.
     fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
@@ -64,7 +56,6 @@ fn responsible_pid(pid: i32) -> i32 {
     unsafe { responsibility_get_pid_responsible_for_pid(pid) }
 }
 
-/// Outermost `.app` bundle containing this executable path.
 fn outer_app(path: &str) -> Option<String> {
     let i = path.find(".app/")?;
     Some(path[..i + 4].to_string())
@@ -123,8 +114,8 @@ pub fn list_processes() -> Result<Vec<ProcInfo>> {
     Ok(v)
 }
 
-/// Parent pid of `pid` (0 when unknown).
 pub fn parent_pid(pid: i32) -> i32 {
+    // SAFETY: `proc_bsdinfo` is plain-old-data and all-zero is a valid value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: `info` is a plain-old-data out buffer of `size` bytes.
@@ -144,7 +135,6 @@ pub fn parent_pid(pid: i32) -> i32 {
     }
 }
 
-/// True when `ancestor` is within 8 parent links above `pid` (pure given `parent_of`).
 pub fn descends_from(pid: i32, ancestor: i32, parent_of: impl Fn(i32) -> i32) -> bool {
     let mut p = pid;
     for _ in 0..8 {
@@ -159,16 +149,11 @@ pub fn descends_from(pid: i32, ancestor: i32, parent_of: impl Fn(i32) -> i32) ->
     false
 }
 
-/// Groups helper processes under the owning `.app` (Chrome Helper -> Chrome). Helpers that
-/// live outside any app (system XPC services such as `com.apple.WebKit.GPU`) are mapped to
-/// their responsible process (Safari).
 pub fn groups() -> Result<Vec<Group>> {
     let own = std::process::id() as i32;
     let mut m: BTreeMap<String, Group> = BTreeMap::new();
     for p in list_processes()? {
         let mut app = outer_app(&p.path);
-        // Only XPC services (WebKit.GPU, ...) borrow their owner: a plain CLI tool such as
-        // `afplay` started from some app is its own source, not part of that app.
         if app.is_none() && p.pid > 0 && p.path.contains(".xpc/") {
             let r = responsible_pid(p.pid);
             if r > 0 && r != p.pid {
@@ -202,14 +187,11 @@ pub fn groups() -> Result<Vec<Group>> {
             members: vec![],
         });
         if p.pid == own {
-            // Never offer (or tap) ourselves.
             continue;
         }
         g.members.push(p);
     }
     let mut all: Vec<Group> = m.into_values().filter(|g| !g.members.is_empty()).collect();
-    // Bare processes whose bundle id belongs to an app group (e.g. Chrome running from a
-    // code-sign clone outside /Applications) join that app.
     let (mut out, bare): (Vec<Group>, Vec<Group>) = all.drain(..).partition(|g| g.key.ends_with(".app"));
     for b in bare {
         let host = (!b.bundle_id.is_empty())
@@ -242,12 +224,9 @@ pub fn groups() -> Result<Vec<Group>> {
     Ok(out)
 }
 
-/// Resolves a `Target::App` id (bundle id; also accepts a pid or app name) to a group.
 pub fn resolve_app(spec: &str) -> Result<Group> {
     let gs = groups()?;
     if let Ok(pid) = spec.parse::<i32>() {
-        // The pid itself, else a process it started (`sh -c 'afplay a; afplay b'`, a launcher
-        // script, an app's helper): the pid the user knows is often not the one making sound.
         return gs
             .iter()
             .find(|g| g.members.iter().any(|m| m.pid == pid))
@@ -273,13 +252,10 @@ pub fn resolve_app(spec: &str) -> Result<Group> {
         })
 }
 
-/// What a capture target IS, independent of its pid: survives the app restarting its audio
-/// helper (S5). A pid spec such as `afplay`'s is only valid for one process lifetime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     pub bundle_id: String,
     pub name: String,
-    /// Executable path of the main process (distinguishes bare CLI tools by what they run).
     pub exe: String,
 }
 
@@ -298,7 +274,6 @@ pub fn identity_of(g: &Group) -> Identity {
     }
 }
 
-/// The group that is the same app as `id` (pure, testable).
 pub fn match_identity<'a>(groups: &'a [Group], id: &Identity) -> Option<&'a Group> {
     groups.iter().find(|g| {
         (!id.bundle_id.is_empty() && g.bundle_id == id.bundle_id)
@@ -306,8 +281,6 @@ pub fn match_identity<'a>(groups: &'a [Group], id: &Identity) -> Option<&'a Grou
     })
 }
 
-/// `resolve_app`, falling back to the remembered identity when the exact spec (a dead pid)
-/// no longer resolves.
 pub fn resolve_app_or_identity(spec: &str, id: Option<&Identity>) -> Result<Group> {
     match resolve_app(spec) {
         Ok(g) => Ok(g),
@@ -323,18 +296,12 @@ pub fn resolve_app_or_identity(spec: &str, id: Option<&Identity>) -> Result<Grou
     }
 }
 
-/// Re-reads one group's current membership (process set changes while capturing).
 pub fn refresh_group(key: &str) -> Option<Group> {
     groups().ok()?.into_iter().find(|g| g.key == key)
 }
 
-/// Process objects of our own process tree (the app plus the helpers it is responsible for,
-/// e.g. its WebKit processes): excluded from the whole-system tap.
 pub fn own_tree_objs() -> Vec<u32> {
     let me = std::process::id() as i32;
-    // A bundle started by Finder/launchd is responsible for its helpers. A binary started from a
-    // terminal or another app (`just dev`, the QA harness) is not: its WebKit helpers are
-    // attributed to that host, so also take the WebKit XPC helpers of the same host created after us.
     let host = responsible_pid(me);
     let from_host = host > 0 && host != me;
     let mut v: Vec<u32> = list_processes()
@@ -354,15 +321,12 @@ pub fn own_tree_objs() -> Vec<u32> {
     v
 }
 
-/// True when something other than us is currently producing output.
 pub fn system_active() -> bool {
     let me = std::process::id() as i32;
     list_processes()
         .map(|v| v.iter().any(|p| p.pid != me && p.running_output))
         .unwrap_or(false)
 }
-
-// ---------------------------------------------------------------- source picker
 
 pub fn system_source() -> SourceInfo {
     SourceInfo {
@@ -396,9 +360,7 @@ fn source_of(g: &Group, with_icon: bool) -> SourceInfo {
     }
 }
 
-/// System + apps that have a Core Audio process object, producing ones first.
 pub fn list_sources() -> Result<Vec<SourceInfo>> {
-    // Daemons (no .app) only show up while they actually play something.
     let mut v: Vec<SourceInfo> = groups()?
         .iter()
         .filter(|g| g.key.ends_with(".app") || g.any_output())
@@ -413,7 +375,6 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
     Ok(v)
 }
 
-/// Installed apps (so a call app can be chosen before it starts playing audio).
 pub fn list_installed() -> Result<Vec<SourceInfo>> {
     let live = groups()?;
     let mut out: BTreeMap<String, SourceInfo> = BTreeMap::new();
@@ -460,14 +421,11 @@ pub fn list_installed() -> Result<Vec<SourceInfo>> {
     Ok(v)
 }
 
-// ---------------------------------------------------------------- icons
-
 fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
     static C: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
 
-/// Base64 PNG of the app icon, <= 64 px, read from the bundle's `.icns` (no AppKit).
 pub fn icon_png_b64(app: &str) -> Option<String> {
     if let Some(c) = icon_cache().lock().unwrap().get(app) {
         return c.clone();
@@ -491,8 +449,6 @@ fn icns_png(app: &str) -> Option<Vec<u8>> {
     pick_icns_png(&data, 64)
 }
 
-/// Smallest embedded PNG whose edge is >= `want` px (else the largest); icns entries are
-/// `[type:4][len:4 BE][payload]` after an 8-byte `icns` header.
 pub fn pick_icns_png(data: &[u8], want: u32) -> Option<Vec<u8>> {
     if data.len() < 8 || &data[..4] != b"icns" {
         return None;
@@ -506,7 +462,6 @@ pub fn pick_icns_png(data: &[u8], want: u32) -> Option<Vec<u8>> {
         }
         let payload = &data[i + 8..i + len];
         if payload.len() > 24 && payload.starts_with(&[0x89, b'P', b'N', b'G']) {
-            // IHDR width at byte 16
             let w = u32::from_be_bytes(payload[16..20].try_into().ok()?);
             let better = match best {
                 None => true,
@@ -576,13 +531,11 @@ mod tests {
     fn s5_identity_survives_a_pid_change() {
         let before = grp("", "afplay", 100, "/usr/bin/afplay");
         let id = identity_of(&before);
-        // the process restarted under a new pid
         let after = vec![
             grp("", "Safari", 7, "/Applications/Safari.app/x"),
             grp("", "afplay", 205, "/usr/bin/afplay"),
         ];
         assert_eq!(match_identity(&after, &id).unwrap().main_pid, 205);
-        // an app is found again by bundle id even when its binary moved
         let app = identity_of(&grp("us.zoom.xos", "zoom.us", 1, "/A/zoom"));
         let gs = vec![grp("us.zoom.xos", "zoom.us", 9, "/B/zoom")];
         assert_eq!(match_identity(&gs, &app).unwrap().main_pid, 9);
@@ -591,7 +544,6 @@ mod tests {
 
     #[test]
     fn pid_spec_reaches_the_child_that_makes_sound() {
-        // 100 = shell the user picked, 200 = afplay it started, 300 = unrelated
         let parent = |p: i32| match p {
             200 => 100,
             100 => 50,
@@ -614,7 +566,6 @@ mod tests {
 
     #[test]
     fn live_listing_does_not_panic() {
-        // Real Core Audio, no permission needed.
         let v = list_sources().unwrap();
         assert_eq!(v[0].kind, SourceKind::System);
     }

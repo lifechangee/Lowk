@@ -1,4 +1,3 @@
-// Area selection page (ScreenshotArea): drag / cancel / confirm against a mock Tauri IPC, labels RU + EN.
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 800, height: 600 } });

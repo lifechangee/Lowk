@@ -1,4 +1,3 @@
-// Unit tests for the documents/search UI helpers: errors, documents, search, Markdown, source labels, routes.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Document, SearchHit, SourceRef } from '../lib/ipc';
@@ -145,7 +144,7 @@ describe('mock backend: document contracts', () => {
     const r = await api.searchQuery({ text: 'EBITDA', filters: {}, mode: 'hybrid', limit: 8, offset: 0 });
     expect(r.total).toBeGreaterThan(0);
     expect(r.hits[0]!.highlights.length).toBeGreaterThan(0);
-    expect(r.mode_used).toBe('hybrid'); // the default mock has the embedder installed
+    expect(r.mode_used).toBe('hybrid');
   });
 });
 

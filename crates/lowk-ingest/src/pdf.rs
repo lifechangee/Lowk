@@ -1,9 +1,3 @@
-//! PDF to Markdown. Per page: the text layer through `pdf_oxide` (`extract_text` for the text, which
-//! keeps punctuation in mixed-font Cyrillic runs where its Markdown converter does not; headings
-//! from span font sizes relative to the document's body size),
-//! pages without usable text (scans, broken font maps) through OCR, then document-level cleanup:
-//! repeating headers/footers and page numbers out, hyphenation joined, wrapped lines re-flowed.
-//! Pages that cannot be read are marked in the Markdown and reported as `PagesSkipped`.
 use crate::md::{alnum_count, failed, marker, sanitize, tidy, warn};
 use crate::ocr::{languages_or_default, Ocr};
 use crate::{Limits, Progress};
@@ -20,7 +14,6 @@ pub struct PdfOut {
     pub converter: &'static str,
 }
 
-/// One text-layer line with the font size of its glyphs (0 = unknown / blank).
 #[derive(Clone)]
 struct Ln {
     t: String,
@@ -37,7 +30,6 @@ fn norm_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Text of a page plus a font size per line, matched from the spans that make the line up.
 fn read_page(doc: &PdfDocument, i: usize) -> std::result::Result<Vec<Ln>, String> {
     let text = doc.extract_text(i).map_err(|e| e.to_string())?;
     let spans = doc.extract_spans(i).unwrap_or_default();
@@ -54,7 +46,6 @@ fn read_page(doc: &PdfDocument, i: usize) -> std::result::Result<Vec<Ln>, String
             continue;
         }
         let nl = norm_ws(&t);
-        // character-weighted mode of the sizes of spans contained in this line
         let mut w: Vec<(f32, usize)> = vec![];
         for (st, sz) in &spans {
             if nl.contains(st.as_str()) {
@@ -74,7 +65,6 @@ fn plain(lines: &[Ln]) -> String {
     lines.iter().map(|l| l.t.as_str()).collect::<Vec<_>>().join("\n")
 }
 
-/// Body font size (character-weighted mode over all text pages) and the heading sizes above it.
 fn heading_sizes(pages: &[Page]) -> Vec<f32> {
     let mut w: Vec<(f32, usize)> = vec![];
     for p in pages {
@@ -122,7 +112,6 @@ fn open_error(e: impl std::fmt::Display) -> AppError {
     }
 }
 
-/// Share of characters that are replacement / private-use / control: a broken font map.
 fn garbled(s: &str) -> bool {
     let mut total = 0usize;
     let mut bad = 0usize;
@@ -211,7 +200,6 @@ pub fn convert(
                     continue;
                 }
                 Ok(_) => {
-                    // OCR found less than the text layer: keep the text layer
                     pages.push(Page::Text(lines));
                     continue;
                 }
@@ -230,7 +218,6 @@ pub fn convert(
         } else if let Some(e) = read_err {
             skipped.push((pno, format!("unreadable: {e}")));
         } else if alnum_count(&text) == 0 {
-            // a blank page is fine when it truly has no content; a scan without OCR is not
             let reason = if req.ocr {
                 "no OCR engine available"
             } else {
@@ -238,7 +225,6 @@ pub fn convert(
             };
             skipped.push((pno, format!("no text layer ({reason})")));
         } else {
-            // little but real text and no OCR: keep it
             pages.push(Page::Text(lines));
             continue;
         }
@@ -275,7 +261,6 @@ pub fn convert(
             .with_detail("the PDF has no text layer and OCR produced nothing"));
     }
 
-    // cleanup runs on text-layer pages only (OCR text has no running headers worth guessing at)
     let texts: Vec<Option<String>> = pages
         .iter()
         .map(|p| match p {
@@ -330,9 +315,6 @@ fn tidy_pages(s: &str) -> String {
     tidy(s)
 }
 
-// ------------------------------------------------------------------------- cleanup
-
-/// Comparison key of a line: markdown decoration out, case folded, digits collapsed.
 fn key(line: &str) -> String {
     let mut k = String::new();
     let mut last_hash = false;
@@ -380,7 +362,6 @@ fn edge_lines(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// Keys of lines that repeat at the top/bottom of more than half of the text pages.
 fn running_lines(pages: &[Option<String>]) -> Vec<String> {
     let texts: Vec<&String> = pages.iter().flatten().collect();
     if texts.len() < 3 {
@@ -405,7 +386,6 @@ fn running_lines(pages: &[Option<String>]) -> Vec<String> {
         .collect()
 }
 
-/// Removes the repeating header/footer lines and bare page numbers from the page edges.
 fn strip_edges(lines: &[Ln], drop_keys: &[String]) -> Vec<Ln> {
     let text = plain(lines);
     let edges: Vec<usize> = edge_lines(&text).into_iter().map(|(i, _)| i).collect();
@@ -437,8 +417,6 @@ fn is_block_line(l: &str) -> bool {
             .is_some_and(|(a, _)| !a.is_empty() && a.len() < 4 && a.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Joins soft-wrapped lines of a paragraph and removes line-end hyphenation
-/// ("поставщик-" + "ом" -> "поставщиком") when the next line continues in lower case.
 fn reflow(text: &str) -> String {
     let mut out: Vec<String> = vec![];
     let mut para = String::new();
@@ -489,7 +467,6 @@ mod tests {
             r,
             "Поставщик обязуется передать товар покупателю в срок.\n\nНовый абзац."
         );
-        // a real compound word at line end keeps its hyphen when the next line is capitalised
         assert_eq!(reflow("Санкт-\nПетербург"), "Санкт- Петербург");
     }
 

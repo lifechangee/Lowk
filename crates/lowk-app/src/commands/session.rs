@@ -1,25 +1,17 @@
-//! session, sources, engines, demo, and the thin LLM/capture entry points the
-//! overlay calls (the real LLM and screenshots arrive in M3).
 use crate::state::{AppState, Shared};
 use lowk_types::*;
 use std::sync::Arc;
 use tauri::State;
 
-/// The scripted demo exists only in dev/QA builds: the `qa` feature (which also falls back to it
-/// while no engine is installed, so the harness needs no model) or a debug build with
-/// `LOWK_DEMO=1`. A shipped build never fakes a call.
 pub(crate) fn demo_allowed() -> bool {
     cfg!(feature = "qa") || (cfg!(debug_assertions) && std::env::var_os("LOWK_DEMO").is_some())
 }
 
-/// What the user needs to see when a real call cannot start: the engine a call would use,
-/// whether it is a download (size) or a cloud key. Sent as `engine://needed` to the main window.
 #[derive(serde::Serialize)]
 struct EngineNeeded {
     engine: String,
     kind: &'static str,
     size_mb: u32,
-    /// The download of this engine is already running: the prompt shows its progress.
     downloading: bool,
 }
 
@@ -55,8 +47,6 @@ fn announce_engine_needed(st: &AppState) {
     crate::windows::open_main(&st.app);
 }
 
-/// A call is real or does not start: no engine ready -> `EngineNotReady` and the download /
-/// cloud prompt. The demo is reachable only where `demo_allowed()`.
 fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
     if demo_allowed() {
         if std::env::var_os("LOWK_DEMO").is_some() || !st.engine_ready() {
@@ -82,7 +72,6 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
     let scenario = o.scenario.unwrap_or(Scenario::Listen);
     st.session.start(o)?;
     *st.template.lock() = scenario.template().into();
-    // the first Ask comes within seconds: connect the LLM provider and wake the embedder now
     st.spawn_ask_warmup(folder);
     Ok(st.session.state())
 }
@@ -107,7 +96,6 @@ pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
     }
 }
 
-/// The microphone bind: flips the mic of the running recording (idle: `SessionIdle`, which the bind handler ignores).
 pub fn toggle_mic(st: &Arc<AppState>) -> Result<()> {
     let on = !st.session.state().mic_on;
     st.session.set_mic_enabled(on)
@@ -125,7 +113,6 @@ pub fn session_set_scenario(st: State<'_, Shared>, scenario: Scenario) -> Result
     set_scenario(&st, scenario)
 }
 
-/// Overlay button / main-window control: microphone on or off while recording, without stopping it.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn session_set_mic(st: State<'_, Shared>, on: bool) -> Result<SessionState> {
@@ -133,7 +120,6 @@ pub fn session_set_mic(st: State<'_, Shared>, on: bool) -> Result<SessionState> 
     Ok(st.session.state())
 }
 
-/// Microphone mode of the running recording: on, off or auto (only while the call app holds the microphone).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<SessionState> {
@@ -146,9 +132,8 @@ pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<Sess
 pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionState> {
     let langs = opts.languages.clone();
     let state = start(&st, opts)?;
-    // The per-call choice is remembered for the next call (and for a call started by the record bind).
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
-        let l = lowk_types::langpolicy::normalize(&l);
+        let l = lowk_types::langselect::normalize(&l);
         if l != st.settings.get().stt.last_languages {
             let _ = st.settings.patch(SettingsPatch(
                 serde_json::json!({ "stt": { "last_languages": l } }),
@@ -206,22 +191,18 @@ pub fn demo_start_inner(st: &AppState) -> Result<SessionState> {
     )
 }
 
-/// The scripted RU/EN demo call (dev/QA builds only).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn demo_start(st: State<'_, Shared>) -> Result<SessionState> {
     demo_start_inner(&st)
 }
 
-/// Source picker data: the whole system plus apps that have an audio process right now
-/// (producing ones first). Cheap; the UI may poll at 1 Hz.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn source_list() -> Result<Vec<SourceInfo>> {
     blocking(lowk_audio::list_sources).await
 }
 
-/// Installed apps (with icons), so a call app can be picked before it starts playing.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn source_list_installed() -> Result<Vec<SourceInfo>> {
@@ -234,14 +215,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .map_err(|e| AppError::new(ErrorCode::Unknown).with_detail(e.to_string()))?
 }
 
-/// Static descriptors of the registered engines.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn engine_list(st: State<'_, Shared>) -> Vec<EngineDescriptor> {
     st.engines.available()
 }
 
-/// Engine picker rows: fitness for this machine, installed, recommended, needs a key.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn engine_status(st: State<'_, Shared>) -> Vec<EngineInfo> {
@@ -249,8 +228,6 @@ pub fn engine_status(st: State<'_, Shared>) -> Vec<EngineInfo> {
     let mut infos = st
         .engines
         .infos(&lowk_platform::hw::probe_report(), &stt.cloud_vendor);
-    // The live model comes with the Whisper correction model while background correction is on:
-    // the install card must show the real total, not just the first download.
     if stt.background_correction {
         if let Some(store) = lowk_platform::download::ModelStore::default_location() {
             if !lowk_stt::local::whisper_installed(&store) {
@@ -272,8 +249,6 @@ pub fn engine_status(st: State<'_, Shared>) -> Vec<EngineInfo> {
     infos
 }
 
-/// Downloads an engine's models into app data (SHA-256 checked); progress arrives as
-/// `engine://progress`. Returns when the engine is ready or the download failed / was cancelled.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn engine_install(st: State<'_, Shared>, id: String) -> Result<()> {
@@ -290,7 +265,6 @@ pub fn engine_install_cancel(st: State<'_, Shared>) {
     st.cancel_install();
 }
 
-/// Latency percentiles per stream (debug page).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn stt_diagnostics(st: State<'_, Shared>) -> Option<SttDiagnostics> {
@@ -308,8 +282,6 @@ mod install_dispatch_tests {
         assert_ne!(caller, worker);
     }
 }
-
-// ---- overlay entry points (LLM / screenshots are M3) ------------------------
 
 #[tauri::command(async)]
 #[specta::specta]

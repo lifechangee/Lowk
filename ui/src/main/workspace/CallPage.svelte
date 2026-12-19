@@ -1,5 +1,4 @@
 <script lang="ts">
-  // A finished call: tabs Transcript / Summary / Questions to AI / Screenshots / Sources; page actions in the ⋯ menu.
   import { onMount, tick } from 'svelte';
   import type { AppError, QaOrigin, SourceRef, LlmProviderStatus, RetxStatus, Settings } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
@@ -45,7 +44,6 @@
     observer.observe(node);
     return { destroy: () => observer.disconnect() };
   }
-  /** The load finished: no such call (`missing`) or a read error (`loadError`). */
   let missing = $state(false);
   let loadError = $state('');
   let md = $state('');
@@ -60,9 +58,7 @@
   let readableProgress = $state<{step: number; total: number} | null>(null);
   let readablePhase = $state<'idle' | 'generating' | 'error'>('idle');
   let readableError = $state('');
-  // ---- summary ----
   let sum = $state<{ phase: 'idle' | 'streaming' | 'error'; text: string; error: AppError | null; step?: number; total?: number }>({ phase: 'idle', text: '', error: null });
-  // ---- re-transcription of the saved audio ----
   let retx = $state<RetxStatus | null>(null);
 
   $effect(() => {
@@ -89,7 +85,6 @@
   $effect(() => {
     if (ui.callTab === 'md' && detail) api.exportMarkdown(detail.meta.id).then((t) => (md = t));
   });
-  // A search hit / source label opens the call at a minute: scroll to the nearest preceding line and flash it.
   function focusLine(t: number, m: string | null) {
     ui.callTab = 'transcript';
     void tick().then(() => {
@@ -141,7 +136,6 @@
       }
     }),
   );
-  /** Specific wording for the errors a re-transcription can end with; anything else uses the common text. */
   function retxErrText(e: AppError): string {
     if (e.code === 'not_found') return tm('m.retx.noAudio');
     if (e.code === 'local_only_blocked') return tm('m.retx.localOnly');
@@ -235,8 +229,6 @@
   const byKind = (k: SourceRef['kind']) => sources.filter((s) => s.kind === k);
 
   const hasSummary = $derived(!!detail?.summary);
-  // Assist: the result tab is «Разбор вопросов» (main points + every question with the hint and my answer);
-  // «Вопросы к AI» is merged into it. Other scenarios keep «Саммари» and «Вопросы к AI».
   const assist = $derived(detail?.scenario === 'assist');
   const points = $derived(pointsMarkdown(sum.phase === 'streaming' ? sum.text : detail?.summary));
   const reviewLabels = () => ({
@@ -248,7 +240,6 @@
     try { await navigator.clipboard.writeText(reviewText(detail.meta.title, detail.summary, detail.qa, reviewLabels(), clock)); ui.notify(tm('summary.copied')); }
     catch { ui.notify(tm('summary.copyFailed')); }
   }
-  // Run: the result tab is «Итоги встречи» (decisions, tasks, open questions, pinned items) with a chat-ready copy.
   const run = $derived(detail?.scenario === 'run');
   async function copyForChat() {
     if (!detail) return;

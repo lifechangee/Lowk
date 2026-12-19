@@ -1,8 +1,5 @@
-//! Key code table: W3C `KeyboardEvent.code` name <-> macOS virtual keycode <-> Windows VK.
-//! Layout independent (physical ANSI positions), identical to the UI recorder.
 use lowk_types::{Mods, MouseBtn, Os, Trigger};
 
-/// (W3C code, macOS kVK, Windows VK)
 pub(crate) const KEYS: &[(&str, u16, u16)] = &[
     ("KeyA", 0, 0x41),
     ("KeyS", 1, 0x53),
@@ -87,34 +84,30 @@ pub(crate) const KEYS: &[(&str, u16, u16)] = &[
     ("ArrowUp", 126, 0x26),
 ];
 
-/// True when `code` is a name we can register on both platforms.
 pub fn is_known_code(code: &str) -> bool {
     KEYS.iter().any(|k| k.0 == code)
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn from_mac_vk(vk: u16) -> &'static str {
     KEYS.iter().find(|k| k.1 == vk).map_or("Unknown", |k| k.0)
 }
 
-/// Physical macOS key code of a W3C key name (the inverse of [`from_mac_vk`]).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 pub(crate) fn to_mac_vk(code: &str) -> Option<u16> {
     KEYS.iter().find(|k| k.0 == code).map(|k| k.1)
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) fn from_win_vk(vk: u16) -> &'static str {
     KEYS.iter().find(|k| k.2 == vk).map_or("Unknown", |k| k.0)
 }
 
-/// Windows virtual-key of a W3C key name (the inverse of [`from_win_vk`]).
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub(crate) fn to_win_vk(code: &str) -> Option<u16> {
     KEYS.iter().find(|k| k.0 == code).map(|k| k.2)
 }
 
-/// Human label for UI/logs, e.g. `Cmd+Shift+S`, `Option`, `Mouse Back`.
 pub fn describe(os: Os, t: &Trigger) -> String {
     let mac = os == Os::Macos;
     let mods = |m: &Mods| {
@@ -194,8 +187,6 @@ mod tests {
         );
     }
 
-    /// Binds are matched by PHYSICAL key (kVK), never by the character the active layout prints
-    /// (Russian «ы» sits on kVK 1 = KeyS, «ф» on kVK 0 = KeyA). Ground truth: Carbon `kVK_ANSI_*`.
     #[test]
     fn mac_keycodes_are_physical_ansi_positions_in_any_layout() {
         let ansi: &[(&str, u16)] = &[

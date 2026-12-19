@@ -1,4 +1,3 @@
-//! Streaming client against the in-crate mock SSE server.
 use lowk_llm::mock::{content_event, sse_answer, MockServer, Reply};
 use lowk_llm::{ChatClient, ChatLedger, ChatOptions, LlmConfig, OpenAiClient, ProviderKind, FALLBACK_MODEL};
 use lowk_types::ErrorCode;
@@ -71,7 +70,6 @@ fn streams_deltas_usage_and_request_shape() {
     assert_eq!(j["provider"]["data_collection"], "deny");
     assert_eq!(j["session_id"], "call-1");
     assert_eq!(j["messages"][1]["content"], "Привет");
-    // the stored message bytes go on the wire unchanged
     for m in ledger().messages() {
         assert!(r.body.contains(m.as_str()));
     }
@@ -143,7 +141,6 @@ fn tolerates_events_cut_anywhere_and_ignores_reasoning() {
     all.push_str("data: not json at all\n\n");
     all.push_str(&content_event(" world"));
     all.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
-    // 7-byte pieces cut JSON and UTF-8 anywhere
     let bytes = all.as_bytes();
     let pieces: Vec<String> = bytes
         .chunks(7)
@@ -436,11 +433,9 @@ fn warm_up_sends_only_an_authenticated_get_without_user_data() {
         reqs[0].header("authorization"),
         Some(&format!("Bearer {KEY}")[..])
     );
-    // the real request after the warm-up works on the same client
     let (r, deltas) = run(&client, &ledger());
     assert_eq!(r.unwrap().text, "ok");
     assert_eq!(deltas, ["ok"]);
-    // a dead host is an error to log, never a panic
     let dead = MockServer::scripted(vec![Reply::json(200, "{}")]);
     let url = dead.base_url();
     drop(dead);

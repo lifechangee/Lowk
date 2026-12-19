@@ -109,7 +109,7 @@ describe('F12 capture source default', () => {
     expect(resolveSource({ kind: 'app', id: 'teams' }, apps)).toBe('app:teams');
     expect(resolveSource({ kind: 'whole_system' }, apps)).toBe('system');
     expect(resolveSource(null, apps)).toBe('app:zoom');
-    expect(resolveSource({ kind: 'app', id: 'gone' }, apps)).toBe('app:gone'); // a stored choice need not be running
+    expect(resolveSource({ kind: 'app', id: 'gone' }, apps)).toBe('app:gone');
     expect(resolveSource(null, [apps[1]!])).toBe('system');
     expect(resolveSource(null, [])).toBe('system');
   });
@@ -156,7 +156,6 @@ describe('template binds', () => {
     expect(bindFor(b, 'ask_template', 'my-tpl')?.trigger).toMatchObject({ key: 'KeyJ' });
     expect(bindFor(b, 'ask_template', 'other')?.trigger).toMatchObject({ key: 'KeyK' });
     expect(bindFor(b, 'ask_template', 'nope')).toBeUndefined();
-    // rebinding one template leaves the other alone; clearing removes only its slot
     b = withBind(b, 'ask_template', k('KeyL'), 'my-tpl');
     expect(b.filter((x) => x.action === 'ask_template')).toHaveLength(2);
     b = withBind(b, 'ask_template', null, 'my-tpl');

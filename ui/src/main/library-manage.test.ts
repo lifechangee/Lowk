@@ -1,4 +1,3 @@
-// Library management over the mock backend: rename (calls, folders, documents), move a document, documents in the Trash.
 import { describe, expect, it } from 'vitest';
 import { en, ru } from '../lib/i18n';
 import { api } from './api';

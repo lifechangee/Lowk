@@ -1,11 +1,3 @@
-//! Stealth-probe control hook (debug builds only). With `LOWK_PROBE_CTL=<file>`
-//! the app polls that file for scenario commands, and `LOWK_PROBE=1` makes the
-//! windows load solid sentinel pages (overlay magenta, main green), so
-//! `tools/stealth-probe` can regression-test the REAL windows.
-//!
-//!   overlay-show | overlay-hide | main-show | main-hide | main-destroy | panic
-//!   overlay-move X Y | mode passive|interactive | magnet X0 Y0 X1 Y1
-//!   exclusion on|off | hide-main on|off | policy-flip | state | quit
 use crate::state::Shared;
 use lowk_stealth::{WindowPolicy, MAIN, OVERLAY};
 use lowk_types::*;
@@ -15,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::Manager;
 
-#[allow(dead_code)]
 pub fn enabled() -> bool {
     std::env::var_os("LOWK_PROBE").is_some()
 }
@@ -94,7 +85,6 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             )
         }
         ["magnet", ..] => {
-            // Scripted cursor: press at (x0,y0), drag to (x1,y1), release.
             struct Path(parking_lot::Mutex<(f64, f64)>);
             impl CursorSource for Path {
                 fn position(&self) -> (f64, f64) {
@@ -159,7 +149,6 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             Err(e) => format!("bad json: {e}"),
         },
         ["secret-test"] => {
-            // Dummy key value: set, read back presence, delete.
             use lowk_platform::secrets;
             let set = secrets::set("openrouter", "dummy-test-key-not-real");
             let present = secrets::present("openrouter");
@@ -187,7 +176,6 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             st.input.lock().status()
         ),
         ["tone"] => format!("{:?}", stealth.current_tone()),
-        // QA: the full tone (incl. the 4x3 grid) as JSON, the overlay's native frame and the region the sampler last grabbed.
         ["tone-json"] => serde_json::to_string(&stealth.current_tone()).unwrap_or_default(),
         ["tone-diag"] => {
             #[cfg(target_os = "macos")]

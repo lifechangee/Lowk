@@ -1,5 +1,3 @@
-//! The uninstall purge (`lowk-platform::purge`) is only complete if every on-disk location goes through the path
-//! helpers in `lowk_platform::dirs`; these checks keep the two in step.
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -11,7 +9,6 @@ fn bundle_id_matches_tauri_conf() {
     let conf =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json")).unwrap();
     let v: serde_json::Value = serde_json::from_str(&conf).unwrap();
-    // the WebView2 profile folder and the keychain service are named after it; the purge deletes both by this name
     assert_eq!(v["identifier"], lowk_platform::dirs::BUNDLE_ID);
     assert_eq!(lowk_platform::secrets::SERVICE, lowk_platform::dirs::BUNDLE_ID);
 }
@@ -32,7 +29,6 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// No crate resolves its own per-user folder: a location the purge does not know about would survive uninstall.
 #[test]
 fn no_private_user_dirs_outside_the_path_helpers() {
     let mut files = vec![];

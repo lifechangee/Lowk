@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  // Label (+ optional hint) on the left, control on the right. Text is bounded in both languages.
   let { label, hint, children, stack = false }: { label: string; hint?: string; children?: Snippet; stack?: boolean } = $props();
 </script>
 

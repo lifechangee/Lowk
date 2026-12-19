@@ -10,7 +10,6 @@ test('hotkeys: the hold delay for single keys is a select of fixed steps, 0.25 s
   await expect(sel.locator('option')).toHaveText(['At once', '0.25 s', '0.5 s', '1 s', '1.5 s', '2 s']);
   await sel.selectOption('0');
   await expect(sel).toHaveValue('0');
-  // the choice went to the settings, not only to the control
   await page.goto('/main.html?lang=en#/settings/general');
   await page.goto('/main.html?lang=en#/settings/hotkeys');
   await expect(page.getByTestId('hold-delay').getByRole('combobox')).toHaveValue('0');

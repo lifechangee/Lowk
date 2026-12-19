@@ -1,9 +1,5 @@
-//! Embedder: which one the index uses (`settings.embedder`), local model install with progress
-//! (`engine://progress`, `engine == "embedder"`), warm-up of the sidecar, search commands.
 use super::Services;
-use lowk_index::embedder::{
-    gemma_info, local, CloudEmbedder, LocalEmbedder, SharedEmbedder, GEMMA_ENGINE_ID,
-};
+use lowk_index::embedder::{gemma_info, local, CloudEmbedder, LocalEmbedder, SharedEmbedder};
 use lowk_types::*;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,8 +11,6 @@ pub(crate) struct EmbedState {
 }
 
 impl Services {
-    /// (Re)installs the embedder the settings ask for. Failures leave keyword search running and
-    /// are shown through `SemanticState` (never a silent downgrade).
     pub fn apply_embedder(&self) {
         let s = self.settings();
         let (emb, state): (Option<SharedEmbedder>, SemanticState) = match s.embedder.mode {
@@ -63,7 +57,6 @@ impl Services {
         if let Err(e) = self.index.set_embedder(emb, state) {
             tracing::warn!(?e, "embedder not applied");
         }
-        // Warm-up: the sidecar loads its model now, so the first search / Ask does not pay for it.
         if let Some(w) = warm.filter(|w| !w.is_cloud()) {
             std::thread::Builder::new()
                 .name("lowk-embed-warm".into())
@@ -84,7 +77,6 @@ impl Services {
         gemma_info(local::is_installed(&self.env.models), installing)
     }
 
-    /// Downloads the model (SHA-256 pinned, resumable); returns when installed, failed or cancelled.
     pub fn embedder_install(&self) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         {
@@ -100,7 +92,6 @@ impl Services {
         });
         *self.embed.cancel.lock() = None;
         r?;
-        // the install button is the user's consent to the local embedder
         if self.settings().embedder.mode == EmbedderMode::Off {
             let _ = self.env.settings.patch(SettingsPatch(
                 serde_json::json!({ "embedder": { "mode": "local" } }),
@@ -116,6 +107,3 @@ impl Services {
         }
     }
 }
-
-#[allow(dead_code)]
-const _: &str = GEMMA_ENGINE_ID;

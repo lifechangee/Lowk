@@ -1,12 +1,3 @@
-//! Minimal order-preserving YAML-frontmatter handling.
-//!
-//! We only need flat `key: value` pairs where values are scalars, flow lists
-//! (`[a, b]`) or flow maps (`{ me: "x" }`). Everything else (block lists,
-//! nested maps, comments) is kept as raw text so unknown keys survive a
-//! rewrite byte for byte.
-
-/// Ordered `key -> raw value` pairs. A key of `""` holds a verbatim line
-/// (comment / blank) that is written back unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frontmatter {
     pub entries: Vec<(String, String)>,
@@ -20,8 +11,6 @@ impl Frontmatter {
             .map(|(_, v)| v.as_str())
     }
 
-    /// Replace the raw value of `key`; when absent, insert it after the last
-    /// entry whose key precedes it in `order` (append when none does).
     pub fn set_ordered(&mut self, key: &str, raw: String, order: &[&str]) {
         if let Some(e) = self.entries.iter_mut().find(|(k, _)| k == key) {
             e.1 = raw;
@@ -65,7 +54,6 @@ impl Frontmatter {
     }
 }
 
-/// Normalise line endings so the codec only ever sees `\n`.
 pub fn normalize_eol(s: &str) -> String {
     let s = s.strip_prefix('\u{feff}').unwrap_or(s);
     if s.contains('\r') {
@@ -75,8 +63,6 @@ pub fn normalize_eol(s: &str) -> String {
     }
 }
 
-/// Split a document into frontmatter and body. `md` must already be `\n`-normalised.
-/// Returns `(None, md)` when there is no well-formed frontmatter block.
 pub fn split(md: &str) -> (Option<Frontmatter>, &str) {
     let Some(rest) = md.strip_prefix("---\n") else {
         return (None, md);
@@ -165,13 +151,11 @@ fn unquote(s: &str) -> String {
     }
 }
 
-/// Parse a scalar value (comment stripped, quotes removed).
 pub fn scalar(raw: &str) -> String {
     let first = raw.lines().next().unwrap_or("");
     unquote(strip_comment(first))
 }
 
-/// Serialise a scalar, quoting only when plain style would be ambiguous.
 pub fn quote(s: &str) -> String {
     let needs = s.is_empty()
         || s.starts_with(|c: char| "[{]}&*!|>'\"%@`,#-?: ".contains(c))
@@ -198,7 +182,6 @@ pub fn quote(s: &str) -> String {
     }
 }
 
-/// Item quoting inside flow collections additionally protects `, [ ] { }`.
 fn quote_item(s: &str) -> String {
     if s.contains([',', '[', ']', '{', '}']) {
         let mut o = String::from("\"");
@@ -265,7 +248,6 @@ fn inner(raw: &str, open: char, close: char) -> Option<&str> {
     s.strip_prefix(open)?.strip_suffix(close)
 }
 
-/// Parse a list: flow `[a, b]` or block (`- a` continuation lines).
 pub fn list(raw: &str) -> Vec<String> {
     if let Some(i) = inner(raw, '[', ']') {
         return split_top(i).iter().map(|x| unquote(x)).collect();
@@ -283,7 +265,6 @@ pub fn fmt_list(items: &[String]) -> String {
     )
 }
 
-/// Parse a flow map `{ a: x, b: "y" }` into ordered pairs.
 pub fn flow_map(raw: &str) -> Vec<(String, String)> {
     let Some(i) = inner(raw, '{', '}') else {
         return vec![];

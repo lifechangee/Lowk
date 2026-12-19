@@ -1,7 +1,6 @@
 import type { EngineProgress } from '../lib/ipc';
 import { DlTracker, type DlView } from './dl';
 
-/** Reactive wrapper for the model cards: `feed` every progress event of one model, read `view`. */
 export class Dl {
   #t = new DlTracker();
   view = $state<DlView>(this.#t.view);

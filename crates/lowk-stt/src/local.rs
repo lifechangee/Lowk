@@ -1,6 +1,3 @@
-//! Local engines: Nemotron 3.5 ASR Streaming (live) and Whisper large-v3-turbo (background
-//! correction), both run by the `lowk-stt-worker` sidecar on the ggml runtime
-//! (Metal on macOS, Vulkan/CUDA on Windows). Models are downloaded on demand.
 use crate::sidecar::{SidecarEngine, SidecarSpec};
 use crate::{SttEngine, SttEngineFactory};
 use lowk_platform::download::{DownloadSpec, ModelStore, ProgressFn};
@@ -22,7 +19,6 @@ pub const WHISPER_FILE: &str = "whisper-large-v3-turbo-Q5_K_M.gguf";
 
 pub const NEMOTRON_LICENSE_URL: &str = "https://openmdw.ai/license/1-1/";
 
-/// Pinned assets of the live engine. SHA-256 values are the Hugging Face LFS object ids.
 pub fn nemotron_assets() -> Vec<DownloadSpec> {
     vec![
         DownloadSpec {
@@ -55,8 +51,6 @@ pub fn whisper_assets() -> Vec<DownloadSpec> {
     }]
 }
 
-/// Where the worker executable lives: `LOWK_STT_WORKER`, next to the app, in app data
-/// (`engines/`), and (debug builds) the in-repo build output.
 pub fn find_worker() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "lowk-stt-worker.exe"
@@ -75,7 +69,6 @@ pub fn find_worker() -> Option<PathBuf> {
     if let Some(d) = lowk_platform::dirs::engines() {
         c.push(d.join(name));
     }
-    // (`LOWK_NO_DEV_WORKER=1` turns the in-repo fallback off: QA proves the bundled lookup.)
     if cfg!(debug_assertions) && std::env::var_os("LOWK_NO_DEV_WORKER").is_none() {
         c.push(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -88,10 +81,8 @@ pub fn find_worker() -> Option<PathBuf> {
 
 #[derive(Clone, Debug)]
 pub struct LocalTuning {
-    /// Right context in encoder frames (80 ms each): 0, 3, 6 or 13.
     pub right: u32,
     pub chunk_ms: u32,
-    /// Silence that closes an utterance.
     pub hang_ms: u32,
 }
 impl Default for LocalTuning {
@@ -131,8 +122,7 @@ pub fn nemotron_descriptor() -> EngineDescriptor {
         id: NEMOTRON_ID.into(),
         name: "NVIDIA Nemotron 3.5 ASR Streaming (local)".into(),
         kind: EngineKind::Local,
-        // The model's own prompt table (checked against the GGUF): see `langpolicy::LANGS`.
-        languages: lowk_types::langpolicy::engine_codes(),
+        languages: lowk_types::langselect::engine_codes(),
         streaming: StreamingMode::Native,
         size_mb: nemotron_assets().iter().map(DownloadSpec::size_mb).sum(),
         license: "OpenMDW-1.1".into(),
@@ -218,7 +208,6 @@ impl SttEngineFactory for NemotronFactory {
     }
 }
 
-/// Install helper for the correction model (installed together with the live engine).
 pub fn install_whisper(store: &ModelStore, cancel: &AtomicBool, progress: ProgressFn<'_>) -> Result<()> {
     store.install(WHISPER_ID, &whisper_assets(), cancel, progress)
 }

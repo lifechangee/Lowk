@@ -1,19 +1,14 @@
-//! Screenshots for the model: downscale to a long edge, then JPEG (q85) or PNG, whichever is smaller
-//! (text-heavy UI shots often compress better as PNG). Pure and platform independent.
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageEncoder, ImageFormat, RgbImage};
 use lowk_types::{AppError, ErrorCode, Result};
 
-/// Long edge of the first attempt (<= 1568 px).
 pub const SEND_EDGE: u32 = 1568;
-/// Long edges of the retries after a "too large" refusal (413).
 pub const RETRY_EDGES: [u32; 2] = [1024, 640];
 pub const JPEG_QUALITY: u8 = 85;
 
 #[derive(Debug, Clone)]
 pub struct Prepared {
-    /// `jpg` or `png`.
     pub ext: &'static str,
     pub mime: &'static str,
     pub bytes: Vec<u8>,
@@ -31,7 +26,6 @@ fn bad(what: &str, e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::Unknown).with_detail(format!("{what}: {e}"))
 }
 
-/// Target size for `long_edge`, keeping the aspect ratio; never upscales.
 pub fn target_size(w: u32, h: u32, long_edge: u32) -> (u32, u32) {
     let long = w.max(h).max(1);
     if long <= long_edge {
@@ -44,7 +38,6 @@ pub fn target_size(w: u32, h: u32, long_edge: u32) -> (u32, u32) {
     )
 }
 
-/// Decodes `png`, scales it to `long_edge` and encodes the smaller of JPEG q85 and PNG.
 pub fn prepare(png: &[u8], long_edge: u32) -> Result<Prepared> {
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| bad("decode", e))?;
     let (w, h) = target_size(img.width(), img.height(), long_edge);

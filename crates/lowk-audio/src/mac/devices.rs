@@ -1,5 +1,3 @@
-//! Audio device queries: microphones, default output (for the tap's sub-device, rate change
-//! and headphone detection).
 use cidre::cf;
 use cidre::core_audio::{self as ca, PropAddr, PropScope, PropSelector};
 use lowk_types::{AppError, DeviceInfo, ErrorCode, Result};
@@ -14,7 +12,6 @@ fn has_input(d: &ca::Device) -> bool {
         .unwrap_or(false)
 }
 
-/// Number of output streams a device exposes (0 for a tap-only aggregate: it cannot play).
 pub fn output_stream_count(d: &ca::Device) -> usize {
     d.prop_vec::<ca::Obj>(&PropSelector::DEVICE_STREAMS.output_addr())
         .map(|v| v.len())
@@ -48,7 +45,6 @@ pub fn list_mics() -> Result<Vec<DeviceInfo>> {
     Ok(out)
 }
 
-/// Names of the Lowk tap aggregates alive in this process (must be empty after capture stops).
 pub fn lowk_aggregates() -> Vec<String> {
     ca::System::devices()
         .map(|v| {
@@ -60,7 +56,6 @@ pub fn lowk_aggregates() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// UID of the current default input device.
 pub fn default_input_uid() -> Option<String> {
     ca::System::default_input_device()
         .ok()?
@@ -78,7 +73,6 @@ pub fn device_by_uid(uid: &str) -> Option<ca::Device> {
 pub struct OutInfo {
     pub uid: String,
     pub rate: f64,
-    /// Headphones / headset (no acoustic path from the output to the mic).
     pub headphones: bool,
 }
 
@@ -113,19 +107,12 @@ pub fn default_output() -> Option<OutInfo> {
     })
 }
 
-/// Why [`auto_mic_uid`] chose what it chose (for logs and tests).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MicChoice {
-    /// Keep the system default input.
     Default,
-    /// Use this device (the built-in mic) instead of a Bluetooth default input.
     BuiltIn(String),
 }
 
-/// Pure policy: opening a Bluetooth headset's microphone flips the headset from A2DP to the
-/// call profile (HFP: 16/24 kHz, playback degraded, some players lose their stream). So when
-/// the user did not pick a mic, the default input is Bluetooth and no other app is already
-/// recording from it, Lowk listens to the built-in mic instead and never touches the headset.
 pub fn choose_auto_mic(
     default_is_bluetooth: bool,
     other_app_records: bool,
@@ -141,7 +128,6 @@ fn is_bluetooth(d: &ca::Device) -> bool {
     matches!(d.transport_type(), Ok(t) if t == ca::DeviceTransportType::BLUETOOTH || t == ca::DeviceTransportType::BLUETOOTH_LE)
 }
 
-/// Built-in microphone UID, if the Mac has one.
 fn builtin_input_uid() -> Option<String> {
     ca::System::devices().ok()?.into_iter().find_map(|d| {
         let builtin = matches!(d.transport_type(), Ok(t) if t == ca::DeviceTransportType::BUILT_IN);
@@ -153,7 +139,6 @@ fn builtin_input_uid() -> Option<String> {
     })
 }
 
-/// Another process (not us) is reading audio input right now.
 fn other_app_records() -> bool {
     let me = std::process::id() as i32;
     ca::Process::list()
@@ -164,7 +149,6 @@ fn other_app_records() -> bool {
         .unwrap_or(false)
 }
 
-/// Mic to use when the user left the choice on "default".
 pub fn auto_mic_uid() -> MicChoice {
     let Ok(def) = ca::System::default_input_device() else {
         return MicChoice::Default;
@@ -186,7 +170,6 @@ mod tests {
             choose_auto_mic(true, false, Some("bi")),
             MicChoice::BuiltIn("bi".into())
         );
-        // headset mic already in use by another app (HFP is on anyway), no built-in, or a wired default
         assert_eq!(choose_auto_mic(true, true, Some("bi")), MicChoice::Default);
         assert_eq!(choose_auto_mic(true, false, None), MicChoice::Default);
         assert_eq!(choose_auto_mic(false, false, Some("bi")), MicChoice::Default);

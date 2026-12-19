@@ -1,6 +1,4 @@
 <script lang="ts">
-  // The sidebar «Новый созвон» button opens this popover on every screen (folder + source + languages + Start):
-  // the one and only way to start a call from the UI.
   import type { Target, Scenario } from '../lib/ipc';
   import Button from '../lib/components/Button.svelte';
   import RecDot from '../lib/components/RecDot.svelte';
@@ -22,7 +20,6 @@
   let langChoice = $state<string[] | null>(null);
   const langs = $derived(langChoice ?? callLangs.initial);
   const folder = $derived(folderChoice ?? (folderHint && folderHint !== SYS_TRASH ? folderHint : SYS_UNSORTED));
-  // explicit choice in this popover, else ALWAYS the whole system (never a remembered or default app)
   const source = $derived(sourceChoice ?? NEW_CALL_DEFAULT_SOURCE);
   const folderOptions = $derived([
     ...library.folders.map((f) => ({ value: folderKey(f.id), label: f.title })),
@@ -38,7 +35,6 @@
   }
   function outside(e: PointerEvent) {
     const t = e.target as HTMLElement;
-    // clicks inside the popover (and its source picker modal) or on the header button itself are not "outside"
     if (el && !el.contains(t) && !t.closest('.modal, .scrim, [data-np-trigger]')) onclose();
   }
   function key(e: KeyboardEvent) {

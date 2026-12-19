@@ -1,4 +1,3 @@
-#![allow(clippy::field_reassign_with_default)]
 use lowk_index::embedder::HashEmbedder;
 use lowk_index::Index;
 use lowk_types::*;
@@ -117,7 +116,6 @@ fn keyword_search_stems_ru_and_en_and_cites_sources() {
         r.hits[0].source.heading_path,
         vec!["Overview".to_string(), "Limits".to_string()]
     );
-    // code switching: Latin term inside a Russian query
     let r = ix.search(&q("что значит EBITDA")).unwrap();
     assert_eq!(r.hits[0].source.id, uid(1));
     assert!(r.hits[0].source.at_s.is_some());
@@ -126,8 +124,10 @@ fn keyword_search_stems_ru_and_en_and_cites_sources() {
 #[test]
 fn filters_folder_tag_date_kind_trash() {
     let (_d, ix, fa, fb) = fixture();
-    let mut f = SearchFilters::default();
-    f.folders = vec![fb.clone()];
+    let f = SearchFilters {
+        folders: vec![fb.clone()],
+        ..Default::default()
+    };
     let r = ix
         .search(&SearchQuery {
             filters: f,
@@ -147,9 +147,11 @@ fn filters_folder_tag_date_kind_trash() {
     );
     it.when = Some("2026-03-05T00:00:00+00:00".into());
     ix.upsert(&it).unwrap();
-    let mut f = SearchFilters::default();
-    f.from = Some("2026-03-01".into());
-    f.to = Some("2026-03-05".into());
+    let f = SearchFilters {
+        from: Some("2026-03-01".into()),
+        to: Some("2026-03-05".into()),
+        ..Default::default()
+    };
     let r = ix
         .search(&SearchQuery {
             filters: f,
@@ -157,8 +159,10 @@ fn filters_folder_tag_date_kind_trash() {
         })
         .unwrap();
     assert_eq!(r.hits.len(), 1);
-    let mut f = SearchFilters::default();
-    f.kinds = vec![ChunkKind::Speech];
+    let f = SearchFilters {
+        kinds: vec![ChunkKind::Speech],
+        ..Default::default()
+    };
     let r = ix
         .search(&SearchQuery {
             filters: f,
@@ -167,11 +171,12 @@ fn filters_folder_tag_date_kind_trash() {
         .unwrap();
     assert!(r.hits.iter().all(|h| h.kind == ChunkKind::Speech));
 
-    // trash: hidden unless asked
     ix.remove(&uid(4), false).unwrap();
     assert!(ix.search(&q("hiring")).unwrap().hits.is_empty());
-    let mut f = SearchFilters::default();
-    f.include_trash = true;
+    let f = SearchFilters {
+        include_trash: true,
+        ..Default::default()
+    };
     assert_eq!(
         ix.search(&SearchQuery {
             filters: f,
@@ -183,8 +188,10 @@ fn filters_folder_tag_date_kind_trash() {
         1
     );
     ix.remove(&uid(4), true).unwrap();
-    let mut f = SearchFilters::default();
-    f.include_trash = true;
+    let f = SearchFilters {
+        include_trash: true,
+        ..Default::default()
+    };
     assert!(ix
         .search(&SearchQuery {
             filters: f,
@@ -202,7 +209,6 @@ fn incremental_upsert_skips_unchanged_and_keeps_chunk_ids() {
         .chunk_id
         .clone();
     let st = ix.status();
-    // same hash: nothing changes
     let same = item(
         2,
         IndexItemKind::Doc,
@@ -212,7 +218,6 @@ fn incremental_upsert_skips_unchanged_and_keeps_chunk_ids() {
     );
     ix.upsert(&same).unwrap();
     assert_eq!(ix.status().chunks, st.chunks);
-    // edit the second page only: the first chunk id survives
     let mut edited = same.clone();
     edited.md = edited.md.replace("100 requests", "500 requests");
     edited.content_hash = "changed".into();
@@ -237,7 +242,6 @@ fn index_is_rebuildable_from_nothing() {
     let known = ix.known().unwrap();
     assert_eq!(known.len(), 3);
     drop(ix);
-    // delete the file: a fresh index starts empty, `known` is empty so the app re-feeds
     for f in std::fs::read_dir(d.path()).unwrap() {
         std::fs::remove_file(f.unwrap().path()).unwrap();
     }
@@ -281,11 +285,9 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
     );
     while ix.embed_pending(2).unwrap() > 0 {}
     assert_eq!(ix.status().semantic, SemanticState::Ready);
-    // no lexical overlap with the text, only the synonym groups
     let r = ix.search(&q("bill quota")).unwrap();
     assert_eq!(r.mode_used, SearchMode::Hybrid);
     assert_eq!(r.hits[0].source.kind, RefKind::Doc);
-    // keyword mode stays available on demand
     let r = ix
         .search(&SearchQuery {
             mode: SearchMode::Keyword,
@@ -293,7 +295,6 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
         })
         .unwrap();
     assert!(r.hits.is_empty());
-    // model change: vectors are dropped, FTS keeps working
     ix.set_embedder(Some(Arc::new(HashEmbedder::new(128))), SemanticState::Off)
         .unwrap();
     assert!(matches!(
@@ -301,7 +302,6 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
         SemanticState::Building { done: 0, .. }
     ));
     assert!(!ix.search(&q("webhooks")).unwrap().hits.is_empty());
-    // off
     ix.set_embedder(None, SemanticState::Off).unwrap();
     assert_eq!(ix.status().semantic, SemanticState::Off);
     assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Keyword);
@@ -339,7 +339,6 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
     let FolderRef::User(fid) = fa.clone() else {
         unreachable!()
     };
-    // the live call is itself indexed (weekly sync): it must not come back
     let mut q1 = rq(Some(fid), "бюджет проекта сроки поставки");
     q1.scope.call = Some(uid(1));
     let p = ix.retrieve_pack(&q1).unwrap();
@@ -358,7 +357,6 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
         p.relevant.iter().all(|c| c.source_ref.folder == fa),
         "other folders not mixed in"
     );
-    // a previous call of the same folder comes through
     ix.upsert(&item(
         6,
         IndexItemKind::Call,
@@ -379,7 +377,6 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
     assert_eq!(prev.source_ref.kind, RefKind::Call);
     assert_eq!(prev.source_ref.at_s, Some(0));
     assert!(prev.tokens > 0);
-    // previous calls can be switched off
     let mut q2 = q1.clone();
     q2.include_previous_calls = false;
     assert!(ix
@@ -388,7 +385,6 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
         .relevant
         .iter()
         .all(|c| c.source_ref.kind == RefKind::Doc));
-    // chunks already sent are not sent again
     let mut q3 = q1.clone();
     q3.exclude = vec![prev.id.clone()];
     assert!(ix
@@ -397,7 +393,6 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
         .relevant
         .iter()
         .all(|c| c.id != prev.id));
-    // plain retrieve = relevant only
     assert!(ix.retrieve(&q1).unwrap().iter().any(|c| c.id == prev.id));
 }
 
@@ -441,10 +436,8 @@ fn cloud_policy_withholds_private_folders() {
     let p = ix.retrieve_pack(&q).unwrap();
     assert!(p.relevant.is_empty() && p.pinned.is_empty() && p.instructions.is_none());
     assert!(p.withheld >= 2, "{}", p.withheld);
-    // the same query for a local model sees the folder
     q.cloud_provider = false;
     assert!(!ix.retrieve_pack(&q).unwrap().relevant.is_empty());
-    // all_folders from an allowed folder still withholds the private one
     let FolderRef::User(a) = fa else { unreachable!() };
     let mut q = rq(Some(a), "бюджет слияние компаний");
     q.cloud_provider = true;
@@ -452,7 +445,6 @@ fn cloud_policy_withholds_private_folders() {
     let p = ix.retrieve_pack(&q).unwrap();
     assert!(p.relevant.iter().all(|c| c.source_ref.id != uid(3)));
     assert!(p.withheld >= 1);
-    // an unknown folder is treated as private
     let ghost = rq(Some(uid(999)), "бюджет");
     let mut g = ghost.clone();
     g.cloud_provider = true;
@@ -477,8 +469,10 @@ fn qa_chunks_are_down_weighted_and_never_retrieved() {
         .unwrap();
     let r = ix.search(&q("zebra migration")).unwrap();
     assert_eq!(r.hits[0].kind, ChunkKind::Speech);
-    let mut flt = SearchFilters::default();
-    flt.kinds = vec![ChunkKind::Qa];
+    let flt = SearchFilters {
+        kinds: vec![ChunkKind::Qa],
+        ..Default::default()
+    };
     let qa = ix
         .search(&SearchQuery {
             filters: flt,
@@ -538,7 +532,6 @@ fn background_thread_embeds_and_emits_status() {
         assert!(t.elapsed().as_secs() < 20, "embedding did not finish");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // paused: new content stays pending until resumed
     ix.pause_embedding(true);
     ix.upsert(&item(
         40,
@@ -562,7 +555,6 @@ fn background_thread_embeds_and_emits_status() {
     );
 }
 
-/// Records every text a "cloud" embedder is asked to encode.
 struct SpyCloud {
     inner: HashEmbedder,
     docs: std::sync::Mutex<Vec<String>>,
@@ -585,7 +577,6 @@ impl lowk_index::Embedder for SpyCloud {
         q.to_string()
     }
     fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        // queries and documents both come through here (embed_query default); tell them apart by the caller
         let mut g = self.docs.lock().unwrap();
         g.extend(texts.iter().cloned());
         self.inner.embed_docs(texts)
@@ -598,8 +589,6 @@ impl lowk_index::Embedder for SpyCloud {
     }
 }
 
-/// Local-only policy (BRIEF): a folder with `allow_cloud = false` is never sent to a cloud
-/// embedder, neither its chunks nor a retrieval query made from its transcript.
 #[test]
 fn local_only_folders_never_reach_a_cloud_embedder() {
     let (_d, ix, fa, fb) = fixture();
@@ -616,9 +605,7 @@ fn local_only_folders_never_reach_a_cloud_embedder() {
         !docs.contains("слияние") && !docs.contains("Конфиденциально"),
         "local-only chunks were sent to the cloud embedder"
     );
-    // semantic is Ready although the private chunks have no vectors (they are out of scope)
     assert_eq!(ix.status().semantic, SemanticState::Ready);
-    // retrieval for the private folder: no cloud query
     let FolderRef::User(b) = fb else { unreachable!() };
     let before = spy.queries.lock().unwrap().len();
     let p = ix.retrieve_pack(&rq(Some(b), "бюджет слияние компаний")).unwrap();
@@ -628,7 +615,6 @@ fn local_only_folders_never_reach_a_cloud_embedder() {
         before,
         "query leaked to the cloud"
     );
-    // an allowed folder does use it
     let FolderRef::User(a) = fa else { unreachable!() };
     let _ = ix.retrieve_pack(&rq(Some(a), "rate limit per minute")).unwrap();
     assert!(spy.queries.lock().unwrap().len() > before);
@@ -685,7 +671,6 @@ fn tiny_vault_returns_ordinary_words_keyword_and_semantic() {
         assert!(!r.hits.is_empty(), "keyword: nothing for {query:?}");
         assert_eq!(r.hits[0].source.id, want, "keyword: best hit for {query:?}");
     }
-    // semantic half on the same tiny corpus
     let emb = Arc::new(HashEmbedder::new(256).with_synonyms(&[&["rent", "аренда", "lease"]]));
     ix.set_embedder(Some(emb), SemanticState::Off).unwrap();
     while ix.embed_pending(2).unwrap() > 0 {}
@@ -738,7 +723,6 @@ fn tiny_vault_word_in_every_document_still_ranks_the_best_match_first() {
     assert_eq!(r.hits[0].source.id, uid(2), "most relevant first");
     let r = ix.search(&q("договор аренды")).unwrap();
     assert_eq!(r.hits[0].source.id, uid(2));
-    // one document only
     let d2 = tempfile::tempdir().unwrap();
     let ix2 = Index::open(&d2.path().join("index.db")).unwrap();
     ix2.upsert_folder(&folder(&f, "Tiny", true, "")).unwrap();
@@ -755,7 +739,6 @@ fn tiny_vault_word_in_every_document_still_ranks_the_best_match_first() {
 
 #[test]
 fn all_common_stems_in_a_mid_size_index_are_all_kept() {
-    // 300 chunks that all contain the same ordinary words: the query must not lose words
     let dir = tempfile::tempdir().unwrap();
     let ix = Index::open(&dir.path().join("index.db")).unwrap();
     let f = FolderRef::User(uid(400));

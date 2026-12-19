@@ -1,5 +1,3 @@
-// Keys are `error.<ErrorCode>` (snake_case codes from lowk-types). Every code has a text (enforced by main.test.ts).
-// Each message says what happened and, where the user can act, what to do next.
 export const errors = {
   'error.unknown': 'Неизвестная ошибка',
   'error.invalid_argument': 'Некорректные данные запроса',

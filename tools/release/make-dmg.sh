@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Builds a .dmg and a .app.zip from the already ad-hoc-signed Lowk.app (ditto keeps the signature intact).
-# Usage: tools/release/make-dmg.sh [out-dir]   (default: target/release/bundle/dist)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 APP=target/release/bundle/macos/Lowk.app
