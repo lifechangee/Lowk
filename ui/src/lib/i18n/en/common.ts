@@ -1,4 +1,3 @@
-// Generic strings shared by every window. Keys: `common.*`.
 export const common = {
   'app.name': 'Lowk',
   'common.ok': 'OK',
@@ -19,7 +18,6 @@ export const common = {
   'common.export': 'Export',
   'common.settings': 'Settings',
   'common.items': '{n} items',
-  // English uses only one/other; few/many mirror other so both languages share one key set.
   'common.items.one': '{n} item',
   'common.items.few': '{n} items',
   'common.items.many': '{n} items',

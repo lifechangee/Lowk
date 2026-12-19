@@ -1,4 +1,3 @@
-// Auto-update: settings section and the notice in the main window. Keys: `upd.*`.
 export const upd = {
   'upd.notice': 'Обновление Lowk',
   'upd.version': 'Версия',

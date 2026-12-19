@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  // Radio-style selectable card (onboarding, appearance).
   let { selected, title, hint, badge, onselect, children }: { selected: boolean; title: string; hint?: string; badge?: string; onselect: () => void; children?: Snippet } = $props();
 </script>
 

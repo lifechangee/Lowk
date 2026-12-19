@@ -1,18 +1,13 @@
-// Default bind labels. Display only; the real binds come from settings.
 export interface KeyLabels {
   mark: string;
-  /** «Зафиксировать» (Run); unbound by default, so no hint until the user binds it. */
   pin: string;
   recap: string;
   interactive: string;
   ask: string;
-  /** G6: «Дополни мой ответ» bind. */
   complement: string;
   shot: string;
   move: string;
-  /** G6: hold = overlay clickable without focus. */
   click: string;
-  /** Start / stop recording bind (`toggle_record`). */
   record: string;
 }
 

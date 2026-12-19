@@ -1,4 +1,3 @@
-// Settings -> Network: system proxy, manual proxy, connection check. Keys: `net.*`.
 export const net = {
   'm.nav.network': 'Network',
   'net.title': 'Network',

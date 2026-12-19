@@ -1,4 +1,3 @@
-// Settings → Templates flows on the mock IPC, RU and EN: create, validate, edit, duplicate, reorder, default, delete, reset.
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC' });
@@ -32,7 +31,7 @@ for (const lang of ['en', 'ru'] as const) {
       await page.getByRole('button', { name: t.newBtn }).click();
       await page.getByTestId('tpl-editor').getByRole('button', { name: t.save }).click();
       await expect(page.getByRole('alert')).toContainText(t.empty);
-      await page.getByLabel(t.nm, { exact: true }).fill('brief'); // taken (case-insensitive) in EN
+      await page.getByLabel(t.nm, { exact: true }).fill('brief');
       await page.getByLabel(t.ru, { exact: true }).fill(lang === 'ru' ? 'Кратко' : 'Моё');
       await page.getByLabel(t.ins, { exact: true }).fill('Do the thing');
       await expect(page.getByRole('alert')).toContainText(t.taken);
@@ -53,14 +52,11 @@ for (const lang of ['en', 'ru'] as const) {
       expect(o[4]).toBe('objection');
       const copy = o[5]!;
       expect(await name(page, copy)).toContain(lang === 'ru' ? '(копия)' : '(copy)');
-      // up/down
       await page.locator(`[data-tpl=${copy}] .mv button`).first().click();
       expect(await order(page)).toEqual(['brief', 'complement', 'say', 'recap', copy, 'objection']);
-      // default moves the marker
       await page.getByTestId('tpl-editor').getByRole('button', { name: t.mkdef }).click();
       await expect(page.locator(`[data-tpl=${copy}] .nm`)).toContainText(t.def);
       await expect(page.locator('[data-tpl=brief] .nm')).not.toContainText(t.def);
-      // delete asks first; default falls back to brief
       await page.getByTestId('tpl-editor').getByRole('button', { name: t.del }).click();
       await page.locator('.modal').getByRole('button', { name: t.del }).click();
       expect(await order(page)).toEqual(['brief', 'complement', 'say', 'recap', 'objection']);

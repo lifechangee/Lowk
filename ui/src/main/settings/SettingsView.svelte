@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings is a sidebar section; its pages are tabs on top (not a second sidebar).
   import Tabs from '../../lib/components/Tabs.svelte';
   import { tm, type MKey } from '../i18n';
   import { hrefs, router, SETTINGS_PAGES, type SettingsPage } from '../router.svelte';

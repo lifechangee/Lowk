@@ -15,7 +15,6 @@ function localUrl(value: string): boolean {
   } catch { return false; }
 }
 
-/** Mirrors route::provider_is_local + resolve for a summary request. */
 export function summaryRoute(llm: Settings['llm'] | undefined, allowCloud: boolean, pinnedProvider?: string | null): SummaryRoute {
   const provider = llm?.provider ?? 'openrouter';
   const model = llm?.model ?? '';

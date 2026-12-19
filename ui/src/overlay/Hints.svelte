@@ -19,7 +19,6 @@
       {#if k.shot}<span data-blk><kbd>{k.shot}</kbd><span class="lbl">{ot('overlay.hint.shot', lang)}</span></span>{/if}
     </div>
   {/if}
-  <!-- Moving badge and toast live in this row (in flow): they can never hang outside the window or cover «Мой ответ». -->
   <div class="hints r2">
     {#if store.toast}
       <span class="toast" role="status" data-blk>{store.toast}</span>

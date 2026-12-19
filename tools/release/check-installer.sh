@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# CI-friendly check (no NSIS needed): the installer hook, the branding files and the dmg background exist, are
-# referenced from tauri.conf.json, have the right BMP format/size, and the hook still carries the macros Tauri calls.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 app=crates/lowk-app
@@ -61,6 +59,5 @@ done
 grep -q -- '--purge-user-data' "$hook" || fail "hook does not call the app's --purge-user-data"
 grep -q -- '"--purge-user-data"' $app/src/main.rs || fail "main.rs does not handle --purge-user-data"
 grep -q 'lowk-stt-worker.exe' "$hook" || fail "hook does not stop the STT worker"
-# every !macro has its !macroend
 [ "$(grep -c '^!macro ' "$hook")" = "$(grep -c '^!macroend' "$hook")" ] || fail "unbalanced !macro / !macroend in hooks.nsh"
 echo "check-installer: ok"

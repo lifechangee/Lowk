@@ -1,4 +1,3 @@
-// Download progress: monotonic, ≤ 4 Hz, with speed and ETA; out-of-order events never move it backwards.
 import { describe, expect, it } from 'vitest';
 import { locale } from '../lib/i18n/locale.svelte';
 import { DL_MIN_INTERVAL_MS, DlTracker } from './dl';
@@ -24,13 +23,12 @@ describe('DlTracker', () => {
   it('repaints at most 4 times a second', () => {
     const t = new DlTracker();
     let paints = 0;
-    for (let i = 0; i < 100; i++) if (t.feed(ev(i), i * 10)) paints++; // 100 events in 1 s
+    for (let i = 0; i < 100; i++) if (t.feed(ev(i), i * 10)) paints++;
     expect(paints).toBeLessThanOrEqual(1000 / DL_MIN_INTERVAL_MS + 1);
     expect(paints).toBeGreaterThanOrEqual(3);
   });
 
   it('shows the one figure of the whole install as it is (no per-file summing)', () => {
-    // the backend sends the same grand total with every file: 3 files must not triple it
     const t = new DlTracker();
     t.feed(ev(700, 1372, 'nemotron.gguf'), 0);
     t.feed(ev(1000, 1372, 'silero.gguf'), 300);
@@ -54,15 +52,15 @@ describe('DlTracker', () => {
   it('speed is an average over the last seconds and gives an ETA; a stall lowers it instead of jumping to 0 and back', () => {
     const t = new DlTracker();
     t.feed(ev(0), 0);
-    let v = t.feed(ev(20), 2000)!; // 10 MB/s
+    let v = t.feed(ev(20), 2000)!;
     v = t.feed(ev(40), 4000)!;
     expect(v.speed / MB).toBeCloseTo(10, 0);
     expect(v.eta!).toBeGreaterThan(120);
     expect(v.eta!).toBeLessThan(140);
-    v = t.feed(ev(40), 5000)!; // one silent second
+    v = t.feed(ev(40), 5000)!;
     expect(v.speed / MB).toBeGreaterThan(5);
     expect(v.speed / MB).toBeLessThan(10);
-    v = t.feed(ev(67), 7000)!; // the burst after the stall
+    v = t.feed(ev(67), 7000)!;
     expect(v.speed / MB).toBeGreaterThan(8);
     expect(v.speed / MB).toBeLessThan(15);
   });
@@ -76,7 +74,7 @@ describe('DlTracker', () => {
     expect(v.doneBytes).toBe(500 * MB);
     v = t.feed(ev(0, 1308, 'a.gguf', 'repairing'), 20)!;
     expect(v.phase).toBe('repairing');
-    expect(v.doneBytes).toBe(500 * MB); // never back down
+    expect(v.doneBytes).toBe(500 * MB);
     v = t.feed(ev(520), 1000)!;
     expect(v.phase).toBe('downloading');
   });

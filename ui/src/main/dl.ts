@@ -1,18 +1,11 @@
-// Download progress for the model cards. The backend reports ONE figure for the whole install (done / total
-// bytes over every file of the set, total known up front, never going down); this tracker keeps it monotonic
-// even if events arrive out of order, repaints at most 4 times a second, and adds a speed averaged over the last
-// few seconds (a stall shows as a falling average, not as a flicker) and an ETA.
 import type { EngineProgress } from '../lib/ipc';
 
 export interface DlView {
   phase: 'idle' | 'downloading' | 'retrying' | 'repairing' | 'verifying' | 'ready' | 'failed';
   doneBytes: number;
   totalBytes: number;
-  /** 0..100, monotonic. */
   pct: number;
-  /** Bytes per second (average over the last SPEED_WINDOW_MS); 0 until two samples exist. */
   speed: number;
-  /** Seconds left; null while unknown. */
   eta: number | null;
   message: string | null;
 }
@@ -38,7 +31,6 @@ export class DlTracker {
     this.#samples = [];
   }
 
-  /** Feeds one event; returns the view when the display should repaint, else null. `now` in ms. */
   feed(p: Pick<EngineProgress, 'file' | 'phase' | 'done_bytes' | 'total_bytes' | 'message'>, now: number): DlView | null {
     if (p.phase === 'failed') {
       this.#view = { ...this.#view, phase: 'failed', message: p.message, eta: null, speed: 0 };
@@ -47,7 +39,6 @@ export class DlTracker {
     }
     this.#done = Math.max(this.#done, p.done_bytes);
     this.#total = Math.max(this.#total, p.total_bytes, this.#done);
-    // Transient states are shown at once: the user sees WHY the bar stands still.
     if (p.phase === 'verifying' || p.phase === 'retrying' || p.phase === 'repairing') {
       const phase = p.phase;
       this.#view = { ...this.#paint(now), phase, eta: null, speed: phase === 'verifying' ? this.#view.speed : 0 };

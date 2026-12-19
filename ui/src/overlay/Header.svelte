@@ -19,11 +19,8 @@
   );
   const tplName = $derived(store.template ? store.template.names[lang] : '');
   const slotKey = (i: number) => (store.isMac ? '⌥' : 'Alt+') + (i + 1);
-  // G6: hold-Ctrl (hover) makes the header as clickable as the typing mode, minus the keyboard.
   const interactive = $derived(store.mode === 'interactive' || store.mode === 'hover');
 
-  // «Виден на записи» collapses to its dot when the header is tight (the mode and template chips never shrink).
-  // Measured, not a breakpoint: expand, check whether the last item still fits the header's content box, collapse if not.
   let head: HTMLDivElement | undefined = $state();
   function fit() {
     const badge = head?.querySelector<HTMLElement>('.cvis');
@@ -35,7 +32,6 @@
   }
   $effect(() => {
     if (!head) return;
-    // not inside the observer callback: the collapse changes sizes (ResizeObserver loop)
     let raf = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(raf);
@@ -76,7 +72,6 @@
     <div class="rec off" data-blk title={recLbl}><i></i><span class="lbl">{recLbl}</span></div>
   {/if}
   {#if store.phase === 'recording' || store.phase === 'paused'}
-    <!-- F8: one click, no confirmation. Click-through in passive mode; the record bind keeps working. -->
     <button class="stop" data-blk type="button" title={ot('overlay.action.stop', lang)} aria-label={ot('overlay.action.stop', lang)} onclick={() => source.stopRecording?.()}>
       <svg width="10" height="10" viewBox="0 0 8 8" aria-hidden="true"><rect width="8" height="8" rx="1.5" fill="currentColor" /></svg>
     </button>
@@ -116,7 +111,6 @@
     <span class="ping" class:warn={store.sttBehind >= 15} data-blk data-testid="stt-ping" role="status" aria-label={ot('overlay.pingTitle', lang, { n: store.sttBehind })} title={ot('overlay.pingTitle', lang, { n: store.sttBehind })}>{ot('overlay.pingShort', lang, { n: store.sttBehind })}</span>
   {/if}
   {#if store.captureVisible}
-    <!-- B8: the overlay is visible to screen capture (user setting): a persistent amber badge, in flow, never over controls -->
     <span class="cvis" data-blk data-testid="ov-capture-badge" role="status" aria-label={ot('overlay.captureVisible', lang)} title={`${ot('overlay.captureVisible', lang)}. ${ot('overlay.captureVisible.hint', lang)}`}><i></i><span class="lbl">{ot('overlay.captureVisible', lang)}</span></span>
   {/if}
   {#if store.shots > 0}

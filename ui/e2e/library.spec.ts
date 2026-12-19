@@ -1,5 +1,3 @@
-// Library management (mock IPC): delete a folder (Trash, restore, recording guard), «В корзину» from call lists
-// with undo, and no tag UI anywhere. Both UI languages.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 
@@ -62,7 +60,6 @@ for (const lang of ['en', 'ru'] as const) {
       const tf = page.getByTestId('trash-folder');
       await expect(tf).toHaveCount(1);
       await expect(tf).toContainText('Acme Corp');
-      // the folder's calls are listed under the folder, not as separate rows
       await expect(page.getByText('Квартальное планирование Q4')).toHaveCount(0);
       await tf.getByRole('button', { name: t.restore }).click();
       await expect(folderRow(page, 'Acme Corp')).toBeVisible();
@@ -88,7 +85,7 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(page.getByTestId('folder-menu')).toHaveCount(0);
       await page.goto(`/main.html?lang=${lang}#/folder/sys:trash`);
       await expect(page.getByTestId('folder-menu')).toHaveCount(0);
-      await expect(page.getByTestId('folder-row')).toHaveCount(5); // user folders only
+      await expect(page.getByTestId('folder-row')).toHaveCount(5);
     });
 
     test('a folder with a recording in progress refuses to be deleted, with a clear message', async ({ page }) => {
@@ -107,7 +104,6 @@ for (const lang of ['en', 'ru'] as const) {
     });
 
     test('«В корзину» in the folder list and on Home, with Undo', async ({ page }) => {
-      // folder call list
       await page.goto(`/main.html?lang=${lang}#/folder/${ACME}`);
       const rows = page.locator('.tbl .tr');
       await expect(rows).toHaveCount(4);
@@ -117,7 +113,6 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(page.getByText(t.moved).first()).toBeVisible();
       await page.getByRole('button', { name: t.undo }).click();
       await expect(rows).toHaveCount(4);
-      // home recent list; «Переместить» is still there
       await page.goto(`/main.html?lang=${lang}#/`);
       const recent = page.locator('.tbl .tr');
       const title = (await recent.first().locator('b').first().innerText()).trim();

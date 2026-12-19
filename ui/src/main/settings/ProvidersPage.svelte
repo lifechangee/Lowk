@@ -39,7 +39,6 @@
   });
 
   const llm = $derived(prefs.value.llm ?? {});
-  // empty setting = the hardware check's pick, which is what a call would use
   const engineId = $derived(prefs.value.stt?.engine || recommended);
   const engine = $derived(engines.find((e) => e.id === engineId));
   const providers: LlmProvider[] = ['openrouter', 'deepseek', 'ollama', 'lmstudio', 'llama_server', 'custom'];
@@ -62,7 +61,6 @@
     prefs.patch({ llm: { provider } });
     if (provider === 'deepseek') void api.llmModels().then((models) => { if (models.length) deepseekModels = models; }).catch(() => undefined);
   };
-  // load the DeepSeek model list once when the page opens on that provider
   $effect(() => { if (llm.provider === 'deepseek') void api.llmModels().then((models) => { if (models.length) deepseekModels = models; }).catch(() => undefined); });
 </script>
 

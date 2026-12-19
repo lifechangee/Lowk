@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Status chip of a downloadable model: Not downloaded -> Downloading -> Verifying -> Ready (or Error).
   import Icon from '../../lib/components/Icon.svelte';
   import { tm } from '../i18n';
 

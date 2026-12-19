@@ -1,5 +1,4 @@
 <script lang="ts">
-  // The Lowk ghost mark (peeking over the edge). Monochrome, follows currentColor; the eyes are cut out.
   let { size = 16 }: { size?: number } = $props();
   const id = `lm${Math.random().toString(36).slice(2, 8)}`;
 </script>

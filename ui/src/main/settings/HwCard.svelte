@@ -1,6 +1,4 @@
 <script lang="ts">
-  // What Lowk found on this computer (onboarding hardware step + Settings). Numbers follow the UI language;
-  // long names (CPU, GPU) wrap instead of being cut.
   import type { HwInfo } from '../../lib/ipc';
   import { fmtGb } from '../fmt';
   import { tm } from '../i18n';

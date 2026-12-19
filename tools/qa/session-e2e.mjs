@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-// Session end-to-end QA in the REAL app (macOS, `qa` build). NO sound is ever played: the System and Me
-// streams are fed from files (LOWK_QA_SYSTEM_FILE / LOWK_QA_ME_FILE, qa builds only).
-//
-//   node tools/qa/session-e2e.mjs [--no-build] [--stage live|noengine|install|loading|bundle|warmup]
-//   Audible, opt-in (real capture, real speakers, display must be awake): --stage audible-app,audible-system
-//
-// live      : record from files with the local model; live subtitles in the overlay, finals in the
-//             call .md, background correction, Ask on a partial, "Мой ответ" closes only on the next Ask,
-//             stop -> main window home.
-// noengine  : HOME points at an empty dir (no model, no worker): the record bind must say why it plays the demo.
-// install   : same empty HOME, drive the real download card: progress, cancel, resume, corrupt file.
-// loading   : cold start: the worker needs LOWK_QA_LOAD_DELAY_MS to load its model. Record shows the
-//             «Загружаем модель распознавания…» state in the overlay AND the main window, subtitles start the moment
-//             the model is up, and the audio captured meanwhile is transcribed (journal timestamps from second 0).
-// bundle    : the built Lowk.app carries the worker (Contents/MacOS, runs); a qa binary laid out like a bundle
-//             (worker only next to the executable, no env, dev fallback off) starts a REAL session and gets subtitles.
-// Output: docs/qa/session/results.json + PNG + copies of the call .md.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,7 +30,6 @@ spawnSync('swiftc', ['-O', '-o', cap, join(root, 'tools/qa/qa-cap.swift')], { st
 const worker = join(root, 'workers/lowk-stt-worker/target/release/lowk-stt-worker');
 const audio = join(root, 'fixtures/stt');
 
-/** Starts one QA instance. `home` overrides $HOME (app data, models, keychain lookups). */
 async function launch({ home, env = {}, settings = '', exe = bin }) {
   const work = mkdtempSync(join(tmpdir(), 'lowk-m1-'));
   const data = join(work, 'data');
@@ -56,7 +38,7 @@ async function launch({ home, env = {}, settings = '', exe = bin }) {
   const port = 19000 + Math.floor(Math.random() * 900);
   const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const penv = { ...env0, LOWK_QA_MULTI: '1', LOWK_DATA_DIR: data, LOWK_QA_PORT: String(port), LOWK_QA_TOKEN: token, ...env };
-  for (const k of Object.keys(penv)) if (penv[k] === null) delete penv[k]; // null = unset
+  for (const k of Object.keys(penv)) if (penv[k] === null) delete penv[k];
   if (home) penv.HOME = home;
   const app = spawn(exe, [], { env: penv, stdio: ['ignore', 'ignore', 'ignore'] });
   const cmd = async (line) => (await fetch(`http://127.0.0.1:${port}/cmd`, { method: 'POST', headers: { 'X-Lowk-Qa-Token': token }, body: line })).text();
@@ -84,9 +66,7 @@ const findMd = (dir) => {
 };
 const pct = (a, q) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.ceil(s.length * q) - 1)] : NaN; };
 
-// ---------------------------------------------------------------------------------------------
 async function stageLive(o = {}) {
-  // o.audible: real capture (no LOWK_QA_*_FILE); o.beforeRecord(a) starts the players; o.prefix names the evidence files
   const P = o.prefix ?? '';
   const sys = join(audio, '03_them_q.m4a'), me = join(audio, '03_me_q.m4a');
   const a = await launch({
@@ -98,7 +78,6 @@ async function stageLive(o = {}) {
     await a.cmd('nav #/');
     await sleep(1500);
     await a.cmd('exclusion off');
-    // record every transcript event as the main webview receives it (real IPC path)
     await a.ev('main', `(()=>{window.__ev=[];const T=window.__TAURI_INTERNALS__;const h=T.transformCallback(e=>window.__ev.push({t:performance.now(),p:e.payload}));return T.invoke('plugin:event|listen',{event:'stt://segment',target:{kind:'Any'},handler:h})})()`);
     await a.ev('main', `(()=>{window.__ended=[];const T=window.__TAURI_INTERNALS__;const h=T.transformCallback(e=>window.__ended.push({t:Math.round(performance.now()),p:e.payload}));return T.invoke('plugin:event|listen',{event:'session://ended',target:{kind:'Any'},handler:h})})()`);
     await a.ev('main', `(()=>{window.__llm=[];const T=window.__TAURI_INTERNALS__;for(const n of ['start','delta','done','error']){const h=T.transformCallback(e=>window.__llm.push({t:performance.now(),n,p:e.payload}));T.invoke('plugin:event|listen',{event:'llm://'+n,target:{kind:'Any'},handler:h})}return 1})()`);
@@ -119,7 +98,6 @@ async function stageLive(o = {}) {
       const s = await a.ev('overlay', probe).catch(() => null);
       if (s) samples.push({ t, ...s });
       if (s?.sub && firstSub === null) { firstSub = t; const n = await a.shot('overlay', P + 'live-subtitle.png'); if (n) shots.push(n); }
-      // ask #1 while the System utterance is still being spoken (a partial with the caret)
       if (!ask1 && t > 9000 && s?.caret && /^(Система|System)/i.test(s.sub ?? '')) {
         const before = s.sub;
         const tA = Date.now();
@@ -127,7 +105,6 @@ async function stageLive(o = {}) {
         ask1 = { t, tA: tA - t0, shown: before };
         phase = 'ask1';
       }
-      // ask #2 about 35 s later, again on a System partial
       if (ask1 && !ask2 && s && s.my.length > 0 && t > ask1.t + 20_000 && (s.caret || t > ask1.t + 45_000)) {
         const myBefore = s.my;
         await a.cmd('bind ask down'); await a.cmd('bind ask up');
@@ -140,16 +117,14 @@ async function stageLive(o = {}) {
       if (ask1 && !shots.includes(P + 'live-answer.png') && t > ask1.t + 6000) { const n = await a.shot('overlay', P + 'live-answer.png'); if (n) shots.push(n); }
       const done = (await a.ev('main', `JSON.stringify(await window.__TAURI_INTERNALS__.invoke('session_state'))`).then(JSON.parse).catch(() => ({}))).phase;
       if (t > 15000 && (o.noMic || (ask2 && t > ask2.t + 12_000)) && done === 'recording' && samples.length > 50) {
-        // keep going until both files have been played (about 60-70 s of audio)
         const evn = await a.ev('main', 'window.__ev.length').catch(() => 1);
         if (t > (o.endMs ?? 75_000) && evn > 0) break;
       }
       await sleep(120);
     }
-    // my-answer growth between the two asks
     const between = samples.filter((s) => ask1 && ask2 && s.t > ask1.t + 4000 && s.t < ask2.t).map((s) => s.my);
     const lens = between.map((m) => m.length);
-    const monotonic = lens.every((l, i) => i === 0 || l >= lens[i - 1] - 0); // never shrinks (no close) before ask #2
+    const monotonic = lens.every((l, i) => i === 0 || l >= lens[i - 1] - 0);
     const grew = lens.length && lens[lens.length - 1] > lens[0];
 
     const tStop = Date.now();
@@ -172,18 +147,15 @@ async function stageLive(o = {}) {
     const llm = await a.ev('main', 'window.__llm');
     writeFileSync(join(out, P + 'live-events.json'), JSON.stringify({ events, llm, samples, ask1, ask2, t0, timeOrigin: await a.ev('main', 'performance.timeOrigin').catch(() => null) }, null, 1));
 
-    // ---- subtitles ----
     const subs = samples.filter((s) => s.sub);
     const distinct = new Set(subs.map((s) => s.sub)).size;
     const labels = new Set(subs.map((s) => (s.sub.match(/^(Я|Система|Me|System)/i) ?? [''])[0].toLowerCase()));
     add({ name: P + 'live subtitles appear in the overlay as the file plays (both speakers)', ok: firstSub !== null && distinct > 20 && labels.has('система') && (labels.has('я') || !!o.noMic), detail: `first subtitle after ${firstSub} ms; ${distinct} distinct lines; speakers ${[...labels].join('/')}`, shots });
 
-    // ---- bus -> DOM delay (real WKWebView) ----
     const first = new Map();
     for (const s of samples) if (s.sub && !first.has(s.sub)) first.set(s.sub, s.t);
     const t0m = await a.ev('main', 'performance.now()').catch(() => 0);
     void t0m;
-    // ---- journal ----
     const mds = findMd(a.vault);
     const md = mds.length ? readFileSync(mds[0], 'utf8') : '';
     if (mds.length) copyFileSync(mds[0], join(out, P + 'live-call.md'));
@@ -193,7 +165,6 @@ async function stageLive(o = {}) {
     const sysL = lines.filter((l) => /^\[\d\d:\d\d:\d\d\] \*\*(Система|System):\*\*/.test(l)).length;
     add({ name: P + 'finals land in the call .md with timestamps and Я / Система speakers', ok: md.length > 500 && (meL > 3 || !!o.noMic) && sysL > 0, detail: `${mds.length} md; Я lines ${meL}, Система lines ${sysL}; sample: ${tsLines.slice(0, 2).join(' | ').slice(0, 160)}`, shots: [] });
 
-    // ---- correction ----
     const byUtt = new Map();
     for (const { p } of events) { if (p.kind !== 'final') continue; const k = `${p.stream}:${p.utt}`; const arr = byUtt.get(k) ?? []; arr.push(p); byUtt.set(k, arr); }
     const corrected = [...byUtt.values()].filter((v) => v.length > 1);
@@ -207,7 +178,6 @@ async function stageLive(o = {}) {
     }
     add({ name: P + 'background correction revises stored text (the .md carries the corrected version, not the live one)', ok: corrected.length > 3 && differs > 3 && inMd >= Math.floor(differs * 0.7), detail: `${byUtt.size} final utterances, ${corrected.length} re-emitted by Whisper, ${differs} changed, ${inMd} of them stored corrected in the .md` });
 
-    // ---- ask on a partial ----
     const qa = llm.filter((e) => e.n === 'start');
     const qline = lines.filter((l) => /lowk-qa|\[!qa|вопрос|Question/i.test(l)).slice(0, 3);
     const askMd = md;
@@ -215,12 +185,10 @@ async function stageLive(o = {}) {
     const shownTxt = (ask1?.shown ?? '').replace(/^(СИСТЕМА|SYSTEM)/i, '').toLowerCase();
     add({ name: P + 'Ask sent while the System utterance was still a partial: the question is that live text (snapshot_for_ask includes the partial)', ok: !!ask1 && qa.length >= 1 && qText.length > 0 && qText.toLowerCase().startsWith(shownTxt.slice(0, 3)), detail: `ask #1 at ${ask1?.tA} ms with on screen: "${(ask1?.shown ?? '').slice(0, 80)}"; question stored: "${qText.slice(0, 120)}"; qa blocks ${qline.length}` });
 
-    // ---- my answer ----
     add({ name: P + '«Мой ответ» keeps collecting until the NEXT Ask (not closed by time or System speech)', ok: !!o.noMic || !!ask1 && !!ask2 && monotonic && (grew || !!o.audible) && (ask2.myBefore ?? '').length > 0 && (ask2.myAfter ?? '').length < (ask2.myBefore ?? '').length, detail: `between asks: ${lens.length} samples, length ${lens[0]} -> ${lens.at(-1)}, never shrank=${monotonic}; at ask #2 ${ask2?.myBefore?.length} chars -> new link ${ask2?.myAfter?.length} chars` });
     const hasMy = /Мой ответ|My answer|my-answer|lowk-my/i.test(md);
     add({ name: P + 'closed «Мой ответ» is saved in the .md', ok: hasMy || !!o.noMic, detail: o.noMic ? 'SKIPPED (no mic speech: speaker output is muted, the mic hears nothing)' : hasMy ? 'present' : 'missing in md' });
 
-    // ---- the live page in the main window ----
     return { md, events, t0, samples, ask1, ask2, llm, timeOrigin: await a.ev('main', 'performance.timeOrigin').catch(() => null) };
   } finally {
     writeFileSync(join(out, P + 'live-checks.partial.json'), JSON.stringify(log));
@@ -228,7 +196,6 @@ async function stageLive(o = {}) {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 async function stageNoEngine() {
   const home = mkdtempSync(join(tmpdir(), 'lowk-m1-home-'));
   const a = await launch({ home, env: { LOWK_STT_WORKER: '' } });
@@ -258,7 +225,6 @@ async function stageInstall() {
     await sleep(1200);
     const c0 = await card();
     add({ name: 'engine install: card offers the download with size and licence', ok: !!c0 && /Download|Скачать/.test(c0.text) && /OpenMDW|MIT|Licen|Лиценз/.test(c0.text), detail: JSON.stringify(c0?.text).slice(0, 220) });
-    // start, let it download a bit, cancel
     const started = await click('Download|Скачать');
     let prog = [];
     for (let i = 0; i < 40; i++) { await sleep(500); const c = await card(); if (c?.bar !== null && c) prog.push(Number(c.bar)); if (existsSync(gguf) && statSync(gguf).size > 20_000_000) break; }
@@ -269,14 +235,12 @@ async function stageInstall() {
     const sz1b = existsSync(gguf) ? statSync(gguf).size : 0;
     const cAfterCancel = await card();
     add({ name: 'engine install: progress is shown and Cancel stops it, keeping the partial file', ok: started === true && sz1 > 0 && sz1b >= sz1 && !!cAfterCancel && /Download|Скачать|Try again|Повторить/.test(cAfterCancel.text) && !/failed|не удалось/i.test(cAfterCancel.text), detail: `part ${sz1} -> ${sz1b} bytes; progress ticks ${prog.length}; card after cancel: ${JSON.stringify(cAfterCancel?.text).slice(0, 120)}`, shots: shotP ? [shotP] : [] });
-    // resume
     await click('Download|Скачать|Try again|Повторить');
     await sleep(4000);
     const sz2 = existsSync(gguf) ? statSync(gguf).size : 0;
     await click('Cancel|Отмена');
     await sleep(2500);
     add({ name: 'engine install: a second start resumes the .part file (Range) instead of starting over', ok: sz2 > sz1b, detail: `before ${sz1b}, after resume ${sz2} bytes` });
-    // corrupt complete file -> checksum failure with a readable message
     const total = 751_094_240;
     writeFileSync(gguf, '');
     truncateSync(gguf, total);
@@ -288,7 +252,6 @@ async function stageInstall() {
   } finally { await a.kill(); rmSync(home, { recursive: true, force: true }); }
 }
 
-/** Waits for the first overlay subtitle; returns ms since `t0` (null on timeout). Also records the loading text. */
 async function watchStart(a, t0, maxMs) {
   const probe = `(()=>{const q=s=>document.querySelector(s);const l=q('[data-testid=stt-loading]');const sub=[...document.querySelectorAll('.sub .txt')].pop();const w=q('.sub .wait');return {loading:l?l.innerText:null,sub:sub?sub.innerText:null,wait:w?w.innerText:null}})()`;
   const seen = { loadingAt: null, loadingText: null, subAt: null, loadingAfterSub: false, mainLoading: null };
@@ -325,7 +288,6 @@ async function stageLoading() {
     add({ name: 'cold start: Record before the model is ready shows «Загружаем модель распознавания…» in the overlay (not a silent «Слушаю…»)', ok: seen.loadingAt !== null && seen.loadingAt < 4000 && /Загружаем|Loading the speech/.test(seen.loadingText ?? ''), detail: `loading text after ${seen.loadingAt} ms: "${seen.loadingText}"`, shots: shot ? [shot] : [] });
     add({ name: 'cold start: the main window shows the same loading state while recording', ok: !!main && /Загружаем|Loading the speech/.test(main), detail: JSON.stringify(main) });
     add({ name: 'cold start: subtitles start when the model is ready (not before), and the loading text is gone', ok: seen.subAt !== null && seen.subAt >= DELAY - 1500 && seen.subAt < DELAY + 12_000 && !seen.loadingAfterSub, detail: `first subtitle after ${seen.subAt} ms (model delay ${DELAY} ms)` });
-    // finish the recording and read the journal
     await sleep(5000);
     await a.cmd('bind toggle_record down'); await a.cmd('bind toggle_record up');
     await sleep(4000);
@@ -337,7 +299,6 @@ async function stageLoading() {
 }
 
 async function stageBundle() {
-  // 1) the product: the app bundle built by `just build`
   const app = join(root, 'target/release/bundle/macos/Lowk.app/Contents/MacOS');
   const bw = join(app, 'lowk-stt-worker');
   if (existsSync(bw)) {
@@ -346,7 +307,6 @@ async function stageBundle() {
   } else {
     add({ name: 'bundle: Lowk.app ships the STT worker next to the executable and it runs', ok: false, detail: `missing ${bw} (run: just build)` });
   }
-  // 2) the lookup: a qa binary laid out like the bundle, worker ONLY beside the executable, no env hints
   const lay = mkdtempSync(join(tmpdir(), 'lowk-bundle-'));
   const mac = join(lay, 'Lowk.app/Contents/MacOS');
   mkdirSync(mac, { recursive: true });
@@ -374,7 +334,6 @@ async function stageBundle() {
 }
 
 async function stageWarmup() {
-  // The installed engine is loaded once in the background right after launch (low priority), so the first Record is fast.
   const a = await launch({ env: { ...fileEnv(), LOWK_STT_WORKER: worker }, settings: nemotronSettings });
   try {
     let seen = null;
@@ -387,14 +346,8 @@ async function stageWarmup() {
   } finally { await a.kill(); }
 }
 
-// ---------------------------------------------------------------------------------------------
-// AUDIBLE stages (real capture, real sound through the speakers; opt-in: --stage audible-app,audible-system).
-// The system volume is never touched. The display must be awake (a sleeping display gives AudioQueueStart -66681).
-//   audible-app    : the "call" is an afplay process playing the them recordings; a second afplay (the user's own voice,
-//                    02_me) plays through the speakers and reaches the real microphone. Source = that one process (per-app tap).
-//   audible-system : whole-system tap; the app itself plays a DIFFERENT clip in its own webview (must be excluded).
 const wavOf = (src, dst) => spawnSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', src, dst]).status === 0;
-function readWav(f) { // 16 kHz mono LE16 -> Float32Array
+function readWav(f) {
   const b = readFileSync(f); let o = 12;
   while (o < b.length - 8) { const id = b.toString('ascii', o, o + 4), n = b.readUInt32LE(o + 4); if (id === 'data') { const d = b.subarray(o + 8, o + 8 + n); const x = new Float32Array(d.length >> 1); for (let i = 0; i < x.length; i++) x[i] = d.readInt16LE(i * 2) / 32768; return x; } o += 8 + n + (n & 1); }
   throw new Error('no data chunk');
@@ -404,14 +357,13 @@ function writeWav(f, x) {
   const h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40);
   writeFileSync(f, Buffer.concat([h, d]));
 }
-/** Concatenates clips with a lead-in and gaps. Returns the file, the reference text and the speech end of every utterance (s from file start). */
 function buildClip(dir, name, clips, leadS = 4, gapS = 2) {
   const parts = [new Float32Array(16000 * leadS)]; const ends = []; let t = leadS; const refs = [];
   for (const c of clips) {
     const w = join(dir, `${c}.wav`); wavOf(join(audio, `${c}.m4a`), w);
     const x = readWav(w); refs.push(readFileSync(join(audio, `${c}.txt`), 'utf8').trim());
     const base = t; parts.push(x); t += x.length / 16000;
-    let last = -1, quiet = 0; // an utterance ends after >= 300 ms of silence following speech (20 ms rms frames)
+    let last = -1, quiet = 0;
     for (let i = 0; i + 320 <= x.length; i += 320) {
       let e = 0; for (let k = 0; k < 320; k++) e += x[i + k] * x[i + k];
       if (Math.sqrt(e / 320) > 0.01) { last = i / 16000; quiet = 0; } else if (last >= 0 && ++quiet === 15) { ends.push(base + last + 0.02); last = -1; }
@@ -437,7 +389,6 @@ const players = [];
 const play = (file) => { const p = spawn('afplay', ['-v', '1', file], { stdio: 'ignore' }); players.push(p); return p; };
 const stopPlayers = () => { for (const p of players.splice(0)) try { p.kill('SIGKILL'); } catch {} };
 
-/** Plays a wav inside the app's own webview (WebAudio): proves our own sounds stay out of the System stream. */
 async function webviewPlay(a, wavFile) {
   const b64 = readFileSync(wavFile).toString('base64');
   await a.ev('main', 'window.__w=""');
@@ -474,7 +425,7 @@ async function stageAudibleApp() {
         const patch = JSON.stringify({ audio: { default_source: { kind: 'app', id: String(callProc.pid) } } });
         const sr = await a.ev('main', `JSON.stringify(await window.__TAURI_INTERNALS__.invoke('settings_patch',{patch:${patch}}).then(s=>s.audio.default_source))`);
         add({ name: 'audible-app: source = the afplay "call" process only', ok: /app/.test(sr), detail: sr });
-        play(mine.file); // the user's voice: reaches the real mic through the speakers
+        play(mine.file);
         playAt = Date.now() - 600;
       },
     });

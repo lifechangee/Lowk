@@ -10,19 +10,14 @@
   import SettingRow from '../../lib/components/SettingRow.svelte';
   let more = $state(false);
 
-  // Hold delay for modifier-only binds (hold Ctrl / Alt): fixed steps, the backend clamps to 0..=3000 ms.
   const HOLD_STEPS = [0, 250, 500, 1000, 1500, 2000] as const;
   const holdLabel = (ms: number) => (ms === 0 ? tm('m.holdDelay.now') : tm('m.holdDelay.sec', { n: (ms / 1000).toLocaleString(locale.lang) }));
   const holdOptions = $derived(HOLD_STEPS.map((ms) => ({ value: String(ms), label: holdLabel(ms) })));
   const holdValue = $derived.by(() => {
     const v = prefs.value.hold_delay_ms ?? 250;
-    // a hand-edited settings.toml value shows as the nearest step
     return String(HOLD_STEPS.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)));
   });
 
-  // «Brief» and «Complement my answer» sit in the main list; every other template (built-in or created
-  // by the user) gets its own row here, bound through `ask_template` + the template id.
-  /** Built-in templates the overlay offers even when settings.toml does not list them. */
   const BUILTIN_EXTRA = ['say', 'recap'];
   const templates = $derived<Template[]>(prefs.value.templates ?? []);
   const rows = $derived.by(() => {
@@ -32,7 +27,6 @@
     for (const t of templates) {
       if (HIDDEN_TEMPLATES.has(t.id) || ids.has(t.id)) continue;
       ids.add(t.id);
-      // the default template owns «Ask: brief answer», complement its own main-list row; a non-default «brief» gets a row here
       const slot = bindSlot(t.id, def);
       if (slot.action === 'ask_brief' || slot.action === 'ask_complement') continue;
       const name = locale.lang === 'ru' ? t.names.ru : t.names.en;
@@ -43,7 +37,6 @@
       const slot = templateSlot(id);
       out.push({ slot, label: tm(`m.act.${slot.action}` as MKey) });
     }
-    // A bind whose template was deleted stays listed (so it can be cleared) instead of silently failing.
     for (const b of orphanTemplateBinds(prefs.value.binds ?? [], [...templates.map((t) => t.id), ...ids])) {
       out.push({ slot: { action: 'ask_template', template: b.template }, label: tm('m.act.askTemplate', { name: b.template ?? '' }) });
     }

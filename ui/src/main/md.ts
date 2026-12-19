@@ -1,5 +1,3 @@
-// A deliberately tiny Markdown reader for the summary and for converted documents. It produces plain data
-// (blocks and inline segments) that Svelte renders as text nodes: no HTML is ever injected.
 export type Inline = { b?: boolean; code?: boolean; t: string };
 export type Block =
   | { k: 'h'; level: number; text: Inline[] }
@@ -59,7 +57,6 @@ export function blocks(md: string): Block[] {
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: Inline[][] = [];
       const nums: number[] = [];
-      // keep the document's own numbers (a clause list that starts at 3, or skips): never renumber from 1
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) {
         nums.push(Number(/^\s*(\d+)/.exec(lines[i]!)![1]));
         items.push(inline(lines[i++]!.replace(/^\s*\d+[.)]\s+/, '')));

@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings: one row per downloadable model (speech recognition, search by meaning) with its current state.
   import { onMount } from 'svelte';
   import type { EmbedderInfo, EngineInfo } from '../../lib/ipc';
   import { api } from '../api';
@@ -26,7 +25,6 @@
   }
   const stateOf = (key: 'stt' | 'embedder', installed: boolean | undefined): ModelState => {
     if (key === 'stt' && sttId) {
-      // the speech model is tracked by the app-wide store (one story on every screen)
       if (installs.active[sttId]) return dls.stt.view.phase === 'verifying' ? 'verifying' : 'downloading';
       if (installs.failed[sttId] != null && !installed) return 'error';
       return installed ? 'ready' : 'missing';

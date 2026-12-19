@@ -1,4 +1,3 @@
-// B8: the «overlay visible on screen recording» switch (Settings) and its reminders (overlay badge, pill dot).
 import { expect, test } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 
@@ -42,14 +41,12 @@ test.describe('overlay reminders', () => {
     await page.goto(ov('en', 'capvis=1'));
     const b = page.getByTestId('ov-capture-badge');
     await expect(b).toHaveText('Visible on recording');
-    // amber, not red
     const bg = await b.evaluate((e) => getComputedStyle(e).borderTopColor);
     const [r, g, bl] = bg.match(/\d+/g)!.map(Number);
     expect(r).toBeGreaterThan(200);
     expect(g).toBeGreaterThan(120);
     expect(g).toBeLessThan(200);
     expect(bl).toBeLessThan(80);
-    // inside the header, not overlapping any other header control
     const boxes = await page.evaluate(() => {
       const head = document.querySelector('.head')!.getBoundingClientRect();
       const bd = document.querySelector('[data-testid=ov-capture-badge]')!.getBoundingClientRect();

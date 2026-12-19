@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings -> Network: the system proxy that Lowk found (read-only), a manual override and a connection check.
   import type { NetworkCheck, NetworkStatus } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';

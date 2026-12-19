@@ -1,10 +1,8 @@
-// Behaviour tests for the main-window features that the browser harness can drive:
-// F6 (interface text size), F7 (binds), F8 (stop -> library home), F9 (drag & drop / «Переместить в…»).
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
 
-const QUICK = 'Быстрый созвон с подрядчиком'; // an Unsorted call in the mock fixtures
+const QUICK = 'Быстрый созвон с подрядчиком';
 
 async function drag(page: Page, from: ReturnType<Page['locator']>, to: ReturnType<Page['locator']>, hold = false) {
   const a = (await from.boundingBox())!;
@@ -20,13 +18,12 @@ test('F6 interface text size scales the main window live', async ({ page }) => {
   await page.goto('/main.html?lang=en#/settings/appearance');
   await page.waitForSelector('.tb');
   const before = (await page.locator('.tb').boundingBox())!.height;
-  await page.getByRole('radiogroup', { name: 'Interface text size' }).locator('[data-size=xl]').click(); // G1: presets
+  await page.getByRole('radiogroup', { name: 'Interface text size' }).locator('[data-size=xl]').click();
   await page.waitForTimeout(150);
   const after = (await page.locator('.tb').boundingBox())!.height;
   expect(after / before).toBeGreaterThan(1.25);
   const zoom = await page.evaluate(() => document.getElementById('app')!.style.zoom);
   expect(Number(zoom)).toBeCloseTo(18 / 14, 2);
-  // the window layout still fills the viewport exactly: no page scroll, nothing hangs below.
   const m = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: innerHeight, sw: document.documentElement.scrollWidth, iw: innerWidth }));
   expect(m.sh).toBeLessThanOrEqual(m.ih);
   expect(m.sw).toBeLessThanOrEqual(m.iw);
@@ -66,7 +63,7 @@ test('F9 drag a call from Unsorted onto a folder in the workspace tree', async (
   const rows = page.locator('.tbl .tr');
   await expect(rows).toHaveCount(2);
   await drag(page, rows.filter({ hasText: QUICK }), page.locator('.tree .f[data-drop]', { hasText: 'Nova Bank' }), true);
-  await expect(page.locator('.tree .f.dropping')).toHaveCount(1); // clear drop highlight
+  await expect(page.locator('.tree .f.dropping')).toHaveCount(1);
   await page.mouse.up();
   await expect(rows).toHaveCount(1);
   await expect(page.locator('.toast')).toContainText('Moved to “Nova Bank”');
@@ -78,13 +75,13 @@ test('F9 drag a call from Recent onto a folder card on the home screen', async (
   await page.waitForSelector('.tbl .tr');
   const unsorted = page.locator('.tree .f', { hasText: 'Unsorted' }).locator('.n');
   await expect(unsorted).toHaveText('2');
-  await page.locator('.view').evaluate((el) => (el.scrollTop = 160)); // Recent and the folder grid in view together
+  await page.locator('.view').evaluate((el) => (el.scrollTop = 160));
   await drag(page, page.locator('.tbl .tr', { hasText: QUICK }), page.locator('.fc[data-drop]', { hasText: 'Acme Corp' }), true);
   await expect(page.locator('.fc.dropping')).toHaveCount(1);
   await page.mouse.up();
   await expect(unsorted).toHaveText('1');
   await expect(page.locator('.tbl .tr', { hasText: QUICK })).toContainText('Acme Corp');
-  expect(await page.evaluate(() => location.hash)).toBe('#/'); // the drop did not open the call
+  expect(await page.evaluate(() => location.hash)).toBe('#/');
 });
 
 test('F9 dragging near the bottom edge scrolls the library so far-away folders stay reachable', async ({ page }) => {
@@ -126,7 +123,6 @@ test('F9 «Move to…» context menu works with the mouse and the keyboard', asy
   await expect(menu).toBeVisible();
   await menu.getByRole('menuitem', { name: 'Nova Bank' }).click();
   await expect(rows).toHaveCount(1);
-  // keyboard: focus the ⋯ button, Enter, arrow, Enter
   await rows.first().getByRole('button', { name: 'Call actions' }).focus();
   await page.keyboard.press('Enter');
   await expect(menu).toBeVisible();

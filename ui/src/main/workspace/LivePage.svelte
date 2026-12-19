@@ -40,7 +40,6 @@
   .doc { flex: 1; overflow: auto; padding: 0 0 64px; min-height: 0; }
   .livebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid rgba(255, 77, 79, 0.35); background: var(--recbg); border-radius: var(--r-lg); margin-bottom: var(--s4); min-width: 0; }
   .t { font: 600 14px/20px var(--mono); }
-  /* The notice wraps instead of being cut; the controls keep their size and never shift (fixed-width mic). */
   .m { color: var(--tx2); font-size: 12px; line-height: 20px; flex: 1 1 200px; min-width: 0; }
   .ctl { display: flex; align-items: center; gap: var(--s2); margin-left: auto; flex: none; white-space: nowrap; }
   .mic { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--s2); height: 32px; min-width: 32px; padding: 0 var(--s3); justify-content: center; white-space: nowrap; flex: none; border-radius: var(--r); border: 1px solid var(--line); color: var(--tx); cursor: pointer; font-size: 12px; }

@@ -69,7 +69,6 @@
   .sub { font-size: calc(var(--pfs, 14px) + 1px); line-height: 20px; opacity: 0.66; display: flex; gap: var(--s2); align-items: center; }
   .d { width: 6px; height: 6px; border-radius: 50%; background: var(--rec); flex: none; }
   .ans { margin-top: var(--s2); font-size: var(--pfs, 14px); line-height: calc(var(--pfs, 14px) + 7px); }
-  /* G1: the control keeps its physical size while the window zoom changes, so it never moves under the pointer. */
   .fixed { zoom: calc(1 / var(--z, 1)); display: inline-flex; }
   .sample { margin: var(--s2) 0 var(--s3); padding: var(--s3) var(--s4); border: 1px dashed var(--line); border-radius: var(--r); color: var(--tx2); }
 </style>

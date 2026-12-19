@@ -1,14 +1,8 @@
-// In-page layout lint. `lintInPage` is serialised by Playwright: it must be self-contained.
 export interface LintOpts {
-  /** CSS selector of the subtree to lint (default body). */
   root?: string;
-  /** Selectors excluded from the lint (dev harness chrome). */
   ignore?: string[];
-  /** Selectors of key containers that must sit on the 4px grid. */
   grid?: string[];
-  /** Selectors checked for size/padding/gap only (centered items have fractional offsets). */
   gridSize?: string[];
-  /** Selectors checked for padding/gap only. */
   gridPad?: string[];
 }
 export interface Issue {
@@ -49,7 +43,6 @@ export function lintInPage(opts: LintOpts): Issue[] {
   };
   const all = [...root.querySelectorAll('*')].filter((e) => !skip(e) && !['SCRIPT', 'STYLE', 'svg', 'path', 'g', 'circle', 'rect', 'line', 'polyline'].includes(e.tagName) && visible(e));
 
-  // Own text rect (union of the element's direct, non-blank text nodes).
   const textRect = (el: Element): DOMRect | null => {
     let u: DOMRect | null = null;
     for (const n of el.childNodes) {
@@ -79,14 +72,10 @@ export function lintInPage(opts: LintOpts): Issue[] {
     if (!tr) continue;
     const h = el as HTMLElement;
     const cs = getComputedStyle(h);
-    // 1) clipped text: own box clips horizontally without an ellipsis.
     if (cs.overflowX !== 'visible' && cs.overflowX !== 'auto' && cs.overflowX !== 'scroll' && h.scrollWidth > h.clientWidth + 1 && cs.textOverflow !== 'ellipsis') {
       out.push({ rule: 'overflow', sel: name(el), msg: `text clipped without ellipsis (scrollWidth ${h.scrollWidth} > clientWidth ${h.clientWidth})`, rect: rectOf(tr) });
     }
-    // 2) walk the clipping ancestors. A scroll container on an axis legitimises everything beyond
-    //    it on that axis (the user can scroll); the visible part is what remains after clipping.
     let vis = { l: tr.left, t: tr.top, r: tr.right, b: tr.bottom };
-    // Ellipsized text: only what fits in the element's own box is painted; the rest is not text on screen.
     if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible') {
       const own = h.getBoundingClientRect();
       vis = { l: Math.max(vis.l, own.left), t: vis.t, r: Math.min(vis.r, own.right), b: vis.b };
@@ -98,7 +87,6 @@ export function lintInPage(opts: LintOpts): Issue[] {
       const ar = a.getBoundingClientRect();
       const acs = getComputedStyle(a);
       const sx = acs.overflowX === 'auto' || acs.overflowX === 'scroll';
-      // `data-follow`: a viewport that follows its newest text by script (overlay subtitles / answer; wheel-scrollable when clickable)
       const sy = acs.overflowY === 'auto' || acs.overflowY === 'scroll' || a.hasAttribute('data-follow');
       if (!xScrolls && !sx && (tr.right > ar.right + 1 || tr.left < ar.left - 1) && cs.textOverflow !== 'ellipsis') clippedBy ??= name(a) + ' (x)';
       if (!yScrolls && !sy && (tr.bottom > ar.bottom + 1 || tr.top < ar.top - 1)) clippedBy ??= name(a) + ' (y)';
@@ -107,25 +95,23 @@ export function lintInPage(opts: LintOpts): Issue[] {
       vis = { l: Math.max(vis.l, ar.left), t: Math.max(vis.t, ar.top), r: Math.min(vis.r, ar.right), b: Math.min(vis.b, ar.bottom) };
     }
     if (clippedBy) out.push({ rule: 'overflow', sel: name(el), msg: `text exceeds clipping ancestor ${clippedBy}`, rect: rectOf(tr) });
-    if (vis.r - vis.l < 1 || vis.b - vis.t < 1) continue; // scrolled / clipped away entirely
+    if (vis.r - vis.l < 1 || vis.b - vis.t < 1) continue;
     if (vis.r > vw + 1 || vis.b > vh + 1 || vis.l < -1 || vis.t < -1) out.push({ rule: 'outside', sel: name(el), msg: `text outside the viewport ${vw}x${vh}`, rect: rectOf(tr) });
     texts.push({ el, r: new DOMRect(vis.l, vis.t, vis.r - vis.l, vis.b - vis.t) });
   }
 
-  // 3) overlapping text from unrelated elements.
   for (let i = 0; i < texts.length; i++) {
     for (let j = i + 1; j < texts.length; j++) {
       const a = texts[i]!, b = texts[j]!;
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
       const pop = '.menu, [role=menu], [role=dialog], [role=listbox], .modal, .pop';
-      if (a.el.closest(pop) !== b.el.closest(pop)) continue; // popovers legitimately cover content
+      if (a.el.closest(pop) !== b.el.closest(pop)) continue;
       const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
       const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
       if (w > 2 && h > 3) out.push({ rule: 'text-overlap', sel: `${name(a.el)}  <>  ${name(b.el)}`, msg: `text boxes overlap ${Math.round(w)}x${Math.round(h)}px`, rect: rectOf(a.r) });
     }
   }
 
-  // 4) in-flow siblings whose boxes overlap.
   const parents = new Set(all.map((e) => e.parentElement).filter(Boolean) as HTMLElement[]);
   for (const p of parents) {
     const kids = [...p.children].filter((k) => all.includes(k) && ['static', 'relative'].includes(getComputedStyle(k).position));
@@ -139,8 +125,6 @@ export function lintInPage(opts: LintOpts): Issue[] {
     }
   }
 
-  // 5) chips (dot, icon, kbd, bordered/filled boxes) that touch their neighbouring text/chip on a line.
-  //    Catches «●Новый созвон⇧⌘R»: inline children of a span with no gap/margin/space between them.
   const isChip = (el: Element): boolean => {
     const cs = getComputedStyle(el);
     if (['KBD', 'SVG', 'IMG', 'svg'].includes(el.tagName)) return true;
@@ -148,7 +132,7 @@ export function lintInPage(opts: LintOpts): Issue[] {
     const bg = cs.backgroundColor;
     const filled = bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
     const r = el.getBoundingClientRect();
-    if (r.width > 220 || r.height > 56) return false; // panels are not chips
+    if (r.width > 220 || r.height > 56) return false;
     return bw > 0 || filled || (r.width <= 24 && r.height <= 24 && !el.textContent?.trim());
   };
   for (const el of all) {
@@ -176,7 +160,6 @@ export function lintInPage(opts: LintOpts): Issue[] {
     }
   }
 
-  // 6) key containers on the 4px grid (position, size where explicit, padding/gap).
   const on4 = (v: number) => Math.abs(v / 4 - Math.round(v / 4)) < 0.05;
   const gridSets: [string, 'pos' | 'size' | 'pad'][] = [...(opts.grid ?? []).map((g) => [g, 'pos'] as [string, 'pos']), ...(opts.gridSize ?? []).map((g) => [g, 'size'] as [string, 'size']), ...(opts.gridPad ?? []).map((g) => [g, 'pad'] as [string, 'pad'])];
   for (const [sel, kind] of gridSets) {
@@ -199,7 +182,6 @@ export function lintInPage(opts: LintOpts): Issue[] {
   return out;
 }
 
-/** Consecutive duplicated words («Это Это подсказка-заглушка: подсказка-заглушка:») in a text. */
 export function dupWords(text: string): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const hits: string[] = [];

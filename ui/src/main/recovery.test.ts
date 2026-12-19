@@ -1,4 +1,3 @@
-// Recovery notice: names the call, says it was recovered, shows how much was saved, links to the call.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { locale } from '../lib/i18n/locale.svelte';
 import { recoveryNotice } from './recovery';

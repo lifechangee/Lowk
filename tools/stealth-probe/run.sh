@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Stealth capture-probe regression (macOS). Exit 0 = every scenario met its expectation.
-#
-#   tools/stealth-probe/run.sh [outdir]
-#
-# Builds the Swift probe and the `lowk-stealth` fixture (magenta OVERLAY + green MAIN,
-# real window-policy code), drives the fixture through the scenarios of
-# the earlier stealth spike's results plus a NEGATIVE CONTROL (exclusion off: the overlay MUST be
-# visible, otherwise the probe itself is broken), and captures the screen four ways
-# (SCK screenshot, SCK stream, legacy CGWindowList, screencapture CLI) per scenario.
-# Needs Screen Recording permission for the terminal / host app running this script.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-$(mktemp -d)}"
@@ -28,7 +18,7 @@ sleep 2
 
 ctl() { echo "$1" > "$CTL"; sleep "${2:-0.7}"; }
 FAILS=0
-check() { # label expectation
+check() {
   if "$OUT/probe" "$OUT" "$1" --app fixture --expect "$2" > "$OUT/$1.txt" 2>&1; then
     echo "PASS  $1  ($2)"
   else

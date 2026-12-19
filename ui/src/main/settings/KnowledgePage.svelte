@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings «Документы и поиск»: the embedder card and the documents card (pinned budget, slow-file warning, OCR).
   import SettingRow from '../../lib/components/SettingRow.svelte';
   import Toggle from '../../lib/components/Toggle.svelte';
   import { fmtTokens } from '../docs/util';

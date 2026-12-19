@@ -1,4 +1,3 @@
-// call summary and the sources under AI answers. Keys: `summary.*`, `source.*`.
 export const summary = {
   'summary.create': 'Create summary',
   'summary.empty.title': 'No summary yet',

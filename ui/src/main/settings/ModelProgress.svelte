@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Body under a model's chip: size + time estimate (not downloaded), a smoothed bar with speed and ETA (downloading),
-  // «Verifying», or the readable error. The retry/cancel buttons stay with the card.
   import { untrack } from 'svelte';
   import type { DlView } from '../dl';
   import { estimateSeconds, fmtEta, fmtMbBytes, fmtSpeed } from '../fmt';
@@ -8,8 +6,6 @@
   import type { ModelState } from './ModelChip.svelte';
 
   let { state: card, view, reason = '', sizeMb = 0 }: { state: ModelState; view: DlView; reason?: string; sizeMb?: number } = $props();
-  // The backend sends nothing while a connection is silent (up to its 20 s stall limit), so the bar would
-  // show a decaying speed and a fake ETA. Bytes that stopped moving read as reconnecting at once.
   let movedAt = $state(Date.now());
   let lastDone = -1;
   let now = $state(Date.now());
@@ -27,7 +23,6 @@
     const t = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(t);
   });
-  // Why the bar stands still: a dropped or silent connection (resumes by itself) or a damaged part fetched again.
   const note = $derived(
     view.phase === 'retrying' || (card === 'downloading' && isStalled(view.doneBytes, movedAt, now))
       ? tm('m.model.retrying')
@@ -55,7 +50,6 @@
     return aggregatePct;
   }
 
-  /** No new byte for this long during a download = say «reconnecting» instead of a speed. */
   export const STALL_NOTE_MS = 3000;
 
   export function isStalled(doneBytes: number, movedAt: number, now: number): boolean {

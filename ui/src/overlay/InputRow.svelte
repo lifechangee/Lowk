@@ -7,7 +7,6 @@
   let value = $state('');
   let el: HTMLInputElement | undefined = $state();
 
-  // The text field is focused once the interactive mode is shown (docs 7.3).
   $effect(() => {
     el?.focus();
   });

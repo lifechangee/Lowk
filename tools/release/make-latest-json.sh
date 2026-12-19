@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Writes latest.json for the Tauri updater from the files in <dir>. Needs jq. Only platforms whose update bundle AND .sig exist are listed.
-# Usage: tools/release/make-latest-json.sh <dir> <version> <tag> <owner/repo> [notes-file]
 set -euo pipefail
 dir="$1"; ver="$2"; tag="$3"; repo="$4"; notes="${5:-}"
 base="https://github.com/$repo/releases/download/$tag"
 platforms='{}'
-add() { # key file
+add() {
   local f="$dir/$2"
   [ -f "$f" ] && [ -f "$f.sig" ] || { echo "skip $1: $2(.sig) missing" >&2; return 0; }
   platforms="$(jq --arg k "$1" --arg u "$base/$2" --rawfile s "$f.sig" '. + {($k): {signature: ($s|rtrimstr("\n")), url: $u}}' <<<"$platforms")"

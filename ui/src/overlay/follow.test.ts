@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { follow } from './follow';
 
-/** Minimal scroller geometry: exercise the action's event/observer contract without a browser. */
 function scroller() {
   let mutate = () => {};
   let resize = () => {};
@@ -63,7 +62,7 @@ describe('answer text follow', () => {
     mutate();
     node.footerHeight = 100;
     mutate();
-    node.clientHeight += 26; // cancel button disappears on completion
+    node.clientHeight += 26;
     resize();
     expect(node.scrollTop).toBe(0);
     action.destroy();
@@ -75,7 +74,7 @@ describe('answer text follow', () => {
     mutate();
     node.dispatchEvent(new Event('lowk-jump'));
     expect(node.scrollTop).toBe(400);
-    mutate(); // Copy -> Copied
+    mutate();
     expect(node.scrollTop).toBe(400);
     node.scrollTo(350);
     mutate();
@@ -99,20 +98,19 @@ describe('answer text follow', () => {
 
   it('parks a finished long answer at its START on a line boundary and pads the end to whole lines', () => {
     const { node, action, mutate, opts } = scroller();
-    expect(node.scrollTop).toBe(300); // followed the stream to the tail
+    expect(node.scrollTop).toBe(300);
     node.footerHeight = 60;
-    node.clientHeight = 126; // the cancel button went away
+    node.clientHeight = 126;
     action.update({ ...opts, done: true });
     mutate();
     expect(node.scrollTop).toBe(0);
-    // scrolled all the way down, the position is a whole number of 25px lines: no half-cut top line
     expect((node.scrollHeight - node.clientHeight) % 25).toBe(0);
     action.destroy();
   });
 
   it('keeps the position when the reader scrolled by hand while the answer was streaming', () => {
     const { node, action, mutate, opts } = scroller();
-    node.scrollTo(120); // by hand
+    node.scrollTo(120);
     node.footerHeight = 60;
     action.update({ ...opts, done: true });
     mutate();
@@ -124,10 +122,10 @@ describe('answer text follow', () => {
     const { node, action, mutate, opts } = scroller();
     node.textHeight = 60;
     node.clientHeight = 100;
-    node.footerHeight = 50; // needs 10px more room
+    node.footerHeight = 50;
     action.update({ ...opts, done: true });
     mutate();
-    expect(node.scrollTop).toBe(25); // one whole line; the pad makes that reachable
+    expect(node.scrollTop).toBe(25);
     expect(node.scrollHeight - node.clientHeight).toBe(25);
     action.destroy();
   });

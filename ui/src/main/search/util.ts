@@ -1,9 +1,7 @@
-// Pure helpers for the search UI (palette and results page).
 import type { SearchFilters, SearchHit, SearchQuery, SearchResults, SemanticState } from '../../lib/ipc';
 import { folderRef } from '../api';
 import { hrefs, type SearchKind, type SearchParams } from '../router.svelte';
 
-/** Marked and plain parts of a snippet. `highlights` are UTF-16 offsets (what JS string indexes are). */
 export function segments(snippet: string, highlights: [number, number][]): { m: boolean; s: string }[] {
   const out: { m: boolean; s: string }[] = [];
   let at = 0;
@@ -19,7 +17,6 @@ export function segments(snippet: string, highlights: [number, number][]): { m: 
   return out.length ? out : [{ m: false, s: snippet }];
 }
 
-/** Calls (speech, AI answers), documents (and folder instructions) and screenshots. */
 export function groupOf(hit: SearchHit): SearchKind {
   return hit.source.kind === 'image' ? 'image' : hit.source.kind === 'call' ? 'call' : 'doc';
 }
@@ -29,7 +26,6 @@ export function groupHits(hits: SearchHit[]): { kind: SearchKind; hits: SearchHi
   return GROUP_ORDER.map((kind) => ({ kind, hits: hits.filter((h) => groupOf(h) === kind) })).filter((g) => g.hits.length > 0);
 }
 
-/** Click target of a hit: a call at the minute, a document at the page, a folder's instructions. */
 export function hitHref(hit: SearchHit): string {
   const s = hit.source;
   if (s.kind === 'doc') return hrefs.doc(s.id, s.page);
@@ -37,7 +33,6 @@ export function hitHref(hit: SearchHit): string {
   return hrefs.call(s.id, s.at_s, matchTerms(hit));
 }
 
-/** The matched words of a hit (distinct, lowercase, `|`-joined) so a call can open at the MATCHING line: a chunk starts earlier than the line that matched. */
 export function matchTerms(hit: SearchHit): string | null {
   const terms: string[] = [];
   for (const [a, b] of hit.highlights) {
@@ -48,8 +43,6 @@ export function matchTerms(hit: SearchHit): string | null {
   return terms.length ? terms.join('|') : null;
 }
 
-/** Line to scroll to: the first line from the chunk start (`t`, with 1 s slack) onward that contains a matched term;
- * else the nearest line at or before `t`. The chunk's start can precede the matching line by minutes. */
 export function pickLine(lines: { at_s: number; text: string }[], t: number, match?: string | null): number {
   let near = -1;
   lines.forEach((u, i) => { if (u.at_s <= t + 1) near = i; });
@@ -74,7 +67,6 @@ export function buildQuery(p: SearchParams, limit: number, offset = 0): SearchQu
 
 export const hasFilters = (p: SearchParams): boolean => !!(p.folder || p.from || p.to || p.kind);
 
-/** Why the result is keyword-only (shown next to the notice): no silent downgrade. */
 export function keywordReason(state: SemanticState | null | undefined): 'off' | 'model_missing' | 'building' | 'failed' | 'unknown' {
   if (!state) return 'unknown';
   return state.state === 'ready' ? 'unknown' : state.state;

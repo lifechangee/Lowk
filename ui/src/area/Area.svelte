@@ -14,17 +14,13 @@
 
   let start = $state<Pt | null>(null);
   let cur = $state<Pt>([0, 0]);
-  // After a confirm / cancel the page clears itself at once (the native window hides a moment later).
   let done = $state(false);
-  // Own crosshair, drawn inside this capture-excluded window: the OS cursor stays a plain arrow because the
-  // system cursor (any shape change) is composited into screen shares.
   let ptr = $state<Pt | null>(null);
   let vw = $state(innerWidth);
   let vh = $state(innerHeight);
 
   const box = $derived(start ? clamp(normalize(start, cur), vw, vh) : null);
   const size = $derived(box ? tr('area.size', { w: Math.round(box.w * devicePixelRatio), h: Math.round(box.h * devicePixelRatio) }) : '');
-  // The size label sits below the rectangle, above it when the bottom edge is too close.
   const labelTop = $derived(box ? (box.y + box.h + 34 > vh ? box.y - 30 : box.y + box.h + 6) : 0);
   const labelLeft = $derived(box ? Math.min(Math.max(box.x, 4), Math.max(4, vw - 120)) : 0);
 
@@ -89,7 +85,6 @@
 
 <svelte:window onkeydown={key} onresize={() => ((vw = innerWidth), (vh = innerHeight))} />
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="sel"
   class:done

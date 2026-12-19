@@ -1,4 +1,3 @@
-// Settings > Permissions mirrors the onboarding rows with live status (mock IPC; real TCC behaviour is checked on the bundle).
 import { expect, test } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 

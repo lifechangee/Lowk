@@ -14,7 +14,7 @@ def default_model_dir():
     return os.path.expanduser("~/Library/Application Support/Lowk/models/nemotron-local")
 M=os.environ.get("LOWK_NEMOTRON_MODEL_DIR", default_model_dir())
 TAGS={"ru":"ru-RU","en":"en-US","pl":"pl-PL","de":"de-DE","uk":"uk-UA","fr":"fr-FR","es":"es-ES"}
-def decoder_lang(langs): return TAGS.get(langs[0],"auto") if len(langs)==1 else "auto"  # = langpolicy::decoder_lang
+def decoder_lang(langs): return TAGS.get(langs[0],"auto") if len(langs)==1 else "auto"
 def run(wav, extra, right="3", lang="auto"):
     w=wave.open(wav); pcm=w.readframes(w.getnframes())
     args=[W,"stream","--model",os.path.join(M,"nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf"),"--vad",os.path.join(M,"silero-vad-v6.2-F32.gguf"),"--lang",lang,"--right",right]+extra
@@ -26,18 +26,16 @@ def run(wav, extra, right="3", lang="auto"):
             try: evs.append(json.loads(l))
             except: pass
     t=threading.Thread(target=rd); t.start()
-    # wait ready
     while not any(e.get("ev")=="ready" for e in evs):
         if p.poll() is not None: raise RuntimeError("worker exited before ready")
         time.sleep(0.05)
-    fr=640 # 20ms
+    fr=640
     t_ns=1_000_000_000
     n=len(pcm)//2
     for i in range(0,n,320):
         chunk=pcm[i*2:(i+320)*2]
         pl=struct.pack("<Q",t_ns)+chunk
         p.stdin.write(struct.pack("<BI",1,len(pl))+pl); t_ns+=20_000_000
-    # trailing silence 1s
     z=b"\0"*640
     for _ in range(60):
         pl=struct.pack("<Q",t_ns)+z; p.stdin.write(struct.pack("<BI",1,len(pl))+pl); t_ns+=20_000_000
@@ -130,10 +128,8 @@ if __name__=="__main__":
         mean_cer=f"{sum(cers)/len(cers):.3f}" if cers else "-"
         print("TOTAL", *totals, mean_cer, *(f"{k}={v}" for k,v in sorted(total_leaks.items())), flush=True)
         sys.exit(0)
-    # S3 regression + per-call language sets: replays the stt-bench recordings (files only, no sound) per language set.
-    # usage: stt-lang-check.py [ru,en] [ru] [en] ...   (default: ru,en); exit 1 on any foreign letter for a set.
     args=opts.sets
-    quick=opts.quick  # 02_them_q (ru) + 03_me_q (en?) style subset used by qa-bundle
+    quick=opts.quick
     sets=[x.split(",") for x in (args or ["ru,en"])]
     tmp=tempfile.mkdtemp(); fails=0; wavs=[]
     files=sorted(glob.glob(ROOT+"/fixtures/stt/0*.m4a"))

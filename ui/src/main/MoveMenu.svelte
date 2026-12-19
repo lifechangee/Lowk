@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Переместить в…»: the keyboard / context-menu alternative to drag & drop (F9).
   import { tick } from 'svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { api, folderKey, folderRef, SYS_UNSORTED } from './api';
@@ -9,7 +8,6 @@
 
   const m = $derived(ui.moveMenu);
   const call = $derived(m && !m.doc ? library.call(m.id) : undefined);
-  /** Where the call / document is now (it is not offered as a target). */
   const from = $derived(m?.doc ? m.doc.folder : call ? folderKey(call.folder) : null);
   const items = $derived(
     m && (call || m.doc)

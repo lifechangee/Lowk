@@ -1,4 +1,3 @@
-// Overlay window (answers, modes, tones, transparency). Keys: `overlay.*`.
 export const overlay = {
   'overlay.scenario.prompt': 'Что делаем?',
   'overlay.scenario.listen': 'Слушаю',

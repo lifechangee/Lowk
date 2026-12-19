@@ -1,5 +1,4 @@
 <script lang="ts" generics="T extends string">
-  // Page tabs (folder: Calls / Documents / Instructions; call: Transcript / Summary / ...). Arrow keys move between tabs.
   import type { Snippet } from 'svelte';
   import { t } from '../i18n/locale.svelte';
   type Tab = { id: T; label: string; count?: number | null };
@@ -14,14 +13,12 @@
     queueMicrotask(() => (e.currentTarget as HTMLElement | null)?.parentElement?.querySelector<HTMLElement>(`[data-tab="${n.id}"]`)?.focus());
   }
 
-  // Many tabs scroll sideways (scrollbar hidden): keep the open tab in view and fade the edge that hides more tabs.
   let list = $state<HTMLElement>();
   let more = $state({ left: false, right: false });
   function edges() {
     if (!list) return;
     more = { left: list.scrollLeft > 1, right: list.scrollLeft + list.clientWidth < list.scrollWidth - 1 };
   }
-  /** A mouse wheel only turns vertically: on an overflowing tab bar it scrolls sideways (trackpads already send deltaX). */
   function wheel(e: WheelEvent) {
     if (!list || list.scrollWidth <= list.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     e.preventDefault();

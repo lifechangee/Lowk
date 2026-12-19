@@ -34,11 +34,9 @@
   let skipped = $state<Set<number>>(new Set());
   let hw = $state<HwInfo | null>(null);
   let scanned = $state(false);
-  /** Whole system is preselected; the choice made here is what onboarding saves (the New call popover ignores it and starts with the whole system). */
   let captureMode = $state<'app' | 'system'>('system');
   let appId = $state('');
   let engineMode = $state<'local' | 'cloud'>('local');
-  /** Call languages, pre-filled: what is stored once onboarding was done before, else the system language + English. */
   let callLangsChoice = $state<string[]>(['ru', 'en']);
   let localTotalMb = $state(1400);
   let recId = $state('');
@@ -54,19 +52,17 @@
       const l = (await api.engineStatus()).find((i) => i.recommended && i.descriptor.kind === 'local');
       if (l) recId = l.descriptor.id;
       if (l) localTotalMb = l.descriptor.size_mb + (prefs.value.stt?.background_correction === false ? 0 : (l.extra_mb ?? 0));
-    } catch { /* keep the estimate */ }
+    } catch { }
     try {
       const v = prefs.value.stt?.cloud_vendor;
       const cs = (await api.engines()).filter((e) => e.kind === 'cloud');
       cloudName = (cs.find((e) => e.id === v) ?? cs[0])?.name ?? cloudName;
-    } catch { /* keep the default */ }
+    } catch { }
   });
-  // Live permission status while the permissions step is open (focus + light poll).
   $effect(() => (step === 3 ? perms.watch() : undefined));
 
   const ack = $derived(prefs.value.onboarding?.recording_notice_ack ?? false);
   const canNext = $derived(step !== 1 || ack);
-  // A deep link or a stale stored step must not skip the notice: past step 1 it has to be acknowledged.
   $effect(() => { if (step > 1 && prefs.loaded && !ack) untrack(() => void go(1)); });
   const lang = $derived(prefs.value.ui?.language ?? 'auto');
   const recBind = $derived(bindFor(prefs.value.binds, 'toggle_record'));
@@ -89,7 +85,6 @@
     if (step < TOTAL - 1) await go(step + 1);
   }
   const persistCapture = () => prefs.patch({ stt: { languages: callLangsChoice, last_languages: [] }, capture: { default_source: captureMode === 'app' && appId ? 'one_app' : 'whole_system' }, audio: { default_source: captureMode === 'app' && appId ? { kind: 'app', id: appId } : { kind: 'whole_system' } } });
-  /** The REAL registered engine id (an invented placeholder here meant no call ever found an engine). */
   async function chosenEngine(): Promise<{ engine: string; cloud_vendor?: string }> {
     const all = await api.engines();
     if (engineMode === 'cloud') {
@@ -107,7 +102,6 @@
   async function finish() {
     await prefs.patch({ onboarding: { done: true, step: TOTAL } });
     router.go(hrefs.home);
-    // «Готово» -> the tour is offered (skippable); `tour_done` is set when it is finished or skipped.
     if (!prefs.value.onboarding?.tour_done) tour.offer = true;
   }
 

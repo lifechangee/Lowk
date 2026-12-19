@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Audio isolation test (macOS): two afplay processes play different tones at once; capturing
-# one chosen process must contain only its tone, the whole-system tap must contain both.
-# Needs the System Audio Recording permission for the host terminal/app. Exit 0 = pass.
-#   tools/audio/isolation.sh [work-dir]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -12,10 +8,10 @@ cargo build --release -p lowk-audio --example capture >/dev/null
 B=target/release/examples/capture
 $B gen-tones "$W" >/dev/null
 
-level() { # file freq -> amplitude
+level() {
   $B analyze "$1" | sed -E "s/.*tone${2}=([0-9.]+).*/\1/"
 }
-check() { # name file want440(1/0) want880(1/0)
+check() {
   local a b
   a=$(level "$2" 440); b=$(level "$2" 880)
   echo "  $1: tone440=$a tone880=$b"

@@ -3,8 +3,6 @@
 </script>
 
 <script lang="ts">
-  // A ⋯ button with a popup menu (page header actions, document rows). Fixed positioning so that
-  // scrolling or clipping containers never cut it off; keyboard: Enter/Space opens, arrows move, Esc closes.
   import { tick } from 'svelte';
   import Icon, { type IconName } from './Icon.svelte';
 

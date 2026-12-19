@@ -1,4 +1,3 @@
-// Main window: library, call workspace, folders. Keys: `main.*`.
 export const main = {
   'main.title': 'Library',
   'main.newCall': 'New call',
@@ -41,7 +40,6 @@ export const main = {
   'main.keyHintsMove': '↑↓ select',
   'main.keyHintsOpen': '↵ open',
   'main.keyHintsClose': 'Esc close',
-  // English uses only one/other; few/many mirror other so both languages share one key set.
   'main.calls.one': '{n} call',
   'main.calls.few': '{n} calls',
   'main.calls.many': '{n} calls',

@@ -1,5 +1,4 @@
 <script lang="ts" module>
-  // Inline stroke icons on a 16px grid; `currentColor`, no dependencies.
   const paths = {
     search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
     folder: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/>',

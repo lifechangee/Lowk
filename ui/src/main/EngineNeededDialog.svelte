@@ -9,8 +9,6 @@
   import EngineCard from './settings/EngineCard.svelte';
 
   const need = $derived(ui.engineNeeded);
-  // The download of this engine is already running (started in onboarding / settings, or by an earlier click):
-  // say so and show its progress; «download the model» is never offered over a running download.
   const downloading = $derived(!!need && need.kind === 'local' && isDownloadActive(installs.active[need.engine], need.downloading === true));
   const close = () => { ui.engineNeeded = null; session.discardPendingStart(); };
   const toSettings = () => { close(); router.go(hrefs.settings('providers')); };

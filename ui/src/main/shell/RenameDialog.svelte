@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Переименовать» from a list item or the sidebar: one field, Enter saves. Pages rename in place instead.
   import Button from '../../lib/components/Button.svelte';
   import Modal from '../../lib/components/Modal.svelte';
   import { tick } from 'svelte';

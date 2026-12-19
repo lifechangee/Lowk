@@ -1,4 +1,3 @@
-// Settings -> About: version, licence, privacy, diagnostics. Keys: `about.*`.
 export const about = {
   'm.nav.about': 'About',
   'about.title': 'About',

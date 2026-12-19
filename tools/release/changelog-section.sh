@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Prints the release body: the CHANGELOG.md section for <version> (or a stub) + a placeholder for the Russian summary.
-# Usage: tools/release/changelog-section.sh 0.1.0
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 v="${1:?version}"; base="${v%%-*}"

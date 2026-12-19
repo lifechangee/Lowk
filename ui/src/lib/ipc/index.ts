@@ -1,10 +1,8 @@
-// Typed IPC. `bindings.ts` is generated (`just bindings`); never edit it by hand.
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AppEvent } from './bindings';
 
 export * from './bindings';
 
-/** Tauri event names; mirrors `lowk_types::events`. */
 export const EVENTS = {
   sttSegment: 'stt://segment',
   sessionState: 'session://state',

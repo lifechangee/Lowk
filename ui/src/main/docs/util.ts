@@ -1,21 +1,17 @@
-// Pure helpers for the documents UI (kept free of Svelte so they are unit-testable).
 import type { DocKind, Document, IngestWarning } from '../../lib/ipc';
 import { locale, tPlural } from '../../lib/i18n/locale.svelte';
 import { tm } from '../i18n';
 
-/** Rough token estimate for the instructions counter (the backend counts the real tokens). */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3.8);
 }
 
 export const KIND_LABEL: Record<DocKind, string> = { pdf: 'PDF', docx: 'DOCX', pptx: 'PPTX', keynote: 'KEY', xlsx: 'XLSX', csv: 'CSV', txt: 'TXT', md: 'MD', image: 'IMG' };
 
-/** Page / slide / sheet: the unit of the `<!-- p:N -->` markers for a document kind. */
 export function unitOf(kind: DocKind): 'page' | 'slide' | 'sheet' {
   return kind === 'pptx' || kind === 'keynote' ? 'slide' : kind === 'xlsx' || kind === 'csv' ? 'sheet' : 'page';
 }
 
-/** «24 страницы» / «18 slides» / «4 sheets». */
 export function unitCount(kind: DocKind, n: number): string {
   const u = unitOf(kind);
   return tPlural(u === 'page' ? 'docs.pages' : u === 'slide' ? 'docs.slides' : 'docs.sheets', n);
@@ -32,7 +28,6 @@ export function fmtTokens(n: number): string {
   return new Intl.NumberFormat(locale.lang).format(n);
 }
 
-/** «~2 мин» / «~40 с». */
 export function fmtEta(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return '';
   return seconds >= 90 ? tm('docs.eta.min', { n: Math.round(seconds / 60) }) : tm('docs.eta.sec', { n: Math.max(5, Math.round(seconds / 5) * 5) });
@@ -43,10 +38,6 @@ export function warningText(w: IngestWarning): string {
   return w.page ? `${base} ${tm('docs.warn.page', { page: w.page })}` : base;
 }
 
-/**
- * Which pinned documents fit into the budget (oldest first, like the backend packs them): the ids that do NOT fit.
- * Only ready documents count; a pinned document that is still converting is not sent yet.
- */
 export function pinnedOverflow(docs: Document[], budget: number): string[] {
   let used = 0;
   const out: string[] = [];
@@ -57,7 +48,6 @@ export function pinnedOverflow(docs: Document[], budget: number): string[] {
   return out;
 }
 
-/** Split converted Markdown into pages by the `<!-- p:N -->` markers; text before the first marker is page 0 (frontmatter, title). */
 export function splitPages(md: string): { page: number; text: string }[] {
   const parts = md.split(/<!-- p:(\d+) -->/);
   const out: { page: number; text: string }[] = [];
@@ -67,7 +57,6 @@ export function splitPages(md: string): { page: number; text: string }[] {
   return out;
 }
 
-/** Cut the YAML frontmatter off; returns the body and the raw frontmatter lines. */
 export function splitFrontmatter(md: string): { front: string; body: string } {
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(md);
   return m ? { front: m[1]!, body: md.slice(m[0].length) } : { front: '', body: md };

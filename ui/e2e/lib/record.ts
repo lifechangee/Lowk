@@ -11,7 +11,6 @@ export interface Record_ {
   title: string;
   lang?: string;
   size?: string;
-  /** Mockup key in docs/design/lowk-mockups-v3.html (ov | mn | ob) or none. */
   mockup?: 'ov' | 'mn' | 'ob';
   shot: string;
   issues: (Issue & { fid?: string })[];

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Lint: every version in the repo equals the Cargo workspace version (the single source of truth).
-#   tauri.conf.json has no "version" (inherits from Cargo); ui/package.json and the out-of-workspace worker crates must match.
-# Usage: tools/release/check-versions.sh [tag]   (with a tag like v0.1.0-rc.1 it must equal the version too)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ver="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml | head -1)"

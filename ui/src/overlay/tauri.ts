@@ -1,4 +1,3 @@
-// Real source: backend events -> store, user actions -> typed commands (generated bindings).
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { EVENTS, on, commands } from '../lib/ipc';
 import type { SourceRef, BindReport, ActionId, LlmEvent, OverlayMode, QaUpdate, QueueState, SessionState, Settings, SttEvent } from '../lib/ipc/bindings';
@@ -36,13 +35,11 @@ export class TauriSource implements OverlaySource {
   }
 
   start(store: OverlayStore): void {
-    // Idempotent: a second start() (HMR, remount) must not stack a second set of listeners (F10).
     this.stop();
     const gen = ++this.#gen;
     this.#store = store;
     store.serverMyAnswer = true;
     store.pillWindow = location.hash === '#pill';
-    // A listener whose registration resolves after stop()/restart is released at once instead of leaking.
     const add = (p: Promise<UnlistenFn>) =>
       void p.then((u) => {
         if (gen === this.#gen) this.#un.push(u);
@@ -58,12 +55,9 @@ export class TauriSource implements OverlaySource {
     }
     add(on<{ mode: OverlayMode } | OverlayMode>(EVENTS.overlayMode, (e) => store.setMode(typeof e === 'string' ? e : e.mode)));
     add(on<ToneEvent>(EVENTS.overlayTone, (e) => store.applyTone(e)));
-    // the badge / pill dot follow the APPLIED capture state published by the backend, not the saved preference
     add(on<boolean>(EVENTS.stealthCapture, (v) => (store.captureVisible = v === true)));
     add(on<QueueState>(EVENTS.queueChanged, (e) => store.setQueue(e.shots, e.thumbs)));
     add(on<QaUpdate>(EVENTS.myAnswer, (e) => {
-      // The close update of the PREVIOUS link arrives right after the new Ask's `start`; it must not
-      // bring the old text back under the new question.
       store.applyQa(e);
     }));
     const holdOff = (r: BindReport) => (store.holdDegraded = r.entries.some((e) => (e.action === 'move_hold' || e.action === 'click_hold') && e.status.state !== 'active'));
@@ -123,12 +117,10 @@ export class TauriSource implements OverlaySource {
     }
     if (s.templates?.length) {
       store.templates = s.templates.filter((t) => t.id !== 'summary');
-      // the chip's template was deleted in Settings: fall back to the default one (backend keeps the same rule)
       if (!store.templates.some((t) => t.id === store.templateId)) {
         const want = s.llm?.default_template;
         const id = (store.templates.find((t) => t.id === want) ?? store.templates.find((t) => t.id === 'brief') ?? store.templates[0]!).id;
         store.templateId = id;
-        // Settings may arrive before the session state; do not change the backend template here.
       }
     }
     store.lang = resolveOverlayLang(s.ui?.language ?? 'auto', this.#locale);
@@ -150,7 +142,6 @@ export class TauriSource implements OverlaySource {
   cancelAnswer = () => this.#action(commands.llmCancel());
   doneMyAnswer = () => this.#action(commands.qaDone());
   screenshot = () => {
-    // G7: the queue arrives through `queue://changed`; only a refusal (e.g. no Screen Recording) needs a word.
     void commands.captureScreenshot().then((r) => {
       if (r.status === 'error') this.#store?.flash(this.#store.lang === 'ru' ? 'Нет доступа к записи экрана' : 'No Screen Recording access');
       else this.#store?.flash(this.#store.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added');
@@ -170,7 +161,6 @@ export class TauriSource implements OverlaySource {
   };
   stopRecording = () => this.#action(commands.sessionStop());
   setMic = (on: boolean) => {
-    // optimistic; the session event that follows is the truth
     const previous = this.#store?.micOn;
     if (this.#store) this.#store.micOn = on;
     const failed = (error: unknown) => { if (this.#store && previous !== undefined) this.#store.micOn = previous; this.#failure(error); };

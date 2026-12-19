@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Sets the version everywhere: Cargo workspace (source of truth), ui/package.json, worker crates; refreshes lockfiles offline.
-# Usage: tools/release/bump.sh 0.1.0   (or 0.1.0-rc.1)   -- `just bump 0.1.0`
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 v="${1:?usage: bump.sh <version>}"

@@ -1,7 +1,3 @@
-// O4: the colour base of the adaptive overlay. (1) The swatch sheet generated from the real AdaptiveTone
-// (crates/lowk-stealth/tests/fixtures/swatches.html) lists every backdrop as verified. (2) The REAL overlay component, fed
-// the tone the Rust mapping produced for a backdrop, renders legible text over it (pixel-based contrast).
-// SWATCH_PNG=1 also renders the sheet to test-results/overlay-color-swatches.png.
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -29,7 +25,6 @@ test.describe('swatch sheet', () => {
       expect(s.min_muted_wcag, s.name).toBeGreaterThanOrEqual(3);
       expect(s.min_accent_wcag, s.name).toBeGreaterThanOrEqual(3);
     }
-    // the first row of every card paints the JSON's scrim and text colours
     const painted = await page.$$eval('.card', (els) => els.map((c) => { const r = c.querySelector('.row') as HTMLElement; const cs = getComputedStyle(r); return { bg: cs.backgroundColor, fg: cs.color }; }));
     painted.forEach((p, i) => {
       const b = data[i]!.blocks[0]!;
@@ -58,7 +53,6 @@ test.describe('real overlay over the mapped tones', () => {
       await page.waitForTimeout(500);
       const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < 4.5).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
       expect(bad, name).toEqual([]);
-      // the scrim keeps the backdrop's hue: for a navy / blue backdrop it is blue, never the black preset
       const scrim = await page.evaluate(() => getComputedStyle(document.querySelector('.scrim i:nth-child(4)')!).backgroundImage);
       expect(scrim).not.toContain('rgb(12, 12, 15)');
       await expect(page.locator('.frame')).toHaveScreenshot(`swatch-${REAL.indexOf(name)}.png`, { maxDiffPixelRatio: 0.02 });

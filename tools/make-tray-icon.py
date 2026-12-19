@@ -7,8 +7,6 @@ from PIL import Image
 root = Path(__file__).resolve().parents[1]
 icons = root / "crates/lowk-app/icons"
 source = Image.open(icons / "icon.png").convert("RGBA")
-# The ghost is the light region in the lower part of the icon. Keep its dark
-# eyes transparent, and preserve antialiased edges via the luminance ramp.
 mask = Image.new("L", source.size)
 mask.putdata([
     max(0, min(255, (min(r, g, b) - 120) * 255 // 90)) if y >= 270 else 0

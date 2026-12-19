@@ -1,11 +1,7 @@
-// Capture-source helpers shared by the home screen, the header popover, onboarding and settings
-// (F12, G3). A source value is `app:<id>` or `system`; ids are bundle ids (macOS) / exe names (Windows)
-// and are never typed by the user: they come from the running-apps list, a preset or the installed list.
 import type { CaptureSource, Os, SourceInfo, Target } from '../lib/ipc';
 
 export type SourceValue = string;
 
-/** Presets people actually record in. `mac` = bundle id, `win` = exe name, `match` finds the app in a list by name. */
 export interface Preset {
   key: string;
   name: string;
@@ -24,13 +20,11 @@ export const PRESETS: Preset[] = [
   { key: 'facetime', name: 'FaceTime', mac: 'com.apple.FaceTime', win: '', match: /^facetime$/i },
 ];
 
-/** Presets that exist on this OS (FaceTime is macOS only). */
 export const presetsFor = (os: Os): Preset[] => PRESETS.filter((p) => (os === 'windows' ? !!p.win : !!p.mac));
 
 const same = (s: SourceInfo, p: Preset, os: Os): boolean =>
   s.id === (os === 'windows' ? p.win : p.mac) || s.bundle_id === p.mac || (os === 'windows' && s.id.toLowerCase().endsWith(p.win.toLowerCase())) || p.match.test(s.name);
 
-/** A preset as a `SourceInfo`: the real entry when the app is running / installed, else a static one. */
 export function presetInfo(p: Preset, os: Os, pool: SourceInfo[]): SourceInfo {
   const hit = pool.find((s) => s.kind === 'app' && same(s, p, os));
   if (hit) return hit.name === p.name || p.key !== 'meet' ? hit : { ...hit, name: p.name };
@@ -42,9 +36,6 @@ export const toValue = (s: SourceInfo): SourceValue => (s.kind === 'system' ? 's
 
 export const SYSTEM_SOURCE: SourceInfo = { id: 'system', name: '', bundle_id: '', pid: 0, icon_png_b64: null, producing_audio: false, kind: 'system' };
 
-/** The default `app:<id>` / `system` for a recording. A stored app wins (it need not be running: it is a
- *  choice, not a probe); `capture.default_source = whole_system` wins; otherwise the first app that is
- *  producing audio right now; nothing producing audio = the whole system. */
 export function resolveSource(stored: Target | null | undefined, running: SourceInfo[], mode?: CaptureSource): SourceValue {
   if (mode === 'whole_system' || stored?.kind === 'whole_system') return 'system';
   if (stored?.kind === 'app') return `app:${stored.id}`;
@@ -52,11 +43,9 @@ export function resolveSource(stored: Target | null | undefined, running: Source
   return first ? `app:${first.id}` : 'system';
 }
 
-/** Last-resort display name for an id that is in no list (`us.zoom.xos` -> `xos`; exe names lose `.exe`). */
 export function nameFromId(id: string): string {
   const tail = id.split(/[\\/]/).pop() ?? id;
   return tail.replace(/\.exe$/i, '');
 }
 
-/** What the «New call» popover preselects, regardless of settings or the last used source. */
 export const NEW_CALL_DEFAULT_SOURCE: SourceValue = 'system';

@@ -1,4 +1,3 @@
-// Unsaved document edits: any navigation away from the document is held back; the same document is not "away".
 import { describe, expect, it } from 'vitest';
 import { blocksNav } from './router.svelte';
 

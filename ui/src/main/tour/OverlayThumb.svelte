@@ -1,20 +1,13 @@
 <script lang="ts">
-  // A miniature of the overlay for the tour (the real overlay lives in another window and is hidden from screen sharing).
-  // Everything here is a labelled example: static text or a local timer, never a network request.
   import RecDot from '../../lib/components/RecDot.svelte';
   import { tm } from '../i18n';
 
   type Props = {
     focus: 'subtitles' | 'answer' | 'header' | 'shot';
-    /** Streamed demo answer (step 3). */
     answer?: string;
-    /** Screenshots queued (step 5). */
     shots?: number;
-    /** The overlay follows the cursor (step 4); position inside the stage in px. */
     moving?: boolean;
-    /** Position as fractions 0..1 of the free space inside the stage. */
     pos?: { x: number; y: number };
-    /** Hold-Ctrl makes it clickable (step 4). */
     clickable?: boolean;
   };
   let { focus, answer = '', shots = 0, moving = false, pos = { x: 0, y: 0 }, clickable = false }: Props = $props();

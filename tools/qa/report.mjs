@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Builds docs/qa/report.html: every screenshot (chromium | webkit | real app) next to the matching
-// v3 mockup frame, failures and known bugs highlighted. No dependencies.
-//   node tools/qa/report.mjs
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +21,6 @@ const copy = (src, name) => {
   return 'shots/' + name;
 };
 
-// ---- browser suite records ----
 const recDir = join(e2e, 'records');
 const records = existsSync(recDir) ? readdirSync(recDir).map((f) => readJson(join(recDir, f))) : [];
 const byId = new Map();
@@ -36,7 +32,6 @@ for (const r of records) {
 const mock = {};
 for (const k of ['ov', 'mn', 'ob']) mock[k] = copy(join(e2e, 'mockups', `${k}.png`), `mockups/${k}.png`);
 
-// ---- playwright results: F-id table ----
 const results = readJson(join(e2e, 'results.json'));
 const tests = [];
 (function walk(suite) {
@@ -51,7 +46,6 @@ for (const t of ftests) {
 }
 const verdict = (t) => (t.expected === 'failed' && t.status === 'expected' ? 'caught' : t.expected === 'failed' && t.status === 'unexpected' ? 'FIXED? (passes now: remove test.fail)' : t.status === 'expected' ? 'pass' : t.status === 'unexpected' ? 'FAIL' : t.status);
 
-// ---- real-app records ----
 const real = existsSync(realDir) ? readdirSync(realDir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(realDir, f))) : [];
 
 const issueBadge = (i) => `<li class="${i.fid ? 'known' : 'bad'}">${i.fid ? `<b>${esc(i.fid)}</b> ` : ''}<code>${esc(i.rule)}</code> ${esc(i.sel)} - ${esc(i.msg ?? '')}</li>`;

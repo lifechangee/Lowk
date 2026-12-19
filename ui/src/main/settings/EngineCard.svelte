@@ -12,8 +12,6 @@
 
   let info = $state<EngineInfo | null>(null);
   let cpu = $state(false);
-  // The download state is the app's, not this card's: a card opened while a download runs (the prompt of a call that
-  // could not start) shows that download, it never offers a second one.
   const dl = $derived(installs.dl(engine));
   const busy = $derived(installs.active[engine] ?? false);
   const error = $derived(installs.failed[engine] ?? null);
@@ -26,7 +24,6 @@
   onMount(() => { installs.ensure(); });
   $effect(() => { engine; installs.ended; void refresh(); });
 
-  /** Real total of this install: the live model plus the Whisper correction model while it is on and missing. */
   const extra = $derived(info?.extra_mb ?? 0);
   const totalGb = $derived((((info?.descriptor.size_mb ?? 0) + extra) / 1000).toFixed(1));
   const needsInstall = $derived(!!info && needsEngineInstall(info.installed, extra, error !== null));

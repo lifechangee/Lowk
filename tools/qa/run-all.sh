@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# `just qa`: everything available on this machine, then the gallery report. Never stops at the first
-# failing stage; exits non-zero if any stage had an unexpected failure.
 set -u
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.cargo/bin:$HOME/.local/node/current/bin:$HOME/.local/bin:$PATH"

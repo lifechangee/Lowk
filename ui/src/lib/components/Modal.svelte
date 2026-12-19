@@ -8,8 +8,7 @@
 <svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); } }} />
 
 {#if open}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" class:top={align === 'top'} onclick={(e) => e.target === e.currentTarget && onclose()}>
+  <div class="scrim" role="presentation" class:top={align === 'top'} onclick={(e) => e.target === e.currentTarget && onclose()}>
     <div class="modal" style:width="min({width}px, calc(100% - 32px))" role="dialog" aria-modal="true" aria-label={title}>
       {#if title}
         <div class="mh"><b class="lbl">{title}</b><button class="x" aria-label={closeLabel} onclick={onclose}><Icon name="close" size={14} /></button></div>

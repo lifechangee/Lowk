@@ -1,4 +1,3 @@
-// Main-window strings (library, workspace, call page, settings, onboarding extras). Keys: `m.*`.
 export const m = {
   'm.scenario': 'Сценарий',
   'm.scenario.listen': 'Я слушаю',

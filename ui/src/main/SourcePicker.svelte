@@ -1,6 +1,4 @@
 <script lang="ts">
-  // G3: the source picker. Running apps that produce audio (icon + name), presets, «Другое…» (installed
-  // apps) and the whole system. The user never types an identifier.
   import { onMount } from 'svelte';
   import type { SourceInfo } from '../lib/ipc';
   import Icon from '../lib/components/Icon.svelte';
@@ -15,7 +13,6 @@
     value: SourceValue;
     label: string;
     onchange: (v: SourceValue, info: SourceInfo | null) => void;
-    /** Offer «Весь звук системы» in the list (onboarding has it as its own card). */
     allowSystem?: boolean;
     size?: 'md' | 'lg';
   };

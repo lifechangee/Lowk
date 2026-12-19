@@ -1,5 +1,3 @@
-// The overlay renders first; the Tauri bridge (typed IPC bindings, event API, bind labels) is a separate chunk
-// loaded right after the first paint. Until it arrives, user actions are queued and replayed in order.
 import type { OverlayStore } from './store.svelte';
 import type { OverlaySource } from './source';
 import type { TauriSource } from './tauri';

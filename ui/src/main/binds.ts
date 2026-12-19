@@ -1,14 +1,11 @@
-// Pure helpers for the bind editor: formatting, recording, defaults, conflict warnings.
 import type { ActionId, BindSpec, MouseBtn, Mods, Os, Trigger } from '../lib/ipc';
 
 export const ACTIONS_PRIMARY: ActionId[] = ['ask_brief', 'ask_complement', 'mark_moment', 'pin_moment', 'screenshot', 'screenshot_area', 'click_hold', 'toggle_interactive', 'toggle_overlay', 'panic_hide', 'toggle_capture_visible', 'toggle_record', 'toggle_mic', 'move_hold'];
-/** G6: one bind per template; `ask` (the template picked in the overlay chip) stays assignable. */
 export const ACTIONS_EXTRA: ActionId[] = ['ask', 'next_template', 'prev_template', 'cancel_answer', 'copy_answer', 'clear_shots', 'toggle_main'];
 export const ALL_ACTIONS: ActionId[] = [...ACTIONS_PRIMARY, ...ACTIONS_EXTRA];
 
 const combo = (key: string, mods: Mods): Trigger => ({ kind: 'combo', mods, key });
 
-/** Defaults mirror `Settings::defaults_for(Os)` in `lowk-types`. */
 export function defaultBinds(os: Os): BindSpec[] {
   const m: Mods = os === 'macos' ? { meta: true } : { ctrl: true };
   const ms: Mods = { ...m, shift: true };
@@ -26,17 +23,13 @@ export function defaultBinds(os: Os): BindSpec[] {
   ];
 }
 
-/** Template ids that have a dedicated action (the same mapping as `ActionId::template_id` in lowk-types). */
 export const TEMPLATE_ACTIONS: Record<string, ActionId> = { brief: 'ask_brief', complement: 'ask_complement', say: 'ask_say', factcheck: 'ask_factcheck', followup: 'ask_followup', recap: 'ask_recap' };
-/** Never offered as a bind: used by the call summary. */
 export const HIDDEN_TEMPLATES = new Set(['summary']);
 
-/** A bindable slot: an action, plus the template id for `ask_template`. */
 export type Slot = { action: ActionId; template?: string | null };
 export const slotKey = (s: Slot): string => (s.template ? `${s.action}:${s.template}` : s.action);
 export const sameSlot = (a: Slot, b: Slot): boolean => a.action === b.action && (a.template ?? null) === (b.template ?? null);
 
-/** The slot of a template: its dedicated action when it has one, else `ask_template` + its id. */
 export function templateSlot(id: string): Slot {
   const a = TEMPLATE_ACTIONS[id];
   return a ? { action: a } : { action: 'ask_template', template: id };
@@ -46,7 +39,6 @@ export function bindFor(binds: BindSpec[] | undefined, action: ActionId, templat
   return binds?.find((b) => sameSlot(b, { action, template }));
 }
 
-/** Replace (or remove, with `trigger = null`) the bind of one slot; returns a new list. */
 export function withBind(binds: BindSpec[], action: ActionId, trigger: Trigger | null, template?: string | null): BindSpec[] {
   const slot: Slot = { action, template };
   const rest = binds.filter((b) => !sameSlot(b, slot));
@@ -56,12 +48,10 @@ export function withBind(binds: BindSpec[], action: ActionId, trigger: Trigger |
   return [...rest, template ? { action, trigger, swallow, template } : { action, trigger, swallow }];
 }
 
-/** Binds whose template no longer exists (a deleted custom template): shown so they can be cleared. */
 export function orphanTemplateBinds(binds: BindSpec[], templateIds: string[]): BindSpec[] {
   return binds.filter((b) => b.action === 'ask_template' && b.template && !templateIds.includes(b.template));
 }
 
-// ---- formatting ---------------------------------------------------------------------------
 
 const MAC_ORDER: [keyof Mods, string][] = [['ctrl', '⌃'], ['alt', '⌥'], ['shift', '⇧'], ['meta', '⌘']];
 const WIN_ORDER: [keyof Mods, string][] = [['ctrl', 'Ctrl'], ['alt', 'Alt'], ['shift', 'Shift'], ['meta', 'Win']];
@@ -88,19 +78,16 @@ export function mouseName(b: MouseBtn, names: MouseNames): string {
   return b.kind === 'middle' ? names.middle : b.kind === 'back' ? names.back : b.kind === 'forward' ? names.forward : names.other(b.n);
 }
 
-/** Display parts: each part renders as one keycap. */
 export function formatTrigger(tr: Trigger, os: Os, names: MouseNames): string[] {
   if (tr.kind === 'combo') return [...formatMods(tr.mods, os), keyLabel(tr.key, os)];
   if (tr.kind === 'modifier_only') return formatMods(tr.mods, os);
   return [...formatMods(tr.mods, os), mouseName(tr.button, names)];
 }
 
-/** Single-string form for compact hints («⌘⇧R»). */
 export function triggerText(tr: Trigger, os: Os, names: MouseNames): string {
   return formatTrigger(tr, os, names).join(os === 'macos' ? '' : '+');
 }
 
-// ---- recording ----------------------------------------------------------------------------
 
 type KeyLike = { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
 
@@ -117,13 +104,11 @@ export function modsOf(e: Pick<KeyLike, 'metaKey' | 'ctrlKey' | 'altKey' | 'shif
 
 export const hasMods = (m: Mods): boolean => !!(m.meta || m.ctrl || m.alt || m.shift);
 
-/** Combo from a keydown. `null` for a bare modifier (it may become a modifier-only bind on release). */
 export function triggerFromKeyEvent(e: KeyLike): Trigger | null {
   if (isModifierCode(e.code) || e.code === '' || e.code === 'Unidentified') return null;
   return { kind: 'combo', mods: modsOf(e), key: e.code };
 }
 
-/** Mouse button → bind. Primary and secondary buttons are not bindable. */
 export function triggerFromMouse(button: number, mods: Mods): Trigger | null {
   if (button === 0 || button === 2) return null;
   const b: MouseBtn = button === 1 ? { kind: 'middle' } : button === 3 ? { kind: 'back' } : button === 4 ? { kind: 'forward' } : { kind: 'other', n: button + 1 };
@@ -140,7 +125,6 @@ function norm(t: Trigger): unknown {
   return { k: 'x', b: t.button, mods };
 }
 
-// ---- warnings -----------------------------------------------------------------------------
 
 export type BindWarning = 'global_enter' | 'save_as' | 'os_shortcut' | 'duplicate' | 'needs_modifier';
 

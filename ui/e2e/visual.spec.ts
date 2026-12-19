@@ -11,7 +11,6 @@ const MAIN_GRID_PAD = ['.rail', '.nav', '.tabsbar', '.win', '.step', '.chead', '
 const MAIN_IGNORE: string[] = [];
 const OVERLAY_IGNORE = ['.bar'];
 
-/** The mock picks Meta binds on a Mac user agent (webkit) and Ctrl elsewhere (chromium reports Windows). */
 const mod = (page: Page) => page.evaluate(() => (/Macintosh|Mac OS/.test(navigator.userAgent) ? 'Meta' : 'Control'));
 
 async function prep(page: Page) {
@@ -60,7 +59,7 @@ async function act(page: Page, a: string | undefined) {
     await newCall();
     await page.locator('.np .trig').click();
     await page.waitForSelector('[role=listbox]');
-    await page.addStyleTag({ content: '.np > .btn { visibility: hidden }' }); // the open list covers the Start button
+    await page.addStyleTag({ content: '.np > .btn { visibility: hidden }' });
     if (a === 'source-other') {
       await page.getByRole('option', { name: /Other…|Другое…/ }).click();
       await page.waitForSelector('.modal .list button');
@@ -123,7 +122,6 @@ async function analyse(page: Page, o: { project: string; group: string; id: stri
     await expect(page).toHaveScreenshot(`${o.group}-${o.id}-${o.lang}-${o.size}.png`, { mask: (o.mask ?? []).map((m) => page.locator(m)) });
   }
   const unknown = issues.filter((i) => !classify(i.rule, i.sel, key));
-  // < 3:1 is unreadable (hard fail); 3..4.5 is reported as a warning in the gallery.
   const unknownC = contrast.filter((c) => c.ratio < 3 && !classify('contrast', c.sel, key));
   expect.soft(unknown, `layout lint (${key})`).toEqual([]);
   expect.soft(unknownC, `contrast (${key})`).toEqual([]);
@@ -151,8 +149,6 @@ for (const lang of LANGS) {
   }
 }
 
-// Overlay: size L = test stage 1280x800 (harness chrome, backgrounds); size S = "bare": the real
-// 600x384 overlay window (pill: 140x22), so anything outside the viewport is genuinely clipped.
 const OV_SIZES = [{ id: 'L', w: 1280, h: 800, bare: false }, { id: 'S', w: 600, h: 384, bare: true }] as const;
 for (const lang of LANGS) {
   for (const size of OV_SIZES) {

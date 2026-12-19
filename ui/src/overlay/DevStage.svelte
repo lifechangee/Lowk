@@ -1,7 +1,4 @@
 <script lang="ts">
-  // Dev-only harness (vite dev, outside Tauri): test backgrounds, controls, mock demo feed.
-  // Query params for deterministic screenshots: bg=dark|light|color|live, t=0..90, lang=ru|en,
-  // mode=passive|interactive|moving, menu=1, view=pill, still=1; my=before_first_ask|listening|paused|limit|closed drives My answer.
   import { onMount, untrack } from 'svelte';
   import { OverlayStore } from './store.svelte';
   import { MockSource, fakeThumb } from './mock';
@@ -11,18 +8,14 @@
   import { setLang } from '../lib/i18n';
 
   const q = new URLSearchParams(location.search);
-  // bare=1: the overlay fills the viewport exactly like the real 600x384 window (QA layout checks).
   const bare = q.get('bare') === '1';
   const store = new OverlayStore();
   store.isMac = /mac/i.test(navigator.platform);
   const source = new MockSource({ autoplay: q.get('still') !== '1', duplicate: q.get('dup') === '1' });
 
-  // bg=swatch: the colour-base spec (e2e/overlay-colors.spec.ts) injects `window.__swatch = { tone, color }`:
-  // a real `overlay://tone` payload (with grid) from crates/lowk-stealth/tests/fixtures/swatches.json over a flat backdrop.
   const sw = (window as unknown as { __swatch?: { tone: ToneEvent; color: string } }).__swatch;
   let bg = $state<'dark' | 'light' | 'color' | 'live' | 'split' | 'swatch'>((q.get('bg') as 'dark') ?? 'dark');
   store.transparency = Number(q.get('t') ?? 60);
-  // capvis=1: the «visible on recording» badge / pill dot (B8, `settings.stealth.overlay_capture_visible`).
   store.captureVisible = q.get('capvis') === '1';
   store.setScenario(q.get('scenario') === 'null' ? null : q.get('scenario') === 'listen' ? 'listen' : q.get('scenario') === 'run' ? 'run' : 'assist');
   store.lang = q.get('lang') === 'en' ? 'en' : 'ru';
@@ -37,9 +30,6 @@
 
   const kind = $derived<ToneKind>(bg === 'swatch' ? (sw?.tone.tone ?? 'dark') : bg === 'live' ? (['dark', 'light', 'color'] as const)[liveIdx % 3]! : bg === 'split' ? 'dark' : bg);
   const toneOf = (k: ToneKind): Tone => ({ tone: k, rgb: PRESETS[k].rgb, fg: PRESETS[k].fg, inv: PRESETS[k].inv, int: PRESETS[k].int, mv: PRESETS[k].mv, luma: null, busy: null });
-  // Same payload shape as the real `overlay://tone` event, including the per-region grid (F5).
-  // `split` = dark code on the left, light document on the right, bright slide strip at the bottom.
-  // grid=0 drops the grid to exercise the global-tone fallback.
   const toneEvent = $derived.by<ToneEvent>(() => {
     if (bg === 'swatch' && sw) return sw.tone;
     const t = toneOf(kind);
@@ -47,7 +37,6 @@
     const cells = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, i) => toneOf(Math.floor(i / GRID_COLS) >= 5 ? 'color' : i % GRID_COLS < GRID_COLS / 2 ? 'dark' : 'light'));
     return { ...t, grid: { cols: GRID_COLS, rows: GRID_ROWS, cells } };
   });
-  // Applied once synchronously (first paint is already in the right tone: no start-up fade), then on change.
   store.applyTone(untrack(() => toneEvent));
   store.phase = view === 'pill' ? 'idle' : 'recording';
   $effect(() => {
@@ -74,7 +63,6 @@
   }
 
   onMount(() => {
-    // QA hook (dev stage only): the Playwright specs drive the store with long synthetic calls / answers.
     if (q.get('expose') === '1') (window as unknown as { __ovStore: OverlayStore }).__ovStore = store;
     source.start(store);
     if (q.get('still') === '1') preload();
@@ -105,7 +93,6 @@
   const typing = (e: Event) => (e.target as HTMLElement)?.tagName === 'INPUT';
 
   function onKeyDown(e: KeyboardEvent) {
-    // G6: hold Ctrl = clickable overlay (the real app does this natively; the stage mimics the mode).
     if (e.key === 'Control' && !moving && store.mode === 'passive' && view === 'overlay') {
       store.setMode('hover');
       return;
@@ -137,13 +124,11 @@
       store.setMode(priorMode);
     }
   }
-  // Hold-to-move magnet: no click, no cursor change; the overlay follows the pointer.
   function onMove(e: PointerEvent) {
     last = { x: e.clientX, y: e.clientY };
     if (moving) pos = { x: e.clientX + grab.x, y: e.clientY + grab.y };
     else if (dragging) pos = { x: e.clientX + grab.x, y: e.clientY + grab.y };
   }
-  // Interactive mode: drag by header.
   function onDown(e: PointerEvent) {
     const t = e.target as HTMLElement;
     if (store.mode === 'interactive' && t.closest('[data-drag]') && !t.closest('button')) {
@@ -156,9 +141,7 @@
 <svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onpointermove={onMove} onpointerdown={onDown} onpointerup={() => (dragging = false)} />
 
 <div class="stage bg-{bg === 'live' ? kind : bg}" class:bare style:background={bg === 'swatch' ? sw?.color : undefined}>
-  {#if bg === 'swatch'}
-    <!-- flat backdrop -->
-  {:else if bg === 'split'}
+  {#if bg !== 'swatch'}{#if bg === 'split'}
     <div class="splitbg"></div>
   {:else if bg === 'dark' || (bg === 'live' && kind === 'dark')}
     <pre class="code">// Считаем EBITDA margin по сегментам
@@ -177,7 +160,7 @@ export const fmt = (x: number) =&gt; (x * 100).toFixed(1) + '%'</pre>
     <div class="doc"><h2>Q3 2026 report</h2><p>Revenue grew 18% quarter over quarter. EBITDA margin improved by 2.1 pp, CAC fell 11%.</p><table><tbody><tr><th>Metric</th><th>Q2</th><th>Q3</th></tr><tr><td>Revenue</td><td>349</td><td>412</td></tr><tr><td>EBITDA margin</td><td>21,3%</td><td>23,4%</td></tr><tr><td>CAC</td><td>86</td><td>77</td></tr></tbody></table></div>
   {:else}
     <div class="slide"><h2>Выручка +38% год к году</h2><p>Q3 2026 · итоги и приоритеты на Q4</p></div>
-  {/if}
+  {/if}{/if}
 
   <div class="frame" class:pillf={view === 'pill'} style:left="{pos.x}px" style:top="{pos.y}px">
     <Overlay {store} {source} />

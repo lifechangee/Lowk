@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Stages both sidecars under crates/lowk-app/binaries/<name>-<target-triple>[.exe] and writes
-# crates/lowk-app/tauri.release.conf.json (externalBin = STT worker + embedder). Used by the release-build
-# workflow; independent of tauri.bundle.conf.json so it works whether or not main already lists the embedder.
-#   LOWK_WORKER_FEATURES  STT worker cargo features (macOS default metal; Windows: vulkan | cuda | empty = CPU)
-#   LOWK_EMBED_VULKAN     1 = Vulkan embedder (needs the Vulkan SDK); default CPU
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 tools/build-worker.sh

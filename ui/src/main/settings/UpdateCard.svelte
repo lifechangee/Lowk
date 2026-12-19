@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Settings > General > Updates.
   import Button from '../../lib/components/Button.svelte';
   import SettingRow from '../../lib/components/SettingRow.svelte';
   import Toggle from '../../lib/components/Toggle.svelte';

@@ -1,5 +1,3 @@
-// Overlay behaviour that the visual matrix cannot express: adaptive grid (F5), text size (F6),
-// stop button (F8), duplicate-event guard (F10), legibility over a busy backdrop (F11).
 import { expect, test } from '@playwright/test';
 import { measureContrast } from './lib/contrast';
 import { dupWords } from './lib/lint';
@@ -13,13 +11,10 @@ test('F5 text blocks pick their colour per region and the scrim is a smooth grad
   await page.waitForSelector('.scrim');
   await page.waitForTimeout(400);
   const fg = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.ov [data-blk]')].map((e) => ({ cls: e.className.split(' ')[0], fg: e.style.getPropertyValue('--fg') })));
-  // Every block got its own computed fg from the grid (not left to the global tone).
   expect(fg.length).toBeGreaterThanOrEqual(8);
   for (const b of fg) expect(b.fg, b.cls).toMatch(/^\d+,\d+,\d+$/);
-  // Rows 0/1 are dark-left + light-right = mixed; the bottom row is `color` (white text).
   const bottom = fg.find((b) => b.cls === 'foot')!;
   expect(bottom.fg).toBe('255,255,255');
-  // Smoothness: the scrim exposes 12 cell colours, rendered as gradients rather than hard tiles.
   const bg = await page.evaluate(() => getComputedStyle(document.querySelector('.scrim i')!).backgroundImage);
   expect(bg).toContain('linear-gradient');
 });
@@ -94,18 +89,14 @@ test('G3 Mic and Stop are small icon buttons, labelled by title/aria, light and 
     const d = await loc.evaluate((e) => { const b = e.getBoundingClientRect(); return { w: b.width, h: b.height, pos: getComputedStyle(e).position, c: getComputedStyle(e).color }; });
     expect(d.w).toBeLessThanOrEqual(28);
     expect(d.h).toBeLessThanOrEqual(28);
-    // B10 regression: `all: unset` once dropped `position: relative`, so the buttons painted under the scrim and looked dark
     expect(d.pos).toBe('relative');
-    // light: same text colour as the template chip, not the dim secondary tone
     expect(d.c).toBe(chipColour);
   }
 });
 
 test('G4 streaming answer can be cancelled and remains visibly marked', async ({ page }) => {
-  // still=1: no autoplay script, so Enter is the only thing that starts an answer
   await page.goto('/overlay.html?still=1&bg=dark&t=60&lang=en&bare=1&mode=interactive');
   await page.waitForSelector('.head .tpl');
-  // interactive mode focuses the text field, where Enter sends typed text; the stage's bare Enter = ask needs focus elsewhere
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press('Enter');
   const cancel = page.getByTestId('ans-cancel');
@@ -120,7 +111,6 @@ test('F10 each streamed delta is applied exactly once even when every event arri
   await page.waitForSelector('.ans .body');
   await page.getByText('Press').first().waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
   await page.keyboard.press('Enter');
-  // The demo runs its own scripted answers; wait for the first one to finish and compare.
   const seen: string[] = [];
   for (let i = 0; i < 80; i++) {
     await page.waitForTimeout(100);
@@ -148,8 +138,6 @@ test('F11 text keeps AA contrast over a black/white checkerboard at opacity 0, 6
   expect(bad).toEqual([]);
 });
 
-// Header layout: nothing in the 600 px header may be truncated or clipped (the mic toggle once pushed the
-// template name, the mode label and the «×2» queue chip into ellipses).
 for (const lang of ['ru', 'en'] as const) {
   for (const px of [13, 15]) {
     test(`header: nothing is truncated or clipped (${lang}, ${px}px, all states)`, async ({ page }) => {

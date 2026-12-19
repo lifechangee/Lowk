@@ -1,5 +1,3 @@
-// Screenshots with an Ask: the overlay says how many went out and which model answered, and every refusal
-// (text-only model, local-only folder, too large) has a clear RU/EN message.
 import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 600, height: 384 } });

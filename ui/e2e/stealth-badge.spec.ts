@@ -1,4 +1,3 @@
-// Stealth self-test badge in the main window (mock IPC with a fake StealthGuard state; the real probe runs in crates/lowk-stealth tests).
 import { expect, test } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 

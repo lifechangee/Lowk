@@ -1,4 +1,3 @@
-// Settings -> «О программе»: version, licence, privacy, diagnostics. Keys: `about.*`.
 export const about = {
   'm.nav.about': 'О программе',
   'about.title': 'О программе',

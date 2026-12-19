@@ -1,6 +1,4 @@
 <script lang="ts">
-  // «Итоги встречи»: decisions, tasks («кто — что — срок»), open questions; items that come from a «Зафиксировать»
-  // press are marked and link to the moment. Built from the summary Markdown (see meeting.ts).
   import Tag from '../../lib/components/Tag.svelte';
   import { tm } from '../i18n';
   import { clock } from '../fmt';

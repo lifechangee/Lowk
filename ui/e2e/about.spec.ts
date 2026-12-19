@@ -1,5 +1,3 @@
-// Settings -> About (mock IPC): version/build/licence/source, the privacy statement, third-party licences and the
-// diagnostics export. RU and EN, with the layout check that nothing is truncated or overflowing.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 

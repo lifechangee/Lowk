@@ -1,5 +1,3 @@
-// Overlay design review (600x384, ru/en, 14px and 18px): permanent geometry checks for every finding of the
-// gallery review. Browser-only (mock backend); the native window resize itself is covered by Rust tests and QA.
 import { expect, test, type Page } from '@playwright/test';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
@@ -29,7 +27,6 @@ async function open(page: Page, q: string, px: number, lang: 'ru' | 'en' = 'ru')
   await page.evaluate((px) => ((window as unknown as W).__ovStore.fontPx = px), px);
 }
 
-/** An answer with sources; `text` streamed in one go, optionally finished. */
 async function answer(page: Page, text: string, opts: { done?: boolean; sources?: boolean; images?: number; cancel?: boolean } = {}) {
   await page.evaluate(
     ({ text, refs, o }) => {
@@ -48,7 +45,6 @@ async function answer(page: Page, text: string, opts: { done?: boolean; sources?
 
 const rect = (page: Page, sel: string) => page.locator(sel).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; });
 
-// ---------------------------------------------------------------- 1. header
 for (const lang of LANGS) {
   for (const px of PX) {
     test(`header: mode and template chips never shrink, the badge collapses to its dot (${lang} ${px}px)`, async ({ page }) => {
@@ -65,11 +61,11 @@ for (const lang of LANGS) {
       expect(h.labels).toHaveLength(2);
       for (const l of h.labels) expect(l.over, `${l.t} is ellipsized`).toBe(false);
       expect(h.fits).toBe(true);
-      expect(h.dot).toBe(true); // 600px is too tight for the full badge next to the chips
+      expect(h.dot).toBe(true);
       expect(h.w).toBeLessThan(30);
       expect(h.aria).toBe(lang === 'ru' ? 'Виден на записи' : 'Visible on recording');
       expect(h.title).toContain(h.aria!);
-      expect(h.text).toContain(h.aria!); // still in the DOM for assistive tech
+      expect(h.text).toContain(h.aria!);
     });
   }
 }
@@ -83,12 +79,10 @@ test('header: with room to spare the badge shows its full text (measured, not a 
   });
   expect(h.dot).toBe(false);
   expect(h.w).toBeGreaterThan(100);
-  // and it collapses again when the window shrinks
   await page.setViewportSize({ width: 600, height: 384 });
   await expect.poll(() => page.locator('[data-testid=ov-capture-badge]').evaluate((e) => e.classList.contains('dot'))).toBe(true);
 });
 
-// ---------------------------------------------------------------- 2. sources: one scrolling row
 for (const px of PX) {
   test(`sources: one row, scrollable, faded edge, wheel scrolls it sideways (${px}px)`, async ({ page }) => {
     await open(page, 'mode=interactive&scenario=assist', px);
@@ -104,7 +98,6 @@ for (const px of PX) {
     expect(g.over).toBe(true);
     expect(g.fadeR).toBe(true);
     await row.scrollIntoViewIfNeeded();
-    // vertical wheel over the row scrolls it sideways and is consumed
     const r = await row.evaluate((e) => {
       const b = e.getBoundingClientRect();
       const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true, clientX: b.x + 20, clientY: b.y + 6 });
@@ -113,7 +106,6 @@ for (const px of PX) {
     });
     expect(r.prevented).toBe(true);
     expect(r.left).toBeGreaterThan(0);
-    // Ctrl held (hover mode): the global handler does the same
     const c = await row.evaluate((e) => {
       const before = e.scrollLeft;
       const b = e.getBoundingClientRect();
@@ -121,7 +113,6 @@ for (const px of PX) {
       return { before, after: e.scrollLeft };
     });
     expect(c.after).toBeGreaterThan(c.before);
-    // scrolled far enough the left edge fades too
     await row.evaluate((e) => { e.scrollLeft = 40; });
     await expect(row).toHaveAttribute('data-fade-l', '');
   });
@@ -139,7 +130,6 @@ test('sources: citation pills still open their file, numbered chips stay matched
   for (const n of [1, 2, 3, 4, 5]) expect(chips.some((c) => c.startsWith(`${n} ·`) || c.startsWith(`${n}.`) || c.includes(String(n)))).toBe(true);
 });
 
-// ---------------------------------------------------------------- 3. a finished long answer starts at its start
 for (const px of PX) {
   test(`done: a long answer is parked at its START on a line boundary, the pill never covers text (${px}px)`, async ({ page }) => {
     await open(page, 'mode=interactive&scenario=assist&my=listening', px);
@@ -161,7 +151,6 @@ for (const px of PX) {
     expect(g.firstTop).toBeLessThan(g.line);
     expect(g.more).toBe(true);
     expect(g.overlap).toBe(false);
-    // scrolled all the way down the top line is whole too (the end is padded to a whole number of lines)
     const end = await page.getByTestId('ans-body').evaluate((e) => { e.scrollTop = e.scrollHeight; return { top: e.scrollTop, line: parseFloat(getComputedStyle(e).lineHeight) }; });
     expect(end.top % end.line === 0 || Math.abs((end.top % end.line) - end.line) < 1.5 || end.top % end.line < 1.5).toBe(true);
   });
@@ -194,7 +183,6 @@ test('done: a new ask starts over (parked at the start again, not stuck on the o
   expect(await body.evaluate((e) => e.scrollTop)).toBe(0);
 });
 
-// ---------------------------------------------------------------- 4. Copy and the cancelled note
 for (const px of PX) {
   test(`footer: Copy is whole inside the answer area, on one row with «Ответ отменён», nothing overlaps (${px}px)`, async ({ page }) => {
     await open(page, 'mode=interactive&scenario=assist&my=listening', px);
@@ -223,7 +211,6 @@ for (const px of PX) {
   });
 }
 
-// ---------------------------------------------------------------- 5. layout budget and window size
 for (const lang of LANGS) {
   for (const px of PX) {
     test(`budget: the densest layout keeps >= 4 answer lines, «Мой ответ» shrinks to one line (${lang} ${px}px)`, async ({ page }) => {
@@ -236,7 +223,7 @@ for (const lang of LANGS) {
         return { lines: body.clientHeight / parseFloat(getComputedStyle(body).lineHeight), tight: document.querySelector('.ov')!.getAttribute('data-tight'), myH: my.height, inp: document.querySelector('.inp input')!.getBoundingClientRect().bottom <= window.innerHeight };
       });
       expect(g.lines).toBeGreaterThanOrEqual(4 - 0.05);
-      if (px === 18) expect(g.tight).not.toBeNull(); // 14px has room without squeezing anything
+      if (px === 18) expect(g.tight).not.toBeNull();
       if (g.tight) expect(g.myH).toBeLessThanOrEqual(40);
       expect(g.inp).toBe(true);
     });
@@ -250,7 +237,6 @@ test('budget: a roomy window (resized by the person) keeps the full «Мой о�
   const g = await page.evaluate(() => ({ tight: document.querySelector('.ov')!.getAttribute('data-tight'), my: document.querySelector('.my')!.getBoundingClientRect().height }));
   expect(g.tight).toBeNull();
   expect(g.my).toBeGreaterThan(48);
-  // and it tightens again when the window shrinks back
   await page.setViewportSize({ width: 600, height: 384 });
   await expect.poll(() => page.evaluate(() => document.querySelector('.ov')!.getAttribute('data-tight'))).not.toBeNull();
 });
@@ -265,7 +251,7 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   expect(await edge.evaluate((e) => getComputedStyle(e).cursor)).toBe('ns-resize');
   expect(await corner.evaluate((e) => getComputedStyle(e).cursor)).toBe('nwse-resize');
   const eb = (await edge.boundingBox())!;
-  expect(eb.y + eb.height).toBeGreaterThan(380); // on the bottom edge
+  expect(eb.y + eb.height).toBeGreaterThan(380);
   await page.mouse.move(eb.x + eb.width / 2, eb.y + 4);
   await page.mouse.down();
   await page.mouse.move(eb.x + eb.width / 2 + 30, eb.y + 44, { steps: 3 });
@@ -274,8 +260,8 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   expect(calls[0]).toBe('start');
   expect(calls.at(-1)).toBe('end');
   const last = calls.filter((c) => c.startsWith('to')).at(-1)!.split(' ').map(Number);
-  expect(last[1]).toBe(0); // the edge never changes the width
-  expect(Math.abs(last[2]!)).toBeGreaterThan(30); // (Playwright-WebKit reports screenY with the opposite sign)
+  expect(last[1]).toBe(0);
+  expect(Math.abs(last[2]!)).toBeGreaterThan(30);
   await page.evaluate(() => ((window as unknown as W).__ovResize = []));
   const cb = (await corner.boundingBox())!;
   await page.mouse.move(cb.x + cb.width - 5, cb.y + cb.height - 5);
@@ -287,7 +273,6 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   expect(Math.abs(cc[2]!)).toBeGreaterThan(5);
 });
 
-// ---------------------------------------------------------------- 6. the minor fixes
 for (const sc of ['listen', 'run', 'assist'] as const) {
   test(`chain: «Мой ответ» is a step of Assist only (${sc})`, async ({ page }) => {
     await open(page, `scenario=${sc}`, 14);
@@ -301,7 +286,7 @@ for (const px of PX) {
     await open(page, 'scenario=null&mode=interactive', px);
     await page.evaluate(() => (window as unknown as W).__ovStore.reset());
     await expect(page.getByTestId('scenario-prompt')).toBeVisible();
-    await expect(page.locator('.head .tpl-wrap')).toHaveCount(1); // only the scenario chip
+    await expect(page.locator('.head .tpl-wrap')).toHaveCount(1);
     const g = await page.evaluate(() => {
       const p = document.querySelector('[data-testid=scenario-prompt]') as HTMLElement;
       const sub = document.querySelector('.sub') as HTMLElement;
@@ -331,8 +316,8 @@ test('listen: three subtitle lines, and a «…» in the gutter while the histor
     return { h: sub.getBoundingClientRect().height, histH: hist.clientHeight, cut: sub.hasAttribute('data-cut'), marker: getComputedStyle(sub, '::before').content };
   });
   expect(g.h).toBe(76);
-  expect(g.histH).toBeGreaterThanOrEqual(58); // three 20px lines
-  expect(g.cut).toBe(true); // newest lines scrolled into view: the start is cut
+  expect(g.histH).toBeGreaterThanOrEqual(58);
+  expect(g.cut).toBe(true);
   expect(g.marker).toContain('…');
 });
 
@@ -377,7 +362,7 @@ test('generic error: «Повторить» asks again, the short detail is show
   });
   expect(c.dim).toBe(true);
   await page.getByTestId('ans-retry').click();
-  await expect(page.getByTestId('ans-cancel')).toBeVisible(); // a new ask is streaming
+  await expect(page.getByTestId('ans-cancel')).toBeVisible();
   await expect(page.getByTestId('ans-retry')).toHaveCount(0);
 });
 
@@ -416,7 +401,6 @@ for (const bg of ['dark', 'light', 'color'] as const) {
     await page.goto(`/overlay.html?still=1&expose=1&t=60&bare=1&bg=${bg}&lang=ru&scenario=assist&my=before_first_ask`);
     await page.waitForSelector('.ov');
     await page.waitForTimeout(250);
-    // one measurement (a second one right after would catch the 70 ms colour transitions half way)
     const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < 4.5).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
     expect(bad).toEqual([]);
   });

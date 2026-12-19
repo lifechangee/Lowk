@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Full search results page: filters folder / date / kind in the URL, grouped hits with highlights.
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import Select from '../../lib/components/Select.svelte';
@@ -25,12 +24,11 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let editing = $state<'' | 'from' | 'to'>('');
-  function focusOnMount(n: HTMLInputElement) { n.focus(); try { n.showPicker?.(); } catch { /* needs a gesture; focus is enough */ } }
+  function focusOnMount(n: HTMLInputElement) { n.focus(); try { n.showPicker?.(); } catch { } }
 
   $effect(() => { text = params.q; });
   $effect(() => { queueMicrotask(() => { if (!params.q) input?.focus(); }); });
 
-  // run whenever the address (query or filters) changes
   $effect(() => {
     const p = params;
     const mine = ++seq;

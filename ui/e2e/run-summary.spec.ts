@@ -1,9 +1,6 @@
-// «Итоги встречи»: the Run result of a call (decisions, tasks, open questions, pinned items), «Копировать для чата»,
-// the «Зафиксировать» bind in the hotkeys settings and its overlay hint / toast. Mock IPC.
 import { expect, test } from '@playwright/test';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 
-// the mock summary follows the call's language: call 1 is Russian, call 3 («Weekly sync») English
 const CALL = { ru: '01JC8Z3K6Q9X2M4N7R5T0V0101', en: '01JC8Z3K6Q9X2M4N7R5T0V0103' } as const;
 const SHOTS = '/private/tmp/claude-501/s/025459540078/scratchpad/p6-shots';
 const T = {
@@ -28,12 +25,10 @@ for (const lang of ['ru', 'en'] as const) {
       await expect(box.getByTestId('meeting-section')).toHaveCount(3);
       await expect(box.getByTestId('meeting-section').locator('h3')).toHaveText([...t.head]);
       await expect(box.getByTestId('meeting-item')).toHaveCount(7);
-      // exactly the two pinned items are marked, and each carries its moment
       const pinned = box.locator('[data-testid=meeting-item][data-pinned=true]');
       await expect(pinned).toHaveCount(2);
       await expect(pinned.first()).toContainText(t.pinned);
       await expect(pinned.first().getByTestId('meeting-jump')).toHaveText('00:05:05');
-      // tasks: who in bold, deadline shown
       await expect(box.getByTestId('meeting-who').first()).toBeVisible();
       await expect(box.getByTestId('meeting-due')).toHaveCount(1);
       await page.screenshot({ path: `${SHOTS}/run-result-${lang}.png` });
@@ -44,11 +39,9 @@ for (const lang of ['ru', 'en'] as const) {
       expect(copied).not.toMatch(/\*\*|##/);
       for (const h of t.head) expect(copied).toContain(`\n${h}\n`);
       expect(copied).toMatch(/\n• /);
-      // «who — what — deadline»
       expect(copied).toMatch(lang === 'ru' ? /• Партнёрская команда — .* — до конца месяца/ : /• Partner team — .* — end of the month/);
       expect(copied).not.toContain(lang === 'ru' ? '(зафиксировано' : '(pinned');
 
-      // the pinned moment opens the transcript where it was pressed
       await pinned.first().getByTestId('meeting-jump').click();
       await expect(page.locator('.ln.hit')).toBeVisible();
     });

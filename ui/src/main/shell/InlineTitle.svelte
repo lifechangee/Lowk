@@ -1,14 +1,10 @@
 <script lang="ts">
-  // The page title that can be renamed in place: click it or press F2, Enter saves, Esc cancels, leaving the
-  // field saves. An empty name is refused with a message and the field stays open.
   import { tick } from 'svelte';
   import { tm } from '../i18n';
 
   type Props = {
     value: string;
-    /** Resolves true when the new title was stored (or nothing changed). */
     onsave: (title: string) => Promise<boolean>;
-    /** Parent can open the editor (menu item «Переименовать»). */
     editing?: boolean;
     readonly?: boolean;
     testid?: string;

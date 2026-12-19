@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Settings → Templates: create / edit / duplicate / reorder / delete the prompt templates. The list order is the overlay's
-  // cycle order; the default template is what the «Ask: brief answer» key (⌘↵) asks. Persisted through the settings store.
   import type { Template } from '../../lib/ipc';
   import Badge from '../../lib/components/Badge.svelte';
   import Button from '../../lib/components/Button.svelte';

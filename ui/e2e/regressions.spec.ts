@@ -1,12 +1,7 @@
-// One test per previously reported bug that the browser harness can observe.
-// `test.fail()` = expected to fail on current main. When the fix lands the test starts passing,
-// Playwright reports "expected to fail but passed": the fix then deletes the `test.fail`
-// line (and the matching KNOWN entry in known.ts) so the check becomes a permanent regression test.
 import { expect, test } from '@playwright/test';
 import { measureContrast } from './lib/contrast';
 import { lintInPage, dupWords, type Issue } from './lib/lint';
 
-// QA_SHOW_XFAIL=1 runs the F-tests as normal tests so the actual failure message is visible.
 const xfail = (why: string) => test.fail(!process.env.QA_SHOW_XFAIL, why);
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
@@ -19,7 +14,6 @@ test('F1 onboarding fills the window edge-to-edge (no card in a window)', async 
 });
 
 test('F2 header primary button: dot / label / kbd are spaced', async ({ page }) => {
-  // G5: no header button on the library home; it lives on every other screen.
   await page.goto('/main.html?lang=ru#/settings/general');
   await page.waitForSelector('.side .nc button.btn');
   const issues = (await page.evaluate(lintInPage, { root: '.side .nc' })) as Issue[];
@@ -70,7 +64,6 @@ test('F13b «Мой ответ» row and hint footer do not overlap and fit the 
 });
 
 test('New call popover always opens with the whole system, whatever settings or last_source hold', async ({ page }) => {
-  // mock: audio.default_source = Zoom; ?last=app adds audio.last_source = Spotify
   for (const q of ['', '&last=app', '&src=system&last=app']) {
     await page.goto(`/main.html?lang=en${q}#/`);
     await page.locator('.side .nc button.btn.primary').click();

@@ -1,5 +1,4 @@
 <script lang="ts">
-  // «Скрыт от демонстрации» / «Может быть виден»: the overlay-protection state in the sidebar; a click explains the check.
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { api } from '../api';

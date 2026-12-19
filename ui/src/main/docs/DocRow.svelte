@@ -12,7 +12,6 @@
   type Props = {
     doc: Document;
     progress?: IngestProgress;
-    /** Pinned, ready, but does not fit the pinned budget: not sent to the model. */
     overflow?: boolean;
     onpin: () => void;
     oncancel: () => void;

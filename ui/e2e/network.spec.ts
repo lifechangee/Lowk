@@ -1,5 +1,3 @@
-// Settings -> Network (mock IPC): the system proxy line, the manual override, the connection check, RU and EN,
-// with the layout check that nothing is truncated or overflowing.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 

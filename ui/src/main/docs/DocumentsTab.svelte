@@ -1,6 +1,4 @@
 <script lang="ts">
-  // Folder tab «Документы»: import (button, drag-and-drop), status per file with progress, warnings and errors,
-  // retry / cancel, star = pinned (always sent to the model) with the budget meter, slow-file warning.
   import { onMount } from 'svelte';
   import type { Document, IngestProgress, PinnedUsage } from '../../lib/ipc';
   import Button from '../../lib/components/Button.svelte';
@@ -24,7 +22,6 @@
   let loadError = $state('');
   let dragging = $state(false);
   let slow = $state<{ files: PickedFile[]; big: PickedFile[] } | null>(null);
-  /** Files whose content is already in the folder, asked one by one: open / copy / replace / skip. */
   let dup = $state<{ queue: Array<{ file: PickedFile; existing: Document }> } | null>(null);
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,9 +50,9 @@
       if (folderKey(p.folder) !== folder) return;
       progress = { ...progress, [p.doc]: p };
       const i = docs.findIndex((d) => d.id === p.doc);
-      if (i < 0) return reloadSoon(); // a file that appeared from outside (watcher) or a late import
+      if (i < 0) return reloadSoon();
       docs[i] = { ...docs[i]!, status: p.status, error: p.error };
-      if (p.status !== 'converting' && p.status !== 'queued') reloadSoon(); // pages, tokens, warnings are final now
+      if (p.status !== 'converting' && p.status !== 'queued') reloadSoon();
     });
     const offDrop = api.onFileDrop((files) => void add(files));
     return () => { offProgress(); offDrop(); clearTimeout(reloadTimer); };
@@ -126,8 +123,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="tab" class:drag={dragging} data-testid="docs-tab"
+<div class="tab" role="presentation" class:drag={dragging} data-testid="docs-tab"
   ondragover={(e) => { if (hasFiles(e)) { e.preventDefault(); dragging = true; } }}
   ondragleave={(e) => { if (e.currentTarget === e.target) dragging = false; }}
   {ondrop}>

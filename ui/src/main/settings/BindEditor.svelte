@@ -11,7 +11,6 @@
   import { prefs } from '../state.svelte';
 
   type Row = { slot: Slot; label: string; hint?: string };
-  /** `templates`: one row per template (built-in or user-created), each with its own key. */
   let { actions, templates = [], showReset = true, hints = true }: { actions: ActionId[]; templates?: { slot: Slot; label: string }[]; showReset?: boolean; hints?: boolean } = $props();
 
   const os = api.platform();
@@ -96,7 +95,6 @@
 </div>
 
 <style>
-  /* One grid for the whole list: every row shares the label column and the (max-content) key column, so the chips line up. */
   .be { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: var(--s3); }
   .hk { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; row-gap: var(--s1); padding: var(--s2) 0; border-bottom: 1px solid var(--line); min-height: 56px; }
   .l { min-width: 0; display: block; }

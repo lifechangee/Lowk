@@ -25,13 +25,11 @@
 
   let ready = $state(false);
   const route = $derived(router.route);
-  // The palette (⌘K) is loaded the first time it is opened and stays mounted afterwards (it closes with an animation).
   let paletteSeen = $state(false);
   $effect(() => { if (ui.paletteOpen) paletteSeen = true; });
 
   onMount(() => {
     attachEvents();
-    // The overlay's source chips and «no API key» link route the main window.
     if (!api.isMock) {
       void import('@tauri-apps/api/event').then(({ listen }) => {
         void listen<{ kind: string; id: string; page: number | null; at_s: number | null }>('nav://source', (e) => {
@@ -59,7 +57,6 @@
     return () => { stopUpdates(); stopIndex(); };
   });
 
-  // F6: interface text size (settings ui.font_px, 14 = 100%) scales the whole main window live.
   const zoom = $derived(Math.min(1.6, Math.max(0.8, (prefs.value.ui?.font_px ?? 14) / 14)));
   $effect(() => {
     const el = document.getElementById('app');
@@ -67,13 +64,11 @@
     document.documentElement.style.setProperty('--z', String(zoom));
   });
 
-  // Mouse side buttons must not navigate history (WebView2 does that by default).
   function onmouseup(e: MouseEvent) { if (e.button === 3 || e.button === 4) e.preventDefault(); }
   function onkeydown(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ui.paletteOpen = !ui.paletteOpen; }
   }
 
-  // The folder a document lives in (for the sidebar highlight and the breadcrumbs).
   let docFolder = $state<string>('');
   let docTitle = $state<string>('');
   $effect(() => {

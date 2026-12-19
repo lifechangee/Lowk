@@ -1,5 +1,3 @@
-// Auto-update UI against the mock IPC (`?update=` picks the scenario, see MockBackend): the notice in the
-// main window, the Settings section, progress / error states, RU + EN, and the truncation lint.
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
 
@@ -45,7 +43,7 @@ for (const lang of ['en', 'ru'] as const) {
       const n = page.getByTestId('update-notice');
       await n.getByRole('button', { name: t.later }).click();
       await expect(n).toHaveCount(0);
-      await page.reload(); // «Позже» lasts until the next start
+      await page.reload();
       await expect(n).toBeVisible();
       await n.getByRole('button', { name: t.skip }).click();
       await expect(page.getByTestId('update-notice')).toHaveCount(0);
