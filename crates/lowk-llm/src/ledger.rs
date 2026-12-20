@@ -50,6 +50,24 @@ impl ChatLedger {
         }
     }
 
+    pub fn drop_images(&mut self) {
+        for m in &mut self.messages {
+            if !m.contains("data:image/") {
+                continue;
+            }
+            let Ok(mut v) = serde_json::from_str::<serde_json::Value>(m) else {
+                continue;
+            };
+            let Some(parts) = v.get_mut("content").and_then(|c| c.as_array_mut()) else {
+                continue;
+            };
+            for p in parts.iter_mut().filter(|p| p["type"] == "image_url") {
+                *p = json!({"type":"text","text":"[screenshot omitted from history]"});
+            }
+            *m = v.to_string();
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.messages.len()
     }
@@ -66,6 +84,29 @@ impl ChatLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_images_keeps_the_text_and_the_roles() {
+        let mut l = ChatLedger::default();
+        l.append_system("sys");
+        l.append(
+            json!({"role":"user","content":[
+                {"type":"text","text":"look"},
+                {"type":"text","text":"screenshot 1"},
+                {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAAA"}}]})
+            .to_string(),
+        );
+        l.append_assistant("seen");
+        l.drop_images();
+        let all = l.to_json_array();
+        assert!(!all.contains("data:image/") && !all.contains("AAAA"));
+        let v: serde_json::Value = serde_json::from_str(&all).unwrap();
+        assert_eq!(v[1]["content"][0]["text"], "look");
+        assert_eq!(v[1]["content"][1]["text"], "screenshot 1");
+        assert_eq!(v[1]["content"][2]["type"], "text");
+        assert_eq!(v[2]["content"], "seen");
+        assert_eq!(v[0]["content"], "sys");
+    }
 
     #[test]
     fn ledger_prefix_is_stable() {

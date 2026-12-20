@@ -623,6 +623,7 @@ export type LlmSettings = {
 	default_template?: string,
 	summary_model?: string,
 	pinned_provider?: string | null,
+	pinned_model?: string | null,
 	local_base_url?: string,
 	local_model?: string,
 	vision_model?: string,

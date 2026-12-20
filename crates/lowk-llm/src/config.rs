@@ -4,6 +4,11 @@ use std::time::Duration;
 
 pub const FALLBACK_MODEL: &str = lowk_types::DEFAULT_VISION_MODEL;
 
+const ASK_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const ASK_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
+const ASK_REASONING_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
+const ASK_RETRIES: u32 = 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderKind {
     OpenRouter,
@@ -98,11 +103,15 @@ impl LlmConfig {
             &s.base_url
         };
         let mut c = Self::new(kind, url, s.model.clone()).with_key(key);
-        c.reasoning = s.reasoning;
+        if c.needs_key() {
+            c.connect_timeout = ASK_CONNECT_TIMEOUT;
+            c.max_retries = ASK_RETRIES;
+        }
+        c.set_reasoning(s.reasoning);
         c.data_collection_deny = s.data_collection_deny;
         c.session_id = session_id;
         c.pinned_provider = (kind == ProviderKind::OpenRouter)
-            .then(|| s.pinned_provider.clone())
+            .then(|| s.pin_for(&s.model))
             .flatten();
         c.fallback_model = c.default_fallback();
         c
@@ -118,10 +127,21 @@ impl LlmConfig {
         let mut c = Self::new(kind, url, s.summary_model.clone()).with_key(key);
         c.data_collection_deny = s.data_collection_deny;
         c.pinned_provider = (kind == ProviderKind::OpenRouter)
-            .then(|| s.pinned_provider.clone())
+            .then(|| s.pin_for(&s.summary_model))
             .flatten();
         c.fallback_model = c.default_fallback();
         c
+    }
+
+    pub fn set_reasoning(&mut self, on: bool) {
+        self.reasoning = on;
+        if self.needs_key() {
+            self.first_token_timeout = if on {
+                ASK_REASONING_FIRST_TOKEN_TIMEOUT
+            } else {
+                ASK_FIRST_TOKEN_TIMEOUT
+            };
+        }
     }
 
     fn default_fallback(&self) -> Option<String> {
@@ -196,6 +216,58 @@ mod tests {
         let c = LlmConfig::new(ProviderKind::OpenRouter, "http://x/api/v1", "m")
             .with_key(Some("sk-or-secret".into()));
         assert!(!format!("{c:?}").contains("secret"));
+    }
+
+    fn worst_case_before_fallback(c: &LlmConfig) -> Duration {
+        c.first_token_timeout * (c.max_retries + 1) + c.retry_backoff * c.max_retries
+    }
+
+    #[test]
+    fn an_ask_reaches_the_fallback_model_within_about_half_a_minute() {
+        let c = LlmConfig::for_ask(&LlmSettings::default(), Some("k".into()), None);
+        assert!(worst_case_before_fallback(&c) <= Duration::from_secs(31));
+        assert_eq!(c.max_retries, 1);
+    }
+
+    #[test]
+    fn a_reasoning_ask_keeps_room_for_the_thinking_phase() {
+        let mut c = LlmConfig::for_ask(&LlmSettings::default(), Some("k".into()), None);
+        c.set_reasoning(true);
+        assert!(c.first_token_timeout >= Duration::from_secs(30));
+        c.set_reasoning(false);
+        assert!(c.first_token_timeout < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_local_ask_keeps_the_patient_defaults() {
+        let s = LlmSettings {
+            provider: LlmProvider::Ollama,
+            ..LlmSettings::default()
+        };
+        let c = LlmConfig::for_ask(&s, None, None);
+        assert_eq!(c.first_token_timeout, Duration::from_secs(45));
+        assert_eq!(c.max_retries, 2);
+    }
+
+    #[test]
+    fn a_pin_probed_for_another_model_is_not_sent() {
+        let mut s = LlmSettings {
+            pinned_provider: Some("OldHost".into()),
+            pinned_model: Some("deepseek/older-model".into()),
+            ..LlmSettings::default()
+        };
+        assert_eq!(
+            LlmConfig::for_ask(&s, Some("k".into()), None).pinned_provider,
+            None
+        );
+        assert_eq!(LlmConfig::for_summary(&s, Some("k".into())).pinned_provider, None);
+        s.pinned_model = Some(s.model.clone());
+        assert_eq!(
+            LlmConfig::for_ask(&s, Some("k".into()), None)
+                .pinned_provider
+                .as_deref(),
+            Some("OldHost")
+        );
     }
 
     #[test]

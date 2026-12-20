@@ -132,6 +132,12 @@ pub struct AskPhases {
     pub retrieval_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Preflight {
+    pub cloud: bool,
+    pub folder_allows_cloud: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct HintRequest {
     pub qa_id: QaId,
@@ -144,6 +150,7 @@ pub struct HintRequest {
     pub sent_chunk_ids: Vec<String>,
     pub cite_docs: Vec<(RefKind, Ulid)>,
     pub folder: FolderRef,
+    pub folder_allows_cloud: bool,
     pub call: Option<CallId>,
     pub cancelled: Arc<AtomicBool>,
     pub my_answer: Option<String>,
@@ -195,13 +202,14 @@ pub trait HintGenerator: Send + Sync {
             ..HintOutcome::default()
         })
     }
-    fn preflight(&self, _folder: &FolderRef) -> Result<bool> {
-        Ok(false)
+    fn preflight(&self, _folder: &FolderRef) -> Result<Preflight> {
+        Ok(Preflight::default())
     }
     fn model(&self) -> String {
         "stub".into()
     }
     fn warm(&self, _folder: &FolderRef) {}
+    fn keep_warm(&self, _folder: &FolderRef) {}
 }
 
 pub struct StubHints(pub String);
@@ -235,6 +243,7 @@ pub struct SessionDeps {
     pub folder_mic: Arc<dyn Fn(&FolderRef) -> MicPreset + Send + Sync>,
     pub mic_probe: Arc<dyn lowk_audio::mic_use::MicUseProbe>,
     pub mic_auto: MicAutoCfg,
+    pub keep_warm_every: std::time::Duration,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -278,6 +287,7 @@ impl SessionDeps {
             folder_mic: Arc::new(|_| MicPreset::Inherit),
             mic_probe: Arc::new(lowk_audio::mic_use::NoMicUseProbe),
             mic_auto: MicAutoCfg::default(),
+            keep_warm_every: std::time::Duration::from_secs(10),
         }
     }
 }

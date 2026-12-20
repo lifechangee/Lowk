@@ -62,7 +62,7 @@ impl Services {
                 .name("lowk-embed-warm".into())
                 .spawn(move || {
                     let t0 = std::time::Instant::now();
-                    match w.embed_query(&w.format_query("warm up")) {
+                    match w.embed_docs(&[w.format_query("warm up")]) {
                         Ok(_) => tracing::info!(ms = t0.elapsed().as_millis() as u64, "embedder warm"),
                         Err(e) => tracing::warn!(?e, "embedder warm-up failed"),
                     }

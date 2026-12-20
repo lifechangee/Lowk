@@ -6,7 +6,7 @@ use lowk_llm::{
     compact_ledger, BuildInput, ChatClient, ChatLedger, ChatOptions, CompactNeed, CompactPlan, CompactPolicy,
     ImagePart, OpenAiClient, PromptBuilder,
 };
-use lowk_session::{HintGenerator, HintOutcome, HintRequest};
+use lowk_session::{HintGenerator, HintOutcome, HintRequest, Preflight};
 use lowk_store::Vault;
 use lowk_types::*;
 use parking_lot::{Mutex, RwLock};
@@ -76,23 +76,27 @@ impl LlmHints {
         }
     }
 
-    fn local_only(&self, folder: &FolderRef) -> bool {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool {
         match self.vault.read().as_ref() {
-            Some(v) => !folder_allows_cloud(v, folder),
-            None => false,
+            Some(v) => folder_allows_cloud(v, folder),
+            None => true,
         }
     }
 
-    pub fn route(&self, folder: &FolderRef, call: Option<CallId>) -> Result<route::Route> {
+    fn route_for(&self, allows_cloud: bool, call: Option<CallId>) -> Result<route::Route> {
         let s = self.env.settings.get();
         route::resolve(
             &s.llm,
-            self.local_only(folder),
+            !allows_cloud,
             self.env.llm_key(s.llm.provider),
             &Purpose::Ask {
                 session_id: call.map(|c| c.to_string()),
             },
         )
+    }
+
+    pub fn route(&self, folder: &FolderRef, call: Option<CallId>) -> Result<route::Route> {
+        self.route_for(self.folder_allows_cloud(folder), call)
     }
 
     fn client_for(&self, cfg: &lowk_llm::LlmConfig) -> Arc<OpenAiClient> {
@@ -178,12 +182,12 @@ impl LlmHints {
         let mut route = if has_images {
             route::resolve_vision(
                 &settings.llm,
-                self.local_only(&req.folder),
+                !req.folder_allows_cloud,
                 self.env.llm_key(settings.llm.provider),
                 req.call.map(|c| c.to_string()),
             )?
         } else {
-            self.route(&req.folder, req.call)?
+            self.route_for(req.folder_allows_cloud, req.call)?
         };
         let template = settings
             .templates
@@ -276,7 +280,7 @@ impl LlmHints {
         rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();
         let policy = policy_for(&settings.llm, &route);
-        let local_only = self.local_only(&req.folder);
+        let local_only = !req.folder_allows_cloud;
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
             let sc = summary_client(&self.env, &settings, local_only);
@@ -339,6 +343,7 @@ impl LlmHints {
         let mut ledger = ledger;
 
         ledger.append_assistant(&out.text);
+        ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
         if req.template_id != "recap" {
@@ -366,8 +371,12 @@ impl HintGenerator for LlmHints {
         Err(AppError::new(ErrorCode::Unsupported).with_detail("use generate_ex"))
     }
 
-    fn preflight(&self, folder: &FolderRef) -> Result<bool> {
-        self.route(folder, None).map(|r| r.cloud)
+    fn preflight(&self, folder: &FolderRef) -> Result<Preflight> {
+        let folder_allows_cloud = self.folder_allows_cloud(folder);
+        self.route_for(folder_allows_cloud, None).map(|r| Preflight {
+            cloud: r.cloud,
+            folder_allows_cloud,
+        })
     }
 
     fn model(&self) -> String {
@@ -381,6 +390,15 @@ impl HintGenerator for LlmHints {
         match self.client_for(&route.cfg).warm() {
             Ok(d) => tracing::info!(ms = d.as_millis() as u64, "llm connection warm"),
             Err(e) => tracing::debug!(code = ?e.code, "llm warm-up failed"),
+        }
+    }
+
+    fn keep_warm(&self, folder: &FolderRef) {
+        let Ok(route) = self.route(folder, None) else {
+            return;
+        };
+        if route.cloud && route.cfg.api_key.is_some() {
+            let _ = self.client_for(&route.cfg).warm();
         }
     }
 
@@ -428,6 +446,10 @@ mod tests {
     }
 
     fn rig(name: &str, base_url: String) -> Rig {
+        rig_with_key(name, base_url, Some("sk-test"))
+    }
+
+    fn rig_with_key(name: &str, base_url: String, key: Option<&str>) -> Rig {
         let dir = std::env::temp_dir().join(format!("lowk-hints-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -440,7 +462,7 @@ mod tests {
         let env = Env {
             settings: settings.clone() as Arc<dyn SettingsStore>,
             sink: Arc::new(Quiet),
-            keys: Arc::new(StaticKey(Some("sk-test".into()))),
+            keys: Arc::new(StaticKey(key.map(Into::into))),
             models: ModelStore::new(dir.join("models")),
             embed_worker: None,
         };
@@ -484,6 +506,7 @@ mod tests {
             first_turn: true,
             sent_chunk_ids: vec![],
             folder,
+            folder_allows_cloud: true,
             call: Some(Ulid::new()),
             cancelled: Arc::new(AtomicBool::new(false)),
             my_answer: None,
@@ -494,7 +517,9 @@ mod tests {
     }
 
     fn run(r: &Rig, req: &HintRequest) -> Result<HintOutcome> {
-        r.hints.generate_ex(req, &mut |_, _| {}, &mut |_| {})
+        let mut req = req.clone();
+        req.folder_allows_cloud &= r.hints.folder_allows_cloud(&req.folder);
+        r.hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {})
     }
 
     fn image_parts(j: &serde_json::Value) -> Vec<String> {
@@ -787,5 +812,82 @@ mod tests {
             ErrorCode::LocalOnlyBlocked
         );
         assert!(cloud.requests().is_empty());
+    }
+
+    #[test]
+    fn keeping_the_connection_warm_sends_one_cheap_get_and_only_with_a_key() {
+        let srv = MockServer::start(|_, _| Reply::json(200, "{}"));
+        let r = rig("keep", srv.base_url());
+        r.hints.keep_warm(&FolderRef::Unsorted);
+        let reqs = srv.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].method, "GET");
+        assert!(srv.chat_requests().is_empty());
+
+        let none = MockServer::start(|_, _| Reply::json(200, "{}"));
+        let r = rig_with_key("keep-nokey", none.base_url(), None);
+        r.hints.keep_warm(&FolderRef::Unsorted);
+        assert!(none.requests().is_empty(), "no key, no traffic");
+    }
+
+    #[test]
+    fn keeping_warm_never_contacts_the_cloud_for_a_local_only_folder() {
+        let cloud = MockServer::start(|_, _| Reply::json(200, "{}"));
+        let r = rig("keep-local", cloud.base_url());
+        let f = r
+            .vault
+            .create_folder(NewFolder {
+                title: "secret".into(),
+                allow_cloud: false,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        r.hints.keep_warm(&f);
+        assert!(cloud.requests().is_empty());
+    }
+
+    #[test]
+    fn the_folder_decision_made_before_the_ask_is_the_one_that_applies() {
+        let cloud = MockServer::start(|_, _| Reply::answer(&["LEAK"]));
+        let r = rig("decision", cloud.base_url());
+        let f = r
+            .vault
+            .create_folder(NewFolder {
+                title: "open".into(),
+                allow_cloud: true,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        assert!(r.hints.preflight(&f).unwrap().folder_allows_cloud);
+        let mut req = request(f, vec![]);
+        req.folder_allows_cloud = false;
+        let e = r
+            .hints
+            .generate_ex(&req, &mut |_, _| {}, &mut |_| {})
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
+        assert!(cloud.requests().is_empty());
+    }
+
+    #[test]
+    fn preflight_reports_a_private_folder_as_not_allowing_the_cloud() {
+        let r = rig("pre-private", "http://127.0.0.1:9/v1".into());
+        let f = r
+            .vault
+            .create_folder(NewFolder {
+                title: "secret".into(),
+                allow_cloud: false,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        assert_eq!(
+            r.hints.preflight(&f).unwrap_err().code,
+            ErrorCode::LocalOnlyBlocked
+        );
+        assert!(!r.hints.folder_allows_cloud(&f));
+        assert!(r.hints.folder_allows_cloud(&FolderRef::Unsorted));
     }
 }

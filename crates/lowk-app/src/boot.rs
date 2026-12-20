@@ -343,12 +343,30 @@ fn spawn_settings_watcher(st: Shared) {
         .expect("spawn settings watcher");
 }
 
+fn llm_migration(l: &LlmSettings) -> Option<serde_json::Value> {
+    let superseded = |m: &str| SUPERSEDED_LLM_MODELS.contains(&m);
+    let mut patch = serde_json::Map::new();
+    if superseded(&l.model) {
+        patch.insert("model".into(), DEFAULT_LLM_MODEL.into());
+    }
+    if superseded(&l.summary_model) {
+        patch.insert("summary_model".into(), DEFAULT_LLM_MODEL_PINNED.into());
+    }
+    if l.pinned_provider.is_some() {
+        if !patch.is_empty() {
+            patch.insert("pinned_provider".into(), serde_json::Value::Null);
+            patch.insert("pinned_model".into(), serde_json::Value::Null);
+        } else if l.pinned_model.is_none() {
+            patch.insert("pinned_model".into(), l.model.clone().into());
+        }
+    }
+    (!patch.is_empty()).then(|| serde_json::json!({ "llm": patch }))
+}
+
 fn migrate_settings(settings: &lowk_store::FileSettingsStore) {
-    if settings.get().llm.model == LEGACY_LLM_MODEL {
-        tracing::info!("migrating llm.model to the version-pinned default");
-        let _ = settings.patch(SettingsPatch(
-            serde_json::json!({ "llm": { "model": DEFAULT_LLM_MODEL } }),
-        ));
+    if let Some(p) = llm_migration(&settings.get().llm) {
+        tracing::info!("migrating the llm models to the current defaults");
+        let _ = settings.patch(SettingsPatch(p));
     }
 }
 
@@ -359,6 +377,9 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
     );
     if let Some(svc) = st.m2.read().clone() {
         svc.on_settings(old, new);
+        if old.llm.model != new.llm.model {
+            svc.spawn_provider_probe();
+        }
     }
     if let Ok(stealth) = st.stealth() {
         if old.stealth.hide_main != new.stealth.hide_main {
@@ -405,5 +426,56 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
         let st2 = st.clone();
         let phase = st.session.state().phase;
         st.driver.run(move || visibility::apply(&st2, phase));
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    fn migrated(mut s: Settings) -> Settings {
+        if let Some(p) = llm_migration(&s.llm) {
+            s = s.apply_patch(&SettingsPatch(p)).unwrap();
+        }
+        s
+    }
+
+    #[test]
+    fn a_superseded_default_moves_to_the_current_one_and_drops_its_pin() {
+        let mut s = Settings::default();
+        s.llm.model = LEGACY_LLM_MODEL.into();
+        s.llm.summary_model = LEGACY_LLM_MODEL.into();
+        s.llm.pinned_provider = Some("OldHost".into());
+        s.llm.pinned_model = Some(LEGACY_LLM_MODEL.into());
+        let l = migrated(s).llm;
+        assert_eq!(l.model, DEFAULT_LLM_MODEL);
+        assert_eq!(l.summary_model, DEFAULT_LLM_MODEL_PINNED);
+        assert_eq!((l.pinned_provider, l.pinned_model), (None, None));
+    }
+
+    #[test]
+    fn a_model_the_user_chose_is_left_alone() {
+        let mut s = Settings::default();
+        s.llm.model = "google/gemini-2.5-flash".into();
+        s.llm.summary_model = "google/gemini-2.5-flash".into();
+        s.llm.pinned_provider = Some("Google".into());
+        s.llm.pinned_model = Some("google/gemini-2.5-flash".into());
+        let before = s.llm.clone();
+        assert_eq!(migrated(s).llm, before);
+    }
+
+    #[test]
+    fn a_pin_from_before_pins_remembered_their_model_gets_stamped_with_it() {
+        let mut s = Settings::default();
+        s.llm.pinned_provider = Some("Host".into());
+        let l = migrated(s).llm;
+        assert_eq!(l.pinned_model.as_deref(), Some(DEFAULT_LLM_MODEL));
+        assert_eq!(l.pin_for(DEFAULT_LLM_MODEL).as_deref(), Some("Host"));
+        assert_eq!(l.pin_for("some/other-model"), None);
+    }
+
+    #[test]
+    fn current_defaults_without_a_pin_need_no_migration() {
+        assert!(llm_migration(&Settings::default().llm).is_none());
     }
 }

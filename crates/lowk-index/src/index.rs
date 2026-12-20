@@ -617,7 +617,7 @@ impl Index {
             return;
         }
         let t0 = std::time::Instant::now();
-        let r = emb.embed_query(&emb.format_query("warm"));
+        let r = emb.embed_docs(&[emb.format_query("warm")]);
         tracing::info!(
             ms = t0.elapsed().as_millis() as u64,
             ok = r.is_ok(),

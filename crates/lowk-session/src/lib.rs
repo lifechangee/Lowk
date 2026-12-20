@@ -10,7 +10,7 @@ mod transcript;
 pub use bus::EventBus;
 pub use deps::{
     AskPhases, AudioTap, CallRecorder, CallStore, HintGenerator, HintOutcome, HintRequest, MemCallStore,
-    NoShots, NullCallStore, SessionDeps, ShotSource, StubHints,
+    NoShots, NullCallStore, Preflight, SessionDeps, ShotSource, StubHints,
 };
 pub use lowk_types::{CloseReason, QaRecord, QaUpdate};
 pub use qa::QaTracker;
