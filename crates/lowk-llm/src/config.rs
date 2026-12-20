@@ -4,8 +4,8 @@ use std::time::Duration;
 
 pub const FALLBACK_MODEL: &str = lowk_types::DEFAULT_VISION_MODEL;
 
-const ASK_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
-const ASK_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(8);
+const ASK_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const ASK_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 const ASK_REASONING_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
 const ASK_RETRIES: u32 = 1;
 
@@ -223,9 +223,9 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_reaches_the_fallback_model_within_twenty_seconds() {
+    fn an_ask_reaches_the_fallback_model_within_about_half_a_minute() {
         let c = LlmConfig::for_ask(&LlmSettings::default(), Some("k".into()), None);
-        assert!(worst_case_before_fallback(&c) < Duration::from_secs(20));
+        assert!(worst_case_before_fallback(&c) <= Duration::from_secs(31));
         assert_eq!(c.max_retries, 1);
     }
 
@@ -235,7 +235,7 @@ mod tests {
         c.set_reasoning(true);
         assert!(c.first_token_timeout >= Duration::from_secs(30));
         c.set_reasoning(false);
-        assert!(c.first_token_timeout < Duration::from_secs(10));
+        assert!(c.first_token_timeout < Duration::from_secs(30));
     }
 
     #[test]
