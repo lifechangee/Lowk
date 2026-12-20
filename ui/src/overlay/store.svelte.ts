@@ -98,6 +98,7 @@ export class OverlayStore {
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   #copyTimer: ReturnType<typeof setTimeout> | undefined;
   #req: string | null = null;
+  #started = new Set<string>();
   #seq = -1;
   #slowTimer: ReturnType<typeof setInterval> | undefined;
   #myAnswerTimer: ReturnType<typeof setInterval> | undefined;
@@ -139,6 +140,7 @@ export class OverlayStore {
     if (e.type === 'start') {
       if (this.#req === e.req_id) return;
       this.#req = e.req_id;
+      this.#started.add(e.req_id);
       this.#seq = -1;
       this.answer = '';
       this.answerError = false;
@@ -183,7 +185,13 @@ export class OverlayStore {
       clearInterval(this.#slowTimer);
       this.armed = true;
     } else {
-      if (this.#req !== null && this.#req !== e.req_id) return;
+      if (this.#req !== null && this.#req !== e.req_id) {
+        if (this.#started.has(e.req_id)) return;
+        this.answerError = true;
+        this.errorCode = e.error.code;
+        this.errorDetail = e.error.detail ?? null;
+        return;
+      }
       this.streaming = false;
       clearInterval(this.#slowTimer);
       if (e.error.code === 'llm_cancelled') {
@@ -287,6 +295,7 @@ export class OverlayStore {
     clearInterval(this.#myAnswerTimer);
     this.armed = false;
     this.#req = null;
+    this.#started.clear();
     this.stage = 'question';
     this.shots = 0;
     this.thumbs = [];

@@ -37,6 +37,19 @@ describe('store', () => {
     expect(body).toContain('Сначала скажите ответ — дополнять пока нечего');
   });
 
+  it('shows the empty complement refusal after an earlier answer, but ignores a stale error', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q1' });
+    s.applyLlm({ type: 'delta', req_id: 'r1', seq: 0, text: 'ответ' });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    s.applyLlm({ type: 'error', req_id: 'fresh', error: { code: 'my_answer_empty', params: {}, detail: null } });
+    expect(s.errorCode).toBe('my_answer_empty');
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'error', req_id: 'r1', error: { code: 'api_key_missing', params: {}, detail: null } });
+    expect(s.errorCode).toBe(null);
+    expect(s.streaming).toBe(true);
+  });
+
   it('collects "My answer" only after an AI answer', () => {
     const s = new OverlayStore();
     const stt = (stream: 'me' | 'system', text: string) => ({ stream, utt: 1, rev: 0, kind: 'final' as const, text, lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
