@@ -55,6 +55,12 @@ fn set_progress(done: u64, total: u64) {
     });
 }
 
+pub fn log_startup() {
+    if let Some(missing) = status().missing.as_deref() {
+        tracing::warn!(missing, "data folder is missing, using the default meanwhile");
+    }
+}
+
 pub fn startup() {
     let (Some(app), Some(default)) = (dirs::app_data(), dirs::default_data_root()) else {
         return;
@@ -64,7 +70,6 @@ pub fn startup() {
     }
     if dirs::read_pointer(&app).is_some() {
         if let Some(gone) = dirs::missing_pointer_target(&app, &default) {
-            tracing::warn!(missing = %gone.display(), "data folder is missing, using the default meanwhile");
             status().missing = Some(gone.display().to_string());
             dirs::use_root_for_now(&default);
         }

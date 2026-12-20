@@ -290,7 +290,7 @@ impl Transcriber for WhisperBatch {
                 if !self.spec.exe.exists() {
                     return Err(AppError::new(ErrorCode::NotFound).with_detail("lowk-stt-worker"));
                 }
-                self.conn = connect(&self.spec);
+                self.conn = connect(&self.spec, &std::sync::atomic::AtomicBool::new(false));
             }
             let Some((child, stdin, replies)) = self.conn.as_mut() else {
                 return Err(

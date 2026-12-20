@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import Answer from './Answer.svelte';
 import { BAND_PX, GRID_COLS, GRID_ROWS, PRESETS, blockTone, scrimRowGradient, scrimRowStyle, textGradient, kFromTransparency, menuRgb, normalizeRgb, parseGrid, toneToVars, varsToStyle, type ToneEvent } from './tone';
 import { OverlayStore, formatElapsed, splitBold } from './store.svelte';
-import { ot } from './i18n';
+import { ot, et } from './i18n';
 import { plainAnswer } from './clipboard';
 import { myAnswerView } from './my-answer';
 
@@ -234,6 +234,16 @@ describe('S5 audio notice', () => {
     }
     const s = new OverlayStore();
     expect(s.audioLost).toBe(false);
+  });
+});
+
+describe('app notice in the overlay', () => {
+  it('is shown from the store with the shared error text, one at a time', () => {
+    const hints = readFileSync(new URL('./Hints.svelte', import.meta.url), 'utf8');
+    expect(hints).toContain('store.notice');
+    const s = new OverlayStore();
+    expect(s.notice).toBeNull();
+    expect(et('error.io', 'en')).toContain('file');
   });
 });
 

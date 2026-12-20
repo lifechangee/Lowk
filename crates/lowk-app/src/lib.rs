@@ -141,6 +141,7 @@ pub fn run() {
     capture_local_offset();
     datadir::startup();
     init_tracing();
+    datadir::log_startup();
     diagnostics::install_panic_hook();
     let builder = specta_builder();
     let mut tb = tauri::Builder::default().device_event_filter(tauri::DeviceEventFilter::Always);
