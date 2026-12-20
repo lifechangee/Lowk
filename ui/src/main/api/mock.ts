@@ -350,11 +350,11 @@ export class MockBackend implements Backend {
   #dataDir: string | null = null;
   #moveLeft = 0;
   async dataDirInfo(): Promise<DataDirInfo> {
-    const def = this.#os === 'windows' ? 'C:\\Users\\me\\AppData\\Local\\Programs\\Lowk\\data' : '~/Library/Application Support/Lowk';
+    const def = this.#os === 'windows' ? 'C:\\Users\\me\\AppData\\Local\\Lowk' : '~/Library/Application Support/Lowk';
     if (this.#moveLeft > 0) this.#moveLeft -= 1;
     const moving = this.#moveLeft > 0 ? { done_mb: (4 - this.#moveLeft) * 300, total_mb: 1200 } : null;
     const path = this.#dataDir ?? def;
-    return { path, default_path: def, is_default: path === def, used_mb: 1200, moving, error: null, leftover: null };
+    return { path, default_path: def, is_default: path === def, used_mb: 1200, moving, error: null, leftover: null, missing: null };
   }
   async dataDirMove(path: string | null): Promise<void> { this.#moveLeft = 4; this.#dataDir = path; await delay(); }
   async appAbout(): Promise<AboutInfo> {

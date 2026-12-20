@@ -82,19 +82,15 @@ pub fn dir_writable(dir: &Path) -> bool {
     ok
 }
 
-pub fn default_root(app_data: &Path, exe_dir: Option<&Path>, local: Option<&Path>, windows: bool) -> PathBuf {
-    if windows {
-        if let Some(d) = exe_dir {
-            let c = d.join("data");
-            if dir_writable(&c) {
-                return c;
-            }
-        }
-        if let Some(l) = local {
-            return l.to_path_buf();
-        }
+pub fn default_root(app_data: &Path, local: Option<&Path>, windows: bool) -> PathBuf {
+    match local {
+        Some(l) if windows => l.to_path_buf(),
+        _ => app_data.to_path_buf(),
     }
-    app_data.to_path_buf()
+}
+
+pub fn missing_pointer_target(app_data: &Path, default_root: &Path) -> Option<PathBuf> {
+    read_pointer(app_data).filter(|p| p != default_root && !p.exists())
 }
 
 pub fn default_data_root() -> Option<PathBuf> {
@@ -102,15 +98,7 @@ pub fn default_data_root() -> Option<PathBuf> {
     if env_path("LOWK_DATA_DIR").is_some() {
         return Some(app);
     }
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf));
-    Some(default_root(
-        &app,
-        exe_dir.as_deref(),
-        local_fallback().as_deref(),
-        cfg!(windows),
-    ))
+    Some(default_root(&app, local_fallback().as_deref(), cfg!(windows)))
 }
 
 pub fn read_pointer(app_data: &Path) -> Option<PathBuf> {
@@ -198,35 +186,34 @@ mod tests {
     }
 
     #[test]
-    fn default_root_windows_prefers_writable_install_dir() {
+    fn default_root_windows_is_local_dir_even_when_install_dir_is_writable() {
         let t = tempfile::tempdir().unwrap();
         let app = t.path().join("roaming/Lowk");
-        let exe = t.path().join("Programs/Lowk");
         let local = t.path().join("local/Lowk");
-        std::fs::create_dir_all(&exe).unwrap();
-        assert_eq!(
-            default_root(&app, Some(&exe), Some(&local), true),
-            exe.join("data")
-        );
-        assert!(!exe.join(".lowk-write-test-0").exists());
+        assert_eq!(default_root(&app, Some(&local), true), local);
+        assert_eq!(default_root(&app, None, true), app);
     }
 
     #[test]
-    fn default_root_falls_back_to_local_when_install_dir_unwritable() {
+    fn missing_pointer_target_reports_only_a_vanished_custom_folder() {
         let t = tempfile::tempdir().unwrap();
-        let app = t.path().join("roaming/Lowk");
-        let local = t.path().join("local/Lowk");
-        let exe = t.path().join("blocked");
-        std::fs::write(&exe, b"x").unwrap();
-        assert_eq!(default_root(&app, Some(&exe), Some(&local), true), local);
-        assert_eq!(default_root(&app, None, Some(&local), true), local);
+        let app = t.path().join("app");
+        let default = t.path().join("local/Lowk");
+        assert_eq!(missing_pointer_target(&app, &default), None);
+        let gone = t.path().join("Desktop/installer/data");
+        write_pointer(&app, &gone).unwrap();
+        assert_eq!(missing_pointer_target(&app, &default), Some(gone.clone()));
+        std::fs::create_dir_all(&gone).unwrap();
+        assert_eq!(missing_pointer_target(&app, &default), None);
+        write_pointer(&app, &default).unwrap();
+        assert_eq!(missing_pointer_target(&app, &default), None);
     }
 
     #[test]
     fn default_root_non_windows_keeps_app_data() {
         let t = tempfile::tempdir().unwrap();
         let app = t.path().join("Application Support/Lowk");
-        assert_eq!(default_root(&app, Some(t.path()), Some(t.path()), false), app);
+        assert_eq!(default_root(&app, Some(t.path()), false), app);
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub struct DataDirInfo {
     pub moving: Option<MoveProgress>,
     pub error: Option<String>,
     pub leftover: Option<String>,
+    pub missing: Option<String>,
 }
 
 #[derive(Default)]
@@ -29,12 +30,14 @@ struct Status {
     moving: Option<MoveProgress>,
     error: Option<String>,
     leftover: Option<String>,
+    missing: Option<String>,
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status {
     moving: None,
     error: None,
     leftover: None,
+    missing: None,
 });
 
 fn status() -> std::sync::MutexGuard<'static, Status> {
@@ -56,7 +59,15 @@ pub fn startup() {
     let (Some(app), Some(default)) = (dirs::app_data(), dirs::default_data_root()) else {
         return;
     };
-    if std::env::var_os("LOWK_DATA_ROOT").is_some() || dirs::read_pointer(&app).is_some() {
+    if std::env::var_os("LOWK_DATA_ROOT").is_some() {
+        return;
+    }
+    if dirs::read_pointer(&app).is_some() {
+        if let Some(gone) = dirs::missing_pointer_target(&app, &default) {
+            tracing::warn!(missing = %gone.display(), "data folder is missing, using the default meanwhile");
+            status().missing = Some(gone.display().to_string());
+            dirs::use_root_for_now(&default);
+        }
         return;
     }
     let legacy: u64 = migrate::MOVED_SUBDIRS
@@ -98,6 +109,7 @@ pub fn info() -> Result<DataDirInfo> {
         moving: st.moving.clone(),
         error: st.error.clone(),
         leftover: st.leftover.clone(),
+        missing: st.missing.clone(),
     })
 }
 
@@ -146,6 +158,7 @@ pub fn start_move(path: Option<String>) -> Result<()> {
                     st.error = Some(e.to_string());
                     return;
                 }
+                st.missing = None;
                 if !m.leftovers.is_empty() {
                     st.leftover = Some(
                         m.leftovers
