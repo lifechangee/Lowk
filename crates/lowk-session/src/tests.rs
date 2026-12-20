@@ -2159,3 +2159,131 @@ fn a_second_ask_replaces_the_one_still_streaming_without_losing_or_overlapping()
         "the replaced ask's speech is sent again, not lost"
     );
 }
+
+#[derive(Default)]
+struct Presender {
+    sent: Mutex<Vec<usize>>,
+    asked: Mutex<Vec<(usize, String)>>,
+    hold_until_cancelled: bool,
+    saw_cancel: std::sync::atomic::AtomicBool,
+}
+impl HintGenerator for Presender {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((req.delta.len(), req.question.clone()));
+        Ok(HintOutcome::default())
+    }
+    fn presend(&self, req: &PresendRequest, commit: &dyn Fn() -> bool) -> Result<bool> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.sent.lock().unwrap().push(req.lines.len());
+        if self.hold_until_cancelled {
+            while !req.cancelled.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.saw_cancel.store(true, SeqCst);
+        }
+        Ok(commit())
+    }
+}
+
+fn presend_rig(h: Arc<Presender>, on: bool) -> Rig {
+    rig(|d| {
+        d.hints = h;
+        d.presend_every = Duration::from_millis(40);
+        if !on {
+            d.settings
+                .patch(SettingsPatch(serde_json::json!({ "llm": { "presend": false } })))
+                .unwrap();
+        }
+    })
+}
+
+#[test]
+fn transcript_is_sent_early_in_parts_only_while_recording_and_the_ask_sees_only_the_tail() {
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), true);
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(h.sent.lock().unwrap().is_empty(), "idle: nothing is sent");
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Я инженер."));
+    wait_for("first early send", || !h.sent.lock().unwrap().is_empty());
+    r.session
+        .inject_stt(ev(Stream::System, 3, 6, 8, "Почему вы ушли?"));
+    wait_for("second early send", || h.sent.lock().unwrap().len() == 2);
+    r.session.inject_stt(ev(Stream::Me, 4, 9, 10, "Хотел расти."));
+    r.session.ask(brief(None)).unwrap();
+    wait_for("ask", || !h.asked.lock().unwrap().is_empty());
+    r.session.stop().unwrap();
+    assert_eq!(*h.sent.lock().unwrap(), vec![2, 1], "each part is sent once");
+    let asked = h.asked.lock().unwrap().clone();
+    assert!(asked[0].0 <= 1, "the ask carries only what was not sent early");
+    assert_eq!(
+        asked[0].1, "Почему вы ушли?",
+        "the question is still found among the early-sent lines"
+    );
+    let n = h.sent.lock().unwrap().len();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(h.sent.lock().unwrap().len(), n, "nothing after Stop");
+}
+
+#[test]
+fn nothing_is_sent_early_when_the_setting_is_off() {
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), false);
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    std::thread::sleep(Duration::from_millis(250));
+    r.session.stop().unwrap();
+    assert!(h.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_ask_during_an_early_send_wins_and_sees_every_line_once() {
+    let h = Arc::new(Presender {
+        hold_until_cancelled: true,
+        ..Presender::default()
+    });
+    let r = presend_rig(h.clone(), true);
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Вторая."));
+    wait_for("early send in flight", || !h.sent.lock().unwrap().is_empty());
+    r.session.ask(brief(None)).unwrap();
+    wait_for("ask", || !h.asked.lock().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(200));
+    r.session.stop().unwrap();
+    assert!(h.saw_cancel.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(h.asked.lock().unwrap()[0].0, 2, "no line lost");
+    assert_eq!(*h.sent.lock().unwrap(), vec![2], "and none sent twice");
+}
+
+#[test]
+fn stop_does_not_wait_for_an_early_send() {
+    let h = Arc::new(Presender {
+        hold_until_cancelled: true,
+        ..Presender::default()
+    });
+    let r = presend_rig(h.clone(), true);
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    wait_for("early send in flight", || !h.sent.lock().unwrap().is_empty());
+    let t = std::time::Instant::now();
+    r.session.stop().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(2));
+    wait_for("the send is told to stop", || {
+        h.saw_cancel.load(std::sync::atomic::Ordering::SeqCst)
+    });
+}

@@ -171,6 +171,8 @@ export const m = {
   'm.previewSub': 'What is your current EBITDA margin?',
   'm.reasoning': 'Model reasoning',
   'm.reasoningHint': 'Slower and costlier, more accurate answers',
+  'm.presend': 'Prepare the AI in advance',
+  'm.presendHint': 'While recording, the transcript is sent to the AI in small parts so the first answer arrives faster. Local-only folders are never sent.',
   'm.recording': 'Recording…',
   'm.recordingIn': '{folder} · recording',
   'm.regenerate': 'Refresh summary',

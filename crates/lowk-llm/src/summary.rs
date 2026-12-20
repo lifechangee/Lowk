@@ -307,6 +307,7 @@ fn note_call(
         max_tokens: Some(1500),
         temperature: Some(0.1),
         session_id: None,
+        single_attempt: false,
     };
     Ok(client
         .complete_kind_chunks(kind, chunks, &l, &opts, &mut |_| {}, should_continue)?
@@ -340,6 +341,7 @@ pub(crate) fn readable_text(
             max_tokens: Some(8192),
             temperature: Some(0.1),
             session_id: None,
+            single_attempt: false,
         };
         let result =
             client.complete_kind_chunks("readable_text", 1, &ledger, &opts, &mut |_| {}, should_continue)?;
@@ -531,6 +533,7 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
         max_tokens: Some(1800),
         temperature: Some(0.2),
         session_id: None,
+        single_attempt: false,
     };
     let out = client.complete_kind_chunks(
         "summary_reduce",

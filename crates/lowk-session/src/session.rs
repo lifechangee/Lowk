@@ -1,5 +1,5 @@
 use crate::bus::EventBus;
-use crate::deps::{AskPhases, CallRecorder, HintRequest, SessionDeps};
+use crate::deps::{AskPhases, CallRecorder, HintRequest, PresendRequest, SessionDeps};
 use crate::echo::EchoGuard;
 use crate::lazy_engine::LazyEngine;
 use crate::qa::{ClosedAnswer, QaOutput, QaTracker};
@@ -81,6 +81,7 @@ struct Core {
     llm_cursor: u64,
     ask_prev: Option<u64>,
     ask_gen: u64,
+    presend_floor: Option<u64>,
     range_from: MonoNs,
     last_materialize: MonoNs,
     materialize_failing: bool,
@@ -136,6 +137,7 @@ impl Core {
             llm_cursor: 0,
             ask_prev: None,
             ask_gen: 0,
+            presend_floor: None,
             range_from: 0,
             last_materialize: 0,
             materialize_failing: false,
@@ -233,6 +235,7 @@ struct Inner {
     demo_done: AtomicBool,
     ask_cancel: Mutex<Option<Arc<AtomicBool>>>,
     ask_gate: Mutex<()>,
+    presend_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 pub struct Session {
@@ -302,6 +305,7 @@ impl Session {
                 demo_done: AtomicBool::new(false),
                 ask_cancel: Mutex::new(None),
                 ask_gate: Mutex::new(()),
+                presend_cancel: Mutex::new(None),
             }),
         }
     }
@@ -569,6 +573,7 @@ impl Session {
             .expect("spawn call heartbeat");
         inner.core().threads.push(heartbeat);
         inner.spawn_keep_warm(call_id, o.folder.clone().unwrap_or(FolderRef::Unsorted));
+        inner.spawn_presend(call_id, o.folder.clone().unwrap_or(FolderRef::Unsorted));
         {
             let (mode, unsupported) = {
                 let c = inner.core();
@@ -627,6 +632,9 @@ impl Session {
         );
 
         inner.cancel.store(true, Ordering::SeqCst);
+        if let Some(f) = inner.presend_cancel.lock().unwrap().as_ref() {
+            f.store(true, Ordering::SeqCst);
+        }
         inner.teardown(t0);
         let (demo, threads) = {
             let mut c = inner.core();
@@ -731,6 +739,9 @@ impl Session {
             }
             c.ask_gen += 1;
             let my_gen = c.ask_gen;
+            if let Some(f) = inner.presend_cancel.lock().unwrap().as_ref() {
+                f.store(true, Ordering::SeqCst);
+            }
             let delta = if template.id == "recap" {
                 let now_s = c
                     .clock
@@ -748,9 +759,12 @@ impl Session {
             let (question, origin) = match typed {
                 Some(t) => (Some(t), Some(QaOrigin::Typed)),
                 None => {
+                    let scan = match c.presend_floor {
+                        Some(f) if template.id != "recap" => c.transcript.snapshot_for_ask(f),
+                        _ => delta.clone(),
+                    };
                     let pick = |sys_only: bool| {
-                        delta
-                            .iter()
+                        scan.iter()
                             .rev()
                             .find(|l| !sys_only || l.stream == Stream::System)
                             .map(|l| l.text.clone())
@@ -905,6 +919,7 @@ impl Session {
                         {
                             let mut c = me.core();
                             c.asked = true;
+                            c.presend_floor = None;
                             c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
                             c.cite_docs = out.cite_docs.clone();
                         }
@@ -952,6 +967,78 @@ impl Drop for AskEnd {
 }
 
 impl Inner {
+    fn spawn_presend(self: &Arc<Self>, call: CallId, folder: FolderRef) {
+        let weak = Arc::downgrade(self);
+        let every = self.deps.presend_every;
+        let spawned = std::thread::Builder::new()
+            .name("lowk-call-presend".into())
+            .spawn(move || loop {
+                let until = Instant::now() + every;
+                while Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20).min(every));
+                    let Some(inner) = weak.upgrade() else { return };
+                    if inner.cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+                let Some(inner) = weak.upgrade() else { return };
+                if inner.core().state.call != Some(call) {
+                    return;
+                }
+                inner.presend_once(call, &folder);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(%e, "could not start the early send");
+        }
+    }
+
+    fn presend_once(&self, call: CallId, folder: &FolderRef) {
+        if !self.deps.settings.get().llm.presend {
+            return;
+        }
+        let _gate = match self.ask_gate.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *self.presend_cancel.lock().unwrap() = Some(cancelled.clone());
+        let (lines, from, to, gen) = {
+            let c = self.core();
+            if c.state.phase != SessionPhase::Recording || c.state.call != Some(call) || c.ask_prev.is_some()
+            {
+                return;
+            }
+            let (lines, to) = c.transcript.final_prefix(c.llm_cursor);
+            (lines, c.llm_cursor, to, c.ask_gen)
+        };
+        if lines.is_empty() {
+            return;
+        }
+        let req = PresendRequest {
+            call,
+            folder: folder.clone(),
+            lines,
+            cancelled,
+        };
+        let commit = || {
+            let mut c = self.core();
+            let ok = c.state.call == Some(call)
+                && c.state.phase == SessionPhase::Recording
+                && c.ask_gen == gen
+                && c.ask_prev.is_none()
+                && c.llm_cursor == from;
+            if ok {
+                c.llm_cursor = to;
+                c.presend_floor.get_or_insert(from);
+            }
+            ok
+        };
+        if let Err(e) = self.deps.hints.presend(&req, &commit) {
+            tracing::debug!(code = ?e.code, "early send failed");
+        }
+    }
+
     fn spawn_keep_warm(self: &Arc<Self>, call: CallId, folder: FolderRef) {
         let weak = Arc::downgrade(self);
         let every = self.deps.keep_warm_every;

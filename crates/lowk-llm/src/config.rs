@@ -205,6 +205,7 @@ pub struct ChatOptions {
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
     pub session_id: Option<String>,
+    pub single_attempt: bool,
 }
 
 #[cfg(test)]

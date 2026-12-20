@@ -280,7 +280,7 @@ impl OpenAiClient {
         match self.run_model(&self.cfg.model, ledger, opts, on_delta, should_continue, trace) {
             Ok(o) => Ok(o),
             Err(f) => {
-                if f.fallback {
+                if f.fallback && !opts.single_attempt {
                     if let Some(fb) = self.cfg.fallback_model.as_deref() {
                         if fb != self.cfg.model {
                             tracing::warn!(model = %self.cfg.model, fallback = %fb, "primary model failed, trying fallback");
@@ -327,7 +327,7 @@ impl OpenAiClient {
                 Ok(o) => return Ok(o),
                 Err(f) => {
                     tracing::info!(attempt = attempt + 1, model, code = ?f.err.code, elapsed_ms = attempt_started.elapsed().as_millis() as u64, "llm attempt failed");
-                    if emitted || !f.retry || attempt >= self.cfg.max_retries {
+                    if emitted || !f.retry || opts.single_attempt || attempt >= self.cfg.max_retries {
                         return Err(f);
                     }
                     attempt += 1;

@@ -366,6 +366,7 @@ pub struct LlmSettings {
     pub vision_model: String,
     pub local_vision_model: String,
     pub ask_context_tokens: u32,
+    pub presend: bool,
 }
 impl LlmSettings {
     pub fn pin_for(&self, model: &str) -> Option<String> {
@@ -392,6 +393,7 @@ impl Default for LlmSettings {
             vision_model: DEFAULT_VISION_MODEL.into(),
             local_vision_model: String::new(),
             ask_context_tokens: 0,
+            presend: true,
         }
     }
 }

@@ -210,6 +210,17 @@ pub trait HintGenerator: Send + Sync {
     }
     fn warm(&self, _folder: &FolderRef) {}
     fn keep_warm(&self, _folder: &FolderRef) {}
+    fn presend(&self, _req: &PresendRequest, _commit: &dyn Fn() -> bool) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PresendRequest {
+    pub call: CallId,
+    pub folder: FolderRef,
+    pub lines: Vec<TranscriptLine>,
+    pub cancelled: Arc<AtomicBool>,
 }
 
 pub struct StubHints(pub String);
@@ -244,6 +255,7 @@ pub struct SessionDeps {
     pub mic_probe: Arc<dyn lowk_audio::mic_use::MicUseProbe>,
     pub mic_auto: MicAutoCfg,
     pub keep_warm_every: std::time::Duration,
+    pub presend_every: std::time::Duration,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -288,6 +300,7 @@ impl SessionDeps {
             mic_probe: Arc::new(lowk_audio::mic_use::NoMicUseProbe),
             mic_auto: MicAutoCfg::default(),
             keep_warm_every: std::time::Duration::from_secs(10),
+            presend_every: std::time::Duration::from_secs(120),
         }
     }
 }
