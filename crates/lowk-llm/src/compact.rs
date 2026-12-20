@@ -91,6 +91,7 @@ impl CompactPlan {
             max_tokens: Some(max_tokens),
             temperature: Some(0.2),
             session_id: None,
+            single_attempt: false,
         };
         let out = client.stream_ex(&l, &opts, &mut |_| {}, &|| true)?;
         let t = out.text.trim().to_string();

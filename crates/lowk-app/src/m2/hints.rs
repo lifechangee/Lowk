@@ -179,11 +179,10 @@ impl LlmHints {
             return Ok(false);
         }
         let settings = self.env.settings.get();
-        let mut route = self.route_for(true, Some(req.call))?;
+        let route = self.route_for(true, Some(req.call))?;
         if !route.cloud || route.cfg.api_key.is_none() {
             return Ok(false);
         }
-        route.cfg.set_reasoning(false);
         let chars: usize = req.lines.iter().map(|l| l.text.chars().count()).sum();
         if lowk_llm::estimate_text_tokens(chars) < PRESEND_MIN_TOKENS {
             return Ok(false);
@@ -211,6 +210,7 @@ impl LlmHints {
             max_tokens: Some(1),
             temperature: None,
             session_id: route.cfg.session_id.clone(),
+            single_attempt: true,
         };
         let client = self.client_for(&route.cfg);
         let (res, timing) = client.complete_timed("presend", 0, &conv.ledger, &opts, &mut |_| {}, &|| {
@@ -368,6 +368,7 @@ impl LlmHints {
             max_tokens: Some(1024),
             temperature: None,
             session_id: route.cfg.session_id.clone(),
+            single_attempt: false,
         };
         rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();

@@ -277,3 +277,21 @@ fn timing_record_for_errors_and_retries() {
     assert_eq!((t.attempts, t.outcome.as_str()), (0, "ApiKeyMissing"));
     assert!(server.requests().is_empty());
 }
+
+#[test]
+fn a_single_attempt_request_neither_retries_nor_falls_back() {
+    let server = MockServer::scripted(vec![Reply::json(500, "{}"), Reply::answer(&["paid for nothing"])]);
+    let mut config = cfg(&server);
+    config.max_retries = 1;
+    config.fallback_model = Some("backup-model".into());
+    let client = OpenAiClient::new(config);
+    let opts = ChatOptions {
+        single_attempt: true,
+        ..ChatOptions::default()
+    };
+    assert!(client
+        .complete_kind("presend", &ledger(), &opts, &mut |_| {}, &|| true)
+        .is_err());
+    let retried = client.complete_kind("ask", &ledger(), &ChatOptions::default(), &mut |_| {}, &|| true);
+    assert!(retried.is_ok(), "the unused scripted answer must still be there");
+}

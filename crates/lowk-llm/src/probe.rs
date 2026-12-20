@@ -81,6 +81,7 @@ pub fn probe_fastest_provider(
         max_tokens: Some(8),
         temperature: Some(0.0),
         session_id: None,
+        single_attempt: false,
     };
 
     let mut samples = Vec::new();
