@@ -569,7 +569,10 @@ mod tests {
         let took = t0.elapsed();
         assert!(took < grace + Duration::from_secs(2), "stop took {took:?}");
         c.start().unwrap();
-        assert!(!c.c.cancel.load(Ordering::SeqCst), "the next call must not inherit the cancel");
+        assert!(
+            !c.c.cancel.load(Ordering::SeqCst),
+            "the next call must not inherit the cancel"
+        );
         c.stop(Duration::ZERO);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(c.pending(), 0);
