@@ -167,12 +167,29 @@ pub fn logs() -> Option<PathBuf> {
 }
 
 pub fn default_vault() -> Option<PathBuf> {
-    directories::UserDirs::new().and_then(|d| d.document_dir().map(|p| p.join(APP_DIR)))
+    vault_for(env_path("LOWK_DATA_DIR"))
+}
+
+fn vault_for(isolated_data_dir: Option<PathBuf>) -> Option<PathBuf> {
+    match isolated_data_dir {
+        Some(d) => Some(d.join("vault")),
+        None => directories::UserDirs::new().and_then(|d| d.document_dir().map(|p| p.join(APP_DIR))),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_isolated_data_dir_gets_its_own_vault() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(
+            vault_for(Some(t.path().to_path_buf())),
+            Some(t.path().join("vault"))
+        );
+        assert_ne!(vault_for(None), Some(t.path().join("vault")));
+    }
 
     #[test]
     fn layout_paths() {
