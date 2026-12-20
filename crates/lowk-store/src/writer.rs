@@ -149,18 +149,19 @@ impl Model {
                     let mut rendered = Vec::with_capacity(pieces.len());
                     for (i, (text, at)) in pieces.iter().enumerate() {
                         rendered.push((*at, sp.clone(), text.clone()));
-                        if let Some((old_at, old_sp, old_text)) = previous.get(i) {
-                            if let Some(Block::Turn { text: current, .. }) = self.doc.blocks_mut().iter_mut().find(|b| {
-                                matches!(b, Block::Turn { at_s, speaker, text } if at_s == old_at && speaker == old_sp && text.contains(old_text))
-                            }) {
-                                *current = current.replacen(old_text, text, 1);
-                            } else {
-                                self.add_turn(sp.clone(), *at, end, text);
-                            }
-                        } else {
+                        let replaced = previous.get(i).is_some_and(|(old_at, old_sp, old_text)| {
+                            self.replace_piece(*old_at, old_sp, old_text, text)
+                        });
+                        if !replaced {
                             self.add_turn(sp.clone(), *at, end, text);
                         }
                     }
+                    for (old_at, old_sp, old_text) in previous.iter().skip(pieces.len()) {
+                        self.replace_piece(*old_at, old_sp, old_text, "");
+                    }
+                    self.doc
+                        .blocks_mut()
+                        .retain(|b| !matches!(b, Block::Turn { text, .. } if text.is_empty()));
                     self.finals.insert(key, rendered);
                     self.last_end = self.last_end.max(end);
                 } else {
@@ -273,6 +274,17 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    fn replace_piece(&mut self, old_at: u32, old_sp: &Speaker, old_text: &str, new_text: &str) -> bool {
+        let found = self.doc.blocks_mut().iter_mut().rev().find(|b| {
+            matches!(b, Block::Turn { at_s, speaker, text } if *at_s <= old_at && speaker == old_sp && text.contains(old_text))
+        });
+        let Some(Block::Turn { text, .. }) = found else {
+            return false;
+        };
+        *text = text.replacen(old_text, new_text, 1).trim().to_string();
+        true
     }
 
     fn add_turn(&mut self, sp: Speaker, at: u32, end: u32, text: &str) {
@@ -883,5 +895,63 @@ mod segment_tests {
         assert_eq!(segs[0].1, 100);
         assert!(segs.iter().all(|s| s.0.ends_with(['.', '?', '!'])));
         assert_eq!(segs.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(" "), t);
+    }
+
+    fn final_event(utt: u64, rev: u32, text: &str, from_s: u64, to_s: u64) -> CallEntry {
+        CallEntry::Final {
+            event: SttEvent {
+                stream: Stream::System,
+                utt,
+                rev,
+                kind: SttKind::Final,
+                text: text.into(),
+                lang: None,
+                lang_src: None,
+                t_start_ns: from_s * 1_000_000_000,
+                t_audio_end_ns: to_s * 1_000_000_000,
+                t_emit_ns: 0,
+            },
+        }
+    }
+
+    fn turn_texts(m: &Model) -> Vec<String> {
+        m.doc
+            .blocks()
+            .iter()
+            .filter_map(|b| match b {
+                Block::Turn { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn model() -> Model {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 1_794_000_000_000,
+        };
+        Model::new(Ulid::new(), &test_call(), clock, "Unsorted")
+    }
+
+    #[test]
+    fn correction_of_a_final_merged_into_the_previous_turn_replaces_it() {
+        let mut m = model();
+        m.apply(&final_event(1, 1, "alpha beta", 1, 3)).unwrap();
+        m.apply(&final_event(2, 1, "gamma delta", 4, 6)).unwrap();
+        m.apply(&final_event(3, 1, "epsilon zeta", 8, 10)).unwrap();
+        assert_eq!(turn_texts(&m), vec!["alpha beta gamma delta epsilon zeta"]);
+        m.apply(&final_event(2, 2, "gamma delta fixed", 4, 6)).unwrap();
+        m.apply(&final_event(3, 2, "epsilon", 8, 10)).unwrap();
+        assert_eq!(turn_texts(&m), vec!["alpha beta gamma delta fixed epsilon"]);
+    }
+
+    #[test]
+    fn correction_with_fewer_pieces_drops_the_leftover_old_piece() {
+        let mut m = model();
+        let long = "One two three. Four five six. Seven eight nine. Ten eleven twelve. Thirteen fourteen. Fifteen sixteen.";
+        m.apply(&final_event(1, 1, long, 0, 40)).unwrap();
+        assert!(turn_texts(&m).len() >= 2);
+        m.apply(&final_event(1, 2, "Short.", 0, 40)).unwrap();
+        assert_eq!(turn_texts(&m), vec!["Short."]);
     }
 }
