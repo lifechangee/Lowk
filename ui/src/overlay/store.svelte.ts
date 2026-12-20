@@ -63,6 +63,7 @@ export class OverlayStore {
   audioLost = $state(false);
   sttBehind = $state(0);
   sttDropped = $state(false);
+  notice = $state<string | null>(null);
   answer = $state('');
   streaming = $state(false);
   cancelled = $state(false);

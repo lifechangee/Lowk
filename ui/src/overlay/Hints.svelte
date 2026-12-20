@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { OverlayStore } from './store.svelte';
-  import { ot } from './i18n';
+  import { ot, et } from './i18n';
 
   let { store }: { store: OverlayStore } = $props();
   const lang = $derived(store.lang);
@@ -24,6 +24,8 @@
       <span class="toast" role="status" data-blk>{store.toast}</span>
     {:else if store.sttDropped}
       <span class="toast amber" role="alert" data-testid="stt-dropped" data-blk>{ot('overlay.sttDropped', lang)}</span>
+    {:else if store.notice}
+      <span class="toast amber" role="alert" data-testid="app-notice" data-blk>{et(`error.${store.notice}` as Parameters<typeof et>[0], lang)}</span>
     {:else if store.audioLost}
       <span class="toast amber" role="alert" data-testid="audio-lost" data-blk>{ot('overlay.audioLost', lang)}</span>
     {:else if store.mode === 'moving'}

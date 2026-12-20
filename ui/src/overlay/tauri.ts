@@ -49,6 +49,7 @@ export class TauriSource implements OverlaySource {
     add(on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (store.sttLoading = e.loading)));
     add(on<{ kind: 'target_lost' | 'target_restored' }>(EVENTS.audioNotice, (e) => (store.audioLost = e.kind === 'target_lost')));
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
+    add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
     add(on<{ recoverable: boolean }>(EVENTS.sttError, (e) => (store.sttError = { recoverable: e.recoverable })));
     for (const n of ['start', 'sources', 'meta', 'delta', 'done', 'error'] as const) {
       add(on<Omit<LlmEvent, 'type'>>(`llm://${n}`, (e) => store.applyLlm({ ...e, type: n } as LlmEvent)));
@@ -93,7 +94,7 @@ export class TauriSource implements OverlaySource {
       store.reset();
       this.#action(commands.queueClear());
     }
-    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; }
+    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.micOn = e.mic_on ?? true;

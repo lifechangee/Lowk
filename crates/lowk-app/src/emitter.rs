@@ -52,7 +52,7 @@ fn targets(ev: &AppEvent) -> &'static [&'static str] {
     match ev {
         AppEvent::Overlay(_) => &[OVERLAY],
         AppEvent::Session(_) | AppEvent::Stealth(_) => &[OVERLAY, MAIN, PILL],
-        AppEvent::Bind(_) | AppEvent::Store(_) | AppEvent::Notice(_) => &[MAIN],
+        AppEvent::Bind(_) | AppEvent::Store(_) => &[MAIN],
         AppEvent::Ingest(_) | AppEvent::Index(_) | AppEvent::Summary(_) | AppEvent::Retx(_) => &[MAIN],
         _ => &[OVERLAY, MAIN],
     }
@@ -178,6 +178,12 @@ mod tests {
         assert!(!interactive_edge(&was, OverlayMode::Hover));
         assert!(interactive_edge(&was, OverlayMode::Passive));
         assert!(!interactive_edge(&was, OverlayMode::Passive));
+    }
+
+    #[test]
+    fn notice_reaches_the_overlay_as_well_as_the_main_window() {
+        let t = targets(&AppEvent::Notice(lowk_types::ErrorCode::Io));
+        assert!(t.contains(&OVERLAY) && t.contains(&MAIN));
     }
 
     #[test]
