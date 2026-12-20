@@ -26,6 +26,7 @@ pub struct CapturedShot {
     pub width: u32,
     pub height: u32,
     pub png: std::sync::Arc<Vec<u8>>,
+    pub send: lowk_types::SentImage,
     pub thumb: String,
 }
 
@@ -114,7 +115,13 @@ pub fn capture_area(own_windows: &[isize], rect: Rect) -> Result<CapturedShot> {
 }
 
 pub fn encode_shot(index: u32, d: DisplayShot) -> Result<CapturedShot> {
-    let png = encode_png(&d.rgba, d.width, d.height)?;
+    let (png, send) = std::thread::scope(|s| {
+        let send = s.spawn(|| prep::prepare_rgba(&d.rgba, d.width, d.height, prep::SEND_EDGE));
+        let png = encode_png(&d.rgba, d.width, d.height);
+        (png, send.join())
+    });
+    let png = png?;
+    let send = send.map_err(|_| AppError::new(ErrorCode::Unknown).with_detail("prepare panicked"))??;
     let tw = THUMB_W.min(d.width).max(1);
     let th = ((u64::from(d.height) * u64::from(tw) / u64::from(d.width.max(1))) as u32).max(1);
     let small = fit(&d.rgba, d.width, d.height, tw, th);
@@ -126,6 +133,13 @@ pub fn encode_shot(index: u32, d: DisplayShot) -> Result<CapturedShot> {
         width: d.width,
         height: d.height,
         png: std::sync::Arc::new(png),
+        send: lowk_types::SentImage {
+            id: 0,
+            ext: send.ext,
+            bytes: std::sync::Arc::new(send.bytes),
+            width: send.width,
+            height: send.height,
+        },
         thumb,
     })
 }
@@ -245,6 +259,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&s.png[1..4], b"PNG");
+        assert_eq!((s.send.width, s.send.height), (640, 400));
         assert!(s.thumb.starts_with("data:image/png;base64,"));
         assert_eq!((s.width, s.height), (640, 400));
     }

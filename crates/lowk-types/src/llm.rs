@@ -218,6 +218,7 @@ pub struct QueuedImage {
     pub width: u32,
     pub height: u32,
     pub png: std::sync::Arc<Vec<u8>>,
+    pub send: SentImage,
 }
 
 #[derive(Clone, Debug)]

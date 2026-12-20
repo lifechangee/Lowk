@@ -91,6 +91,10 @@ fn queued(s: &CapturedShot) -> QueuedImage {
         width: s.width,
         height: s.height,
         png: s.png.clone(),
+        send: lowk_types::SentImage {
+            id: s.id,
+            ..s.send.clone()
+        },
     }
 }
 

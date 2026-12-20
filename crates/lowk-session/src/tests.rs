@@ -1248,6 +1248,13 @@ fn img(id: u64) -> QueuedImage {
         width: 4,
         height: 4,
         png: Arc::new(vec![1, 2, 3]),
+        send: SentImage {
+            id,
+            ext: "png",
+            bytes: Arc::new(vec![1, 2, 3]),
+            width: 4,
+            height: 4,
+        },
     }
 }
 impl ShotSource for FakeShots {
