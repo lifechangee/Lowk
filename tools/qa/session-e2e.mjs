@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,8 @@ async function launch({ home, env = {}, settings = '', exe = bin }) {
   const work = mkdtempSync(join(tmpdir(), 'lowk-m1-'));
   const data = join(work, 'data');
   mkdirSync(data, { recursive: true });
+  const models = join(process.env.HOME, 'Library/Application Support/Lowk/models');
+  if (!home && existsSync(models)) symlinkSync(models, join(data, 'models'));
   writeFileSync(join(data, 'settings.toml'), `[onboarding]\ndone = true\nrecording_notice_ack = true\n[vault]\npath = "${work}/vault"\n${settings}`);
   const port = 19000 + Math.floor(Math.random() * 900);
   const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -86,7 +88,7 @@ async function stageLive(o = {}) {
     const t0 = Date.now();
     await a.cmd('bind toggle_record down');
     await a.cmd('bind toggle_record up');
-    const st0 = JSON.parse(await a.ev('main', `JSON.stringify(await window.__TAURI_INTERNALS__.invoke('session_state'))`));
+    const st0 = JSON.parse(await a.ev('main', `JSON.stringify(await window.__TAURI_INTERNALS__.invoke('session_set_scenario', { scenario: 'assist' }))`));
     add({ name: P + 'record bind starts a REAL call (not the demo) with the file sources', ok: st0.phase === 'recording' && st0.demo === false, detail: JSON.stringify(st0) });
 
     const probe = `(()=>{const q=s=>document.querySelector(s);const sub=[...document.querySelectorAll('.sub .txt')].pop();return {sub:sub?sub.innerText:null,caret:!!q('.sub .caret'),my:(q('.my .tx.ph')?'':((q('.my .tx')||{}).innerText||'')),ans:(q('.ans .body')||{}).innerText||'',wait:(q('.sub .wait')||{}).innerText||null}})()`;

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const APP = join(root, 'target/release/bundle/macos/Lowk.app');
+const target = join(root, 'target');
+const APP = join(existsSync(target) ? realpathSync(target) : target, 'release/bundle/macos/Lowk.app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const has = (f) => process.argv.includes(f);
 const results = [];
