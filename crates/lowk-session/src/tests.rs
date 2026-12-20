@@ -773,10 +773,13 @@ impl HintGenerator for SeenHints {
     fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
         unreachable!("the session uses generate_ex")
     }
-    fn preflight(&self, _f: &FolderRef) -> Result<bool> {
+    fn preflight(&self, _f: &FolderRef) -> Result<Preflight> {
         match self.refuse {
             Some(c) => Err(AppError::new(c)),
-            None => Ok(self.cloud),
+            None => Ok(Preflight {
+                cloud: self.cloud,
+                folder_allows_cloud: self.cloud,
+            }),
         }
     }
     fn generate_ex(
@@ -2042,4 +2045,117 @@ fn no_lag_ping_while_the_model_is_still_loading() {
     assert!(events.contains(&AppEvent::SttLoading(true)));
     assert!(!events.iter().any(|e| matches!(e, AppEvent::SttBehind(_))));
     r.session.stop().unwrap();
+}
+
+struct CountingWarm(Arc<std::sync::atomic::AtomicUsize>);
+impl HintGenerator for CountingWarm {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn keep_warm(&self, _f: &FolderRef) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_provider_connection_is_kept_warm_only_while_a_call_is_running() {
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r = rig(|d| {
+        d.hints = Arc::new(CountingWarm(n.clone()));
+        d.keep_warm_every = Duration::from_millis(40);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 0, "idle: no traffic");
+    r.session.start(opts(false)).unwrap();
+    let t = std::time::Instant::now();
+    while n.load(std::sync::atomic::Ordering::SeqCst) < 3 {
+        assert!(t.elapsed() < Duration::from_secs(5), "keep-alive never repeated");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    r.session.stop().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let after = n.load(std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        n.load(std::sync::atomic::Ordering::SeqCst),
+        after,
+        "stopped with the call"
+    );
+}
+
+struct Overlap {
+    active: std::sync::atomic::AtomicUsize,
+    max: std::sync::atomic::AtomicUsize,
+    started: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    deltas: Mutex<Vec<usize>>,
+    cancelled_first: std::sync::atomic::AtomicBool,
+}
+impl HintGenerator for Overlap {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        unreachable!("the session uses generate_ex")
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let n = self.active.fetch_add(1, SeqCst) + 1;
+        self.max.fetch_max(n, SeqCst);
+        let nth = {
+            let mut d = self.deltas.lock().unwrap();
+            d.push(req.delta.len());
+            d.len()
+        };
+        if nth == 1 {
+            if let Some(t) = self.started.lock().unwrap().take() {
+                t.send(()).unwrap();
+            }
+            while !req.cancelled.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.cancelled_first.store(true, SeqCst);
+            self.active.fetch_sub(1, SeqCst);
+            return Err(AppError::new(ErrorCode::LlmCancelled));
+        }
+        self.active.fetch_sub(1, SeqCst);
+        Ok(HintOutcome {
+            answer: "второй".into(),
+            ..HintOutcome::default()
+        })
+    }
+}
+
+#[test]
+fn a_second_ask_replaces_the_one_still_streaming_without_losing_or_overlapping() {
+    let (tx, started) = std::sync::mpsc::channel();
+    let hints = Arc::new(Overlap {
+        active: Default::default(),
+        max: Default::default(),
+        started: Mutex::new(Some(tx)),
+        deltas: Default::default(),
+        cancelled_first: Default::default(),
+    });
+    let r = rig(|d| d.hints = hints.clone());
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session.ask(brief(None)).unwrap();
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    r.session.ask(brief(None)).unwrap();
+    while !matches!(
+        rx.recv_timeout(Duration::from_secs(5)).expect("second answer"),
+        AppEvent::Llm(LlmEvent::Done { .. })
+    ) {}
+    r.session.stop().unwrap();
+    use std::sync::atomic::Ordering::SeqCst;
+    assert!(hints.cancelled_first.load(SeqCst), "the first ask was cancelled");
+    assert_eq!(hints.max.load(SeqCst), 1, "two asks never ran at once");
+    assert_eq!(
+        *hints.deltas.lock().unwrap(),
+        vec![1, 1],
+        "the replaced ask's speech is sent again, not lost"
+    );
 }

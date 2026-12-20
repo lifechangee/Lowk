@@ -199,6 +199,7 @@ fn hint_req(
         sent_chunk_ids: vec![],
         cite_docs: vec![],
         folder: folder.clone(),
+        folder_allows_cloud: cloud,
         call: Some(Ulid::new()),
         cancelled: Arc::new(AtomicBool::new(false)),
         my_answer: None,

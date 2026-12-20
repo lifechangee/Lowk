@@ -79,6 +79,8 @@ struct Core {
     threads: Vec<JoinHandle<()>>,
     demo_thread: Option<JoinHandle<()>>,
     llm_cursor: u64,
+    ask_prev: Option<u64>,
+    ask_gen: u64,
     range_from: MonoNs,
     last_materialize: MonoNs,
     materialize_failing: bool,
@@ -132,6 +134,8 @@ impl Core {
             threads: vec![],
             demo_thread: None,
             llm_cursor: 0,
+            ask_prev: None,
+            ask_gen: 0,
             range_from: 0,
             last_materialize: 0,
             materialize_failing: false,
@@ -228,6 +232,7 @@ struct Inner {
     mic_gen: AtomicU64,
     demo_done: AtomicBool,
     ask_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    ask_gate: Mutex<()>,
 }
 
 pub struct Session {
@@ -296,6 +301,7 @@ impl Session {
                 mic_gen: AtomicU64::new(0),
                 demo_done: AtomicBool::new(false),
                 ask_cancel: Mutex::new(None),
+                ask_gate: Mutex::new(()),
             }),
         }
     }
@@ -562,6 +568,7 @@ impl Session {
             })
             .expect("spawn call heartbeat");
         inner.core().threads.push(heartbeat);
+        inner.spawn_keep_warm(call_id, o.folder.clone().unwrap_or(FolderRef::Unsorted));
         {
             let (mode, unsupported) = {
                 let c = inner.core();
@@ -697,13 +704,33 @@ impl Session {
         }
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
-        let (delta, prev_cursor, question, origin, my_answer, folder, call, first_turn, sent, cite_docs) = {
+        let (
+            delta,
+            prev_cursor,
+            my_gen,
+            question,
+            origin,
+            my_answer,
+            folder,
+            call,
+            first_turn,
+            sent,
+            cite_docs,
+        ) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
                 SessionPhase::Idle => return Err(AppError::new(ErrorCode::SessionIdle)),
                 _ => return Err(AppError::new(ErrorCode::SessionBusy)),
             }
+            if let Some(unseen_from) = c.ask_prev.take() {
+                c.llm_cursor = unseen_from;
+                if let Some(f) = inner.ask_cancel.lock().unwrap().as_ref() {
+                    f.store(true, Ordering::SeqCst);
+                }
+            }
+            c.ask_gen += 1;
+            let my_gen = c.ask_gen;
             let delta = if template.id == "recap" {
                 let now_s = c
                     .clock
@@ -713,6 +740,7 @@ impl Session {
                 c.transcript.snapshot_for_ask(c.llm_cursor)
             };
             let prev = c.llm_cursor;
+            c.ask_prev = Some(prev);
             if template.id != "recap" {
                 c.llm_cursor = c.transcript.next_seq();
             }
@@ -748,6 +776,7 @@ impl Session {
             (
                 delta,
                 prev,
+                my_gen,
                 question.unwrap_or_default(),
                 origin,
                 my,
@@ -767,9 +796,13 @@ impl Session {
         let h = std::thread::Builder::new()
             .name("lowk-ask".into())
             .spawn(move || {
+                let _gate = me.ask_gate.lock().unwrap_or_else(|e| e.into_inner());
+                let _end = AskEnd(me.clone(), my_gen);
                 let fail = |error: AppError| {
                     let mut c = me.core();
-                    c.llm_cursor = prev_cursor;
+                    if c.ask_gen == my_gen {
+                        c.llm_cursor = prev_cursor;
+                    }
                     c.pending_q.remove(&qa_id);
                     c.pending_origin.remove(&qa_id);
                     c.qa.discard(&qa_id);
@@ -777,8 +810,8 @@ impl Session {
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
                 };
                 let t_pre = Instant::now();
-                let cloud = match me.deps.hints.preflight(&folder) {
-                    Ok(c) => c,
+                let (cloud, folder_allows_cloud) = match me.deps.hints.preflight(&folder) {
+                    Ok(p) => (p.cloud, p.folder_allows_cloud),
                     Err(e) => return fail(e),
                 };
                 let preflight_ms = t_pre.elapsed().as_millis() as u64;
@@ -835,6 +868,7 @@ impl Session {
                     sent_chunk_ids: sent,
                     cite_docs,
                     folder: folder.clone(),
+                    folder_allows_cloud,
                     call,
                     cancelled,
                     my_answer,
@@ -907,7 +941,42 @@ impl Session {
     }
 }
 
+struct AskEnd(Arc<Inner>, u64);
+impl Drop for AskEnd {
+    fn drop(&mut self) {
+        let mut c = self.0.core();
+        if c.ask_gen == self.1 {
+            c.ask_prev = None;
+        }
+    }
+}
+
 impl Inner {
+    fn spawn_keep_warm(self: &Arc<Self>, call: CallId, folder: FolderRef) {
+        let weak = Arc::downgrade(self);
+        let every = self.deps.keep_warm_every;
+        let spawned = std::thread::Builder::new()
+            .name("lowk-call-warm".into())
+            .spawn(move || loop {
+                let until = Instant::now() + every;
+                while Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20).min(every));
+                    let Some(inner) = weak.upgrade() else { return };
+                    if inner.cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+                let Some(inner) = weak.upgrade() else { return };
+                if inner.core().state.call != Some(call) {
+                    return;
+                }
+                inner.deps.hints.keep_warm(&folder);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(%e, "could not start the connection keep-alive");
+        }
+    }
+
     fn core(&self) -> MutexGuard<'_, Core> {
         self.core.lock().unwrap()
     }

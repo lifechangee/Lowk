@@ -47,7 +47,7 @@ pub fn provider_is_local(s: &LlmSettings) -> bool {
 
 pub fn apply_template_reasoning(cfg: &mut LlmConfig, t: &Template) {
     if let Some(r) = t.reasoning {
-        cfg.reasoning = r;
+        cfg.set_reasoning(r);
     }
 }
 
@@ -187,7 +187,7 @@ pub fn resolve_vision(
             v.into()
         };
         r.cfg.pinned_provider = None;
-        r.cfg.reasoning = false;
+        r.cfg.set_reasoning(false);
         r.cfg.fallback_model = (r.cfg.model != lowk_llm::FALLBACK_MODEL
             && r.cfg.kind == ProviderKind::OpenRouter)
             .then(|| lowk_llm::FALLBACK_MODEL.to_string());

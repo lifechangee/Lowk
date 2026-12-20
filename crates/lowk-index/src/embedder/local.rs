@@ -133,6 +133,8 @@ fn worker_exit_error(st: &std::process::ExitStatus, stderr_tail: &str) -> AppErr
     AppError::new(code).with_detail(format!("worker exited: {st}"))
 }
 
+const QUERY_LOCK_BUDGET: Duration = Duration::from_millis(300);
+
 pub struct LocalEmbedder {
     worker: PathBuf,
     model: PathBuf,
@@ -270,6 +272,18 @@ impl Embedder for LocalEmbedder {
     fn dim(&self) -> usize {
         self.dim
     }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        let busy = || AppError::new(ErrorCode::EmbedFailed).with_detail("embedder busy or not running");
+        let mut guard = self.proc.try_lock_for(QUERY_LOCK_BUDGET).ok_or_else(busy)?;
+        let port = guard.as_ref().map(|p| p.port).ok_or_else(busy)?;
+        match self.call(port, &[text.to_string()]) {
+            Ok(mut v) => v.pop().ok_or_else(busy),
+            Err(e) => {
+                *guard = None;
+                Err(e)
+            }
+        }
+    }
     fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         if texts.is_empty() {
             return Ok(vec![]);
@@ -321,6 +335,23 @@ mod tests {
             e.embed_docs(&["a".into()]).unwrap_err().code,
             ErrorCode::EmbedderMissing
         );
+    }
+
+    #[test]
+    fn a_query_does_not_wait_behind_a_running_batch() {
+        let e = LocalEmbedder::new(PathBuf::from("x"), PathBuf::from("m"), 2);
+        let batch = e.proc.lock();
+        let t0 = Instant::now();
+        let r = std::thread::scope(|s| s.spawn(|| e.embed_query("q")).join().unwrap());
+        assert_eq!(r.unwrap_err().code, ErrorCode::EmbedFailed);
+        assert!(t0.elapsed() < Duration::from_secs(3));
+        drop(batch);
+    }
+
+    #[test]
+    fn a_query_never_starts_the_worker() {
+        let e = LocalEmbedder::new(PathBuf::from("/nonexistent/worker"), PathBuf::from("m"), 2);
+        assert_eq!(e.embed_query("q").unwrap_err().code, ErrorCode::EmbedFailed);
     }
 
     #[test]

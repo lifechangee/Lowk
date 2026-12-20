@@ -197,6 +197,24 @@ impl Inner {
         let used = if use_vec { mode } else { SearchMode::Keyword };
         let t = |i: usize| f32::from_bits(self.tuning[i].load(std::sync::atomic::Ordering::Relaxed));
         let (w_fts, w_vec, min_cos) = (t(0), t(1), t(2));
+        let query_vec = if use_vec {
+            match self.embedder.read().clone() {
+                Some(emb) => match emb.embed_query(&emb.format_query(text)) {
+                    Ok(mut q) => {
+                        normalize(&mut q);
+                        Some(q)
+                    }
+                    Err(e) => {
+                        tracing::warn!(code = ?e.code, "query embedding failed; keyword only");
+                        *self.last_error.lock() = Some(e);
+                        return self.candidates(text, filters, SearchMode::Keyword, per_list, no_cloud_query);
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         let r = self.r.lock();
         let mut fused: HashMap<i64, f32> = HashMap::new();
         if used != SearchMode::Semantic {
@@ -207,75 +225,61 @@ impl Inner {
                 *fused.entry(id).or_default() += w_fts * c * c / (RRF_K + rank as f32 + 1.0);
             }
         }
-        if use_vec {
-            let emb = self.embedder.read().clone();
-            if let Some(emb) = emb {
-                match emb.embed_query(&emb.format_query(text)) {
-                    Ok(mut q) => {
-                        normalize(&mut q);
-                        let (cond, params) = filter_sql(filters, true);
-                        let allow: HashSet<i64> = {
-                            let mut st = r
-                                .prepare(&format!(
-                                    "SELECT f.fid FROM files f WHERE 1=1{}",
-                                    cond.replace("c.kind", "'x'")
-                                ))
-                                .map_err(db_err)?;
-                            let it = st
-                                .query_map(params_from_iter(params), |x| x.get(0))
-                                .map_err(db_err)?;
-                            it.collect::<std::result::Result<_, _>>().map_err(db_err)?
-                        };
-                        let nfiles: i64 = r
-                            .query_row("SELECT COUNT(*) FROM files", [], |x| x.get(0))
-                            .map_err(db_err)?;
-                        let allow_opt = if allow.len() as i64 == nfiles {
-                            None
-                        } else {
-                            Some(&allow)
-                        };
-                        let k = if filters.kinds.is_empty() {
-                            per_list
-                        } else {
-                            per_list * 4
-                        };
-                        let hits = self.vecs.read().search(&q, k, allow_opt);
-                        let kinds_ok: Option<HashSet<i64>> = if filters.kinds.is_empty() {
-                            None
-                        } else {
-                            let ids: Vec<String> = hits.iter().map(|h| h.0.to_string()).collect();
-                            let kinds: Vec<String> = filters
-                                .kinds
-                                .iter()
-                                .map(|k| format!("'{}'", chunk_kind_str(*k)))
-                                .collect();
-                            let sql = format!(
-                                "SELECT id FROM chunks WHERE id IN ({}) AND kind IN ({})",
-                                ids.join(","),
-                                kinds.join(",")
-                            );
-                            let mut st = r.prepare(&sql).map_err(db_err)?;
-                            let it = st.query_map([], |x| x.get(0)).map_err(db_err)?;
-                            Some(it.collect::<std::result::Result<_, _>>().map_err(db_err)?)
-                        };
-                        let mut rank = 0;
-                        for (id, cos) in hits {
-                            if cos < min_cos || kinds_ok.as_ref().is_some_and(|s| !s.contains(&id)) {
-                                continue;
-                            }
-                            *fused.entry(id).or_default() += w_vec / (RRF_K + rank as f32 + 1.0);
-                            rank += 1;
-                            if rank >= per_list {
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!(code = ?e.code, "query embedding failed; keyword only");
-                        *self.last_error.lock() = Some(e);
-                        drop(r);
-                        return self.candidates(text, filters, SearchMode::Keyword, per_list, no_cloud_query);
-                    }
+        if let Some(q) = query_vec {
+            let (cond, params) = filter_sql(filters, true);
+            let allow: HashSet<i64> = {
+                let mut st = r
+                    .prepare(&format!(
+                        "SELECT f.fid FROM files f WHERE 1=1{}",
+                        cond.replace("c.kind", "'x'")
+                    ))
+                    .map_err(db_err)?;
+                let it = st
+                    .query_map(params_from_iter(params), |x| x.get(0))
+                    .map_err(db_err)?;
+                it.collect::<std::result::Result<_, _>>().map_err(db_err)?
+            };
+            let nfiles: i64 = r
+                .query_row("SELECT COUNT(*) FROM files", [], |x| x.get(0))
+                .map_err(db_err)?;
+            let allow_opt = if allow.len() as i64 == nfiles {
+                None
+            } else {
+                Some(&allow)
+            };
+            let k = if filters.kinds.is_empty() {
+                per_list
+            } else {
+                per_list * 4
+            };
+            let hits = self.vecs.read().search(&q, k, allow_opt);
+            let kinds_ok: Option<HashSet<i64>> = if filters.kinds.is_empty() {
+                None
+            } else {
+                let ids: Vec<String> = hits.iter().map(|h| h.0.to_string()).collect();
+                let kinds: Vec<String> = filters
+                    .kinds
+                    .iter()
+                    .map(|k| format!("'{}'", chunk_kind_str(*k)))
+                    .collect();
+                let sql = format!(
+                    "SELECT id FROM chunks WHERE id IN ({}) AND kind IN ({})",
+                    ids.join(","),
+                    kinds.join(",")
+                );
+                let mut st = r.prepare(&sql).map_err(db_err)?;
+                let it = st.query_map([], |x| x.get(0)).map_err(db_err)?;
+                Some(it.collect::<std::result::Result<_, _>>().map_err(db_err)?)
+            };
+            let mut rank = 0;
+            for (id, cos) in hits {
+                if cos < min_cos || kinds_ok.as_ref().is_some_and(|s| !s.contains(&id)) {
+                    continue;
+                }
+                *fused.entry(id).or_default() += w_vec / (RRF_K + rank as f32 + 1.0);
+                rank += 1;
+                if rank >= per_list {
+                    break;
                 }
             }
         }

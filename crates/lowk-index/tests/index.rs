@@ -761,3 +761,65 @@ fn all_common_stems_in_a_mid_size_index_are_all_kept() {
     let r = ix.search(&q("договор поставки товара")).unwrap();
     assert!(!r.hits.is_empty());
 }
+
+struct GatedQuery {
+    inner: HashEmbedder,
+    entered: std::sync::mpsc::Sender<()>,
+    gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl lowk_index::Embedder for GatedQuery {
+    fn id(&self) -> &str {
+        "gated"
+    }
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+    fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.inner.embed_docs(texts)
+    }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        let _ = self.entered.send(());
+        let _ = self
+            .gate
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(10));
+        self.inner
+            .embed_docs(&[text.to_string()])
+            .map(|mut v| v.remove(0))
+    }
+}
+
+#[test]
+fn a_slow_query_embedding_does_not_hold_the_search_reader() {
+    let (_d, ix) = tiny_vault();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (open, gate) = std::sync::mpsc::channel();
+    let emb = Arc::new(GatedQuery {
+        inner: HashEmbedder::new(64),
+        entered: entered_tx,
+        gate: std::sync::Mutex::new(gate),
+    });
+    ix.set_embedder(Some(emb), SemanticState::Off).unwrap();
+    while ix.embed_pending(4).unwrap() > 0 {}
+    let slow = {
+        let ix = ix.clone();
+        std::thread::spawn(move || ix.search(&q("бюджет")))
+    };
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    {
+        let ix = ix.clone();
+        std::thread::spawn(move || {
+            let mut kw = q("бюджет");
+            kw.mode = SearchMode::Keyword;
+            let _ = done_tx.send(ix.search(&kw).is_ok());
+        });
+    }
+    let other = done_rx.recv_timeout(std::time::Duration::from_secs(3));
+    open.send(()).unwrap();
+    assert_eq!(other, Ok(true), "another search waited for the embedding");
+    assert!(slow.join().unwrap().is_ok());
+}

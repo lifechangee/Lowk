@@ -9,6 +9,7 @@ pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
 pub const DEFAULT_VAULT_PATH: &str = "~/Documents/Lowk";
 pub const DEFAULT_LLM_MODEL: &str = "deepseek/deepseek-v4.1-flash-1017";
 pub const LEGACY_LLM_MODEL: &str = "deepseek/deepseek-v4.1-flash";
+pub const SUPERSEDED_LLM_MODELS: &[&str] = &[LEGACY_LLM_MODEL];
 pub const DEFAULT_VISION_MODEL: &str = "anthropic/claude-haiku-5.5";
 pub const DEFAULT_OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 pub const DEFAULT_DEEPSEEK_URL: &str = "https://api.deepseek.com/v1";
@@ -359,12 +360,21 @@ pub struct LlmSettings {
     pub default_template: String,
     pub summary_model: String,
     pub pinned_provider: Option<String>,
+    pub pinned_model: Option<String>,
     pub local_base_url: String,
     pub local_model: String,
     pub vision_model: String,
     pub local_vision_model: String,
     pub ask_context_tokens: u32,
 }
+impl LlmSettings {
+    pub fn pin_for(&self, model: &str) -> Option<String> {
+        self.pinned_provider
+            .clone()
+            .filter(|_| self.pinned_model.as_deref().is_none_or(|m| m == model))
+    }
+}
+
 impl Default for LlmSettings {
     fn default() -> Self {
         Self {
@@ -376,6 +386,7 @@ impl Default for LlmSettings {
             default_template: TEMPLATE_BRIEF.into(),
             summary_model: DEFAULT_LLM_MODEL_PINNED.into(),
             pinned_provider: None,
+            pinned_model: None,
             local_base_url: String::new(),
             local_model: String::new(),
             vision_model: DEFAULT_VISION_MODEL.into(),

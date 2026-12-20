@@ -95,6 +95,7 @@ fn request(call: CallId, first: bool, images: Vec<QueuedImage>) -> HintRequest {
         first_turn: first,
         sent_chunk_ids: vec![],
         folder: FolderRef::Unsorted,
+        folder_allows_cloud: true,
         call: Some(call),
         cancelled: Arc::new(AtomicBool::new(false)),
         my_answer: None,
@@ -271,7 +272,7 @@ fn ask_line_for_cancel_and_for_error() {
 }
 
 #[test]
-fn a_screenshot_stays_in_the_history_of_later_asks() {
+fn a_screenshot_is_not_uploaded_again_by_later_asks() {
     let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
     let r = rig("history-image", srv.base_url());
     let call = Ulid::new();
@@ -288,11 +289,12 @@ fn a_screenshot_stays_in_the_history_of_later_asks() {
     let images_in = |i: usize| bodies[i].body.matches("data:image/").count();
     assert_eq!(
         (images_in(0), images_in(1)),
-        (1, 1),
-        "the second request carries the first screenshot again"
+        (1, 0),
+        "the second request no longer carries the first screenshot"
     );
-    assert!(bodies[1].body.len() > bodies[0].body.len());
+    assert!(bodies[1].body.len() < bodies[0].body.len());
+    assert!(bodies[1].body.contains("[screenshot omitted from history]"));
     let l = ask_lines(&all)[0].clone();
-    assert_eq!(num(&l, "history_screenshots"), 1, "{l}");
+    assert_eq!(num(&l, "history_screenshots"), 0, "{l}");
     assert!(l.contains("pool=\"warm\""), "second ask on the same client: {l}");
 }

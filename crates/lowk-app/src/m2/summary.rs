@@ -232,7 +232,7 @@ impl Services {
             provider: s.provider,
             model: s.summary_model.clone(),
             pinned_provider: (s.provider == LlmProvider::Openrouter)
-                .then(|| s.pinned_provider.clone())
+                .then(|| s.pin_for(&s.summary_model))
                 .flatten(),
             key_present: self.env.llm_key(self.settings().llm.provider).is_some(),
         }
@@ -246,7 +246,9 @@ impl Services {
 
     pub fn spawn_provider_probe(self: &Arc<Self>) {
         let s = self.settings().llm;
-        if s.provider != LlmProvider::Openrouter || s.pinned_provider.is_some() || s.model != s.summary_model
+        if s.provider != LlmProvider::Openrouter
+            || s.pin_for(&s.model).is_some()
+            || s.model != s.summary_model
         {
             return;
         }
@@ -263,7 +265,7 @@ impl Services {
                     Ok(r) => {
                         tracing::info!(best = %r.best, ms = t0.elapsed().as_millis() as u64, model = %r.model, "llm provider pinned");
                         let _ = svc.env.settings.patch(SettingsPatch(
-                            serde_json::json!({ "llm": { "pinned_provider": r.best } }),
+                            serde_json::json!({ "llm": { "pinned_provider": r.best, "pinned_model": r.model } }),
                         ));
                     }
                     Err(e) => tracing::warn!(?e, "llm provider probe failed; routing stays unpinned"),

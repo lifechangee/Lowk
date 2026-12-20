@@ -90,7 +90,7 @@
 </SettingRow>
 {#if llm.provider === 'openrouter' || !llm.provider}
   <SettingRow label={tm('summary.settings.pinned')} hint={tm('summary.settings.pinnedHint')}>
-    <TextInput bind:value={pinned} mono label={tm('summary.settings.pinned')} placeholder={tm('summary.settings.pinnedAuto')} onenter={() => prefs.patch({ llm: { pinned_provider: pinned.trim() || null } })} oninput={() => {}} />
+    <TextInput bind:value={pinned} mono label={tm('summary.settings.pinned')} placeholder={tm('summary.settings.pinnedAuto')} onenter={() => prefs.patch({ llm: { pinned_provider: pinned.trim() || null, pinned_model: null } })} oninput={() => {}} />
   </SettingRow>
 {/if}
 <div class="detect" data-testid="local-detect">
