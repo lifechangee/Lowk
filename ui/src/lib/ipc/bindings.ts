@@ -629,6 +629,7 @@ export type LlmSettings = {
 	vision_model?: string,
 	local_vision_model?: string,
 	ask_context_tokens?: number,
+	presend?: boolean,
 };
 
 export type LlmUsage = {

@@ -78,6 +78,17 @@ impl TranscriptBuf {
             .collect()
     }
 
+    pub fn final_prefix(&self, from_seq: u64) -> (Vec<TranscriptLine>, u64) {
+        let open = self.since(from_seq);
+        let upto = open.iter().find(|l| !l.is_final).map_or(self.next_seq, |l| l.seq);
+        let lines = open
+            .into_iter()
+            .take_while(|l| l.seq < upto)
+            .filter(|l| !l.text.trim().is_empty())
+            .collect();
+        (lines, upto)
+    }
+
     pub fn recap(&self, now_s: u32) -> Vec<TranscriptLine> {
         self.last_secs(now_s, 300)
     }
@@ -262,5 +273,21 @@ mod tests {
         }
         assert_eq!(t.since(2).len(), 2);
         assert_eq!(t.since(t.next_seq()).len(), 0);
+    }
+
+    #[test]
+    fn the_early_send_stops_before_the_first_unfinished_line() {
+        let mut t = TranscriptBuf::default();
+        let c = clock();
+        t.apply(&ev(Stream::Me, 1, 0, SttKind::Final, "один"), &c);
+        t.apply(&ev(Stream::System, 2, 1, SttKind::Partial, "дв"), &c);
+        t.apply(&ev(Stream::Me, 3, 2, SttKind::Final, "три"), &c);
+        let (lines, upto) = t.final_prefix(0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(upto, t.since(0)[1].seq);
+        t.apply(&ev(Stream::System, 2, 1, SttKind::Final, "два"), &c);
+        let (lines, upto) = t.final_prefix(upto);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(upto, t.next_seq());
     }
 }

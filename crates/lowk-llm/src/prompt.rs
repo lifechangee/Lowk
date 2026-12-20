@@ -122,6 +122,10 @@ impl PromptBuilder {
         l
     }
 
+    pub fn transcript_message(&self, lines: &[TranscriptLine]) -> String {
+        json!({"role":"user","content":transcript_block(lines)}).to_string()
+    }
+
     pub fn build(&self, input: &BuildInput) -> BuiltTurn {
         let mut sources: Vec<SourceRef> = Vec::new();
         let mut chunk_ids: Vec<String> = Vec::new();
@@ -188,18 +192,7 @@ impl PromptBuilder {
         }
         sizes.context = take(&text, &mut mark);
 
-        if !input.transcript.is_empty() {
-            let since = input.transcript.first().map(|l| l.offset_s).unwrap_or(0);
-            text.push_str(&format!("<transcript since=\"{}\">\n", hms(since)));
-            for l in input.transcript {
-                let who = match l.stream {
-                    Stream::Me => "Me",
-                    Stream::System => "Other",
-                };
-                text.push_str(&format!("[{}] {}: {}\n", hms(l.offset_s), who, esc(&l.text)));
-            }
-            text.push_str("</transcript>\n");
-        }
+        text.push_str(&transcript_block(input.transcript));
         sizes.transcript = take(&text, &mut mark);
         if let Some(t) = input.typed_text.filter(|t| !t.trim().is_empty()) {
             text.push_str(&format!("<typed>\n{}\n</typed>\n", esc(t)));
@@ -233,6 +226,22 @@ impl PromptBuilder {
             sizes,
         }
     }
+}
+
+fn transcript_block(lines: &[TranscriptLine]) -> String {
+    let Some(first) = lines.first() else {
+        return String::new();
+    };
+    let mut text = format!("<transcript since=\"{}\">\n", hms(first.offset_s));
+    for l in lines {
+        let who = match l.stream {
+            Stream::Me => "Me",
+            Stream::System => "Other",
+        };
+        text.push_str(&format!("[{}] {}: {}\n", hms(l.offset_s), who, esc(&l.text)));
+    }
+    text.push_str("</transcript>\n");
+    text
 }
 
 fn cite_number(cites: &mut Vec<DocKey>, s: &SourceRef) -> u32 {

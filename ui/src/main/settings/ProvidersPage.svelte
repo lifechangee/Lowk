@@ -80,6 +80,9 @@
 <SettingRow label={tm('m.reasoning')} hint={tm('m.reasoningHint')}>
   <Toggle checked={llm.reasoning ?? false} label={tm('m.reasoning')} onchange={(v) => prefs.patch({ llm: { reasoning: v } })} />
 </SettingRow>
+<SettingRow label={tm('m.presend')} hint={tm('m.presendHint')}>
+  <Toggle checked={llm.presend ?? true} label={tm('m.presend')} onchange={(v) => prefs.patch({ llm: { presend: v } })} />
+</SettingRow>
 {#if llm.provider === 'openrouter' || !llm.provider}
   <SettingRow label={tm('m.noDataCollection')} hint={tm('m.noDataCollectionHint')}>
     <Toggle checked={llm.data_collection_deny ?? true} label={tm('m.noDataCollection')} onchange={(v) => prefs.patch({ llm: { data_collection_deny: v } })} />

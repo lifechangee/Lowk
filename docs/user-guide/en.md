@@ -138,7 +138,7 @@ Caveats: this is pre-alpha. The embedding-model comparison and Windows timing ar
 
 ## Local-only folders
 
-Mark a folder **local only** and Lowk will never send its content to a cloud model: no answers, summaries or cloud embeddings. If you connected a local LLM (Settings, providers: a local base URL and model for Ollama or LM Studio) it is used instead; otherwise the cloud route is refused and those buttons are disabled with an explanation. The block is enforced in the backend for answers, summaries, retrieval and the cloud embedder. Note that choosing a cloud transcription engine still sends call audio to that engine, so use local transcription for sensitive calls.
+Mark a folder **local only** and Lowk will never send its content to a cloud model: no answers, summaries or cloud embeddings. If you connected a local LLM (Settings, providers: a local base URL and model for Ollama or LM Studio) it is used instead; otherwise the cloud route is refused and those buttons are disabled with an explanation. The block is enforced in the backend for answers, summaries, retrieval and the cloud embedder. While a call is recording, Lowk also sends the transcript to the AI provider in parts every couple of minutes, even without a question, so the first answer comes faster (Settings, providers: "Prepare the AI in advance"). Switch it off to send text only when you ask. Local-only folders are never sent, with this switch on or off. Note that choosing a cloud transcription engine still sends call audio to that engine, so use local transcription for sensitive calls.
 
 ## Stealth limits
 

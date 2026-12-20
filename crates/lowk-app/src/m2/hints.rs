@@ -6,7 +6,7 @@ use lowk_llm::{
     compact_ledger, BuildInput, ChatClient, ChatLedger, ChatOptions, CompactNeed, CompactPlan, CompactPolicy,
     ImagePart, OpenAiClient, PromptBuilder,
 };
-use lowk_session::{HintGenerator, HintOutcome, HintRequest, Preflight};
+use lowk_session::{HintGenerator, HintOutcome, HintRequest, Preflight, PresendRequest};
 use lowk_store::Vault;
 use lowk_types::*;
 use parking_lot::{Mutex, RwLock};
@@ -18,6 +18,7 @@ const WINDOW_CLOUD: usize = 128_000;
 const WINDOW_CLAUDE: usize = 200_000;
 const WINDOW_LOCAL: usize = 16_384;
 const ANSWER_RESERVE: usize = 1_024;
+const PRESEND_MIN_TOKENS: usize = 300;
 
 fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
     let window = if s.ask_context_tokens > 0 {
@@ -169,6 +170,91 @@ impl LlmHints {
 }
 
 impl LlmHints {
+    fn presend_inner(&self, req: &PresendRequest, commit: &dyn Fn() -> bool) -> Result<bool> {
+        let strict = match self.vault.read().as_ref() {
+            Some(v) => folder_allows_cloud(v, &req.folder),
+            None => req.folder == FolderRef::Unsorted,
+        };
+        if !strict {
+            return Ok(false);
+        }
+        let settings = self.env.settings.get();
+        let mut route = self.route_for(true, Some(req.call))?;
+        if !route.cloud || route.cfg.api_key.is_none() {
+            return Ok(false);
+        }
+        route.cfg.set_reasoning(false);
+        let chars: usize = req.lines.iter().map(|l| l.text.chars().count()).sum();
+        if lowk_llm::estimate_text_tokens(chars) < PRESEND_MIN_TOKENS {
+            return Ok(false);
+        }
+        let builder = PromptBuilder::new(&route.cfg.model);
+        let base = {
+            let g = self.conv.lock();
+            match g.as_ref() {
+                Some(c) if c.call == Some(req.call) && c.model == route.cfg.model => Some(c.clone()),
+                _ => None,
+            }
+        };
+        let base_len = base.as_ref().map(|c| c.ledger.len());
+        let mut conv = base.unwrap_or_else(|| CallConv {
+            call: Some(req.call),
+            model: route.cfg.model.clone(),
+            ledger: builder.new_ledger(),
+        });
+        let message = builder.transcript_message(&req.lines);
+        if policy_for(&settings.llm, &route).need(&conv.ledger, &message) != CompactNeed::None {
+            return Ok(false);
+        }
+        conv.ledger.append(message);
+        let opts = ChatOptions {
+            max_tokens: Some(1),
+            temperature: None,
+            session_id: route.cfg.session_id.clone(),
+        };
+        let client = self.client_for(&route.cfg);
+        let (res, timing) = client.complete_timed("presend", 0, &conv.ledger, &opts, &mut |_| {}, &|| {
+            !req.cancelled.load(Ordering::SeqCst)
+        });
+        let (prompt, cached) = res
+            .as_ref()
+            .ok()
+            .and_then(|o| o.usage.as_ref())
+            .map_or((0, 0), |u| (u.prompt_tokens, u.cached_tokens));
+        let log = |outcome: &str| {
+            tracing::info!(
+                tokens = lowk_llm::estimate_text_tokens(chars),
+                prompt_tokens = prompt,
+                cached_tokens = cached,
+                ms = timing.total_ms,
+                outcome,
+                "early send"
+            )
+        };
+        if let Err(e) = res {
+            log(if e.code == ErrorCode::LlmCancelled {
+                "cancelled"
+            } else {
+                "failed"
+            });
+            return Err(e);
+        }
+        let mut g = self.conv.lock();
+        let unchanged = match (g.as_ref(), base_len) {
+            (Some(c), Some(n)) => c.call == conv.call && c.model == conv.model && c.ledger.len() == n,
+            (None, None) => true,
+            (Some(c), None) => c.call != conv.call,
+            (None, Some(_)) => false,
+        };
+        if !unchanged || !commit() {
+            log("discarded");
+            return Ok(false);
+        }
+        *g = Some(conv);
+        log("ok");
+        Ok(true)
+    }
+
     fn generate_inner(
         &self,
         req: &HintRequest,
@@ -208,13 +294,19 @@ impl LlmHints {
         let mut conv = {
             let g = self.conv.lock();
             match g.as_ref() {
-                Some(c)
-                    if req.template_id != "recap"
-                        && !req.first_turn
-                        && c.call == req.call
-                        && c.model == route.cfg.model =>
-                {
+                Some(c) if req.template_id != "recap" && c.call == req.call && c.model == route.cfg.model => {
                     c.clone()
+                }
+                Some(c) if req.template_id != "recap" && req.first_turn && c.call == req.call => {
+                    let mut ledger = builder.new_ledger();
+                    for m in &c.ledger.messages()[1..] {
+                        ledger.append(m.clone());
+                    }
+                    CallConv {
+                        call: req.call,
+                        model: route.cfg.model.clone(),
+                        ledger,
+                    }
                 }
                 _ => CallConv {
                     call: req.call,
@@ -400,6 +492,10 @@ impl HintGenerator for LlmHints {
         if route.cloud && route.cfg.api_key.is_some() {
             let _ = self.client_for(&route.cfg).warm();
         }
+    }
+
+    fn presend(&self, req: &PresendRequest, commit: &dyn Fn() -> bool) -> Result<bool> {
+        self.presend_inner(req, commit)
     }
 
     fn generate_ex(
@@ -889,5 +985,146 @@ mod tests {
         );
         assert!(!r.hints.folder_allows_cloud(&f));
         assert!(r.hints.folder_allows_cloud(&FolderRef::Unsorted));
+    }
+
+    fn lines(from: u64, n: u64) -> Vec<TranscriptLine> {
+        (from..from + n)
+            .map(|i| TranscriptLine {
+                seq: i,
+                stream: if i % 2 == 0 { Stream::Me } else { Stream::System },
+                offset_s: i as u32,
+                text: format!("реплика номер {i} {}", "слово ".repeat(40)),
+                is_final: true,
+            })
+            .collect()
+    }
+
+    fn early(call: CallId, folder: FolderRef, l: Vec<TranscriptLine>) -> PresendRequest {
+        PresendRequest {
+            call,
+            folder,
+            lines: l,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn early_requests(srv: &MockServer) -> Vec<serde_json::Value> {
+        srv.chat_requests().iter().map(|r| r.json()).collect()
+    }
+
+    #[test]
+    fn the_ask_after_an_early_send_continues_the_same_prefix_and_never_stores_the_one_token_reply() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["X"]));
+        let r = rig("early", srv.base_url());
+        let call = Ulid::new();
+        assert!(r
+            .hints
+            .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
+            .unwrap());
+        assert!(r
+            .hints
+            .presend(&early(call, FolderRef::Unsorted, lines(6, 6)), &|| true)
+            .unwrap());
+        let mut ask = request(FolderRef::Unsorted, vec![]);
+        ask.call = Some(call);
+        ask.delta = lines(12, 1);
+        run(&r, &ask).unwrap();
+        let reqs = early_requests(&srv);
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0]["max_tokens"], 1);
+        assert_eq!(reqs[1]["max_tokens"], 1);
+        let (p0, p1, a) = (
+            reqs[0]["messages"].as_array().unwrap(),
+            reqs[1]["messages"].as_array().unwrap(),
+            reqs[2]["messages"].as_array().unwrap(),
+        );
+        assert_eq!((p0.len(), p1.len(), a.len()), (2, 3, 4));
+        assert_eq!(p0[..], p1[..p0.len()]);
+        assert_eq!(
+            p1[..],
+            a[..p1.len()],
+            "byte-identical prefix up to the early-sent part"
+        );
+        let text = a[3]["content"].as_str().unwrap();
+        assert!(
+            text.contains("номер 12 ") && !text.contains("номер 11 "),
+            "only the tail is sent"
+        );
+        assert!(
+            a.iter().all(|m| m["role"] != "assistant"),
+            "the 1-token reply is not kept"
+        );
+        assert!(a[1]["content"].as_str().unwrap().contains("номер 0 "));
+    }
+
+    #[test]
+    fn an_early_send_never_reaches_the_cloud_for_a_local_only_folder_or_without_a_key() {
+        let cloud = MockServer::start(|_, _| Reply::answer(&["X"]));
+        let r = rig("early-local", cloud.base_url());
+        let f = r
+            .vault
+            .create_folder(NewFolder {
+                title: "secret".into(),
+                allow_cloud: false,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        assert!(!r
+            .hints
+            .presend(&early(Ulid::new(), f, lines(0, 6)), &|| true)
+            .unwrap());
+        let none = MockServer::start(|_, _| Reply::answer(&["X"]));
+        let r = rig_with_key("early-nokey", none.base_url(), None);
+        let res = r
+            .hints
+            .presend(&early(Ulid::new(), FolderRef::Unsorted, lines(0, 6)), &|| true);
+        assert!(!res.unwrap_or(false));
+        assert!(cloud.requests().is_empty() && none.requests().is_empty());
+    }
+
+    #[test]
+    fn a_small_part_is_held_back_and_a_refused_commit_leaves_the_conversation_untouched() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["X"]));
+        let r = rig("early-small", srv.base_url());
+        let call = Ulid::new();
+        assert!(!r
+            .hints
+            .presend(
+                &early(call, FolderRef::Unsorted, lines(0, 1)[..1].to_vec()),
+                &|| true
+            )
+            .unwrap());
+        assert!(
+            srv.chat_requests().is_empty(),
+            "too little text to be worth a request"
+        );
+        assert!(!r
+            .hints
+            .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| false)
+            .unwrap());
+        let mut ask = request(FolderRef::Unsorted, vec![]);
+        ask.call = Some(call);
+        ask.delta = lines(0, 6);
+        run(&r, &ask).unwrap();
+        let a = early_requests(&srv).pop().unwrap();
+        assert_eq!(
+            a["messages"].as_array().unwrap().len(),
+            2,
+            "the refused part is not in the history"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_early_send_fails_without_touching_the_conversation() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["X"]));
+        let r = rig("early-cancel", srv.base_url());
+        let req = early(Ulid::new(), FolderRef::Unsorted, lines(0, 6));
+        req.cancelled.store(true, Ordering::SeqCst);
+        assert_eq!(
+            r.hints.presend(&req, &|| true).unwrap_err().code,
+            ErrorCode::LlmCancelled
+        );
+        assert!(r.hints.conv.lock().is_none());
     }
 }
