@@ -325,22 +325,31 @@ impl LlmHints {
             let mut parts = Vec::new();
             let mut sent = Vec::new();
             for (n, im) in req.images.iter().enumerate() {
-                let p = prep::prepare(&im.png, edge)?;
+                let p = if edge == prep::SEND_EDGE {
+                    im.send.clone()
+                } else {
+                    let p = prep::prepare(&im.png, edge)?;
+                    SentImage {
+                        id: im.id,
+                        ext: p.ext,
+                        bytes: Arc::new(p.bytes),
+                        width: p.width,
+                        height: p.height,
+                    }
+                };
                 parts.push(ImagePart {
                     caption: format!(
                         "screenshot {}{}",
                         n + 1,
                         if im.primary { " (primary monitor)" } else { "" }
                     ),
-                    data_url: p.data_url(),
+                    data_url: format!(
+                        "data:{};base64,{}",
+                        if p.ext == "png" { "image/png" } else { "image/jpeg" },
+                        lowk_capture::base64(&p.bytes)
+                    ),
                 });
-                sent.push(SentImage {
-                    id: im.id,
-                    ext: p.ext,
-                    bytes: Arc::new(p.bytes),
-                    width: p.width,
-                    height: p.height,
-                });
+                sent.push(p);
             }
             image_ms.set(image_ms.get() + t_img.elapsed().as_millis() as u64);
             let t_build = Instant::now();
@@ -573,6 +582,17 @@ mod tests {
         }
     }
 
+    fn sent_of(px: &[u8], w: u32, h: u32, id: u64) -> SentImage {
+        let p = lowk_capture::prep::prepare_rgba(px, w, h, prep::SEND_EDGE).unwrap();
+        SentImage {
+            id,
+            ext: p.ext,
+            bytes: Arc::new(p.bytes),
+            width: p.width,
+            height: p.height,
+        }
+    }
+
     fn shot(id: u64) -> QueuedImage {
         let (w, h) = (2000u32, 1000u32);
         let mut px = Vec::with_capacity((w * h * 4) as usize);
@@ -588,6 +608,7 @@ mod tests {
             width: w,
             height: h,
             png: Arc::new(lowk_capture::encode_png(&px, w, h).unwrap()),
+            send: sent_of(&px, w, h, id),
         }
     }
 
@@ -652,6 +673,18 @@ mod tests {
             .unwrap()
             .contains("Какой ответ на тест?"));
         assert!(j["messages"][0]["content"].is_string() || j["messages"][0]["content"][0]["type"] == "text");
+    }
+
+    #[test]
+    fn first_build_uses_the_precomputed_image_without_decoding_the_png() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["42"]));
+        let r = rig("pre", srv.base_url());
+        let mut im = shot(1);
+        im.png = Arc::new(vec![0, 1, 2]);
+        let out = run(&r, &request(FolderRef::Unsorted, vec![im.clone()])).unwrap();
+        assert_eq!(out.images[0].bytes, im.send.bytes);
+        let j = srv.chat_requests()[0].json();
+        assert_eq!(image_parts(&j).len(), 1);
     }
 
     #[test]

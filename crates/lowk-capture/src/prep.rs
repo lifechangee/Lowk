@@ -40,6 +40,16 @@ pub fn target_size(w: u32, h: u32, long_edge: u32) -> (u32, u32) {
 
 pub fn prepare(png: &[u8], long_edge: u32) -> Result<Prepared> {
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| bad("decode", e))?;
+    finish(img, long_edge)
+}
+
+pub fn prepare_rgba(rgba: &[u8], width: u32, height: u32, long_edge: u32) -> Result<Prepared> {
+    let img = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| bad("pixels", "size mismatch"))?;
+    finish(DynamicImage::ImageRgba8(img), long_edge)
+}
+
+fn finish(img: DynamicImage, long_edge: u32) -> Result<Prepared> {
     let (w, h) = target_size(img.width(), img.height(), long_edge);
     let img = if (w, h) == (img.width(), img.height()) {
         img
@@ -90,6 +100,30 @@ mod tests {
             }
         }
         crate::encode_png(&px, w, h).unwrap()
+    }
+
+    #[test]
+    fn raw_pixels_prepare_like_the_png_of_the_same_pixels() {
+        for (w, h, noisy) in [(2000u32, 1000u32, false), (900, 600, true), (500, 300, false)] {
+            let mut px = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    px.extend_from_slice(&if noisy {
+                        let v = (x.wrapping_mul(2654435761u32) ^ y.wrapping_mul(40503)) as u8;
+                        [v, v.wrapping_mul(3), v.wrapping_add(90), 255]
+                    } else if x % 40 < 20 {
+                        [255, 255, 255, 255]
+                    } else {
+                        [20, 20, 20, 255]
+                    });
+                }
+            }
+            let png = crate::encode_png(&px, w, h).unwrap();
+            let a = prepare(&png, SEND_EDGE).unwrap();
+            let b = prepare_rgba(&px, w, h, SEND_EDGE).unwrap();
+            assert_eq!((a.ext, a.width, a.height), (b.ext, b.width, b.height));
+            assert_eq!(a.bytes, b.bytes);
+        }
     }
 
     #[test]

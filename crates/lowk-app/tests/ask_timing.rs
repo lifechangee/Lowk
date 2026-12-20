@@ -125,6 +125,16 @@ fn shot(id: u64) -> QueuedImage {
         width: w,
         height: h,
         png: Arc::new(lowk_capture::encode_png(&px, w, h).unwrap()),
+        send: {
+            let p = lowk_capture::prep::prepare_rgba(&px, w, h, lowk_capture::prep::SEND_EDGE).unwrap();
+            SentImage {
+                id,
+                ext: p.ext,
+                bytes: Arc::new(p.bytes),
+                width: p.width,
+                height: p.height,
+            }
+        },
     }
 }
 
