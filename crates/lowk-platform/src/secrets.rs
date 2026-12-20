@@ -178,9 +178,40 @@ fn profile_secrets(isolated: bool) -> Secrets {
     Secrets::new(Box::new(Keyring), cfg!(windows))
 }
 
+#[cfg(feature = "qa")]
+fn test_key(file: &std::path::Path, name: &str) -> Option<String> {
+    let text = Zeroizing::new(std::fs::read_to_string(file).ok()?);
+    text.lines().find_map(|l| {
+        let v = l
+            .trim()
+            .trim_start_matches("export ")
+            .trim()
+            .strip_prefix(name)?
+            .strip_prefix('=')?;
+        let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+        (!v.is_empty()).then(|| v.to_owned())
+    })
+}
+
 fn global() -> &'static Secrets {
     static G: OnceLock<Secrets> = OnceLock::new();
-    G.get_or_init(|| profile_secrets(std::env::var_os("LOWK_DATA_DIR").is_some()))
+    G.get_or_init(|| {
+        let isolated = std::env::var_os("LOWK_DATA_DIR").is_some();
+        let secrets = profile_secrets(isolated);
+        #[cfg(feature = "qa")]
+        if isolated {
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+            if let Some(key) = home.and_then(|h| {
+                test_key(
+                    &std::path::Path::new(&h).join(".lowk-test-keys"),
+                    "OPENROUTER_API_KEY",
+                )
+            }) {
+                let _ = secrets.set("openrouter", &key);
+            }
+        }
+        secrets
+    })
 }
 
 pub fn cached_values() -> Vec<String> {
@@ -215,6 +246,19 @@ pub fn delete(provider: &str) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(feature = "qa")]
+    #[test]
+    fn a_test_key_file_line_is_read_by_name_only() {
+        let dir = std::env::temp_dir().join(format!("lowk-test-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("keys");
+        std::fs::write(&f, "OTHER_KEY=x\nexport OPENROUTER_API_KEY=\"sk-or-fake\"\n").unwrap();
+        assert_eq!(test_key(&f, "OPENROUTER_API_KEY").as_deref(), Some("sk-or-fake"));
+        assert_eq!(test_key(&f, "OPENROUTER"), None);
+        assert_eq!(test_key(&dir.join("missing"), "OPENROUTER_API_KEY"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[cfg(feature = "qa")]
     #[test]
