@@ -143,6 +143,7 @@ impl Corrector for WhisperCorrector {
         if !self.spec.exe.exists() {
             return Err(AppError::new(ErrorCode::NotFound).with_detail("lowk-stt-worker"));
         }
+        self.c.cancel.store(false, Ordering::SeqCst);
         let (tx, rx) = sync_channel(MAX_PENDING + 2);
         let spec = self.spec.clone();
         let c = self.c.clone();
@@ -566,8 +567,11 @@ mod tests {
         let t0 = Instant::now();
         c.stop(grace);
         let took = t0.elapsed();
-        std::fs::remove_dir_all(&dir).unwrap();
         assert!(took < grace + Duration::from_secs(2), "stop took {took:?}");
+        c.start().unwrap();
+        assert!(!c.c.cancel.load(Ordering::SeqCst), "the next call must not inherit the cancel");
+        c.stop(Duration::ZERO);
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(c.pending(), 0);
         assert_eq!(sink.0.load(Ordering::SeqCst), 0);
     }
