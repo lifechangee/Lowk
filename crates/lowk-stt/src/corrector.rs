@@ -4,7 +4,7 @@ use crate::sidecar::{
 };
 use lowk_types::*;
 use std::io::{BufRead, BufReader, Write};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ pub const BUSY_BACKLOG_MS: u32 = 1000;
 const MIN_AUDIO_MS: usize = 700;
 const MAX_AUDIO_MS: usize = 29_000;
 const JOB_TIMEOUT: Duration = Duration::from_secs(30);
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug)]
 pub struct CorrectionJob {
@@ -101,6 +102,7 @@ struct Counters {
     corrected: AtomicU32,
     skipped: AtomicU32,
     pending: AtomicUsize,
+    cancel: AtomicBool,
     lag: Window,
 }
 
@@ -187,6 +189,7 @@ impl Corrector for WhisperCorrector {
         while self.pending() > 0 && t0.elapsed() < wait {
             std::thread::sleep(Duration::from_millis(20));
         }
+        self.c.cancel.store(true, Ordering::SeqCst);
         if let Some(r) = self.run.lock().unwrap().take() {
             let _ = r.tx.try_send(None);
             drop(r.tx);
@@ -211,18 +214,25 @@ pub(crate) struct Reply {
 
 fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
     let mut next_id = 0u64;
+    let mut abandoned = 0u32;
     let mut conn: Option<(std::process::Child, std::process::ChildStdin, Receiver<Reply>)> = None;
     loop {
         let q = match rx.recv() {
             Ok(Some(q)) => q,
             _ => break,
         };
+        if c.cancel.load(Ordering::SeqCst) {
+            abandoned += 1;
+            c.pending.fetch_sub(1, Ordering::SeqCst);
+            q.sink.done(q.job.stream, q.job.utt, None);
+            continue;
+        }
         let finish = |q: &Queued, ev: Option<SttEvent>| {
             c.pending.fetch_sub(1, Ordering::SeqCst);
             q.sink.done(q.job.stream, q.job.utt, ev);
         };
         if conn.is_none() {
-            match connect(&spec) {
+            match connect(&spec, &c.cancel) {
                 Some(x) => conn = Some(x),
                 None => {
                     c.skipped.fetch_add(1, Ordering::Relaxed);
@@ -242,19 +252,25 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         let mut reply = None;
         if stdin.write_all(&frame_bytes(KIND_UTTERANCE, &p)).is_ok() {
             let t0 = Instant::now();
-            loop {
-                match replies.recv_timeout(JOB_TIMEOUT.saturating_sub(t0.elapsed())) {
+            while !c.cancel.load(Ordering::SeqCst) {
+                let left = JOB_TIMEOUT.saturating_sub(t0.elapsed()).min(CANCEL_POLL);
+                match replies.recv_timeout(left) {
                     Ok(r) if r.id == next_id => {
                         reply = Some(r);
                         break;
                     }
                     Ok(_) => {}
-                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) if t0.elapsed() < JOB_TIMEOUT => {}
+                    Err(_) => break,
                 }
             }
         }
         let Some(r) = reply else {
-            tracing::warn!("correction worker failed or timed out; restarting it");
+            if c.cancel.load(Ordering::SeqCst) {
+                abandoned += 1;
+            } else {
+                tracing::warn!("correction worker failed or timed out; restarting it");
+            }
             let _ = child.kill();
             let _ = child.wait();
             conn = None;
@@ -296,14 +312,18 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         let _ = child.wait();
     }
     while let Ok(Some(q)) = rx.try_recv() {
+        abandoned += 1;
         c.pending.fetch_sub(1, Ordering::SeqCst);
         q.sink.done(q.job.stream, q.job.utt, None);
+    }
+    if abandoned > 0 {
+        tracing::info!(abandoned, "background corrections abandoned at call stop");
     }
 }
 
 pub(crate) type Conn = (std::process::Child, std::process::ChildStdin, Receiver<Reply>);
 
-pub(crate) fn connect(spec: &SidecarSpec) -> Option<Conn> {
+pub(crate) fn connect(spec: &SidecarSpec, cancel: &AtomicBool) -> Option<Conn> {
     let mut child = spawn_worker(spec).ok()?;
     drain_stderr(&mut child, "correct");
     let stdin = child.stdin.take()?;
@@ -330,7 +350,16 @@ pub(crate) fn connect(spec: &SidecarSpec) -> Option<Conn> {
             }
         }
     });
-    if ready_rx.recv_timeout(Duration::from_secs(90)).is_err() {
+    let t0 = Instant::now();
+    let ready = loop {
+        match ready_rx.recv_timeout(CANCEL_POLL) {
+            Ok(()) => break true,
+            Err(RecvTimeoutError::Timeout)
+                if t0.elapsed() < Duration::from_secs(90) && !cancel.load(Ordering::SeqCst) => {}
+            Err(_) => break false,
+        }
+    };
+    if !ready {
         let _ = child.kill();
         let _ = child.wait();
         return None;
@@ -493,5 +522,53 @@ mod tests {
             accept_correction("dawaj obsudim wasze cele", "Dawaj obsudim waszą cele", &[]).as_deref(),
             Some("Dawaj obsudim waszą cele")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_abandons_queued_jobs_and_a_silent_worker_within_the_grace() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Sink(AtomicU32);
+        impl CorrectionSink for Sink {
+            fn done(&self, _: Stream, _: UttId, result: Option<SttEvent>) {
+                if result.is_some() {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("lowk-silent-worker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("worker.sh");
+        std::fs::write(&exe, "#!/bin/sh\necho '{\"ev\":\"ready\"}'\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = WhisperCorrector::new(SidecarSpec {
+            exe,
+            args: vec![],
+            nice: 0,
+        });
+        c.start().unwrap();
+        let sink = Arc::new(Sink(AtomicU32::new(0)));
+        for utt in 0..MAX_PENDING as u64 {
+            let job = CorrectionJob {
+                stream: Stream::Me,
+                utt,
+                rev: 1,
+                t_start_ns: 0,
+                t_audio_end_ns: 1,
+                pcm: vec![0.0; 32000],
+                original: "привет как дела у вас".into(),
+                lang: None,
+                allowed: vec![],
+            };
+            assert!(c.submit(job, sink.clone(), 0));
+        }
+        let grace = Duration::from_millis(300);
+        let t0 = Instant::now();
+        c.stop(grace);
+        let took = t0.elapsed();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(took < grace + Duration::from_secs(2), "stop took {took:?}");
+        assert_eq!(c.pending(), 0);
+        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
     }
 }
