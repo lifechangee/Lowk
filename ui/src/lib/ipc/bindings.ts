@@ -358,6 +358,7 @@ export type DataDirInfo = {
 	moving: MoveProgress | null,
 	error: string | null,
 	leftover: string | null,
+	missing: string | null,
 };
 
 export type DeviceInfo = {

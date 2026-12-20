@@ -48,7 +48,7 @@ Rules: real-time callbacks only copy into rings (no allocation, no locks); all w
 
 - The vault of `.md` files is the source of truth (Obsidian-compatible: frontmatter, speaker lines, callouts). `.lowk/index.db` is a rebuildable cache.
 - Live calls are journaled to JSONL (finals are appended at once, with a sync at most every ~2 s and a heartbeat that keeps the real length through silence) and materialized to `.md` atomically, so a crash loses at most a few seconds; a call finished after a crash is announced once on the next start. New call file names use local time.
-- Settings are `settings.toml` in the app data directory (macOS `~/Library/Application Support/Lowk`, Windows `%APPDATA%\Lowk`), with defaults for every key and schema migration. Large data (models, engines, logs) lives in the data root: on Windows `<install dir>\data` when writable, else `%LOCALAPPDATA%\Lowk`; on macOS the app data directory (`crates/lowk-platform/src/dirs.rs`). Network access honours a system or manual proxy (`lowk-platform`, Settings, Network).
+- Settings are `settings.toml` in the app data directory (macOS `~/Library/Application Support/Lowk`, Windows `%APPDATA%\Lowk`), with defaults for every key and schema migration. Large data (models, engines, logs) lives in the data root: on Windows `%LOCALAPPDATA%\Lowk` (an existing pointer in `data-root.txt` is kept; if its folder has vanished the app uses the default meanwhile and warns in Settings → Storage); on macOS the app data directory (`crates/lowk-platform/src/dirs.rs`). Network access honours a system or manual proxy (`lowk-platform`, Settings, Network).
 
 ## Platform backends
 

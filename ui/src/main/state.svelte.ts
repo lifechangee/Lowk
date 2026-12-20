@@ -369,6 +369,7 @@ export function attachEvents(): void {
     const code = e.code ?? 'stt_engine';
     ui.notify(tm(`error.${code}` as Key));
   });
+  void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);
   void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key)));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });

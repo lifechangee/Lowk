@@ -309,6 +309,21 @@ mod tests {
     }
 
     #[test]
+    fn first_run_keeps_an_existing_pointer_even_when_its_folder_is_gone() {
+        let t = tempfile::tempdir().unwrap();
+        let (app, old_root, default) = (
+            t.path().join("app"),
+            t.path().join("gone/data"),
+            t.path().join("local"),
+        );
+        crate::dirs::write_pointer(&app, &old_root).unwrap();
+        let (r, got) = first_run(&app, &default, &mut |_, _| {});
+        assert_eq!((r, got), (FirstRun::Configured, old_root.clone()));
+        assert_eq!(crate::dirs::read_pointer(&app), Some(old_root));
+        assert!(!default.exists());
+    }
+
+    #[test]
     fn first_run_fresh_install_persists_default() {
         let t = tempfile::tempdir().unwrap();
         let (app, root) = (t.path().join("app"), t.path().join("root"));

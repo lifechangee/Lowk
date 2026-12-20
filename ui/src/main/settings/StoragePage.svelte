@@ -58,6 +58,7 @@
     <p class="note" data-testid="data-dir-moving">{tm('m.dataDirMoving', { done: dd.moving.done_mb, total: dd.moving.total_mb })}</p>
     <progress max={Math.max(dd.moving.total_mb, 1)} value={dd.moving.done_mb}></progress>
   {/if}
+  {#if dd.missing}<p class="note" data-testid="data-dir-missing">{tm('m.dataDirMissing', { path: dd.missing })}</p>{/if}
   {#if dd.leftover}<p class="note">{tm('m.dataDirLeftover', { paths: dd.leftover })}</p>{/if}
 {/if}
 <SettingRow label={tm('m.logs')} hint={tm('m.logsHint')}>

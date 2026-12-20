@@ -187,6 +187,7 @@ export const m = {
   'm.dataDirMoved': 'Models folder changed',
   'm.dataDirDefault': 'Reset to default',
   'm.dataDirFailed': 'Could not move the models, everything stays where it was: {error}',
+  'm.dataDirMissing': 'The data folder ({path}) was not found, so models and logs now use the default folder and models will have to be downloaded again. If you restored the folder, restart Lowk, or pick a new location with Change.',
   'm.dataDirLeftover': 'Old files could not be deleted (a running process holds them): {paths}. Delete them manually after a restart.',
   'm.screenshotPreview': 'Screenshot',
   'm.screenshot': 'screenshot',
