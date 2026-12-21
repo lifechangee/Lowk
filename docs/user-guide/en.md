@@ -2,7 +2,7 @@
 
 [Русская версия](ru.md) · [Back to README](../../README.md)
 
-Lowk is **pre-alpha**. This guide describes what is built on macOS. Windows release builds are experimental ([docs/release.md](../release.md)) and not verified on real hardware. Anything marked "planned" does not exist yet.
+Lowk is **pre-alpha**. This guide describes what is built on macOS. Windows release builds are experimental ([docs/release.md](../release.md)). Anything marked "planned" does not exist yet.
 
 ## Contents
 
