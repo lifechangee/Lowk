@@ -116,6 +116,7 @@ fn open_main_inner(app: &AppHandle) -> Result<()> {
         .visible(false)
         .build()
         .map_err(err)?;
+    fit_to_work_area(&w);
     if let Some(st) = app.try_state::<Shared>() {
         if let Ok(stealth) = st.stealth() {
             let hide = st.settings.get().stealth.hide_main;
@@ -128,6 +129,37 @@ fn open_main_inner(app: &AppHandle) -> Result<()> {
     let _ = w.show();
     let _ = w.set_focus();
     Ok(())
+}
+
+type Rect = (i32, i32, u32, u32);
+
+fn clamp_to_area(outer: Rect, area: Rect) -> Rect {
+    let w = outer.2.min(area.2);
+    let h = outer.3.min(area.3);
+    let x = outer.0.clamp(area.0, area.0 + (area.2 - w) as i32);
+    let y = outer.1.clamp(area.1, area.1 + (area.3 - h) as i32);
+    (x, y, w, h)
+}
+
+fn fit_to_work_area(w: &WebviewWindow) {
+    let (Ok(Some(monitor)), Ok(pos), Ok(outer), Ok(inner)) = (
+        w.current_monitor(),
+        w.outer_position(),
+        w.outer_size(),
+        w.inner_size(),
+    ) else {
+        return;
+    };
+    let a = monitor.work_area();
+    let area = (a.position.x, a.position.y, a.size.width, a.size.height);
+    let before = (pos.x, pos.y, outer.width, outer.height);
+    let after = clamp_to_area(before, area);
+    if after == before {
+        return;
+    }
+    let chrome = (outer.width - inner.width, outer.height - inner.height);
+    let _ = w.set_size(tauri::PhysicalSize::new(after.2 - chrome.0, after.3 - chrome.1));
+    let _ = w.set_position(tauri::PhysicalPosition::new(after.0, after.1));
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
@@ -193,5 +225,35 @@ fn forward_to_stealth(app: &AppHandle, label: &str, event: &WindowEvent) {
     }
     if label == OVERLAY || label == MAIN || label == PILL {
         s.on_window_event(label, kind);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_to_area;
+
+    const AREA: (i32, i32, u32, u32) = (0, 0, 1520, 738);
+
+    #[test]
+    fn a_window_that_fits_is_left_alone() {
+        assert_eq!(clamp_to_area((100, 30, 1100, 700), AREA), (100, 30, 1100, 700));
+    }
+
+    #[test]
+    fn a_window_taller_than_the_work_area_is_shrunk_and_moved_up() {
+        assert_eq!(clamp_to_area((200, 40, 1100, 759), AREA), (200, 0, 1100, 738));
+    }
+
+    #[test]
+    fn a_window_past_the_edge_is_pulled_back_in() {
+        assert_eq!(clamp_to_area((1000, 600, 1100, 720), AREA), (420, 18, 1100, 720));
+    }
+
+    #[test]
+    fn a_work_area_offset_from_the_origin_is_respected() {
+        assert_eq!(
+            clamp_to_area((-900, 0, 800, 600), (-1920, 25, 1920, 1055)),
+            (-900, 25, 800, 600)
+        );
     }
 }

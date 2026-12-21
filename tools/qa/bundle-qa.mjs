@@ -254,6 +254,7 @@ if (has('--silent')) {
 }
 run('pkill', ['-f', EXE_RE]);
 await sleep(1000);
+run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', APP]);
 rmSync(work, { recursive: true, force: true });
 summary();
 restore();
