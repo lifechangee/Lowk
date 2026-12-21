@@ -38,7 +38,6 @@ First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with 
 
 ### Known limitations
 - Installers are not signed or notarized (see the README for the Gatekeeper and SmartScreen steps).
-- Windows has not been verified on real hardware yet.
 - No speaker diarization, vault encryption or sync.
 
 [Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.0...HEAD
