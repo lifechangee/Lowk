@@ -4,7 +4,7 @@
 # Build: `cargo build --release --manifest-path workers/lowk-stt-worker/Cargo.toml`
 [package]
 name = "lowk-stt-worker"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "AGPL-3.0-or-later"
