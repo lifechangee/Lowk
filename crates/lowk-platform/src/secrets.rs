@@ -65,12 +65,12 @@ impl SecretBackend for Keyring {
 }
 
 fn map_err(e: keyring::Error) -> AppError {
+    if matches!(e, keyring::Error::NoEntry) {
+        tracing::debug!("keychain has no entry for this provider");
+        return AppError::new(ErrorCode::ApiKeyMissing);
+    }
     tracing::warn!(error = %e, "keychain operation failed");
-    let code = match e {
-        keyring::Error::NoEntry => ErrorCode::ApiKeyMissing,
-        _ => ErrorCode::SecretStore,
-    };
-    AppError::new(code)
+    AppError::new(ErrorCode::SecretStore)
 }
 
 pub fn clean_key(raw: &str) -> Result<String> {
@@ -246,6 +246,11 @@ pub fn delete(provider: &str) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_missing_credential_maps_to_api_key_missing() {
+        assert_eq!(map_err(keyring::Error::NoEntry).code, ErrorCode::ApiKeyMissing);
+    }
 
     #[cfg(feature = "qa")]
     #[test]

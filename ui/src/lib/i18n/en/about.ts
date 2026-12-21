@@ -19,7 +19,7 @@ export const about = {
   'about.net.models': 'Model downloads. When you install a speech or search engine, the file is fetched from Hugging Face and verified by checksum. Only the file request is sent.',
   'about.net.cloud': 'Cloud services you choose yourself, with your own key: OpenRouter or DeepSeek for answers and summaries, Soniox or Deepgram for cloud speech recognition. Only the data of the feature you use is sent, and nothing leaves a local-only folder.',
   'about.net.local': 'A local server on your computer (Ollama, LM Studio, llama.cpp) is called on localhost and sends nothing further.',
-  'about.net.updates': 'Update checks. They are not active yet. When they arrive they will ask only for the latest version number, without any of your data.',
+  'about.net.updates': 'Update checks. Once a day Lowk asks GitHub (releases/latest/download/latest.json) for the latest version number, without any of your data. You can turn this off in Settings, General, Updates.',
   'about.diag': 'Diagnostics',
   'about.diagHint': 'An archive for troubleshooting: the lowk.log and lowk.prev.log logs, version and commit, OS version, device summary, engine status and settings. Keys, paths to your folders, templates and note contents are not included.',
   'about.diagSave': 'Save diagnostics',

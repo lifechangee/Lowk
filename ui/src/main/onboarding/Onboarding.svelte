@@ -1,3 +1,8 @@
+<script module lang="ts">
+  export const keySummary = (present: boolean, stored: string, missing: string): string => (present ? stored : missing);
+  export const localEngineLabel = (corrected: boolean): 'settings.stt.localCorrected' | 'settings.stt.local' => (corrected ? 'settings.stt.localCorrected' : 'settings.stt.local');
+</script>
+
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { HwInfo, UiLanguage } from '../../lib/ipc';
@@ -41,6 +46,7 @@
   let localTotalMb = $state(1400);
   let recId = $state('');
   let cloudName = $state('Soniox');
+  let keyPresent = $state(false);
 
   onMount(async () => {
     void sources.refresh();
@@ -60,6 +66,7 @@
     } catch { }
   });
   $effect(() => (step === 3 ? perms.watch() : undefined));
+  $effect(() => { if (step === 8) void api.secretStatus('openrouter').then((v) => (keyPresent = v)); });
 
   const ack = $derived(prefs.value.onboarding?.recording_notice_ack ?? false);
   const canNext = $derived(step !== 1 || ack);
@@ -215,9 +222,9 @@
           <div class="sum card">
             <div><span>{tm('settings.language')}</span><span class="lbl">{tm(lang === 'auto' ? 'settings.language.auto' : lang === 'ru' ? 'settings.language.ru' : 'settings.language.en')}</span></div>
             <div><span>{tm('m.ob.capture')}</span><span class="lbl">{skippedLabel(2) ?? (captureMode === 'app' && appId ? (sources.find(appId)?.name ?? nameFromId(appId)) : tm('m.sourceSystemShort'))}</span></div>
-            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? (engineMode === 'local' ? tm('settings.stt.local') : 'Soniox')}</span></div>
+            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? (engineMode === 'local' ? tm(localEngineLabel(prefs.value.stt?.background_correction !== false)) : 'Soniox')}</span></div>
             <div><span>{tm('settings.answers')}</span><span class="lbl">{skippedLabel(5) ?? 'DeepSeek V4.1 Flash'}</span></div>
-            <div><span>{tm('settings.apiKey')}</span><span class="lbl">{skippedLabel(5) ?? keyStoredText()}</span></div>
+            <div><span>{tm('settings.apiKey')}</span><span class="lbl">{skippedLabel(5) ?? keySummary(keyPresent, keyStoredText(), tm('settings.apiKey.missing'))}</span></div>
           </div>
         </div>
       {/if}
