@@ -549,7 +549,24 @@ test('live coding: typed lines dim, the next one is marked, a click on a code li
   await expect(page.locator('.ans .cl.now')).toHaveCount(1);
   await expect(page.locator('.ans .cl.ok')).toHaveCount(5);
   await expect(page.getByTestId('ans-more')).toHaveText('Весь код');
+  await expect(page.getByTestId('ans-step')).toHaveText('Шаг 1 из 1');
+  await expect(page.getByTestId('ans-srcs')).toHaveCount(0);
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).setCodeLine(24));
+  await expect(page.getByTestId('ans-step')).toHaveText('Готово');
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).setCodeLine(5));
   await expect(lines.nth(5)).toBeInViewport({ ratio: 1 });
+});
+
+test('the old answer has no writing cursor while the next one is awaited, and the resize bar never covers a button', async ({ page }) => {
+  await open(page, 'mode=hover&scenario=assist', 14);
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).applyLlm({ type: 'start', req_id: 'n', qa_id: 'q-n' as never }));
+  await expect(page.getByTestId('ans-cancel')).toBeVisible();
+  await expect(page.locator('.ans .caret')).toHaveCount(0);
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).applyLlm({ type: 'error', req_id: 'n', error: { code: 'network', params: {}, detail: null } }));
+  const retry = page.locator('.foot [data-testid=ans-retry]');
+  const b = (await retry.boundingBox())!;
+  const hits = await page.evaluate(({ x, w, y }) => Array.from({ length: Math.floor(w) - 8 }, (_, i) => !!document.elementFromPoint(x + 4 + i, y)?.closest('[data-testid=ans-retry]')).filter((ok) => !ok).length, { x: b.x, w: b.width, y: b.y + b.height - 1.5 });
+  expect(hits).toBe(0);
 });
 
 test('two problems are shown one under the other, both whole', async ({ page }) => {

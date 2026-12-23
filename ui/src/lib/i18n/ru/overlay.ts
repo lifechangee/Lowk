@@ -40,6 +40,8 @@ export const overlay = {
   'overlay.answer.imagesSent': 'Отправлено скриншотов: {n}',
   'overlay.src.instructions': 'Инструкции папки',
   'overlay.src.none': 'без ссылок на файлы',
+  'overlay.code.step': 'Шаг {n} из {all}',
+  'overlay.code.done': 'Готово',
   'overlay.src.page': 'стр. {n}',
   'overlay.src.withheld': 'скрыто (только локально): {n}',
   'overlay.pill.start': 'Начать запись',

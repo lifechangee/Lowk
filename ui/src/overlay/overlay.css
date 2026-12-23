@@ -78,7 +78,7 @@
 .ov.interactive .head { cursor: grab; }
 .rec { display: flex; align-items: center; gap: 8px; font: 500 12px/16px var(--mono); }
 .rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--recs); animation: pulse 1.6s infinite; flex: none; }
-.rec .lbl { min-width: 58px; }
+.rec .lbl { min-width: 59.3px; }
 .rec.off i { animation: none; background: transparent; border: 1.5px dashed var(--tx2); }
 .rec.off { color: var(--tx2); font-family: var(--font); }
 @keyframes pulse {
@@ -171,7 +171,8 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .ans :is(.s.said, .s.said b, .cl.ok, .ok .s, .ok b) { color: rgba(var(--fg), calc(var(--said) + var(--tra, 0))); }
 .ans :is(.s.cur, .cl.now > span) { background: var(--markc); border-radius: 4px; box-shadow: 0 0 0 2px var(--markc); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .ov:is(.hover, .interactive) .cb.steps .cl:hover > span { cursor: pointer; border-radius: 4px; box-shadow: 0 0 0 1px var(--intc); }
-.ans .cite { all: unset; box-sizing: border-box; position: relative; top: -5px; display: inline-block; margin-left: 2px; padding: 0 4px; border-radius: 4px; background: var(--chip); font-size: 11px; line-height: 14px; font-weight: 500; color: var(--tx2); text-shadow: none; }
+.ans .cite { all: unset; box-sizing: border-box; position: relative; top: -5px; display: inline-block; padding: 0 4px; border-radius: 4px; background: var(--chip); font-size: 11px; line-height: 14px; font-weight: 500; color: var(--tx2); text-shadow: none; }
+.ans .cite + .cite { margin-left: 2px; }
 .ans .fo { display: flow-root; flex: none; position: relative; }
 .ans .row { display: flex; align-items: center; gap: 8px; margin-top: 12px; height: 28px; min-width: 0; }
 .ans .fo:has(.more) .row { padding-right: 104px; }
@@ -189,6 +190,7 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .ov :is(.hist, .body)::-webkit-scrollbar-thumb { background: var(--chipbd); border-radius: 2px; }
 
 .inp { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ln); padding: 8px 16px; flex: none; }
+.inp kbd { padding: 0 4px; border: 1px solid var(--chipbd); border-radius: 4px; background: var(--chip); }
 .inp input { all: unset; flex: 1 1 0; min-width: 0; font-size: var(--ov-fs, 14px); line-height: 20px; color: var(--tx); caret-color: var(--intc); user-select: text; text-shadow: var(--ts); overflow: hidden; text-overflow: ellipsis; }
 .inp input::placeholder { color: var(--tx2); }
 
@@ -199,7 +201,7 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .hints.keys.tight { column-gap: 10px; }
 .hints.keys.two { height: auto; }
 .hints.keys > span { display: inline-flex; gap: 4px; align-items: center; flex: none; }
-.hints kbd { font-size: max(10px, calc(var(--hint-fs) - 1px)); }
+.hints kbd { border: 1px solid transparent; font-size: max(10px, calc(var(--hint-fs) - 1px)); }
 .toast { min-width: 0; font: 500 12px/16px var(--font); padding: 4px 0; color: var(--tx); text-shadow: none; }
 .toast.amber { padding: 4px 8px; border-radius: 6px; background: var(--soft); }
 .foot:has(.toast.amber) .toast:not(.amber) { padding-left: 8px; }

@@ -7,7 +7,7 @@ describe('panel height', () => {
   it('fits the content between the minimum and the limit', () => {
     expect(at({ hasText: false, text: 0, rest: 150 }).height).toBe(172);
     expect(at({ text: 20 }).height).toBe(240);
-    expect(at({ text: 200 }).height).toBe(380);
+    expect(at({ text: 200 }).height).toBe(382);
     expect(at({ text: 2000 }).height).toBe(664);
   });
   it('grows once while an answer is written, never line by line', () => {
@@ -23,11 +23,11 @@ describe('panel height', () => {
   it('reading keeps six lines and code ten, never more than the text needs', () => {
     expect(at({ text: 400, short: 'reading' }).height).toBe(180 + 6 * 21 + 4);
     expect(at({ text: 400, short: 'code' }).height).toBe(180 + 10 * 20 + 4);
-    expect(at({ text: 80, short: 'reading' }).height).toBe(260);
+    expect(at({ text: 80, short: 'reading' }).height).toBe(262);
   });
   it('a size set by hand is the floor and holds for the answer it was set on', () => {
     expect(at({ own: 400, text: 20 }).height).toBe(400);
-    expect(at({ own: 400, text: 400 }).height).toBe(580);
+    expect(at({ own: 400, text: 400 }).height).toBe(582);
     expect(at({ own: 300, text: 400, held: true }).height).toBe(300);
     expect(at({ own: 200, text: 400, held: true }).height).toBe(180 + 3 * 21 + 4);
     expect(at({ own: 384, hasText: false, text: 0 }).height).toBe(384);

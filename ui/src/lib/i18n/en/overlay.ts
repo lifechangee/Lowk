@@ -40,6 +40,8 @@ export const overlay = {
   'overlay.answer.imagesSent': 'Screenshots sent: {n}',
   'overlay.src.instructions': 'Folder instructions',
   'overlay.src.none': 'no file cited',
+  'overlay.code.step': 'Step {n} of {all}',
+  'overlay.code.done': 'Done',
   'overlay.src.page': 'p. {n}',
   'overlay.src.withheld': 'withheld (local-only): {n}',
   'overlay.pill.start': 'Start recording',

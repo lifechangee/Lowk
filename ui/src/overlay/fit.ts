@@ -17,7 +17,7 @@ export interface FitInput {
 }
 
 export function panelHeight(i: FitInput): { height: number; grown: boolean } {
-  const need = i.rest + i.text;
+  const need = i.rest + i.text + 2;
   let grown = i.writing && i.grown;
   let height: number;
   if (i.writing) {

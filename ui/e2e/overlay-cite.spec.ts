@@ -75,7 +75,7 @@ test('answer markers are superscript buttons that open their source; chips are n
   expect(opened).toEqual([[3, 'doc-2', 'Прайс'], [2, 'doc-1', '01_SHPARGALKA_zakrepit']]);
 
   const chips = page.locator('.ans .srcs button');
-  await expect(chips).toHaveText(['1 · Инструкции папки', '2 · 01_SHPARGALKA_zakrepit · стр. 3, 5', '3 · Прайс']);
+  await expect(chips).toHaveText(['1 · Инструкции папки', '2 · 01_SHPARGALKA_zakrepit, стр. 3, 5', '3 · Прайс']);
   await expect(chips.last()).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: join(await dir(), `cite-${info.project.name}-footer.png`) });
 
