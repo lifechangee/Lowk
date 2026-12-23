@@ -107,6 +107,7 @@ test.describe('documents', () => {
 test.describe('search', () => {
   test('palette: results with highlights, click opens the call at the minute', async ({ page }) => {
     await page.goto('/main.html?lang=en#/');
+    await page.waitForSelector('.side');
     await page.keyboard.press('Control+k');
     await page.locator('.pal input').fill('EBITDA margin');
     const first = page.locator('.pal .hit[data-kind=call]').first();

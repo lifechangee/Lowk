@@ -26,6 +26,11 @@ if (process.platform !== 'darwin') { console.log('bundle QA is macOS only'); pro
 const PRIVACY_KEYS = ['NSMicrophoneUsageDescription', 'NSAudioCaptureUsageDescription', 'NSScreenCaptureUsageDescription'];
 
 const EXE_RE = `^${join(APP, 'Contents/MacOS/lowk').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`;
+const other = run('pgrep', ['-fl', '/Lowk\\.app/Contents/MacOS/lowk( |$)']).stdout.split('\n').filter((l) => l && !l.includes(APP));
+if (other.length) {
+  console.error('another Lowk is running and would receive the real key presses of this check; quit it first:\n' + other.join('\n'));
+  process.exit(2);
+}
 const wasRunning = run('pgrep', ['-f', EXE_RE]).status === 0;
 let restoreExe = null;
 if (wasRunning) {

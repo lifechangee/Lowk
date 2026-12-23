@@ -92,6 +92,7 @@ pub fn probe_fastest_provider(
         let mut c = cfg.clone();
         c.model = model.to_string();
         c.pinned_provider = Some(p.clone());
+        c.pinned_only = true;
         c.fallback_model = None;
         c.max_retries = 0;
         c.first_token_timeout = Duration::from_secs(20);

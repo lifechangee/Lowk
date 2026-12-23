@@ -4,6 +4,16 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+- A pinned OpenRouter provider that no longer serves the model no longer breaks early sending or switches answers to the fallback model: the pin is now a preference, and OpenRouter picks another provider for the same model. The data-collection setting still applies.
+- Answers in the overlay keep their line breaks, so lists and paragraphs no longer run together.
+- Answers take every attached document into account, not only the one found last, and keep facts from similar documents apart.
+- The helper process for search by meaning ends together with the app; it used to stay in memory after quitting and could get in the way of an update on Windows.
+- The audio source list in the New call window stays inside the window.
+- The log records the HTTP status of a failed AI request.
+
 ## [0.1.0]
 
 First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with whole-system audio only).
@@ -40,5 +50,6 @@ First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with 
 - Installers are not signed or notarized (see the README for the Gatekeeper and SmartScreen steps).
 - No speaker diarization, vault encryption or sync.
 
-[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/lifechangee/Lowk/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lifechangee/Lowk/releases/tag/v0.1.0

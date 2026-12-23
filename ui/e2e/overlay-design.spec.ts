@@ -459,3 +459,10 @@ for (const px of PX) {
     expect(g.cut).toBe(0);
   });
 }
+
+test('an answer keeps its line breaks and list items on their own lines', async ({ page }) => {
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  await answer(page, '\n\nСрок 30 дней.\n\n- Предоплата **40%**\n- Штраф 0,1%\n\n', { sources: true });
+  const lines = await page.getByTestId('ans-body').evaluate((e) => (e.querySelector('.bt') as HTMLElement).innerText.split('\n').map((l) => l.trim()));
+  expect(lines).toEqual(['Срок 30 дней.', '', '- Предоплата 40%', '- Штраф 0,1%']);
+});

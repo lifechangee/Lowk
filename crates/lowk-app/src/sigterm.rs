@@ -46,6 +46,7 @@ pub fn install(handle: AppHandle, session: Arc<Session>) {
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(8));
                 tracing::warn!("exit after signal timed out, leaving now");
+                lowk_index::embedder::local::stop_workers();
                 std::process::exit(0);
             });
             let _ = session.stop();

@@ -65,7 +65,7 @@ async function act(page: Page, a: string | undefined) {
       await page.waitForSelector('.modal .list button');
     }
   }
-  if (a === 'recording') { await newCall(); await page.locator('.np button.btn.primary').click(); await page.waitForTimeout(700); }
+  if (a === 'recording') { await newCall(); await page.locator('.np button').first().click(); await page.locator('.np button.btn.primary').click(); await page.waitForTimeout(700); }
   if (a === 'slow-warning') { const ch = page.waitForEvent('filechooser'); await page.getByRole('button', { name: /Add document|Добавить документ/ }).click(); (await ch).setFiles(BIG); await page.waitForSelector('.modal'); }
   if (a === 'doc-menu') { await page.locator('[data-doc] [aria-haspopup=menu]').first().click(); await page.waitForSelector('[role=menu]'); }
   if (a === 'doc-edit') { await page.getByRole('button', { name: /Edit|Править/ }).click(); await page.waitForSelector('.cm-editor, textarea.fb'); }

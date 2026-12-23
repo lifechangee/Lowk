@@ -23,6 +23,8 @@
   let otherOpen = $state(false);
   let query = $state('');
   let root: HTMLElement | undefined = $state();
+  let up = $state(false);
+  let maxH = $state(360);
 
   onMount(() => { void sources.refresh(); });
 
@@ -44,7 +46,14 @@
 
   function toggle() {
     open = !open;
-    if (open) void sources.refresh();
+    if (!open || !root) return;
+    const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
+    const rect = root.getBoundingClientRect();
+    const below = (innerHeight - rect.bottom) / z - 12;
+    const above = rect.top / z - 12;
+    up = below < 360 && above > below;
+    maxH = Math.min(360, up ? above : below);
+    void sources.refresh();
   }
   function pick(s: SourceInfo | null) {
     open = false;
@@ -88,7 +97,7 @@
     <Icon name="chevron-down" size={14} />
   </button>
   {#if open}
-    <div class="panel pop" role="listbox" aria-label={label}>
+    <div class="panel pop" class:up role="listbox" aria-label={label} style:max-height="{maxH}px">
       {#if running.length}
         <div class="h">{tm('m.src.running')}</div>
         {#each running as s (s.id)}
@@ -135,7 +144,8 @@
   .trig.lg { height: 44px; border-radius: var(--r-lg); padding: 0 var(--s4); font-size: 14px; }
   .trig:hover, .trig:focus-visible, .trig[aria-expanded='true'] { border-color: var(--ac); }
   .trig .lbl { flex: 1; min-width: 0; }
-  .panel { position: absolute; z-index: 40; top: calc(100% + var(--s1)); left: 0; right: 0; min-width: 240px; max-height: 360px; overflow: auto; padding: var(--s1); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
+  .panel { position: absolute; z-index: 40; top: calc(100% + var(--s1)); left: 0; right: 0; min-width: 240px; overflow: auto; padding: var(--s1); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
+  .panel.up { top: auto; bottom: calc(100% + var(--s1)); }
   .h { padding: var(--s2) var(--s3) var(--s1); font: 600 var(--fs-xs) var(--font); text-transform: uppercase; letter-spacing: 0.08em; color: var(--tx3); }
   .it { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: var(--s3); height: 36px; padding: 0 var(--s3); border-radius: var(--r); font: 13px/20px var(--font); color: var(--tx); cursor: pointer; }
   .it:hover, .it:focus-visible { background: var(--hv); }

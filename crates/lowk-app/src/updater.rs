@@ -347,6 +347,7 @@ pub fn apply(st: &Shared, ups: &Updates) {
             _ => return,
         }
     };
+    lowk_index::embedder::local::stop_workers();
     match update.install(&bytes) {
         Ok(()) => {
             tracing::info!("update installed; relaunching");
@@ -354,6 +355,10 @@ pub fn apply(st: &Shared, ups: &Updates) {
         }
         Err(e) => {
             tracing::warn!(%e, "update install failed");
+            lowk_index::embedder::local::allow_workers();
+            if let Ok(svc) = st.svc() {
+                svc.apply_embedder();
+            }
             ups.fail(classify(&e));
         }
     }
