@@ -150,7 +150,7 @@ Invariants and OS limits that shape the code.
 - A 401 is a bad or missing key; a 403 is a network or region block ("Access denied by security policy"), so the key itself is fine. The fallback model is used on transient failures and on 400, 402 and 404.
 - Prompt-cache friendliness: the chat ledger stores message bytes that go on the wire unchanged, so the prefix of request n+1 is byte-identical to request n. Templates, «Мой ответ» and the folder context live in the user turn, never in the system prompt, so switching templates never rewrites the prefix. The instruction repeated after every template sits last before the context because models obey the nearest instruction. When the ledger outgrows its budget the oldest exchanges are replaced by one summary; messages 0 and 1 are never compacted.
 - Summaries: long notes are reduced level by level; headings invented by the model are accepted only when short, one line of plain words (a prompt-injected transcript cannot smuggle a section in); data cannot close the wrapper tags; pinned excerpts always survive as bullets.
-- The OpenRouter provider pin (`provider.order` plus `allow_fallbacks: false`) is chosen by a latency probe. The offline stub (`lowk-llm-stub`) and the mock server serve `just qa-bundle` only; nothing in the app constructs them.
+- The OpenRouter provider pin (`provider.order`) is chosen by a latency probe and is a preference: requests allow fallbacks to another provider of the same model, and only the probe sends `allow_fallbacks: false`. The offline stub (`lowk-llm-stub`) and the mock server serve `just qa-bundle` only; nothing in the app constructs them.
 
 ### lowk-store
 

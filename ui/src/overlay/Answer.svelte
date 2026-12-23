@@ -19,7 +19,7 @@
   };
   const errKey = $derived(ERR_KEYS[store.errorCode ?? ''] ?? 'overlay.answer.error');
   const lang = $derived(store.lang);
-  const parts = $derived(answerParts(store.answer, (n) => n in store.citeRefs, store.streaming));
+  const parts = $derived(answerParts(store.answer.trim(), (n) => n in store.citeRefs, store.streaming));
   const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
   const order = ['question', 'hint', 'my'] as const;
   const idx = $derived(order.indexOf(store.stage));
