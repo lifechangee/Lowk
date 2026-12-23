@@ -32,7 +32,10 @@ do not add a list of sources at the end of the answer.";
 pub type DocKey = (RefKind, Ulid);
 
 pub const DIRECT_ANSWER_REMINDER: &str =
-    "<policy>Answer directly now. Do not ask clarifying questions; if unsure, take the most likely reading.</policy>\n";
+    "<policy>Answer directly now, no clarifying questions. First decide what is asked. \
+A fact about the user's own project that the data lacks: one short sentence that you do not have it, no number of your own, nothing else. \
+A general question: answer from your own knowledge and do not mention the project; \
+but if <folder> allows only the documents, reply with its phrase for a missing answer instead.</policy>\n";
 
 #[derive(Clone, Debug)]
 pub struct ImagePart {
@@ -180,7 +183,6 @@ impl PromptBuilder {
         }
 
         text.push_str(&format!("<template>\n{}\n</template>\n", esc(input.instruction)));
-        text.push_str(DIRECT_ANSWER_REMINDER);
         sizes.template = take(&text, &mut mark);
 
         let relevant: Vec<&ContextChunk> = input
@@ -213,6 +215,8 @@ impl PromptBuilder {
             text.push_str(&format!("<my_answer>\n{}\n</my_answer>\n", esc(m)));
         }
         sizes.my_answer = take(&text, &mut mark);
+        text.push_str(DIRECT_ANSWER_REMINDER);
+        sizes.template += take(&text, &mut mark);
         sizes.images = input.images.len();
         sizes.image_chars = input.images.iter().map(|i| i.data_url.len()).sum();
 
