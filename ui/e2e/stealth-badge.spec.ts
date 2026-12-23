@@ -5,10 +5,10 @@ test.use({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC' });
 
 const badge = (p: import('@playwright/test').Page) => p.getByTestId('stealth-badge');
 
-test('badge is green «hidden from screen share» when the guard is verified; the popover explains the check', async ({ page }) => {
+test('badge is green «overlay hidden» when the guard is verified; the popover explains the check', async ({ page }) => {
   await page.goto('/main.html?lang=en#/');
   await expect(badge(page)).toHaveAttribute('data-level', 'safe');
-  await expect(badge(page)).toContainText('hidden from screen share');
+  await expect(badge(page)).toContainText('overlay hidden, this window is visible');
   await badge(page).click();
   const pop = page.getByTestId('stealth-popover');
   await expect(pop).toContainText('excluded from screen capture');
@@ -48,9 +48,27 @@ test('unavailable protection reads as «may be visible» (never green)', async (
 
 test('Russian labels and Windows variant (no permissions shortcut)', async ({ page }) => {
   await page.goto('/main.html?lang=ru&os=windows#/');
-  await expect(badge(page)).toContainText('скрыт от демонстрации');
+  await expect(badge(page)).toContainText('оверлей скрыт, это окно видно');
   await badge(page).click();
   await expect(page.getByTestId('stealth-popover').getByRole('button', { name: 'Разрешения' })).toHaveCount(0);
   await page.goto('/main.html?lang=ru&os=macos&stealth=degraded#/');
   await expect(badge(page)).toContainText('может быть виден');
+});
+
+test('the badge claims all of Lowk is hidden only while hide_main is on', async ({ page }) => {
+  for (const [lang, overlayOnly, all, label] of [['en', 'overlay hidden, this window is visible', 'Lowk is hidden from screen share', 'Hide the main window from screen sharing'], ['ru', 'оверлей скрыт, это окно видно', 'Lowk скрыт от демонстрации', 'Скрывать главное окно от демонстрации']] as const) {
+    for (const size of [{ width: 960, height: 640 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(size);
+      await page.goto(`/main.html?lang=${lang}#/settings/general`);
+      const toggle = page.getByRole('switch', { name: label });
+      await expect(badge(page)).toHaveText(overlayOnly);
+      await page.screenshot({ path: `e2e/out/badge-${lang}-${size.width}-overlay.png` });
+      await toggle.click();
+      await expect(badge(page)).toHaveText(all);
+      await page.screenshot({ path: `e2e/out/badge-${lang}-${size.width}-all.png` });
+      await toggle.click();
+      await expect(badge(page)).toHaveText(overlayOnly);
+      expect(await badge(page).locator('.lbl').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  }
 });

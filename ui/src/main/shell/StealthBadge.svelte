@@ -4,11 +4,13 @@
   import { api } from '../api';
   import { tm } from '../i18n';
   import { hrefs, router } from '../router.svelte';
+  import { prefs } from '../state.svelte';
   import { stealth } from '../stealth.svelte';
 
   let open = $state(false);
   let el = $state<HTMLElement | null>(null);
   const safe = $derived(stealth.level === 'safe');
+  const hideMain = $derived(prefs.value.stealth?.hide_main ?? false);
   const reason = $derived(stealth.status && stealth.status.state !== 'verified' ? stealth.status.reason : '');
   const mac = api.platform() === 'macos';
 
@@ -22,7 +24,7 @@
 
 <div class="wrap" bind:this={el}>
   <button class="badge" class:safe class:risk={!safe} data-testid="stealth-badge" data-level={stealth.level} aria-haspopup="dialog" aria-expanded={open} onclick={() => (open = !open)}>
-    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm('m.stealth.safe') : tm('m.stealth.risk')}</span>
+    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm(hideMain ? 'm.stealth.safeAll' : 'm.stealth.safe') : tm('m.stealth.risk')}</span>
   </button>
   {#if open}
     <div class="pop" role="dialog" aria-label={tm('m.stealth.title')} data-testid="stealth-popover">
@@ -38,7 +40,7 @@
         <p class="st risk" role="alert">{tm('m.stealth.failed')}</p>
       {/if}
       <p class="sub">{tm('m.stealth.checked')}</p>
-      <p class="sub">{tm('m.stealth.main')}</p>
+      <p class="sub">{tm(hideMain ? 'm.stealth.mainHidden' : 'm.stealth.main')}</p>
       {#if !safe}
         <p class="todo"><b>{tm('m.stealth.todoTitle')}</b> {tm('m.stealth.todo')}</p>
       {/if}
@@ -52,8 +54,8 @@
 
 <style>
   .wrap { position: relative; padding: 0 var(--s1) var(--s2); }
-  .badge { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; align-items: center; gap: var(--s2); height: 28px; padding: 0 var(--s2); border-radius: var(--r); font-size: 12px; font-weight: 550; min-width: 0; }
-  .badge .lbl { flex: 1; min-width: 0; }
+  .badge { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding: var(--s1) var(--s2); line-height: 16px; border-radius: var(--r); font-size: 12px; font-weight: 550; min-width: 0; }
+  .badge .lbl { flex: 1; min-width: 0; white-space: normal; }
   .badge.safe { color: var(--ac); background: var(--acbg); }
   .badge.risk { color: var(--warn); background: var(--warnbg); }
   .badge:focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; }
