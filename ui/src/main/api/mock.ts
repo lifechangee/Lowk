@@ -729,6 +729,11 @@ export class MockBackend implements Backend {
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void { this.#sumSubs.add(cb); return () => this.#sumSubs.delete(cb); }
   #readableCancelled = new Set<string>();
   async llmReadableTextCancel(call: string): Promise<void> { this.#readableCancelled.add(call); }
+  async llmTidyInstructions(_folder: string, notes: string): Promise<string> {
+    await delay(qp('tidy') === 'hold' ? 3000 : 100);
+    if (qp('tidy') === 'error') throw appErr('network');
+    return `- ${notes.trim()}`;
+  }
   async llmReadableText(call: string): Promise<string> {
     this.#readableCancelled.delete(call);
     const detail = this.#details.get(call);

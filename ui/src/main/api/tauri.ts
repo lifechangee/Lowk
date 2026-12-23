@@ -202,6 +202,7 @@ export class TauriBackend implements Backend {
   async embedderInstallCancel(): Promise<void> { ok(await commands.embedderInstallCancel()); }
 
   async llmReadableTextCancel(call: string): Promise<void> { ok(await commands.llmReadableTextCancel(call)); }
+  async llmTidyInstructions(folder: string, notes: string): Promise<string> { return ok(await commands.llmTidyInstructions(folder, notes)); }
   async llmReadableText(call: string): Promise<string> { return ok(await commands.llmReadableText(call)); }
   async llmSummarize(call: string): Promise<void> { ok(await commands.llmSummarize(call)); }
   async llmSummarizeCancel(call: string): Promise<void> { ok(await commands.llmSummarizeCancel(call)); }

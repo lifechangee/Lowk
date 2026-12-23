@@ -183,6 +183,17 @@ impl Services {
         Ok(())
     }
 
+    pub fn tidy_instructions(&self, folder: Ulid, notes: &str) -> Result<String> {
+        let s = self.settings().llm;
+        let route = route::resolve(
+            &s,
+            !folder_allows_cloud(&self.vault, &FolderRef::User(folder)),
+            self.env.llm_key(s.provider),
+            &Purpose::Summary,
+        )?;
+        CloudLlm::new(route.cfg).tidy_instructions(notes)
+    }
+
     pub fn readable_text(&self, id: CallId) -> Result<String> {
         readable_run(
             &self.readable_runs,

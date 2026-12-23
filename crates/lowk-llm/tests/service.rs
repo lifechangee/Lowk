@@ -457,6 +457,28 @@ fn short_call_is_one_request_with_trivial_progress() {
 }
 
 #[test]
+fn rough_notes_become_instructions_and_a_cut_reply_is_refused() {
+    let server = MockServer::scripted(vec![Reply::answer(&["\n- Отвечай коротко.\n"])]);
+    let svc = CloudLlm::new(cfg(&server));
+    assert_eq!(
+        svc.tidy_instructions("ну короче отвечай коротко").unwrap(),
+        "- Отвечай коротко."
+    );
+    let request = server.chat_requests()[0].json();
+    assert!(request["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("<notes>\nну короче отвечай коротко\n</notes>"));
+    assert_eq!(
+        svc.tidy_instructions(" \n").unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(server.chat_requests().len(), 1, "empty notes are not sent");
+    let empty = MockServer::scripted(vec![Reply::answer(&[" "])]);
+    assert!(CloudLlm::new(cfg(&empty)).tidy_instructions("x").is_err());
+}
+
+#[test]
 fn readable_text_round_trip() {
     let server = MockServer::scripted(vec![Reply::answer(&["[00:00:01] **Я:** Привет."])]);
     let result = CloudLlm::new(cfg(&server))

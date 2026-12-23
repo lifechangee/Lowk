@@ -70,6 +70,7 @@
     "allow-llm-provider-status",
     "allow-llm-models",
     "allow-llm-set-template",
+    "allow-llm-tidy-instructions",
     "allow-llm-readable-text",
     "allow-llm-readable-text-cancel",
     "allow-llm-summarize",

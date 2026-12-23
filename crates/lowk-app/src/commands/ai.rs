@@ -10,6 +10,12 @@ pub fn llm_summarize(st: State<'_, Shared>, call: CallId) -> Result<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn llm_tidy_instructions(st: State<'_, Shared>, folder: Ulid, notes: String) -> Result<String> {
+    st.svc()?.tidy_instructions(folder, &notes)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn llm_readable_text(st: State<'_, Shared>, call: CallId) -> Result<String> {
     st.svc()?.readable_text(call)
 }

@@ -4,6 +4,9 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+- The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
+
 ### Changed
 - General questions (a term, a theory, common practice) are answered from general knowledge; facts about your own project still come only from your files. A folder instruction that says "only the documents" is respected.
 - An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.

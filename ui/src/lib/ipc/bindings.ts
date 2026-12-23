@@ -132,6 +132,7 @@ export const commands = {
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
+	llmTidyInstructions: (folder: Ulid, notes: string) => typedError<string, AppError>(__TAURI_INVOKE("llm_tidy_instructions", { folder, notes })),
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
 	llmReadableTextCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_readable_text_cancel", { call })),
 	llmSummarizeCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize_cancel", { call })),

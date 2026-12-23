@@ -176,6 +176,7 @@ export interface Backend {
   embedderInstall(): Promise<void>;
   embedderInstallCancel(): Promise<void>;
 
+  llmTidyInstructions(folder: string, notes: string): Promise<string>;
   llmReadableText(call: string): Promise<string>;
   llmReadableTextCancel(call: string): Promise<void>;
   llmSummarize(call: string): Promise<void>;

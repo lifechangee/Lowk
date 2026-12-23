@@ -108,6 +108,7 @@ const COMMANDS: &[&str] = &[
     "embedder_install_cancel",
     "source_open",
     "settings_open",
+    "llm_tidy_instructions",
     "llm_readable_text",
     "llm_readable_text_cancel",
     "llm_summarize",

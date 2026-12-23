@@ -56,6 +56,10 @@ impl CloudLlm {
 }
 
 impl CloudLlm {
+    pub fn tidy_instructions(&self, notes: &str) -> Result<String> {
+        summary::tidy_instructions(&self.client, notes)
+    }
+
     pub fn readable_text(&self, transcript: &str) -> Result<String> {
         summary::readable_text(&self.client, transcript, &mut |_, _| {}, &|| true)
     }
