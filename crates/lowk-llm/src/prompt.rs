@@ -32,10 +32,10 @@ do not add a list of sources at the end of the answer.";
 pub type DocKey = (RefKind, Ulid);
 
 pub const DIRECT_ANSWER_REMINDER: &str =
-    "<policy>Answer directly now, no clarifying questions. First decide what is asked. \
-A fact about the user's own project that the data lacks: one short sentence that you do not have it, no number of your own, nothing else. \
-A general question: answer from your own knowledge and do not mention the project; \
-but if <folder> allows only the documents, reply with its phrase for a missing answer instead.</policy>\n";
+    "<policy>Answer directly now, no clarifying questions. \
+Own-project fact missing from the data: say in one short sentence that you do not have it, give no figure of your own. \
+General question: use your own knowledge, leave the project out. \
+Exception: <folder> allows only the documents - then reply with its phrase for a missing answer.</policy>\n";
 
 #[derive(Clone, Debug)]
 pub struct ImagePart {

@@ -845,7 +845,7 @@ mod tests {
     fn crossing_the_soft_budget_compacts_in_the_background_and_keeps_recent_turns() {
         let srv = mock_with_summary(false);
         let r = rig("cmp-soft", srv.base_url());
-        set_window(&r, 5000);
+        set_window(&r, 6000);
         let call = Ulid::new();
         ask_n(&r, FolderRef::Unsorted, call, 0, 9);
         assert!(summaries(&srv) >= 1, "the threshold triggered a summary call");
@@ -891,7 +891,7 @@ mod tests {
     fn a_failed_summary_falls_back_to_truncation_and_the_ask_still_works() {
         let srv = mock_with_summary(true);
         let r = rig("cmp-fail", srv.base_url());
-        set_window(&r, 5000);
+        set_window(&r, 6000);
         let call = Ulid::new();
         ask_n(&r, FolderRef::Unsorted, call, 0, 10);
         let ev = r.hints.compactions();
@@ -921,7 +921,7 @@ mod tests {
             .id;
         r.settings
             .patch(SettingsPatch(serde_json::json!({
-                "llm": { "local_base_url": local.base_url(), "local_model": "qwen3", "ask_context_tokens": 5000 }
+                "llm": { "local_base_url": local.base_url(), "local_model": "qwen3", "ask_context_tokens": 6000 }
             })))
             .unwrap();
         ask_n(&r, f, Ulid::new(), 0, 9);
