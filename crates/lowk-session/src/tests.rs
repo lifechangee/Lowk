@@ -2225,17 +2225,21 @@ fn transcript_is_sent_early_in_parts_only_while_recording_and_the_ask_sees_only_
     r.session
         .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
     r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Я инженер."));
-    wait_for("first early send", || !h.sent.lock().unwrap().is_empty());
+    let sent_lines = || h.sent.lock().unwrap().iter().sum::<usize>();
+    wait_for("first early send", || sent_lines() == 2);
     r.session
         .inject_stt(ev(Stream::System, 3, 6, 8, "Почему вы ушли?"));
-    wait_for("second early send", || h.sent.lock().unwrap().len() == 2);
+    wait_for("second early send", || sent_lines() == 3);
     r.session.inject_stt(ev(Stream::Me, 4, 9, 10, "Хотел расти."));
     r.session.ask(brief(None)).unwrap();
     wait_for("ask", || !h.asked.lock().unwrap().is_empty());
     r.session.stop().unwrap();
-    assert_eq!(*h.sent.lock().unwrap(), vec![2, 1], "each part is sent once");
     let asked = h.asked.lock().unwrap().clone();
-    assert!(asked[0].0 <= 1, "the ask carries only what was not sent early");
+    assert_eq!(
+        sent_lines() + asked[0].0,
+        4,
+        "every line is sent exactly once, early or with the ask"
+    );
     assert_eq!(
         asked[0].1, "Почему вы ушли?",
         "the question is still found among the early-sent lines"
