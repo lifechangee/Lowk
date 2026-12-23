@@ -602,3 +602,59 @@ test('the style menu opens above a still panel when the overlay sits at the bott
   expect(m.y + m.height).toBeLessThanOrEqual((await page.locator('.head .tpl').boundingBox())!.y);
   await expect(menu.getByRole('menuitemradio')).toHaveCount(8);
 });
+
+const TABLE = 'Маржа и привлечение по кварталам: [1]\n\n| | 2 кв. | 3 кв. | Изменение |\n|---|---|---|---|\n| Выручка, млн ₽ | 349 | 412 | +18% |\n| Маржа | 21,3% | 23,4% | +2,1 п.п. |\n| Цена клиента, тыс. ₽ | 86 | 77 | −11% |\n\nВ марже 1,2 п.п. разовые, их лучше назвать отдельно.';
+const WIDE = 'Сравнение трёх поставщиков:\n\n| Поставщик | Цена | Срок | Гарантия | Поддержка | Договор |\n|---|---|---|---|---|---|\n| Альфа Логистик | 1,2 млн ₽ | 14 дней | 2 года | круглосуточно | на год |\n| Бета Транс | 980 тыс. ₽ | 21 день | 1 год | по будням | на квартал |\n\nЕсли важен срок, берите Альфу.';
+const writeAnswer = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    const req_id = `tb${s.askSeq}`;
+    s.applyLlm({ type: 'start', req_id, qa_id: 'q-tb' as never });
+    s.applyLlm({ type: 'delta', req_id, seq: 0, text });
+    s.applyLlm({ type: 'done', req_id, truncated: false, usage: null });
+  }, text);
+
+for (const font of [12, 14, 18]) {
+  test(`tables: up to four columns stay a table, more become short paragraphs, nothing is cut (${font}px)`, async ({ page }) => {
+    await page.setViewportSize({ width: 560, height: 800 });
+    await open(page, 'mode=hover&scenario=assist', font);
+    await writeAnswer(page, TABLE);
+    await expect(page.locator('.ans table tbody tr')).toHaveCount(3);
+    await expect(page.locator('.ans tbody tr').nth(1).locator('td').nth(1)).toHaveCSS('text-align', 'right');
+    const cut = () => page.locator('.ans .tbl').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > e.parentElement!.getBoundingClientRect().right + 1).length);
+    expect(await cut()).toBe(0);
+    await writeAnswer(page, WIDE);
+    await expect(page.locator('.ans table')).toHaveCount(0);
+    await expect(page.locator('.ans .tbl p').first()).toHaveText('Альфа Логистик цена 1,2 млн ₽, срок 14 дней, гарантия 2 года, поддержка круглосуточно, договор на год');
+    expect(await cut()).toBe(0);
+  });
+}
+
+for (const font of [12, 14, 18]) {
+  for (const extra of ['answer', 'table', 'problems', 'typing', 'code'] as const) {
+    test(`a 720 point screen: ${extra} at ${font}px keeps the header, the bottom line and three lines of the answer`, async ({ page }) => {
+      await page.setViewportSize({ width: 560, height: 700 });
+      await open(page, `mode=${extra === 'typing' ? 'interactive' : 'hover'}&scenario=assist`, font);
+      await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 480, own: null, height: 480, above: 0 }));
+      const para = 'Маржа выросла с 21,3% до 23,4%, в основном за счёт партнёрского канала. ';
+      await writeAnswer(page, extra === 'table' ? `${TABLE}\n\n${para.repeat(12)}` : extra === 'code' ? `Скажите так.\n\n\`\`\`js\n${'const a = 1;\n'.repeat(40)}\`\`\`` : para.repeat(20));
+      if (extra === 'problems')
+        await page.evaluate(() => {
+          const s = Reflect.get(window, '__ovStore') as OverlayStore;
+          s.audioLost = true;
+          s.sttError = { recoverable: false };
+        });
+      await page.waitForTimeout(900);
+      const m = await page.evaluate(() => {
+        const r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+        return { panel: r('.ov').height, foot: r('.foot').bottom - r('.ov').top, row: r('.ans .fo').bottom - r('.ov').top, head: r('.head').top - r('.ov').top, body: r('.ans .body').height, line: parseFloat(getComputedStyle(document.querySelector('.ans')!).lineHeight) };
+      });
+      expect(m.panel).toBeLessThanOrEqual(480);
+      expect(m.head).toBeGreaterThanOrEqual(0);
+      expect(m.foot).toBeLessThanOrEqual(m.panel + 0.5);
+      expect(m.row).toBeLessThan(m.foot);
+      expect(m.body).toBeGreaterThanOrEqual(3 * m.line);
+      await expect(page.getByTestId('ans-more')).toBeVisible();
+    });
+  }
+}

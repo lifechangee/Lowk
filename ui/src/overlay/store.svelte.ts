@@ -2,7 +2,7 @@ import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibi
 import type { Lang } from '../lib/i18n';
 import { ot } from './i18n';
 import { keyLabels, type KeyLabels } from './keys';
-import { answerBlocks } from './blocks';
+import { answerBlocks, blockSentences } from './blocks';
 import { readOn, words, type Reading } from './reading';
 import { GRID_COLS, GRID_ROWS, PRESETS, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
 
@@ -97,6 +97,8 @@ export class OverlayStore {
   full = $state(false);
   codeLine = $state<number | null>(null);
   onCode: (lines: string[]) => void = () => {};
+  onHeard: (phrase: string, sentences: string[], from: number, to: number) => void = () => {};
+  #heardTo = -1;
 
   shots = $state(0);
   thumbs = $state<string[]>([]);
@@ -129,6 +131,7 @@ export class OverlayStore {
     const partial = e.kind === 'partial';
     this.sttError = null;
     let i = -1;
+    let whole = !partial;
     for (let k = this.lines.length - 1; k >= 0; k--) {
       const l = this.lines[k]!;
       if (l.stream === stream && l.utt === e.utt) {
@@ -139,20 +142,26 @@ export class OverlayStore {
     if (i >= 0) {
       const cur = this.lines[i]!;
       if (e.rev < cur.rev || (partial && !cur.partial)) return;
+      whole &&= cur.partial;
       this.lines[i] = { stream, utt: e.utt, rev: e.rev, text: e.text, partial };
     } else {
       for (const l of this.lines) if (l.stream === stream && l.partial) l.partial = false;
       this.lines.push({ stream, utt: e.utt, rev: e.rev, text: e.text, partial });
       if (this.lines.length > MAX_SUB_LINES) this.lines.splice(0, this.lines.length - MAX_SUB_LINES);
     }
-    if (stream === 'me') this.#follow();
+    if (stream !== 'me' || !this.#follow() || !whole) return;
+    const from = this.#heardTo;
+    this.#heardTo = this.said;
+    const near = this.#sentences.slice(Math.max(from, 0), from + 4);
+    if (near.length) this.onHeard(e.text, near, from, this.said);
   }
 
-  #follow(): void {
-    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.scenario === 'listen') return;
+  #follow(): boolean {
+    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.scenario === 'listen') return false;
     const heard = this.lines.filter((l) => l.stream === 'me').map((l) => l.text.slice(this.#before.get(l.utt) ?? 0)).join(' ');
     this.#reading = readOn(this.#reading, this.#sentences, words(heard));
     this.said = this.#reading.said;
+    return true;
   }
 
   #show(): void {
@@ -165,6 +174,7 @@ export class OverlayStore {
     this.withheld = this.#next.withheld;
     this.imagesSent = this.#next.images;
     this.said = -1;
+    this.#heardTo = -1;
     this.full = false;
     this.#dropCode();
     this.askSeq++;
@@ -175,7 +185,7 @@ export class OverlayStore {
     this.streaming = false;
     clearInterval(this.#slowTimer);
     if (!this.fresh) return;
-    this.#sentences = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? [] : b.sentences.map((x) => x.text)));
+    this.#sentences = answerBlocks(this.answer, () => true).flatMap((b) => blockSentences(b).map((x) => x.text));
     const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n >= 0).map((l) => l.text) : []));
     if (this.#template === LIVE_CODE && code.length) {
       this.codeLine = 0;

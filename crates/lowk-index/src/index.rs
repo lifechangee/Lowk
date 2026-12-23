@@ -609,6 +609,20 @@ impl SearchIndex for Index {
 }
 
 impl Index {
+    pub fn local_similarity(&self, text: &str, others: &[String]) -> Option<Vec<f32>> {
+        let emb = self.inner.embedder.read().clone().filter(|e| !e.is_cloud())?;
+        let vector = |t: &str| {
+            emb.embed_query(&format!("task: sentence similarity | query: {t}"))
+                .ok()
+        };
+        let of = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let said = vector(text)?;
+        others
+            .iter()
+            .map(|o| vector(o).map(|v| of(&said, &v) / (of(&said, &said) * of(&v, &v)).sqrt()))
+            .collect()
+    }
+
     pub fn warm_query_embedder(&self) {
         let Some(emb) = self.inner.embedder.read().clone() else {
             return;

@@ -88,14 +88,15 @@ pub const OVERLAY_EDGE: f64 = 8.0;
 pub struct Home {
     pub rect: Rect,
     pub bottom: bool,
+    pub screen: Option<Rect>,
 }
 
 impl Home {
     pub fn place(rect: Rect, displays: &[Rect]) -> Self {
         let mid = rect.y + rect.h / 2.0;
-        let bottom =
-            display_for((rect.x + rect.w / 2.0, mid), displays).is_some_and(|d| mid > d.y + d.h / 2.0);
-        Self { rect, bottom }
+        let screen = display_for((rect.x + rect.w / 2.0, mid), displays);
+        let bottom = screen.is_some_and(|d| mid > d.y + d.h / 2.0);
+        Self { rect, bottom, screen }
     }
 
     pub fn with_height(self, h: f64) -> Self {
@@ -104,6 +105,23 @@ impl Home {
             rect.y += rect.h - h;
         }
         rect.h = h;
+        Self { rect, ..self }
+    }
+
+    fn moved(self, to: &Rect, displays: &[Rect]) -> Self {
+        let Some(from) = self.screen.filter(|s| !displays.contains(s)) else {
+            return self;
+        };
+        let share = |at: f64, size: f64, start: f64, room: f64, new_start: f64, new_room: f64| {
+            let part = ((at - start) / (room - size).max(1.0)).clamp(0.0, 1.0);
+            new_start + part * (new_room - size).max(0.0)
+        };
+        let r = self.rect;
+        let rect = Rect {
+            x: share(r.x, r.w, from.x, from.w, to.x, to.w),
+            y: share(r.y, r.h, from.y, from.h, to.y, to.h),
+            ..r
+        };
         Self { rect, ..self }
     }
 
@@ -118,7 +136,7 @@ impl Home {
             return self.with_height(h).rect;
         };
         let h = h.min(d.h - 2.0 * edge);
-        let r = self.with_height(h).rect;
+        let r = self.moved(&d, displays).with_height(h).rect;
         let w = r.w.min(d.w - 2.0 * edge);
         Rect {
             x: r.x.clamp(d.x + edge, d.x + d.w - edge - w).round(),
@@ -246,7 +264,42 @@ mod tests {
     }
 
     #[test]
+    fn an_unplugged_display_keeps_the_corner_and_gives_the_place_back() {
+        let (main, second) = (r(0.0, 0.0, 1440.0, 900.0), r(1440.0, -200.0, 1920.0, 1080.0));
+        let both = [main, second];
+        let at = |x, y| Home::place(r(x, y, 600.0, 384.0), &both);
+        let gone = |home: Home| home.panel(384.0, 8.0, &[main]);
+        assert_eq!(gone(at(1448.0, -192.0)), r(8.0, 8.0, 600.0, 384.0), "top left");
+        assert_eq!(
+            gone(at(2752.0, 488.0)),
+            r(832.0, 508.0, 600.0, 384.0),
+            "bottom right"
+        );
+        assert_eq!(
+            gone(at(2100.0, -192.0)),
+            r(420.0, 8.0, 600.0, 384.0),
+            "top middle"
+        );
+        let home = at(2752.0, 488.0);
+        assert_eq!(home.panel(384.0, 8.0, &both), r(2752.0, 488.0, 600.0, 384.0));
+        assert_eq!(home.panel(500.0, 8.0, &[main]), r(832.0, 392.0, 600.0, 500.0));
+        let on_main = at(420.0, 48.0);
+        assert_eq!(gone(on_main), r(420.0, 48.0, 600.0, 384.0));
+    }
+
+    #[test]
+    fn the_remaining_display_may_get_new_coordinates() {
+        let before = [r(0.0, 0.0, 2560.0, 1440.0), r(2560.0, 0.0, 1440.0, 900.0)];
+        let home = Home::place(r(3392.0, 508.0, 600.0, 384.0), &before);
+        assert_eq!(
+            home.panel(384.0, 8.0, &[r(0.0, 0.0, 1440.0, 900.0)]),
+            r(832.0, 508.0, 600.0, 384.0)
+        );
+    }
+
+    #[test]
     fn the_automatic_limit_follows_the_screen() {
+        assert_eq!(overlay_limit(720.0), 480.0);
         assert_eq!(overlay_limit(996.0), 664.0);
         assert_eq!(overlay_limit(2000.0), 1000.0);
         assert_eq!(overlay_limit(220.0), 172.0);

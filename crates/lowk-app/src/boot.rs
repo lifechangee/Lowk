@@ -215,6 +215,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
             });
             let _ = state.stealth.set(stealth);
             state.place_overlay();
+            state.follow_displays();
         }
         Err(e) => {
             tracing::error!(%e, "stealth unavailable; overlay stays hidden");

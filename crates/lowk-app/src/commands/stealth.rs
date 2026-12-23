@@ -1,8 +1,11 @@
 use crate::state::{AppState, Shared};
 use lowk_stealth::magnet;
 use lowk_types::*;
+use std::io::Write;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
+
+const FOLLOW_TRIAL: &str = "follow-trial.csv";
 
 #[tauri::command(async)]
 #[specta::specta]
@@ -22,6 +25,35 @@ pub fn stealth_capture_applied(st: State<'_, Shared>) -> bool {
 #[specta::specta]
 pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
     crate::visibility::show_to_others(&st, on, "overlay button")
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_follow_trial(
+    st: State<'_, Shared>,
+    phrase: String,
+    sentences: Vec<String>,
+    from: i32,
+    to: i32,
+) -> Result<()> {
+    let Ok(mut log) = std::fs::OpenOptions::new()
+        .append(true)
+        .open(crate::state::data_dir()?.join(FOLLOW_TRIAL))
+    else {
+        return Ok(());
+    };
+    let t = std::time::Instant::now();
+    let scores = st.svc()?.index.local_similarity(&phrase, &sentences);
+    let row: Vec<String> = [
+        phrase.split_whitespace().count().to_string(),
+        from.to_string(),
+        to.to_string(),
+        t.elapsed().as_millis().to_string(),
+    ]
+    .into_iter()
+    .chain(scores.unwrap_or_default().iter().map(|s| format!("{s:.3}")))
+    .collect();
+    writeln!(log, "{}", row.join(",")).map_err(|e| AppError::new(ErrorCode::Io).with_detail(e.to_string()))
 }
 
 #[tauri::command(async)]
@@ -187,11 +219,8 @@ fn announce_layout(st: &AppState) {
 #[specta::specta]
 pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<OverlayLayout> {
     let stealth = st.stealth()?;
-    let held = st.drag_origin.lock().is_some()
-        || st.resize_origin.lock().is_some()
-        || stealth.controller.mode() == OverlayMode::Moving;
     let place = *st.overlay_place.lock();
-    if let (false, Some(place)) = (held, place) {
+    if let (false, Some(place)) = (st.overlay_held(), place) {
         let k = native_scale(&st);
         let displays = stealth.overlay.display_frames();
         let panel = place.home.panel(
@@ -257,7 +286,11 @@ pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> 
         };
         stealth.overlay.set_frame(frame);
         *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            home: magnet::Home { rect: frame, bottom },
+            home: magnet::Home {
+                rect: frame,
+                bottom,
+                screen: place.home.display(&stealth.overlay.display_frames()),
+            },
             frame,
             above: 0.0,
         });
@@ -303,7 +336,7 @@ pub fn overlay_resize_reset(st: State<'_, Shared>) -> Result<()> {
 fn save_place(st: &AppState, home: magnet::Home, mut overlay: serde_json::Value) {
     let display = st.settings.get().overlay.display;
     overlay["positions"] = serde_json::json!({
-        display: { "x": home.rect.x, "y": home.rect.y, "bottom": home.bottom }
+        display: { "x": home.rect.x, "y": home.rect.y, "bottom": home.bottom, "screen": home.screen }
     });
     let _ = st
         .settings
@@ -393,6 +426,67 @@ pub fn remember_pill_position(st: &Arc<AppState>) {
 }
 
 impl AppState {
+    pub fn follow_displays(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("lowk-displays".into())
+            .spawn(move || {
+                let mut last = Vec::new();
+                let mut settle = false;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let Some(st) = weak.upgrade() else { return };
+                    let Ok(stealth) = st.stealth() else { continue };
+                    let now = stealth.overlay.display_frames();
+                    let changed = !last.is_empty() && now != last;
+                    if now.is_empty() || ((changed || settle) && st.overlay_held()) {
+                        continue;
+                    }
+                    if changed || settle {
+                        st.refit_overlay(&now);
+                    }
+                    settle = changed;
+                    last = now;
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(%e, "displays are not followed");
+        }
+    }
+
+    fn overlay_held(&self) -> bool {
+        self.drag_origin.lock().is_some()
+            || self.resize_origin.lock().is_some()
+            || self
+                .stealth()
+                .is_ok_and(|s| s.controller.mode() == OverlayMode::Moving)
+    }
+
+    fn refit_overlay(&self, displays: &[Rect]) {
+        let Ok(stealth) = self.stealth() else { return };
+        let Some(place) = *self.overlay_place.lock() else {
+            return;
+        };
+        let k = native_scale(self);
+        let frame = place
+            .home
+            .panel(place.frame.h - place.above, magnet::OVERLAY_EDGE * k, displays);
+        tracing::info!(
+            displays = displays.len(),
+            "displays changed, overlay placed again"
+        );
+        stealth.overlay.set_frame(frame);
+        *self.overlay_place.lock() = Some(crate::state::OverlayPlace {
+            frame,
+            above: 0.0,
+            ..place
+        });
+        announce_layout(self);
+        if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
+            crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
+        }
+    }
+
     pub fn place_overlay(&self) {
         let Ok(stealth) = self.stealth() else { return };
         let ov = self.settings.get().overlay;
@@ -408,7 +502,11 @@ impl AppState {
             Some(p) => {
                 let rect = Rect { x: p.x, y: p.y, w, h };
                 p.bottom
-                    .map(|bottom| magnet::Home { rect, bottom })
+                    .map(|bottom| magnet::Home {
+                        rect,
+                        bottom,
+                        screen: p.screen,
+                    })
                     .unwrap_or_else(|| magnet::Home::place(rect, &frames))
             }
             None => magnet::Home {
@@ -419,6 +517,7 @@ impl AppState {
                     h,
                 },
                 bottom: false,
+                screen: Some(primary),
             },
         };
         let frame = home.panel(h, magnet::OVERLAY_EDGE * k, &frames);

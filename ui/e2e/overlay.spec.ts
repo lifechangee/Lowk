@@ -36,6 +36,25 @@ test('F5 text over every region of the split backdrop is legible', async ({ page
   expect(bad).toEqual([]);
 });
 
+test('F5 source numbers, file names and a table stay legible over a split backdrop', async ({ page }) => {
+  await page.goto(url('bg=split&expose=1'));
+  await page.waitForSelector('.scrim');
+  await page.evaluate(() => {
+    const s = Reflect.get(window, '__ovStore');
+    const ref = (cite: number, title: string) => ({ kind: 'doc', id: `d${cite}`, folder: { kind: 'unsorted' }, title, at_s: null, page: null, heading_path: [], chunk_id: `c${cite}`, pinned: false, cite });
+    s.applyLlm({ type: 'start', req_id: 'sp', qa_id: 'sp' });
+    s.applyLlm({ type: 'sources', req_id: 'sp', sources: [ref(1, 'Отчёт за третий квартал по сегментам.pdf'), ref(2, 'Маркетинг и привлечение клиентов.xlsx'), ref(3, 'Созвон.md')], withheld: 0 });
+    s.applyLlm({ type: 'delta', req_id: 'sp', seq: 0, text: 'Маржа [1] выросла за счёт партнёрского канала [2], и это видно по каждому сегменту отдельно [3].\n\n| | Второй квартал | Третий квартал |\n|---|---|---|\n| Выручка | 349 | 412 |' });
+    s.applyLlm({ type: 'done', req_id: 'sp', truncated: false, usage: null });
+  });
+  await page.waitForTimeout(900);
+  const c = await measureContrast(page, '.frame', ['.bar']);
+  await expect(page.locator('.ans .cite')).toHaveCount(3);
+  await expect(page.locator('.ans .srcs .chip')).toHaveCount(3);
+  expect(c.filter((x) => x.ratio < 4).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`)).toEqual([]);
+  expect(await page.locator('.ans .srcs .chip').evaluateAll((els) => els.filter((e) => getComputedStyle(e).backgroundImage !== 'none').length)).toBe(0);
+});
+
 test('F6 text size setting changes the answer and subtitle text live', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/overlay.html?still=1&bg=dark&t=60&lang=en');

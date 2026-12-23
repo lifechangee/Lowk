@@ -159,6 +159,10 @@ impl Engine {
     }
 
     pub fn on_raw(&self, raw: Raw) -> bool {
+        self.on_key(raw, || None)
+    }
+
+    pub fn on_key(&self, raw: Raw, text: impl FnOnce() -> Option<char>) -> bool {
         let mut guard = self.lock();
         let g = &mut *guard;
         match raw {
@@ -190,7 +194,7 @@ impl Engine {
         }
         let out = g.matcher.handle(raw);
         if let (Some(tx), true) = (&g.typist, out.events.is_empty()) {
-            if let Some(t) = typed(raw, g.mods) {
+            if let Some(t) = typed(raw, g.mods, text) {
                 let _ = tx.send(t);
             }
         }

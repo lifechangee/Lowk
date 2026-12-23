@@ -117,8 +117,8 @@ test('an answer that cites no file says so beside the text, not inside it or in 
   });
   await expect(mark).toHaveCount(0);
   await page.evaluate(() => Reflect.get(window, '__ovStore').applyLlm({ type: 'done', req_id: 'c3', truncated: false, usage: null }));
-  await expect(mark).toHaveText('без ссылок на файлы');
-  await expect(page.getByTestId('ans-body').locator('.bt')).not.toContainText('без ссылок');
+  await expect(mark).toHaveText('Без ссылок на файлы');
+  await expect(page.getByTestId('ans-body').locator('.bt')).not.toContainText('Без ссылок');
   await page.getByTestId('ans-copy').click();
   expect(await page.evaluate(() => Reflect.get(window, '__copied'))).toBe('Инфляция - это рост цен.');
 });

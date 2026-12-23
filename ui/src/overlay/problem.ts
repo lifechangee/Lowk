@@ -47,6 +47,6 @@ export function problems(store: OverlayStore): Problem[] {
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });
   if (store.sttDropped) out.push({ id: 'stt-dropped', text: ot('overlay.sttDropped', lang) });
   if (store.notice) out.push({ id: 'app-notice', text: et(`error.${store.notice}` as Parameters<typeof et>[0], lang) });
-  if (store.holdDegraded) out.push({ id: 'hold-degraded', text: ot('overlay.hint.degraded', lang, { key: store.keys.move }), settings: 'permissions' });
+  if (store.holdDegraded) out.push({ id: 'hold-degraded', text: ot('overlay.hint.degraded', lang, { key: store.keys.click === '⌃' ? 'Ctrl' : store.keys.click }), settings: 'permissions' });
   return out;
 }

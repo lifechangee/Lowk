@@ -3,7 +3,7 @@
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import type { SourceRef } from '../lib/ipc/bindings';
-  import { answerBlocks, inlineCode, type Sentence } from './blocks';
+  import { answerBlocks, blockParts, inlineCode, type Cell, type Sentence } from './blocks';
   import { ot } from './i18n';
   import { copyPlainAnswer } from './clipboard';
   import { hscroll } from './hscroll';
@@ -14,7 +14,7 @@
   const lang = $derived(store.lang);
   const writing = $derived(store.streaming && store.fresh);
   const blocks = $derived(answerBlocks(store.answer, (n) => n in store.citeRefs, writing));
-  const cited = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [] : b.sentences.flatMap((s) => s.parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite]))))));
+  const cited = $derived(blocks.flatMap((b) => blockParts(b).flatMap((p) => (p.cite === undefined ? [] : [p.cite]))));
     const isFile = (r?: SourceRef) => !!r && r.kind !== 'instructions';
   const ready = $derived(store.hasAnswered && !store.streaming);
   const noFiles = $derived(ready && !store.cancelled && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
@@ -28,6 +28,7 @@
   });
   const problem = $derived(store.hasAnswered ? null : answerProblem(store));
   const slow = $derived(store.waiting && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
+  const label = (h: string) => (/^\p{Lu}\p{Ll}/u.test(h) ? h[0]!.toLowerCase() + h.slice(1) : h);
   const lastBlock = $derived(blocks.length - 1);
   const titleEnd = $derived(
     blocks.map((b, i) => {
@@ -109,8 +110,10 @@
   }
 </script>
 
+{#snippet pieces(parts: Cell['parts'])}{#each parts as p, j (j)}{#if p.cite !== undefined}<button class="cite" data-blk type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else}{#each inlineCode(p.text) as c, n (n)}{#if c.code}<code>{c.text}</code>{:else if p.bold}<b>{c.text}</b>{:else}{c.text}{/if}{/each}{/if}{/each}{/snippet}
+
 {#snippet said(list: Sentence[], end: boolean)}
-  {#each list as s, k (s.i)}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{#each s.parts as p, j (j)}{#if p.cite !== undefined}<button class="cite" type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else}{#each inlineCode(p.text) as c, n (n)}{#if c.code}<code>{c.text}</code>{:else if p.bold}<b>{c.text}</b>{:else}{c.text}{/if}{/each}{/if}{/each}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{/each}
+  {#each list as s, k (s.i)}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{@render pieces(s.parts)}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{/each}
 {/snippet}
 
 <div class="ans" data-blk>
@@ -124,6 +127,15 @@
                 <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n >= 0 && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n >= 0 && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
               {/each}
             </div>
+          {:else if b.kind === 'table' && b.head.length > 4}
+            <div class="tbl">
+              {#each b.rows as r, k (k)}<p><b>{@render pieces(r[0]!.parts)}</b> {#each r.slice(1) as c, n (n)}{#if c.text}<span>{n ? ', ' : ''}{label(b.head[n + 1]!.text)} <i>{@render pieces(c.parts)}</i></span>{/if}{/each}</p>{/each}
+            </div>
+          {:else if b.kind === 'table'}
+            <table class="tbl">
+              <thead><tr>{#each b.head as c, n (n)}<th class:n={b.right[n]}>{@render pieces(c.parts)}</th>{/each}</tr></thead>
+              <tbody>{#each b.rows as r, k (k)}<tr>{#each r as c, n (n)}<td class:n={b.right[n]}>{@render pieces(c.parts)}</td>{/each}</tr>{/each}</tbody>
+            </table>
           {:else if b.kind === 'item'}
             <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {:else}
@@ -153,7 +165,7 @@
         {#if sources.length || store.withheld || noFiles}
           <div class="srcs" use:hscroll data-testid="ans-srcs">
             {#if noFiles}<span class="st" data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
-            {#each sources as s, i (i)}<button class="chip lbl" type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
+            {#each sources as s, i (i)}<button class="chip lbl" data-blk type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
             {#if store.withheld}<span class="st">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
           </div>
         {/if}

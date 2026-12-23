@@ -1,6 +1,6 @@
 use crate::bind::*;
 use crate::hw::Os;
-use crate::{LangTag, MicMode, Scenario, Target};
+use crate::{LangTag, MicMode, Rect, Scenario, Target};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::BTreeMap;
@@ -541,6 +541,8 @@ pub struct OverlayPos {
     pub y: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -38,6 +38,7 @@ extern "C" {
     fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventGetIntegerValueField(event: CFTypeRef, field: u32) -> i64;
+    fn CGEventKeyboardGetUnicodeString(event: CFTypeRef, max: usize, len: *mut usize, out: *mut u16);
     fn CGEventGetFlags(event: CFTypeRef) -> u64;
     fn CGEventGetLocation(event: CFTypeRef) -> CGPoint;
     fn CGEventCreate(source: CFTypeRef) -> CFTypeRef;
@@ -133,6 +134,13 @@ struct Ctx {
     last_mods: AtomicU8,
 }
 
+fn event_char(event: CFTypeRef) -> Option<char> {
+    let (mut buf, mut len) = ([0u16; 4], 0usize);
+    // SAFETY: `event` is valid for the duration of the callback; the buffer holds `max` units.
+    unsafe { CGEventKeyboardGetUnicodeString(event, buf.len(), &mut len, buf.as_mut_ptr()) };
+    char::decode_utf16(buf.into_iter().take(len)).next()?.ok()
+}
+
 fn handle(ctx: &Ctx, ty: u32, event: CFTypeRef) -> bool {
     // OS: the system disables a tap whose callback is too slow and only reports it as an event https://developer.apple.com/documentation/coregraphics/cgeventtype/tapdisabledbytimeout
     if ty == TAP_DISABLED_TIMEOUT || ty == TAP_DISABLED_USER {
@@ -160,11 +168,12 @@ fn handle(ctx: &Ctx, ty: u32, event: CFTypeRef) -> bool {
                     CGEventGetIntegerValueField(event, FIELD_AUTOREPEAT),
                 )
             };
-            ctx.engine.on_raw(Raw::Key {
+            let key = Raw::Key {
                 code: from_mac_vk(vk as u16),
                 down: ty == KEY_DOWN,
                 repeat: rep != 0,
-            })
+            };
+            ctx.engine.on_key(key, || event_char(event))
         }
         OTHER_DOWN | OTHER_UP => {
             // SAFETY: `event` is valid for the duration of the callback.

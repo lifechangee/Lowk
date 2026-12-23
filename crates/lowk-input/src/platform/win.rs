@@ -14,17 +14,20 @@ use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, SendInput, ToUnicodeEx, INPUT, INPUT_0, INPUT_KEYBOARD,
+    KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetMessageW, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
-    SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    CallNextHookEx, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer,
+    PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
+    KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
 };
 
 const LLKHF_INJECTED: u32 = 0x10;
 const LLKHF_EXTENDED: u32 = 0x01;
+const KEEP_KEYBOARD_STATE: u32 = 1 << 2;
 const LLMHF_INJECTED: u32 = 0x01;
 const MASK_VK: u16 = 0xE8;
 const MASK_TAG: usize = 0x4c4f574b;
@@ -280,6 +283,33 @@ fn os_mods() -> [bool; 8] {
     a
 }
 
+fn layout_char(vk: u16, scan: u32, mods: Mods) -> Option<char> {
+    let mut keys = [0u8; 256];
+    for (key, down) in [
+        (VK_SHIFT, mods.shift),
+        (VK_CONTROL, mods.ctrl),
+        (VK_MENU, mods.alt),
+    ] {
+        keys[key.0 as usize] = if down { 0x80 } else { 0 };
+    }
+    let mut buf = [0u16; 4];
+    // SAFETY: plain user32 queries; both buffers live through the call.
+    let n = unsafe {
+        keys[VK_CAPITAL.0 as usize] = (GetKeyState(VK_CAPITAL.0 as i32) & 1) as u8;
+        let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None));
+        ToUnicodeEx(
+            vk as u32,
+            scan,
+            &keys,
+            &mut buf,
+            KEEP_KEYBOARD_STATE,
+            Some(layout),
+        )
+    };
+    let len = if n < 0 { 1 } else { n as usize };
+    char::decode_utf16(buf.into_iter().take(len)).next()?.ok()
+}
+
 fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
     if ignore_mask(kb.vkCode as u16, kb.flags.0, kb.dwExtraInfo) {
         return false;
@@ -326,12 +356,14 @@ fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
         }
         (false, None) => false,
     };
+    let mods = mods_of(&st.mods);
     drop(st);
-    let swallowed = engine.on_raw(Raw::Key {
+    let key = Raw::Key {
         code: from_win_vk(vk),
         down,
         repeat,
-    });
+    };
+    let swallowed = engine.on_key(key, || layout_char(vk, kb.scanCode, mods));
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
     st.swallowed_keys.retain(|k| *k != vk);
     if down && swallowed {

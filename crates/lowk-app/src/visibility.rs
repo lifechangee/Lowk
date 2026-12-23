@@ -56,24 +56,26 @@ pub fn apply(st: &AppState, phase: SessionPhase) {
                 p.hide();
             }
         }
-        Act::Show => {
-            if let Some(p) = &stealth.pill {
-                if let Some(w) = st.app.get_webview_window(lowk_stealth::PILL) {
-                    let (pw, ph) = crate::windows::pill_size(ov.pill_edge);
-                    let _ = w.set_size(tauri::LogicalSize::new(pw, ph));
-                }
-                let saved = ov.pill_positions.clone();
-                let lookup = move |d: &Rect| {
-                    saved
-                        .get(&lowk_stealth::magnet::display_key(d))
-                        .map(|p| (p.x, p.y))
-                };
-                if let Err(e) = p.show_with(ov.pill_edge, lookup) {
-                    tracing::error!(%e, "pill not shown (failed closed)");
-                }
-            }
-        }
+        Act::Show => show_pill(st, stealth, &ov),
         _ => {}
+    }
+}
+
+pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySettings) {
+    if let Some(p) = &stealth.pill {
+        if let Some(w) = st.app.get_webview_window(lowk_stealth::PILL) {
+            let (pw, ph) = crate::windows::pill_size(ov.pill_edge);
+            let _ = w.set_size(tauri::LogicalSize::new(pw, ph));
+        }
+        let saved = ov.pill_positions.clone();
+        let lookup = move |d: &Rect| {
+            saved
+                .get(&lowk_stealth::magnet::display_key(d))
+                .map(|p| (p.x, p.y))
+        };
+        if let Err(e) = p.show_with(ov.pill_edge, lookup) {
+            tracing::error!(%e, "pill not shown (failed closed)");
+        }
     }
 }
 

@@ -29,6 +29,8 @@ ureq.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 block2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSString", "NSBundle", "NSError"] }
+objc2-user-notifications = { workspace = true, features = ["std", "bitflags", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 system-configuration.workspace = true
 core-foundation.workspace = true
 
@@ -38,6 +40,8 @@ windows = { workspace = true, features = [
   "Win32_Graphics_Dxgi",
   "Win32_System_Registry",
   "Win32_System_Power",
+  "Data_Xml_Dom",
+  "UI_Notifications",
 ] }
 
 [lints]

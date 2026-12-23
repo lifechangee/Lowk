@@ -9,8 +9,11 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 ### Added
 - A new overlay: the window is as tall as its content, grows down at the top of the screen and up at the bottom, and shrinks smoothly when it is no longer needed.
 - Reading aloud: the sentences you have said dim, the next one is marked, and a long answer shrinks to the part you are reading.
-- Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent.
+- Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent. Any keyboard layout works.
 - The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.
+- Tables in answers: up to four columns are shown as a table, wider ones as short paragraphs.
+- When a second display is unplugged, the overlay moves to the same corner of the remaining one and returns when the display is back.
+- A system notification when the system refuses to hide the overlay from screen sharing and Lowk takes it off the screen.
 - "Visible to all" in the overlay header while others can see it; one click hides the overlay from them. It turns off by itself after every call.
 - The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
 

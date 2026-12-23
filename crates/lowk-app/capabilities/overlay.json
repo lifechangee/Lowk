@@ -27,6 +27,7 @@
     "allow-overlay-capture-visible",
     "allow-overlay-code-at",
     "allow-overlay-code-follow",
+    "allow-overlay-follow-trial",
     "allow-overlay-layout",
     "allow-overlay-resize-reset",
     "allow-overlay-resize-start",

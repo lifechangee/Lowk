@@ -52,6 +52,17 @@ pub fn stealth_changed(app: &AppHandle, status: &StealthStatus) {
     let gone = matches!(status, StealthStatus::Unavailable(_));
     if OVERLAY_GONE.swap(gone, Ordering::SeqCst) != gone {
         render(app, indicator::current());
+        if gone {
+            let ru = app
+                .try_state::<Shared>()
+                .is_some_and(|st| area::lang(&st) == "ru");
+            let text = if ru {
+                "Окно убрано с экрана. Причина в приложении"
+            } else {
+                "The window was taken off the screen. Open the app to see why"
+            };
+            lowk_platform::notify::show("Lowk", text, &app.config().identifier);
+        }
     }
 }
 
