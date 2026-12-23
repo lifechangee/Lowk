@@ -1,5 +1,7 @@
 pub mod aec;
 pub mod file;
+#[cfg(any(windows, test))]
+mod icon;
 pub mod mic_use;
 pub mod pipeline;
 pub mod pipeline_file;

@@ -3038,6 +3038,7 @@ dependencies = [
  "lowk-platform",
  "lowk-types",
  "plist",
+ "png",
  "ringbuf",
  "rubato",
  "symphonia",

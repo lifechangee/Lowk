@@ -191,6 +191,7 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
     let mut v: Vec<SourceInfo> = sessions()?
         .into_iter()
         .map(|a| SourceInfo {
+            icon_png_b64: crate::icon::of_exe(&a.exe),
             id: if a.exe.is_empty() {
                 a.root.to_string()
             } else {
@@ -199,7 +200,6 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
             name: a.name,
             bundle_id: String::new(),
             pid: a.root,
-            icon_png_b64: None,
             producing_audio: a.producing,
             kind: SourceKind::App,
         })
@@ -280,7 +280,7 @@ pub fn list_installed() -> Result<Vec<SourceInfo>> {
                 name: display_name(&exe, &stem),
                 bundle_id: String::new(),
                 pid: root,
-                icon_png_b64: None,
+                icon_png_b64: crate::icon::of_exe(&exe),
                 producing_audio: false,
                 kind: SourceKind::App,
             },

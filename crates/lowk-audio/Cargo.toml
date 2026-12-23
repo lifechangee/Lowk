@@ -33,8 +33,10 @@ plist = "1"
 [target.'cfg(windows)'.dependencies]
 wasapi.workspace = true
 sysinfo.workspace = true
+png.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
