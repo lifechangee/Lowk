@@ -5,7 +5,7 @@ use lowk_types::{
 };
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -152,13 +152,15 @@ pub fn allow_workers() {
     HELD.store(false, Ordering::SeqCst);
 }
 
-fn register(child: Child) -> Result<SharedChild> {
-    let child = Arc::new(Mutex::new(child));
+fn start_worker(cmd: &mut Command) -> Result<SharedChild> {
     let mut live = LIVE.lock();
     if HELD.load(Ordering::SeqCst) {
-        end(&child);
         return Err(AppError::new(ErrorCode::EmbedFailed).with_detail("workers are stopped"));
     }
+    let child = cmd
+        .spawn()
+        .map_err(|e| AppError::new(ErrorCode::EmbedderMissing).with_detail(e.to_string()))?;
+    let child = Arc::new(Mutex::new(child));
     live.push(child.clone());
     Ok(child)
 }
@@ -203,8 +205,8 @@ impl LocalEmbedder {
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string()))?;
-        let child = lowk_platform::process::command(&self.worker)
-            .args(["-m"])
+        let mut cmd = lowk_platform::process::command(&self.worker);
+        cmd.args(["-m"])
             .arg(&self.model)
             .args(["--embedding", "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
@@ -223,19 +225,15 @@ impl LocalEmbedder {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| AppError::new(ErrorCode::EmbedderMissing).with_detail(e.to_string()))?;
-        let mut child = child;
+            .stderr(Stdio::piped());
+        let child = start_worker(&mut cmd)?;
         let tail = child
+            .lock()
             .stderr
             .take()
             .map(|e| lowk_platform::process::tail_stderr(e, 20))
             .unwrap_or_default();
-        let p = Proc {
-            child: register(child)?,
-            port,
-        };
+        let p = Proc { child, port };
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
             let exited = p.child.lock().try_wait();
@@ -351,21 +349,19 @@ impl Embedder for LocalEmbedder {
 
 #[cfg(all(test, unix))]
 mod tests {
+    static WORKERS: super::Mutex<()> = super::Mutex::new(());
+
     #[test]
     fn stopping_ends_live_workers_and_refuses_new_ones() {
-        let sleeper = || {
-            lowk_platform::process::command("sleep")
-                .arg("30")
-                .spawn()
-                .unwrap()
-        };
-        let live = super::register(sleeper()).unwrap();
+        let _one = WORKERS.lock();
+        let sleeper = || super::start_worker(lowk_platform::process::command("sleep").arg("30"));
+        let live = sleeper().unwrap();
         super::stop_workers();
         assert!(live.lock().try_wait().unwrap().is_some());
-        assert!(super::register(sleeper()).is_err());
+        assert!(sleeper().is_err());
         super::allow_workers();
         let again = super::Proc {
-            child: super::register(sleeper()).unwrap(),
+            child: sleeper().unwrap(),
             port: 0,
         };
         let child = again.child.clone();
@@ -392,6 +388,7 @@ mod tests {
 
     #[test]
     fn missing_worker_is_embedder_missing() {
+        let _one = WORKERS.lock();
         let e = LocalEmbedder::new(PathBuf::from("/nonexistent/worker"), PathBuf::from("m"), 2);
         assert_eq!(
             e.embed_docs(&["a".into()]).unwrap_err().code,
@@ -412,12 +409,14 @@ mod tests {
 
     #[test]
     fn a_query_never_starts_the_worker() {
+        let _one = WORKERS.lock();
         let e = LocalEmbedder::new(PathBuf::from("/nonexistent/worker"), PathBuf::from("m"), 2);
         assert_eq!(e.embed_query("q").unwrap_err().code, ErrorCode::EmbedFailed);
     }
 
     #[test]
     fn worker_that_exits_is_a_clean_error() {
+        let _one = WORKERS.lock();
         let e = LocalEmbedder::new(PathBuf::from("/usr/bin/false"), PathBuf::from("m"), 2);
         assert_eq!(
             e.embed_docs(&["a".into()]).unwrap_err().code,
