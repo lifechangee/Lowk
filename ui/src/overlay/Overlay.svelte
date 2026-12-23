@@ -58,7 +58,7 @@
   function measureText() {
     if (!root) return;
     const r = root.getBoundingClientRect();
-    for (const el of root.querySelectorAll<HTMLElement>('[data-gt], [data-blk][data-mixed] .lbl:not(.chip), [data-blk][data-mixed]:not(:has(*), .chip, .cite)')) {
+    for (const el of root.querySelectorAll<HTMLElement>('[data-gt], [data-blk][data-mixed] .lbl, [data-blk][data-mixed]:not(:has(*), .chip, .cite)')) {
       if (!store.grid || !r.width || !r.height) {
         el.removeAttribute('data-grad');
         el.style.removeProperty('background-image');

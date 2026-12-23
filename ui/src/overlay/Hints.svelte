@@ -42,30 +42,30 @@
 </script>
 
 {#snippet settings(page: SettingsPage)}
-  <button class="tb" type="button" data-testid="open-settings" onclick={() => source.openSettings?.(page)}>{ot('overlay.answer.openSettings', lang)}</button>
+  <button class="tb" data-blk type="button" data-testid="open-settings" onclick={() => source.openSettings?.(page)}><span class="lbl">{ot('overlay.answer.openSettings', lang)}</span></button>
 {/snippet}
 
 <div class="foot" data-blk data-testid="foot">
   {#if store.note}
     <div class="hints" data-testid="note">
-      <span class="toast" class:amber={store.note.amber} role="status">{store.note.text}</span>
-      {#if store.note.action === 'show'}<button class="tb" type="button" onclick={() => source.showToOthers?.(true)}>{ot('overlay.captureVisible.again', lang)}</button>
+      <span class="toast" class:amber={store.note.amber} role="status" data-blk><span class="lbl">{store.note.text}</span></span>
+      {#if store.note.action === 'show'}<button class="tb" data-blk type="button" onclick={() => source.showToOthers?.(true)}><span class="lbl">{ot('overlay.captureVisible.again', lang)}</span></button>
       {:else if store.note.action}{@render settings(store.note.action)}{/if}
     </div>
   {/if}
   {#each list as p (p.id)}
     <div class="hints" data-testid={p.id}>
-      <span class="toast amber" role="alert">{p.text}</span>
+      <span class="toast amber" role="alert" data-blk><span class="lbl">{p.text}</span></span>
       {#if p.settings}{@render settings(p.settings)}
-      {:else if p.retry}<button class="tb" type="button" data-testid="ans-retry" onclick={() => source.ask()}>{ot('overlay.answer.retry', lang)} <kbd>{short(store.keys.ask)}</kbd></button>{/if}
+      {:else if p.retry}<button class="tb" data-blk type="button" data-testid="ans-retry" onclick={() => source.ask()}><span class="lbl">{ot('overlay.answer.retry', lang)}</span> <kbd data-blk>{short(store.keys.ask)}</kbd></button>{/if}
     </div>
   {/each}
   {#if !store.note && !list.length}
     {#if store.mode === 'moving'}
-      <div class="hints"><span class="toast amber" role="status">{ot('overlay.move.badge', lang, { key: store.keys.move })}</span></div>
+      <div class="hints"><span class="toast amber" role="status" data-blk><span class="lbl">{ot('overlay.move.badge', lang, { key: store.keys.move })}</span></span></div>
     {:else}
       <div class="hints keys" bind:this={row}>
-        {#each keys as [key, label] (label)}<span><kbd>{short(key)}</kbd><span class="lbl">{ot(label, lang)}</span></span>{/each}
+        {#each keys as [key, label] (label)}<span><kbd data-blk>{short(key)}</kbd><span class="lbl">{ot(label, lang)}</span></span>{/each}
       </div>
     {/if}
   {/if}

@@ -151,31 +151,31 @@
   <div class="fo">
     {#if store.streaming}
       <div class="row">
-        <button class="tb" type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
-        {#if slow && store.hasAnswered}<span class="st" role="status">{slow}</span>{/if}
+        <button class="tb" data-blk type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
+        {#if slow && store.hasAnswered}<span class="st" data-blk role="status">{slow}</span>{/if}
       </div>
     {:else if store.hasAnswered}
       <div class="row" data-testid="ans-footer">
-        <button class="stop" type="button" data-testid="ans-copy" title={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} aria-label={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} onclick={copy}>
+        <button class="stop" data-blk type="button" data-testid="ans-copy" title={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} aria-label={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} onclick={copy}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">{#if store.copied}<path d="M3 8.5l3.5 3.5L13 4.5" />{:else}<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" />{/if}</svg>
         </button>
-        {#if store.cancelled}<span class="st" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
-        {#if store.imagesSent > 0}<span class="st" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
-        {#if step}<span class="st" data-testid="ans-step">{step}</span>{/if}
+        {#if store.cancelled}<span class="st" data-blk role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
+        {#if store.imagesSent > 0}<span class="st" data-blk data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
+        {#if step}<span class="st" data-blk data-testid="ans-step">{step}</span>{/if}
         {#if sources.length || store.withheld || noFiles}
           <div class="srcs" use:hscroll data-testid="ans-srcs">
-            {#if noFiles}<span class="st" data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
-            {#each sources as s, i (i)}<button class="chip lbl" data-blk type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
-            {#if store.withheld}<span class="st">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
+            {#if noFiles}<span class="st" data-blk data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
+            {#each sources as s, i (i)}<button class="chip" data-blk type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}><span class="lbl">{s.label}</span></button>{/each}
+            {#if store.withheld}<span class="st" data-blk>{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
           </div>
         {/if}
       </div>
     {:else if problem?.settings || problem?.retry}
       <div class="row">
-        {#if problem.settings}<button class="tb" type="button" data-testid="open-settings" onclick={() => source?.openSettings?.(problem.settings)}>{ot('overlay.answer.openSettings', lang)}</button>
-        {:else}<button class="tb" type="button" data-testid="ans-retry" onclick={() => source?.ask()}>{ot('overlay.answer.retry', lang)}</button>{/if}
+        {#if problem.settings}<button class="tb" data-blk type="button" data-testid="open-settings" onclick={() => source?.openSettings?.(problem.settings)}><span class="lbl">{ot('overlay.answer.openSettings', lang)}</span></button>
+        {:else}<button class="tb" data-blk type="button" data-testid="ans-retry" onclick={() => source?.ask()}><span class="lbl">{ot('overlay.answer.retry', lang)}</span></button>{/if}
       </div>
     {/if}
-    {#if more}<button class="tb more" type="button" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={showMore}>{moreLabel}</button>{/if}
+    {#if more}<button class="tb more" data-blk type="button" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={showMore}><span class="lbl">{moreLabel}</span></button>{/if}
   </div>
 </div>

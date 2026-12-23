@@ -119,7 +119,7 @@ export function blockTone(cells: ToneVars[], rect: { x0: number; y0: number; x1:
   for (const g of groups.values()) {
     if (g.area > best.area + 1e-9 || (Math.abs(g.area - best.area) <= 1e-9 && luma(g.rep.v.rgb) < luma(best.rep.v.rgb))) best = g;
   }
-  const l = pool.map((u) => luma(u.v.rgb));
+  const l = under.filter((u) => u.area >= 0.02 || !counted.length).map((u) => luma(u.v.rgb));
   const v = best.rep.v;
   return { fg: v.fg, inv: v.inv, rgb: v.rgb, int: v.int, mv: v.mv, mixed: Math.max(...l) - Math.min(...l) > 0.3 };
 }

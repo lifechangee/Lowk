@@ -39,9 +39,11 @@ export class TauriSource implements OverlaySource {
     this.stop();
     const gen = ++this.#gen;
     this.#store = store;
-    store.onHeard = (phrase, sentences, from, to) => void commands.overlayFollowTrial(phrase, sentences, from, to);
-    store.onCode = (lines) => this.#action(commands.overlayCodeFollow(lines));
     store.pillWindow = location.hash === '#pill';
+    if (!store.pillWindow) {
+      store.onHeard = (phrase, sentences, from, to) => void commands.overlayFollowTrial(phrase, sentences, from, to);
+      store.onCode = (lines) => this.#action(commands.overlayCodeFollow(lines));
+    }
     const add = (p: Promise<UnlistenFn>) =>
       void p.then((u) => {
         if (gen === this.#gen) this.#un.push(u);

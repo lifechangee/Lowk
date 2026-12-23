@@ -23,6 +23,13 @@
   --recc: rgba(255, 77, 79, calc(0.6 + var(--k) * 0.4));
 }
 
+.ov [data-blk][data-mixed] {
+  --ln: rgba(128, 128, 128, 0.3);
+  --chip: rgba(128, 128, 128, 0.24);
+  --hov: rgba(128, 128, 128, 0.34);
+  --chipbd: rgba(128, 128, 128, 0.45);
+}
+
 .ov {
   position: absolute;
   left: 0;
@@ -61,6 +68,7 @@
   transition: color 0.07s, background-color 0.07s, border-color 0.07s, box-shadow 0.07s, opacity 0.07s;
 }
 .ov svg { color: inherit; flex: none; }
+.ov :where([data-mixed], [data-mixed] > .tpl) > svg { color: rgb(128, 128, 128); }
 .ov.interactive {
   border-color: var(--intc);
   box-shadow: 0 0 0 3px rgba(var(--int), calc(0.05 + var(--k) * 0.16)), var(--shd);
