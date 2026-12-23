@@ -382,7 +382,7 @@ impl LlmHints {
         let client = self.client_for(&route.cfg);
         let opts = ChatOptions {
             max_tokens: Some(1024),
-            temperature: None,
+            temperature: Some(0.1),
             session_id: route.cfg.session_id.clone(),
             single_attempt: false,
         };
@@ -830,6 +830,7 @@ mod tests {
         ask_n(&r, FolderRef::Unsorted, Ulid::new(), 0, 4);
         assert_eq!(summaries(&srv), 0);
         let a = asks(&srv);
+        assert!(a.iter().all(|j| j["temperature"].as_f64().is_some_and(|t| t < 0.2)));
         for w in a.windows(2) {
             let (p, n) = (
                 w[0]["messages"].as_array().unwrap(),
