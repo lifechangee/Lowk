@@ -10,6 +10,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A pinned OpenRouter provider that no longer serves the model no longer breaks early sending or switches answers to the fallback model: the pin is now a preference, and OpenRouter picks another provider for the same model. The data-collection setting still applies.
 - Answers in the overlay keep their line breaks, so lists and paragraphs no longer run together.
 - Answers take every attached document into account, not only the one found last, and keep facts from similar documents apart.
+- The helper process for search by meaning ends together with the app; it used to stay in memory after quitting and could get in the way of an update on Windows.
 - The audio source list in the New call window stays inside the window.
 - The log records the HTTP status of a failed AI request.
 

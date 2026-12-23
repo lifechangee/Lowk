@@ -6,7 +6,8 @@ use lowk_types::{
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const GEMMA_ENGINE_ID: &str = "embedder";
@@ -115,16 +116,51 @@ pub fn find_worker() -> Option<PathBuf> {
     c.into_iter().find(|p| p.is_file())
 }
 
+type SharedChild = Arc<Mutex<Child>>;
+
+static LIVE: Mutex<Vec<SharedChild>> = Mutex::new(vec![]);
+static HELD: AtomicBool = AtomicBool::new(false);
+
 struct Proc {
-    child: Child,
+    child: SharedChild,
     port: u16,
+}
+
+fn end(child: &SharedChild) {
+    let mut c = child.lock();
+    let _ = c.kill();
+    let _ = c.wait();
 }
 
 impl Drop for Proc {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        LIVE.lock().retain(|c| !Arc::ptr_eq(c, &self.child));
+        end(&self.child);
     }
+}
+
+pub fn stop_workers() {
+    let live = {
+        let mut g = LIVE.lock();
+        HELD.store(true, Ordering::SeqCst);
+        std::mem::take(&mut *g)
+    };
+    live.iter().for_each(end);
+}
+
+pub fn allow_workers() {
+    HELD.store(false, Ordering::SeqCst);
+}
+
+fn register(child: Child) -> Result<SharedChild> {
+    let child = Arc::new(Mutex::new(child));
+    let mut live = LIVE.lock();
+    if HELD.load(Ordering::SeqCst) {
+        end(&child);
+        return Err(AppError::new(ErrorCode::EmbedFailed).with_detail("workers are stopped"));
+    }
+    live.push(child.clone());
+    Ok(child)
 }
 
 fn worker_exit_error(st: &std::process::ExitStatus, stderr_tail: &str) -> AppError {
@@ -196,10 +232,14 @@ impl LocalEmbedder {
             .take()
             .map(|e| lowk_platform::process::tail_stderr(e, 20))
             .unwrap_or_default();
-        let mut p = Proc { child, port };
+        let p = Proc {
+            child: register(child)?,
+            port,
+        };
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
-            if let Ok(Some(st)) = p.child.try_wait() {
+            let exited = p.child.lock().try_wait();
+            if let Ok(Some(st)) = exited {
                 return Err(worker_exit_error(&st, &lowk_platform::process::tail_text(&tail)));
             }
             let ok = self
@@ -311,6 +351,28 @@ impl Embedder for LocalEmbedder {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn stopping_ends_live_workers_and_refuses_new_ones() {
+        let sleeper = || {
+            lowk_platform::process::command("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap()
+        };
+        let live = super::register(sleeper()).unwrap();
+        super::stop_workers();
+        assert!(live.lock().try_wait().unwrap().is_some());
+        assert!(super::register(sleeper()).is_err());
+        super::allow_workers();
+        let again = super::Proc {
+            child: super::register(sleeper()).unwrap(),
+            port: 0,
+        };
+        let child = again.child.clone();
+        drop(again);
+        assert!(child.lock().try_wait().unwrap().is_some());
+    }
+
     #[cfg(unix)]
     #[test]
     fn worker_killed_by_illegal_instruction_names_the_cpu() {
