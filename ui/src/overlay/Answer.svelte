@@ -27,7 +27,7 @@
   const generic = $derived(errKey === 'overlay.answer.error');
   let body: HTMLDivElement | undefined = $state();
   let more = $state(false);
-  const opts = $derived({ idleMs: Infinity, endSelector: '.bt', epoch: store.askSeq, done: !store.streaming && store.hasAnswered && !!store.answer, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => (more = s.overflow && !s.atEnd) });
+  const opts = $derived({ idleMs: Infinity, endSelector: '.bt', fromTop: true, epoch: store.askSeq, done: !store.streaming && store.hasAnswered && !!store.answer, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => (more = s.overflow && !s.atEnd) });
   async function copy() {
     try {
       await copyPlainAnswer(store.answer);

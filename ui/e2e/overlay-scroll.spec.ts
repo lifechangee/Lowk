@@ -131,14 +131,14 @@ const ansState = (page: Page) =>
     return { top: b.scrollTop, max: textEnd - b.clientHeight, ch: b.clientHeight, ansH: ans.height, ansBottom: ans.bottom, ovBottom: ov.bottom, text: b.innerText };
   });
 
-test('O7 a long streamed answer follows the stream and stays inside strict bounds', async ({ page }) => {
+test('O7 a long streamed answer stays at its first line and inside strict bounds', async ({ page }) => {
   await page.goto(url());
   await page.waitForSelector('.ans .body');
   const h0 = (await ansState(page)).ansH;
   await stream(page, 0, 35);
   const s = await ansState(page);
   expect(s.max).toBeGreaterThan(200);
-  expect(s.top).toBeGreaterThanOrEqual(s.max - 4);
+  expect(s.top).toBe(0);
   await stream(page, 35, 36);
   expect((await ansState(page)).top).toBe(0);
   expect(s.text).toContain('Пункт 35');

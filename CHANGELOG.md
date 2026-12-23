@@ -13,6 +13,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - App icons in the audio source list on Windows.
 
 ### Changed
+- An answer in the overlay stays at its first line while it is being written instead of scrolling along; scroll down or press "more" to follow it.
 - An early send that keeps failing is repeated less and less often instead of every two minutes.
 - The stealth badge says what it actually hides: when only the overlay is hidden, it says that the main window is visible.
 - The Readable text tab is fully translated.
