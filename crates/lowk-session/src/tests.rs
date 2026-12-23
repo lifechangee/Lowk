@@ -2395,11 +2395,7 @@ impl HintGenerator for EndlessAnswer {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
-        Ok(HintOutcome {
-            answer: "Начало ответа".into(),
-            truncated: true,
-            ..Default::default()
-        })
+        Err(AppError::new(ErrorCode::LlmCancelled))
     }
 }
 

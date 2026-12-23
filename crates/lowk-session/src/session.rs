@@ -879,7 +879,9 @@ impl Session {
                         withheld,
                     }));
                 };
+                let mut written = String::new();
                 let mut deltas = |t: &str| {
+                    written.push_str(t);
                     me.bus.emit(AppEvent::Llm(LlmEvent::Delta {
                         req_id,
                         text: t.to_owned(),
@@ -889,6 +891,20 @@ impl Session {
                 if hint_req.folder_allows_cloud {
                     me.ai_result(call, answered.as_ref().map(drop));
                 }
+                let answered = match answered {
+                    Err(e)
+                        if e.code == ErrorCode::LlmCancelled
+                            && me.cancel.load(Ordering::SeqCst)
+                            && !written.is_empty() =>
+                    {
+                        Ok(crate::HintOutcome {
+                            answer: written,
+                            truncated: true,
+                            ..Default::default()
+                        })
+                    }
+                    r => r,
+                };
                 match answered {
                     Ok(out) => {
                         {
