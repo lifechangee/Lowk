@@ -4,8 +4,8 @@ import type { OverlayStore } from '../src/overlay/store.svelte';
 const CALL = { ru: '01JC8Z3K6Q9X2M4N7R5T0V0101', en: '01JC8Z3K6Q9X2M4N7R5T0V0103' } as const;
 const SHOTS = '/private/tmp/claude-501/s/025459540078/scratchpad/p6-shots';
 const T = {
-  ru: { tab: 'Итоги встречи', chat: 'Копировать для чата', pinned: 'Зафиксировано', summary: 'Саммари', head: ['Решения', 'Задачи', 'Открытые вопросы'], hk: 'Зафиксировать', pinHint: 'Зафиксировать' },
-  en: { tab: 'Meeting summary', chat: 'Copy for chat', pinned: 'Pinned', summary: 'Summary', head: ['Decisions', 'Tasks', 'Open questions'], hk: 'Pin moment', pinHint: 'Pin' },
+  ru: { tab: 'Итоги встречи', chat: 'Копировать для чата', pinned: 'Зафиксировано', summary: 'Саммари', head: ['Решения', 'Задачи', 'Открытые вопросы'], hk: 'Зафиксировать' },
+  en: { tab: 'Meeting summary', chat: 'Copy for chat', pinned: 'Pinned', summary: 'Summary', head: ['Decisions', 'Tasks', 'Open questions'], hk: 'Pin moment' },
 } as const;
 
 for (const lang of ['ru', 'en'] as const) {
@@ -68,17 +68,10 @@ for (const lang of ['ru', 'en'] as const) {
 
   test.describe(`run overlay (${lang})`, () => {
     test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US', timezoneId: 'UTC' });
-    test('the Run overlay hints the bind once it has a key, and shows the toast', async ({ page }) => {
+    test('the Run overlay shows the pinned notice', async ({ page }) => {
       await page.goto(`/overlay.html?still=1&expose=1&t=60&lang=${lang}&bare=1&bg=dark&scenario=run`);
       await page.waitForSelector('.foot');
-      await expect(page.locator('.hints kbd', { hasText: 'Ctrl+Shift+P' })).toHaveCount(0);
-      await page.evaluate(() => {
-        const s = (window as unknown as { __ovStore: OverlayStore }).__ovStore;
-        s.keysOverride = { ...s.keys, pin: 'Ctrl+Shift+P' };
-        s.flash(s.lang === 'ru' ? 'Зафиксировано' : 'Pinned');
-      });
-      await expect(page.locator('.hints kbd', { hasText: 'Ctrl+Shift+P' })).toBeVisible();
-      await expect(page.locator('.hints').filter({ hasText: t.pinHint }).first()).toBeVisible();
+      await page.evaluate((text) => (Reflect.get(window, '__ovStore') as OverlayStore).say(text), t.pinned);
       await expect(page.locator('.toast')).toHaveText(t.pinned);
       await page.screenshot({ path: `${SHOTS}/overlay-pin-${lang}.png` });
     });

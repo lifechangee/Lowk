@@ -107,7 +107,7 @@
 
 <div class="ans" data-blk>
   <div class="body" role="presentation" bind:this={body} onscroll={look} onwheel={stop} onpointerdown={stop} data-more={below || undefined} data-testid="ans-body">
-    <div class="bt" data-testid="ans-text">
+    <div class="bt" data-gt data-testid="ans-text">
       {#if store.hasAnswered}
         {#each blocks as b, i (i)}
           {#if b.kind === 'code'}

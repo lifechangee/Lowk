@@ -25,6 +25,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.
 
 ### Fixed
+- The home page of the main window scrolls to the end on Mac again.
 - The overlay no longer keeps resizing after the mouse button is released.
 - A call that could not start no longer leaves an empty record in the library.
 - When the system refuses to hide the overlay from screen sharing, the main window and the tray icon say that the overlay was removed and why.

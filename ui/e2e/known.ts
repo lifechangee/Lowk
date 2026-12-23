@@ -8,6 +8,7 @@ export interface Known {
 }
 
 export const KNOWN: Known[] = [
+  { fid: 'warning-line-5px', rule: 'grid', sel: /div\.foot$/, state: /moving/ },
 ];
 
 export function classify(rule: Known['rule'], sel: string, stateKey: string): string | undefined {

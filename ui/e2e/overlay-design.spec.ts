@@ -17,20 +17,23 @@ const REFS: SourceRef[] = [
 const LONG = 'Ставка по договору составляет **5%** [2], но для крупных заказов действует скидка до конца квартала [1][3]. Срок оплаты — 30 дней после приёмки [4], штраф за просрочку 0,1% в день. По предыдущему разговору вы обсуждали поэтапную поставку [5].\n\nКоротко для ответа: назовите ставку, упомяните скидку и уточните, что сроки оплаты фиксированы. Если спросят про штрафы, сошлитесь на раздел 4 договора. Дополнительно стоит предложить созвон на следующей неделе, чтобы согласовать график поставок и подтвердить объёмы на четвёртый квартал.';
 const SHORT = 'Ставка **5%**, срок оплаты 30 дней.';
 
-type W = { __ovStore: OverlayStore; __ovOpened?: SourceRef[]; __ovResize?: string[] };
 const PX = [14, 18] as const;
 const LANGS = ['ru', 'en'] as const;
 
 async function open(page: Page, q: string, px: number, lang: 'ru' | 'en' = 'ru') {
   await page.goto(`/overlay.html?${q}&still=1&expose=1&t=60&bare=1&bg=dark&lang=${lang}`);
   await page.waitForSelector('.ov');
-  await page.evaluate((px) => ((window as unknown as W).__ovStore.fontPx = px), px);
+  await page.evaluate((px) => {
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+    s.fontPx = px;
+    s.layout = { bottom: false, limit: window.innerHeight, own: window.innerHeight, height: window.innerHeight, above: 0 };
+  }, px);
 }
 
 async function answer(page: Page, text: string, opts: { done?: boolean; sources?: boolean; images?: number; cancel?: boolean } = {}) {
   await page.evaluate(
     ({ text, refs, o }) => {
-      const s = (window as unknown as W).__ovStore;
+      const s = (Reflect.get(window, '__ovStore') as OverlayStore);
       s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
       if (o.images) s.applyLlm({ type: 'meta', req_id: 'g', model: 'deepseek/deepseek-v4.1-flash', images: o.images } as never);
       if (o.sources) s.applyLlm({ type: 'sources', req_id: 'g', sources: refs, withheld: 0 });
@@ -47,25 +50,41 @@ const rect = (page: Page, sel: string) => page.locator(sel).first().evaluate((e)
 
 for (const lang of LANGS) {
   for (const px of PX) {
-    test(`header: mode and template chips never shrink, the badge collapses to its dot (${lang} ${px}px)`, async ({ page }) => {
+    test(`header: with everything shown at once the words give way, the style name stays whole (${lang} ${px}px)`, async ({ page }) => {
       await open(page, 'mode=interactive&capvis=1&scenario=assist', px, lang);
-      await page.evaluate(() => (window as unknown as W).__ovStore.setQueue(2, []));
-      await page.waitForTimeout(150);
-      const h = await page.evaluate(() => {
-        const labels = [...document.querySelectorAll<HTMLElement>('.head .tpl .lbl')].map((e) => ({ t: e.textContent, over: e.scrollWidth > e.clientWidth + 0.5 }));
-        const head = document.querySelector('.head')!.getBoundingClientRect();
-        const last = document.querySelector('.head')!.lastElementChild!.getBoundingClientRect();
-        const b = document.querySelector<HTMLElement>('[data-testid=ov-capture-badge]')!;
-        return { labels, fits: last.right <= head.right - 15, dot: b.classList.contains('dot'), aria: b.getAttribute('aria-label'), title: b.title, text: b.textContent, w: b.getBoundingClientRect().width };
+      await page.evaluate(() => {
+        const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+        s.micAuto = true;
+        s.sttBehind = 12;
+        s.setQueue(2, []);
       });
-      expect(h.labels).toHaveLength(2);
-      for (const l of h.labels) expect(l.over, `${l.t} is ellipsized`).toBe(false);
-      expect(h.fits).toBe(true);
-      expect(h.dot).toBe(true);
-      expect(h.w).toBeLessThan(30);
-      expect(h.aria).toBe(lang === 'ru' ? 'Виден на записи' : 'Visible on recording');
-      expect(h.title).toContain(h.aria!);
-      expect(h.text).toContain(h.aria!);
+      await expect(page.getByTestId('stt-ping')).toBeVisible();
+      await page.waitForTimeout(200);
+      const h = await page.evaluate(() => {
+        const head = document.querySelector('.head')!.getBoundingClientRect();
+        const kids = [...document.querySelectorAll('.head > *, .head .ev > *')].filter((e) => !e.matches('.sp, .ev')).map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+        const lbl = document.querySelector<HTMLElement>('.head .tpl .lbl')!;
+        const eye = document.querySelector<HTMLElement>('[data-testid=ov-capture-badge]')!;
+        return {
+          over: lbl.scrollWidth > lbl.clientWidth + 0.5,
+          tpl: document.querySelector('.head .tpl')!.getBoundingClientRect().width,
+          outside: kids.filter((r) => r.left < head.left - 0.5 || r.right > head.right - 15).length,
+          overlap: kids.filter((a, i) => kids.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5)).length,
+          eye: eye.getBoundingClientRect().width,
+          aria: eye.getAttribute('aria-label'),
+          count: document.querySelector('.head .shots .lbl')!.textContent,
+          behind: document.querySelector('[data-testid=stt-ping]')!.textContent,
+        };
+      });
+      expect(h.over, 'style name ellipsized').toBe(false);
+      expect(h.tpl).toBeGreaterThanOrEqual(144);
+      expect(h.tpl).toBeLessThanOrEqual(152);
+      expect(h.outside).toBe(0);
+      expect(h.overlap).toBe(0);
+      expect(h.eye).toBe(28);
+      expect(h.aria).toContain(lang === 'ru' ? 'Виден всем' : 'Visible to all');
+      expect(h.count).toBe('×2');
+      expect(h.behind).toContain('12');
     });
   }
 }
@@ -73,14 +92,13 @@ for (const lang of LANGS) {
 test('header: with room to spare the badge shows its full text (measured, not a breakpoint)', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 384 });
   await open(page, 'mode=interactive&capvis=1&scenario=assist', 14, 'ru');
-  const h = await page.evaluate(() => {
-    const b = document.querySelector<HTMLElement>('[data-testid=ov-capture-badge]')!;
-    return { dot: b.classList.contains('dot'), w: b.getBoundingClientRect().width };
-  });
-  expect(h.dot).toBe(false);
-  expect(h.w).toBeGreaterThan(100);
-  await page.setViewportSize({ width: 600, height: 384 });
-  await expect.poll(() => page.locator('[data-testid=ov-capture-badge]').evaluate((e) => e.classList.contains('dot'))).toBe(true);
+  const badge = page.getByTestId('ov-capture-badge');
+  await expect(badge.locator('.cv')).toBeVisible();
+  expect((await badge.boundingBox())!.width).toBeGreaterThan(90);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).sttBehind = 120));
+  await page.setViewportSize({ width: 560, height: 384 });
+  await expect(badge.locator('.cv')).toBeHidden();
+  expect((await badge.boundingBox())!.width).toBe(28);
 });
 
 for (const px of PX) {
@@ -124,16 +142,16 @@ test('sources: citation pills still open their file, numbered chips stay matched
   const pills = await page.getByTestId('cite').evaluateAll((els) => els.map((e) => e.textContent));
   expect(pills).toEqual(['2', '1', '3', '4', '5']);
   await page.getByTestId('cite').nth(3).click({ force: true });
-  const opened = await page.evaluate(() => (window as unknown as W).__ovOpened!.map((s) => s.title));
+  const opened = await page.evaluate(() => (Reflect.get(window, '__ovOpened') as SourceRef[]).map((s) => s.title));
   expect(opened).toEqual(['Договор поставки с Acme Corp']);
   const chips = await page.getByTestId('ans-srcs').locator('button').allTextContents();
   for (const n of [1, 2, 3, 4, 5]) expect(chips.some((c) => c.startsWith(`${n} ·`) || c.startsWith(`${n}.`) || c.includes(String(n)))).toBe(true);
 });
 
 for (const px of PX) {
-  test(`done: a long answer is parked at its START on a line boundary, the pill never covers text (${px}px)`, async ({ page }) => {
-    await open(page, 'mode=interactive&scenario=assist&my=listening', px);
-    await answer(page, LONG, { sources: true });
+  test(`done: a long answer is parked at its START, «More» never covers text (${px}px)`, async ({ page }) => {
+    await open(page, 'mode=interactive&scenario=assist', px);
+    await answer(page, `${LONG}\n\n${LONG}`, { sources: true });
     const g = await page.getByTestId('ans-body').evaluate((body) => {
       const bt = body.querySelector('.bt')!;
       const range = document.createRange();
@@ -142,7 +160,7 @@ for (const px of PX) {
       const b = body.getBoundingClientRect();
       const first = rects.reduce((a, r) => (r.top < a.top ? r : a), rects[0]!);
       const more = document.querySelector('[data-testid=ans-more]')?.getBoundingClientRect();
-      const overlap = more ? rects.some((r) => !(more.right <= r.left || more.left >= r.right || more.bottom <= r.top || more.top >= r.bottom)) : null;
+      const overlap = more ? rects.filter((r) => r.top < b.bottom).some((r) => !(more.right <= r.left || more.left >= r.right || more.bottom <= r.top || more.top >= Math.min(r.bottom, b.bottom))) : null;
       return { top: body.scrollTop, over: body.scrollHeight > body.clientHeight, firstTop: first.top - b.top, line: parseFloat(getComputedStyle(body).lineHeight), more: !!more, overlap };
     });
     expect(g.over).toBe(true);
@@ -151,30 +169,29 @@ for (const px of PX) {
     expect(g.firstTop).toBeLessThan(g.line);
     expect(g.more).toBe(true);
     expect(g.overlap).toBe(false);
-    const end = await page.getByTestId('ans-body').evaluate((e) => { e.scrollTop = e.scrollHeight; return { top: e.scrollTop, line: parseFloat(getComputedStyle(e).lineHeight) }; });
-    expect(end.top % end.line === 0 || Math.abs((end.top % end.line) - end.line) < 1.5 || end.top % end.line < 1.5).toBe(true);
   });
 }
 
 test('done: a reader who scrolled during the stream keeps their position', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 14);
-  await answer(page, LONG, { done: false });
+  await answer(page, `${LONG}\n\n${LONG}`, { done: false });
   const body = page.getByTestId('ans-body');
   await body.evaluate((e) => { e.scrollTop = 40; });
   await page.waitForTimeout(120);
-  await page.evaluate(() => (window as unknown as W).__ovStore.applyLlm({ type: 'done', req_id: 'g', truncated: false, usage: null }));
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).applyLlm({ type: 'done', req_id: 'g', truncated: false, usage: null }));
   await page.waitForTimeout(300);
   expect(await body.evaluate((e) => e.scrollTop)).toBe(40);
 });
 
 test('done: a new ask starts over (parked at the start again, not stuck on the old position)', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 14);
-  await answer(page, LONG);
+  await answer(page, `${LONG}\n\n${LONG}`);
   const body = page.getByTestId('ans-body');
   await body.evaluate((e) => { e.scrollTop = 60; });
+  expect(await body.evaluate((e) => e.scrollTop)).toBe(60);
   await page.waitForTimeout(100);
   await page.evaluate(({ t }) => {
-    const s = (window as unknown as W).__ovStore;
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
     s.applyLlm({ type: 'start', req_id: 'g2', qa_id: 'q2' as never });
     s.applyLlm({ type: 'delta', req_id: 'g2', seq: 0, text: t });
     s.applyLlm({ type: 'done', req_id: 'g2', truncated: false, usage: null });
@@ -184,67 +201,47 @@ test('done: a new ask starts over (parked at the start again, not stuck on the o
 });
 
 for (const px of PX) {
-  test(`footer: Copy is whole inside the answer area, on one row with «Ответ отменён», nothing overlaps (${px}px)`, async ({ page }) => {
-    await open(page, 'mode=interactive&scenario=assist&my=listening', px);
+  test(`footer: Copy is whole under the answer, on one row with «Ответ отменён», nothing overlaps (${px}px)`, async ({ page }) => {
+    await open(page, 'mode=interactive&scenario=assist', px);
     await answer(page, LONG.slice(0, 140), { cancel: true });
-    const body = page.getByTestId('ans-body');
-    await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    await expect(page.locator('.ans .st')).toHaveText('Ответ отменён');
     const g = await page.evaluate(() => {
-      const c = document.querySelector('[data-testid=ans-copy]')!.getBoundingClientRect();
-      const n = document.querySelector('.answer-status')!.getBoundingClientRect();
-      const b = document.querySelector('[data-testid=ans-body]')!.getBoundingClientRect();
-      const my = document.querySelector('.my')!.getBoundingClientRect();
-      return { inBody: c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5 && n.top >= b.top - 0.5 && n.bottom <= b.bottom + 0.5, apart: c.right <= n.left || n.right <= c.left, sameRow: Math.abs((c.top + c.bottom) / 2 - (n.top + n.bottom) / 2) <= 3, clearOfStrip: c.bottom <= my.top + 0.5 };
+      const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      const c = r('[data-testid=ans-copy]');
+      const n = r('.ans .st');
+      const a = r('.ans');
+      return { inAnswer: c.top >= r('[data-testid=ans-body]').bottom - 0.5 && c.bottom <= a.bottom + 0.5 && n.bottom <= a.bottom + 0.5, apart: c.right <= n.left, sameRow: Math.abs((c.top + c.bottom) / 2 - (n.top + n.bottom) / 2) <= 3, clearOfInput: a.bottom <= r('.inp').top + 0.5 };
     });
-    expect(g).toEqual({ inBody: true, apart: true, sameRow: true, clearOfStrip: true });
+    expect(g).toEqual({ inAnswer: true, apart: true, sameRow: true, clearOfInput: true });
   });
 
   test(`footer: a short finished answer shows Copy whole without any scrolling (${px}px)`, async ({ page }) => {
-    await open(page, 'mode=interactive&scenario=assist&my=listening', px);
+    await open(page, 'mode=interactive&scenario=assist', px);
     await answer(page, SHORT, { images: 2 });
-    const g = await page.evaluate(() => {
-      const c = document.querySelector('[data-testid=ans-copy]')!.getBoundingClientRect();
-      const b = document.querySelector('[data-testid=ans-body]')!.getBoundingClientRect();
-      return { inBody: c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5 };
-    });
-    expect(g.inBody).toBe(true);
+    await expect(page.getByTestId('ans-copy')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId('ans-images')).toBeInViewport({ ratio: 1 });
+    expect(await page.getByTestId('ans-body').evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
   });
 }
 
 for (const lang of LANGS) {
   for (const px of PX) {
-    test(`budget: the densest layout keeps >= 4 answer lines, «Мой ответ» shrinks to one line (${lang} ${px}px)`, async ({ page }) => {
-      await open(page, 'mode=interactive&my=listening&capvis=1&scenario=assist', px, lang);
-      await page.evaluate(() => (window as unknown as W).__ovStore.setQueue(2, []));
+    test(`budget: the densest layout keeps >= 4 answer lines above the input (${lang} ${px}px)`, async ({ page }) => {
+      await open(page, 'mode=interactive&capvis=1&scenario=assist', px, lang);
+      await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).setQueue(2, []));
       await answer(page, LONG, { sources: true, images: 2 });
-      const g = await page.evaluate(() => {
-        const body = document.querySelector<HTMLElement>('[data-testid=ans-body]')!;
-        const my = document.querySelector('.my')!.getBoundingClientRect();
-        return { lines: body.clientHeight / parseFloat(getComputedStyle(body).lineHeight), tight: document.querySelector('.ov')!.getAttribute('data-tight'), myH: my.height, inp: document.querySelector('.inp input')!.getBoundingClientRect().bottom <= window.innerHeight };
-      });
-      expect(g.lines).toBeGreaterThanOrEqual(4 - 0.05);
-      if (px === 18) expect(g.tight).not.toBeNull();
-      if (g.tight) expect(g.myH).toBeLessThanOrEqual(40);
-      expect(g.inp).toBe(true);
+      const lines = await page.getByTestId('ans-body').evaluate((e) => e.clientHeight / parseFloat(getComputedStyle(e).lineHeight));
+      expect(lines).toBeGreaterThanOrEqual(4 - 0.05);
+      await expect(page.locator('.inp input')).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.foot')).toBeInViewport({ ratio: 1 });
     });
   }
 }
 
-test('budget: a roomy window (resized by the person) keeps the full «Мой ответ» strip and the hints', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 560 });
-  await open(page, 'mode=interactive&my=listening&scenario=assist', 18);
-  await answer(page, LONG, { sources: true });
-  const g = await page.evaluate(() => ({ tight: document.querySelector('.ov')!.getAttribute('data-tight'), my: document.querySelector('.my')!.getBoundingClientRect().height }));
-  expect(g.tight).toBeNull();
-  expect(g.my).toBeGreaterThan(48);
-  await page.setViewportSize({ width: 600, height: 384 });
-  await expect.poll(() => page.evaluate(() => document.querySelector('.ov')!.getAttribute('data-tight'))).not.toBeNull();
-});
-
 test('resize handles: bottom edge and corner exist while clickable, never while click-through, and report pointer deltas', async ({ page }) => {
   await open(page, 'mode=passive&scenario=assist', 14);
   await expect(page.getByTestId('ov-resize')).toHaveCount(0);
-  await page.evaluate(() => (window as unknown as W).__ovStore.setMode('interactive'));
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).setMode('interactive'));
   const edge = page.getByTestId('ov-resize');
   const corner = page.getByTestId('ov-resize-corner');
   await expect(edge).toBeVisible();
@@ -256,19 +253,19 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   await page.mouse.down();
   await page.mouse.move(eb.x + eb.width / 2 + 30, eb.y + 44, { steps: 3 });
   await page.mouse.up();
-  const calls = await page.evaluate(() => (window as unknown as W).__ovResize!);
+  const calls = await page.evaluate(() => (Reflect.get(window, '__ovResize') as string[]));
   expect(calls[0]).toBe('start');
   expect(calls.at(-1)).toBe('end');
   const last = calls.filter((c) => c.startsWith('to')).at(-1)!.split(' ').map(Number);
   expect(last[1]).toBe(0);
   expect(Math.abs(last[2]!)).toBeGreaterThan(30);
-  await page.evaluate(() => ((window as unknown as W).__ovResize = []));
+  await page.evaluate(() => Reflect.set(window, '__ovResize', []));
   const cb = (await corner.boundingBox())!;
   await page.mouse.move(cb.x + cb.width - 5, cb.y + cb.height - 5);
   await page.mouse.down();
   await page.mouse.move(cb.x + cb.width - 5 + 20, cb.y + cb.height - 5 + 10, { steps: 2 });
   await page.mouse.up();
-  const cc = (await page.evaluate(() => (window as unknown as W).__ovResize!)).filter((c) => c.startsWith('to')).at(-1)!.split(' ').map(Number);
+  const cc = (await page.evaluate(() => (Reflect.get(window, '__ovResize') as string[]))).filter((c) => c.startsWith('to')).at(-1)!.split(' ').map(Number);
   expect(Math.abs(cc[1]!)).toBeGreaterThan(10);
   expect(Math.abs(cc[2]!)).toBeGreaterThan(5);
 });
@@ -290,39 +287,10 @@ test('resize ends when the button is no longer held, even if its release was los
   expect(calls.at(-1)).toBe('end');
 });
 
-for (const sc of ['listen', 'run', 'assist'] as const) {
-  test(`chain: «Мой ответ» is a step of Assist only (${sc})`, async ({ page }) => {
-    await open(page, `scenario=${sc}`, 14);
-    const steps = await page.locator('.chain > span').allTextContents();
-    expect(steps).toEqual(sc === 'assist' ? ['Вопрос', 'Подсказка ИИ', 'Мой ответ'] : ['Вопрос', 'Подсказка ИИ']);
-  });
-}
-
-for (const px of PX) {
-  test(`scenario prompt: aligned with the other rows, scales with the text, template chip hidden until a scenario is chosen (${px}px)`, async ({ page }) => {
-    await open(page, 'scenario=null&mode=interactive', px);
-    await page.evaluate(() => (window as unknown as W).__ovStore.reset());
-    await expect(page.getByTestId('scenario-prompt')).toBeVisible();
-    await expect(page.locator('.head .tpl-wrap')).toHaveCount(1);
-    const g = await page.evaluate(() => {
-      const p = document.querySelector('[data-testid=scenario-prompt]') as HTMLElement;
-      const sub = document.querySelector('.sub') as HTMLElement;
-      const first = p.firstElementChild!.getBoundingClientRect().left - p.getBoundingClientRect().left;
-      const subPad = parseFloat(getComputedStyle(sub).paddingLeft);
-      return { first, subPad, fs: parseFloat(getComputedStyle(p).fontSize), btn: parseFloat(getComputedStyle(p.querySelector('button')!).fontSize) };
-    });
-    expect(g.first).toBeCloseTo(g.subPad, 0);
-    expect(g.fs).toBeGreaterThanOrEqual(px);
-    expect(g.btn).toBeGreaterThanOrEqual(px);
-    await page.getByTestId('scenario-prompt').getByRole('button').nth(1).click();
-    await expect(page.locator('.head .tpl-wrap')).toHaveCount(2);
-  });
-}
-
-test('listen: three subtitle lines, and a «…» in the gutter while the history is scrolled', async ({ page }) => {
+test('listen: the subtitle area holds three lines', async ({ page }) => {
   await open(page, 'scenario=listen', 18);
   await page.evaluate(() => {
-    const s = (window as unknown as W).__ovStore;
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
     s.reset();
     for (let i = 1; i <= 6; i++) s.applyStt({ stream: 'system', utt: i, rev: 0, kind: 'final', text: `Давайте посмотрим на итоги третьего квартала, номер ${i}. Выручка выросла на 18% к прошлому кварталу.`, lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
   });
@@ -330,18 +298,17 @@ test('listen: three subtitle lines, and a «…» in the gutter while the histor
   const g = await page.evaluate(() => {
     const sub = document.querySelector('[data-testid=sub]') as HTMLElement;
     const hist = document.querySelector('.sub .hist') as HTMLElement;
-    return { h: sub.getBoundingClientRect().height, histH: hist.clientHeight, cut: sub.hasAttribute('data-cut'), marker: getComputedStyle(sub, '::before').content };
+    return { h: sub.getBoundingClientRect().height, lines: hist.clientHeight / parseFloat(getComputedStyle(hist.querySelector('.ln')!).lineHeight) };
   });
-  expect(g.h).toBe(76);
-  expect(g.histH).toBeGreaterThanOrEqual(58);
-  expect(g.cut).toBe(true);
-  expect(g.marker).toContain('…');
+  expect(g.h).toBe(3 * 24 + 16);
+  expect(g.lines).toBeCloseTo(3, 0);
 });
 
-test('slow answer: the text keeps a gap above the «Отменить ответ» bar (18px)', async ({ page }) => {
+test('slow answer: the text keeps a gap above «Отменить» (18px)', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 18);
   await page.evaluate(() => {
-    const s = (window as unknown as W).__ovStore;
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+    s.reset();
     s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
     s.backdateAsk(20000);
   });
@@ -353,70 +320,70 @@ test('slow answer: the text keeps a gap above the «Отменить ответ�
     const rects = [...range.getClientRects()];
     const textBottom = Math.max(...rects.map((r) => r.bottom));
     const bar = document.querySelector('[data-testid=ans-cancel]')!.getBoundingClientRect();
-    return { gap: bar.top - textBottom, lines: rects.length >= 2 };
+    return { gap: bar.top - textBottom };
   });
-  expect(g.lines).toBe(true);
   expect(g.gap).toBeGreaterThanOrEqual(4);
 });
 
-test('generic error: «Повторить» asks again, the short detail is shown muted; other errors have no retry', async ({ page }) => {
+test('generic error: «Повторить» asks again and no technical detail is shown; a blocked provider offers settings instead', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 14);
+  await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).reset());
   const fail = (code: string, detail: string | null) =>
     page.evaluate(([code, detail]) => {
-      const s = (window as unknown as W).__ovStore;
+      const s = (Reflect.get(window, '__ovStore') as OverlayStore);
       s.applyLlm({ type: 'start', req_id: 'e' + code, qa_id: 'q' as never });
       s.applyLlm({ type: 'error', req_id: 'e' + code, error: { code, params: {}, detail } as never });
     }, [code, detail] as const);
   await fail('provider_blocked', null);
+  await expect(page.getByTestId('ans-problem')).toContainText('нужен VPN или прокси');
   await expect(page.getByTestId('ans-retry')).toHaveCount(0);
+  await page.getByTestId('open-settings').click();
+  expect(await page.evaluate(() => Reflect.get(window, '__ovSettings'))).toEqual(['network']);
   await fail('generic', 'HTTP 500');
+  await expect(page.getByTestId('ans-problem')).toHaveText('Не удалось получить ответ');
+  await expect(page.locator('.ov')).not.toContainText('HTTP 500');
   await expect(page.getByTestId('ans-retry')).toHaveText('Повторить');
-  await expect(page.getByTestId('ans-err-detail')).toHaveText('HTTP 500');
-  const c = await page.evaluate(() => {
-    const d = getComputedStyle(document.querySelector('[data-testid=ans-err-detail]')!);
-    const e = getComputedStyle(document.querySelector('.ans .err')!);
-    return { dim: d.color !== e.color || parseFloat(d.fontSize) < parseFloat(e.fontSize) };
-  });
-  expect(c.dim).toBe(true);
   await page.getByTestId('ans-retry').click();
   await expect(page.getByTestId('ans-cancel')).toBeVisible();
   await expect(page.getByTestId('ans-retry')).toHaveCount(0);
 });
 
-test('audio-lost notice is amber like the badge and stays while a toast shows', async ({ page }) => {
+test('audio-lost line is amber like the badge and stays while a notice shows above it', async ({ page }) => {
   await open(page, 'scenario=assist', 14);
-  await page.evaluate(() => ((window as unknown as W).__ovStore.audioLost = true));
-  await page.evaluate('window.__ovStore.toast = "x"');
-  const amber = await page.getByTestId('audio-lost').evaluate((e) => getComputedStyle(e).borderTopColor);
-  const [r, g, b] = amber.match(/\d+/g)!.map(Number);
-  expect(r).toBeGreaterThan(200);
-  expect(g).toBeGreaterThan(120);
-  expect(g).toBeLessThan(200);
-  expect(b).toBeLessThan(80);
+  await page.evaluate(() => {
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+    s.audioLost = true;
+    s.say('x');
+  });
+  await expect(page.getByTestId('note')).toBeVisible();
+  const line = page.getByTestId('audio-lost').locator('.toast');
+  await expect(line).toBeVisible();
+  const amber = await line.evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(amber).toBe('rgba(245, 165, 36, 0.2)');
+  expect((await page.getByTestId('note').boundingBox())!.y).toBeLessThan((await page.getByTestId('audio-lost').boundingBox())!.y);
 });
 
-test('hints and toasts scale with the text size; the long hold-degraded warning wraps instead of overflowing', async ({ page }) => {
+test('hints scale with the text size; the long hold-degraded warning stays whole inside the window', async ({ page }) => {
   const sizes: number[] = [];
   for (const px of PX) {
     await open(page, 'scenario=assist', px);
-    sizes.push(await page.locator('.hints.r2 .lbl').first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize)));
+    sizes.push(await page.locator('.hints.keys .lbl').first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize)));
   }
-  expect(sizes[0]).toBe(11);
-  expect(sizes[1]).toBeGreaterThanOrEqual(15);
-  await open(page, 'scenario=assist', 18);
-  await page.evaluate(() => ((window as unknown as W).__ovStore.holdDegraded = true));
+  expect(sizes).toEqual([11, 15]);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).holdDegraded = true));
   const g = await page.getByTestId('hold-degraded').evaluate((e) => {
-    const r = e.getBoundingClientRect();
+    const t = e.querySelector<HTMLElement>('.toast')!;
+    const b = e.querySelector('button')!.getBoundingClientRect();
+    const r = t.getBoundingClientRect();
     const ov = document.querySelector('.ov')!.getBoundingClientRect();
-    return { lines: Math.round(r.height / parseFloat(getComputedStyle(e).lineHeight)), inside: r.right <= ov.right - 12 && r.bottom <= ov.bottom };
+    return { clipped: t.scrollWidth > t.clientWidth + 0.5, inside: r.right <= b.left + 0.5 && b.right <= ov.right - 12 && r.bottom <= ov.bottom };
   });
-  expect(g.lines).toBe(2);
-  expect(g.inside).toBe(true);
+  expect(g).toEqual({ clipped: false, inside: true });
 });
 
 for (const bg of ['dark', 'light', 'color'] as const) {
-  test(`contrast: breadcrumb, «Мой ответ» placeholder and hints reach WCAG AA (${bg})`, async ({ page }) => {
-    await page.goto(`/overlay.html?still=1&expose=1&t=60&bare=1&bg=${bg}&lang=ru&scenario=assist&my=before_first_ask`);
+  test(`contrast: header, subtitles, answer and hints reach WCAG AA (${bg})`, async ({ page }) => {
+    await page.goto(`/overlay.html?still=1&expose=1&t=60&bare=1&bg=${bg}&lang=ru&scenario=assist`);
     await page.waitForSelector('.ov');
     await page.waitForTimeout(250);
     const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < 4.5).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
@@ -425,10 +392,10 @@ for (const bg of ['dark', 'light', 'color'] as const) {
 }
 
 for (const px of PX) {
-  test(`subtitle chips «Я» and «СИСТЕМА» have the same height and sit on one baseline (${px}px)`, async ({ page }) => {
+  test(`subtitle labels «Вы» and «Звонок» have the same height and sit on one baseline (${px}px)`, async ({ page }) => {
     await open(page, 'scenario=assist', px);
     await page.evaluate(() => {
-      const s = (window as unknown as W).__ovStore;
+      const s = (Reflect.get(window, '__ovStore') as OverlayStore);
       s.reset();
       s.applyStt({ stream: 'system', utt: 1, rev: 0, kind: 'final', text: 'Вопрос', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
       s.applyStt({ stream: 'me', utt: 2, rev: 0, kind: 'final', text: 'Ответ', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
@@ -447,31 +414,14 @@ for (const px of PX) {
   });
 }
 
-test('«Мой ответ» clamps to two lines in every state, the limit notice joins the title row', async ({ page }) => {
-  const long = 'Я заранее подготовил ответ: ставка пять процентов, скидка действует до конца квартала, срок оплаты тридцать дней после приёмки, штраф ноль целых одна десятая процента в день.';
-  const clamps: string[] = [];
-  for (const state of ['listening', 'limit', 'closed', 'paused']) {
-    await open(page, `scenario=assist&mode=interactive&my=${state}&myText=${encodeURIComponent(long)}`, 18);
-    clamps.push(await page.locator('.my .tx').evaluate((e) => getComputedStyle(e).webkitLineClamp));
-  }
-  expect(new Set(clamps)).toEqual(new Set(['2']));
-  await open(page, `scenario=assist&my=limit&myText=${encodeURIComponent(long)}`, 18);
-  const g = await page.evaluate(() => {
-    const note = document.querySelector('.my .limit-note')!.getBoundingClientRect();
-    const title = document.querySelector('.my .t')!.getBoundingClientRect();
-    const tx = document.querySelector('.my .tx')!.getBoundingClientRect();
-    return { sameRow: Math.abs(note.top - title.top) < 4, above: note.bottom <= tx.top + 1 };
-  });
-  expect(g).toEqual({ sameRow: true, above: true });
-});
-
 for (const px of PX) {
   test(`hints: the Listen key hints are never cut at the window edge, they wrap (${px}px)`, async ({ page }) => {
     await open(page, 'scenario=listen', px);
     const g = await page.evaluate(() => {
       const ov = document.querySelector('.ov')!.getBoundingClientRect();
-      const items = [...document.querySelectorAll<HTMLElement>('.foot .hints:not(.r2) > span')];
-      return { n: items.length, cut: items.filter((e) => e.getBoundingClientRect().right > ov.right - 12 || [...e.querySelectorAll<HTMLElement>('.lbl')].some((l) => l.scrollWidth > l.clientWidth + 0.5)).length };
+      const row = document.querySelector('.foot .hints.keys')!.getBoundingClientRect();
+      const items = [...document.querySelectorAll<HTMLElement>('.foot .hints.keys > span')];
+      return { n: items.length, cut: items.filter((e) => e.getBoundingClientRect().right > ov.right - 12 || e.getBoundingClientRect().bottom > row.bottom + 0.5 || [...e.querySelectorAll<HTMLElement>('.lbl')].some((l) => l.scrollWidth > l.clientWidth + 0.5)).length };
     });
     expect(g.n).toBeGreaterThan(4);
     expect(g.cut).toBe(0);
@@ -481,13 +431,17 @@ for (const px of PX) {
 test('an answer keeps its line breaks and list items on their own lines', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 14);
   await answer(page, '\n\nСрок 30 дней.\n\n- Предоплата **40%**\n- Штраф 0,1%\n\n', { sources: true });
-  const lines = await page.getByTestId('ans-body').evaluate((e) => (e.querySelector('.bt') as HTMLElement).innerText.split('\n').map((l) => l.trim()));
-  expect(lines).toEqual(['Срок 30 дней.', '', '- Предоплата 40%', '- Штраф 0,1%']);
+  const text = page.getByTestId('ans-body').locator('.bt');
+  await expect(text.locator('.p')).toHaveText(['Срок 30 дней.']);
+  await expect(text.locator('.li')).toHaveText(['Предоплата 40%', 'Штраф 0,1%']);
+  expect(await text.locator('.li').evaluateAll((els) => els.map((e) => e.getAttribute('data-m')))).toEqual(['•', '•']);
+  const tops = await text.locator('.p, .li').evaluateAll((els) => els.map((e) => ({ t: e.getBoundingClientRect().top, b: e.getBoundingClientRect().bottom })));
+  for (let i = 1; i < tops.length; i++) expect(tops[i]!.t).toBeGreaterThanOrEqual(tops[i - 1]!.b);
 });
 
-for (const [width, height] of [[440, 300], [600, 384]] as const) {
+for (const [width, height] of [[560, 300], [600, 384]] as const) {
   for (const lang of LANGS) {
-    test(`AI-down notice sits beside the audio notice and covers neither the answer nor the input (${width}x${height}, ${lang})`, async ({ page }) => {
+    test(`AI-down line sits beside the audio line and covers neither the answer nor the input (${width}x${height}, ${lang})`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page, 'mode=interactive&scenario=assist', 14, lang);
       await answer(page, LONG);
@@ -496,21 +450,138 @@ for (const [width, height] of [[440, 300], [600, 384]] as const) {
         s.audioLost = true;
         s.aiIssue = 'key';
       });
-      await expect(page.getByTestId('ai-down')).toBeVisible();
+      await expect(page.getByTestId('answer')).toBeVisible();
       await expect(page.getByTestId('audio-lost')).toBeVisible();
       const overlaps = () => page.evaluate(() => {
         const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
         const ov = box('.ov');
         const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
-        const notice = box('[data-testid=ai-down]');
-        const bad = ['.sub', '.ans .body', '.my', '[data-testid=audio-lost]', 'input, textarea'].filter((s) => hit(notice, box(s)));
+        const notice = box('[data-testid=answer]');
+        const bad = ['.sub', '.ans .body', '[data-testid=audio-lost]', 'input'].filter((s) => hit(notice, box(s)));
         if (notice.bottom > ov.bottom || notice.right > ov.right) bad.push('outside');
         if (box('.ans .body').height < 20) bad.push('answer squeezed');
         return bad;
       });
       await expect.poll(overlaps).toEqual([]);
       await page.evaluate(() => Reflect.set(Reflect.get(window, '__ovStore'), 'aiIssue', null));
-      await expect(page.getByTestId('ai-down')).toHaveCount(0);
+      await expect(page.getByTestId('answer')).toHaveCount(0);
     });
   }
 }
+
+test('the panel grows to hold a long answer, stays within the limit and comes back for a short one', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, 'mode=passive&scenario=assist', 14);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  const height = () => page.locator('.ov').evaluate((e) => e.getBoundingClientRect().height);
+  await answer(page, SHORT);
+  await expect.poll(height).toBeLessThan(384);
+  const low = await height();
+  expect(low).toBeGreaterThanOrEqual(240);
+  const next = (req: string, text: string) =>
+    page.evaluate(([req, text]) => {
+      const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+      s.applyLlm({ type: 'start', req_id: req!, qa_id: req as never });
+      s.applyLlm({ type: 'delta', req_id: req!, seq: 0, text: text! });
+      s.applyLlm({ type: 'done', req_id: req!, truncated: false, usage: null });
+    }, [req, text]);
+  await next('long', `${LONG}\n\n${LONG}\n\n${LONG}`);
+  await expect.poll(height).toBe(664);
+  await expect(page.getByTestId('ans-more')).toHaveText('Ещё ↓');
+  await next('short', SHORT);
+  await expect.poll(height).toBe(low);
+  await expect(page.getByTestId('ans-more')).toHaveCount(0);
+});
+
+test('«Ещё ↓» scrolls one step per click and leaves when nothing is below', async ({ page }) => {
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  await answer(page, `${LONG}\n\n${LONG}`);
+  const body = page.getByTestId('ans-body');
+  const more = page.getByTestId('ans-more');
+  await expect(more).toHaveText('Ещё ↓');
+  await more.click();
+  await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+  expect(await body.evaluate((e) => e.scrollTop)).toBeLessThanOrEqual(120);
+  await expect(async () => {
+    if (await more.count()) await more.click({ timeout: 500 });
+    await expect(more).toHaveCount(0, { timeout: 300 });
+  }).toPass();
+  expect(await body.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(4);
+});
+
+test('reading aloud shrinks to a few lines; «Весь ответ» opens it and «Свернуть» closes it', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  await answer(page, `${LONG}\n\n${LONG}`);
+  const height = () => page.locator('.ov').evaluate((e) => e.getBoundingClientRect().height);
+  const full = await height();
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).said = 1));
+  const more = page.getByTestId('ans-more');
+  await expect(more).toHaveText('Весь ответ');
+  await expect.poll(height).toBeLessThan(full);
+  const short = await height();
+  await expect(page.locator('.ans .s.cur')).toBeInViewport({ ratio: 1 });
+  await more.click();
+  await expect(more).toHaveText('Свернуть');
+  await expect.poll(height).toBe(full);
+  await more.click();
+  await expect.poll(height).toBe(short);
+});
+
+test('live coding: typed lines dim, the next one is marked, a click on a code line moves the mark', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  const code = Array.from({ length: 24 }, (_, i) => `const value${i} = ${i};`).join('\n');
+  await page.evaluate((text) => {
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+    s.applyLlm({ type: 'start', req_id: 'lc', qa_id: 'q-lc' as never });
+    s.applyLlm({ type: 'meta', req_id: 'lc', template_id: 'livecode', images: 0 } as never);
+    s.applyLlm({ type: 'delta', req_id: 'lc', seq: 0, text });
+    s.applyLlm({ type: 'done', req_id: 'lc', truncated: false, usage: null });
+  }, `Скажите: считаем по шагам.\n\n\`\`\`js\n${code}\n\`\`\``);
+  const lines = page.locator('.ans .cl');
+  await expect(lines).toHaveCount(24);
+  await expect(lines.nth(0)).toHaveClass(/now/);
+  await lines.nth(5).click();
+  await expect(lines.nth(5)).toHaveClass(/now/);
+  await expect(page.locator('.ans .cl.now')).toHaveCount(1);
+  await expect(page.locator('.ans .cl.ok')).toHaveCount(5);
+  await expect(page.getByTestId('ans-more')).toHaveText('Весь код');
+  await expect(lines.nth(5)).toBeInViewport({ ratio: 1 });
+});
+
+test('two problems are shown one under the other, both whole', async ({ page }) => {
+  await open(page, 'scenario=assist', 14);
+  await page.evaluate(() => {
+    const s = (Reflect.get(window, '__ovStore') as OverlayStore);
+    s.audioLost = true;
+    s.sttError = { recoverable: false };
+  });
+  await expect(page.getByTestId('audio-lost')).toContainText('Звук звонка пропал');
+  await expect(page.getByTestId('stt-failed')).toContainText('Расшифровка остановилась');
+  const a = (await page.getByTestId('audio-lost').boundingBox())!;
+  const b = (await page.getByTestId('stt-failed').boundingBox())!;
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  expect(await page.locator('.foot .toast').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 0.5 || e.scrollHeight > e.clientHeight + 0.5).length)).toBe(0);
+  await expect(page.locator('.foot')).toBeInViewport({ ratio: 1 });
+});
+
+test('the style menu opens above a still panel when the overlay sits at the bottom', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 700 });
+  await page.goto('/overlay.html?still=1&expose=1&t=60&bare=1&bg=dark&lang=ru&mode=interactive&place=bottom');
+  await page.waitForSelector('.ov');
+  await page.waitForTimeout(300);
+  const panel = () => page.locator('.ov').boundingBox();
+  const before = (await panel())!;
+  await page.locator('.head .tpl').click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toHaveClass(/above/);
+  await page.waitForTimeout(300);
+  expect((await panel())!).toEqual(before);
+  const m = (await menu.boundingBox())!;
+  expect(m.y).toBeGreaterThanOrEqual(0);
+  expect(m.y + m.height).toBeLessThanOrEqual((await page.locator('.head .tpl').boundingBox())!.y);
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(8);
+});

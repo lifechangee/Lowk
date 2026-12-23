@@ -1,6 +1,6 @@
 .ov, .ovp, .ov [data-blk] {
   --k: 0.4;
-  --quiet: rgba(var(--fg), calc(0.6 + var(--tra, 0)));
+  --quiet: rgba(var(--fg), calc(0.64 + var(--tra, 0)));
   --soft: rgba(245, 165, 36, 0.2);
   --markc: rgba(139, 166, 196, var(--mark));
   --bgc: rgba(var(--rgb), max(var(--smin, 0), var(--floor, 0.875)));

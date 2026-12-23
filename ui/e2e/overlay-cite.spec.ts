@@ -18,7 +18,7 @@ const TEXT = 'Ставка составляет **5%** [2]. Скидка дей�
 type W = { __ovStore: OverlayStore; __ovOpened?: SourceRef[]; __copied?: string };
 
 async function answer(page: Page) {
-  await page.goto('/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=dark&mode=interactive&scenario=assist&my=listening');
+  await page.goto('/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=dark&mode=interactive&scenario=assist');
   await page.waitForSelector('.ans .body');
   await page.evaluate(({ refs, text }) => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t: string) => { (window as unknown as W).__copied = t; return Promise.resolve(); } } });
@@ -38,8 +38,8 @@ test('answer markers are superscript buttons that open their source; chips are n
   await expect(cites).toHaveText(['2', '1', '3']);
   await expect(body.locator('.bt')).not.toContainText('[');
   await expect(body.locator('.bt b')).toHaveText('5%');
-  const vertical = await cites.first().evaluate((e) => getComputedStyle(e).verticalAlign);
-  expect(vertical).toBe('super');
+  const raised = await cites.first().evaluate((e) => e.parentElement!.getBoundingClientRect().top - e.getBoundingClientRect().top);
+  expect(raised).toBeGreaterThan(0);
   const gaps = await body.evaluate((root) => {
     const bt = root.querySelector('.bt')!;
     const walker = document.createTreeWalker(bt, NodeFilter.SHOW_TEXT);
@@ -74,9 +74,8 @@ test('answer markers are superscript buttons that open their source; chips are n
   const opened = await page.evaluate(() => (window as unknown as W).__ovOpened!.map((s) => [s.cite, s.id, s.title]));
   expect(opened).toEqual([[3, 'doc-2', 'Прайс'], [2, 'doc-1', '01_SHPARGALKA_zakrepit']]);
 
-  const chips = body.locator('.srcs button');
+  const chips = page.locator('.ans .srcs button');
   await expect(chips).toHaveText(['1 · Инструкции папки', '2 · 01_SHPARGALKA_zakrepit · стр. 3, 5', '3 · Прайс']);
-  await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
   await expect(chips.last()).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: join(await dir(), `cite-${info.project.name}-footer.png`) });
 

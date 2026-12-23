@@ -104,15 +104,15 @@ test('G3 source picker: running apps with icon+name, presets, «Other…» from 
   await expect(picker).toHaveAttribute('data-source-value', 'system');
 });
 
-test('G6 overlay footer shows the real binds: hold-click, brief, complement, screenshot', async ({ page }) => {
+test('G6 overlay footer shows the real binds: click, answer, complement, screenshot', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 384 });
   await page.goto('/overlay.html?still=1&bg=dark&t=60&lang=en&bare=1');
   await page.waitForSelector('.foot');
   const foot = await page.locator('.foot .hints').first().innerText();
-  expect(foot).toMatch(/(⌃|Ctrl)\s*hold: click/);
-  expect(foot).toMatch(/(⌘↵|Ctrl\+Enter)\s*brief/);
-  expect(foot).toMatch(/(⌘⇧↵|Ctrl\+Shift\+Enter)\s*complement/);
-  expect(foot).toMatch(/(⌘⇧S|Ctrl\+Shift\+S)\s*screenshot/);
+  expect(foot).toMatch(/(⌃|Ctrl)\s*click/);
+  expect(foot).toMatch(/(⌘↵|Ctrl\+Enter)\s*answer/);
+  expect(foot).toMatch(/(⌘⇧↵|Ctrl\+⇧\+↵)\s*add to mine/);
+  expect(foot).toMatch(/(⌘⇧S|Ctrl\+⇧\+S)\s*screenshot/);
 });
 
 test('G6 holding Ctrl makes the overlay clickable (template menu opens) and releasing returns to click-through', async ({ page }) => {
@@ -122,8 +122,8 @@ test('G6 holding Ctrl makes the overlay clickable (template menu opens) and rele
   await expect(page.locator('.ov')).not.toHaveClass(/hover/);
   await page.keyboard.down('Control');
   await expect(page.locator('.ov')).toHaveClass(/hover/);
-  await expect(page.locator('.head .mode .lbl')).toHaveText('Clickable');
-  await page.getByRole('button', { name: 'Template', exact: true }).click();
+  await expect(page.locator('.head .mode')).toHaveAttribute('aria-label', 'Clickable');
+  await page.getByRole('button', { name: 'Answer style: Brief answer', exact: true }).click();
   await expect(page.locator('.menu')).toBeVisible();
   await page.keyboard.up('Control');
   await expect(page.locator('.ov')).not.toHaveClass(/hover/);

@@ -54,7 +54,7 @@ export function density(transparency: number): number {
 }
 
 export function lineTones(fg: string): string {
-  return luma(fg) < 0.5 ? '--said:.54;--mark:.42;--recs:rgb(190,18,28)' : '--said:.5;--mark:.3;--recs:rgb(255,107,109)';
+  return luma(fg) < 0.5 ? '--said:.65;--mark:.42;--recs:rgb(190,18,28)' : '--said:.6;--mark:.3;--recs:rgb(255,107,109)';
 }
 
 export interface ToneGrid {

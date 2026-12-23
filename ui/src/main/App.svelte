@@ -181,7 +181,7 @@
   .crumb a:hover { color: var(--tx); }
   .crumb b { color: var(--tx); font-weight: 550; }
   .s { color: var(--tx3); flex: none; display: grid; }
-  .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+  .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   .ctr { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; min-height: 0; height: 100%; }
   .toast { display: flex; align-items: center; gap: var(--s3); position: fixed; bottom: var(--s6); left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); padding: var(--s2) var(--s4); font-size: 13px; box-shadow: var(--sh); z-index: 60; max-width: calc(100% - 32px); }
   .ta { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; flex: none; }

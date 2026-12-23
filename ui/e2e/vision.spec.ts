@@ -17,23 +17,23 @@ const send = (page: import('@playwright/test').Page, evs: unknown[]) =>
 const start = { type: 'start', req_id: 'v1', qa_id: 'q1' };
 
 for (const lang of ['ru', 'en'] as const) {
-  test(`overlay shows the screenshot count and the answering model (${lang})`, async ({ page }) => {
+  test(`overlay shows the screenshot count (${lang})`, async ({ page }) => {
     await open(page, lang);
     await send(page, [start, { type: 'meta', req_id: 'v1', model: 'anthropic/claude-haiku-5.5', images: 2 }, { type: 'delta', req_id: 'v1', seq: 0, text: 'B' }, { type: 'done', req_id: 'v1', truncated: false, usage: null }]);
     await expect(page.getByTestId('ans-images')).toHaveText(lang === 'ru' ? 'Отправлено скриншотов: 2' : 'Screenshots sent: 2');
-    await expect(page.getByTestId('ans-model')).toHaveText('claude-haiku-5.5');
   });
 
   const errors: Array<[string, RegExp, RegExp]> = [
-    ['no_vision', /не умеет читать изображения/, /cannot read images/],
-    ['image_local_only', /не уходят в облако/, /never go to the cloud/],
+    ['no_vision', /не читает изображения/, /cannot read images/],
+    ['image_local_only', /не уходят в облако/, /do not go to the cloud/],
     ['image_too_large', /слишком большие/, /too large/],
   ];
   for (const [code, ru, en] of errors) {
     test(`refusal ${code} is explained (${lang})`, async ({ page }) => {
       await open(page, lang);
+      await page.evaluate(() => Reflect.get(window, '__ovStore').reset());
       await send(page, [start, { type: 'error', req_id: 'v1', error: { code, params: {}, detail: null } }]);
-      await expect(page.locator('.ans .err')).toHaveText(lang === 'ru' ? ru : en);
+      await expect(page.getByTestId('ans-problem')).toHaveText(lang === 'ru' ? ru : en);
       await expect(page.getByTestId('ans-images')).toHaveCount(0);
     });
   }

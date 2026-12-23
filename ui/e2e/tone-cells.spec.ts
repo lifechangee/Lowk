@@ -37,7 +37,7 @@ test('only the LEFT column dark: scrim cell variables map by column and row', as
 
 test('only the LEFT column dark: painted scrim is dark on the left, light on the right, in every row', async ({ page }) => {
   await open(page, grid((c) => c === 0));
-  const box = await page.locator('.frame').boundingBox();
+  const box = await page.locator('.ov').boundingBox();
   expect(box).toBeTruthy();
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
   const buf = await page.screenshot({ clip: box! });
@@ -114,7 +114,7 @@ test('only the last cell dark: rows are independent', async ({ page }) => {
 });
 
 async function profile(page: import('@playwright/test').Page, axis: 'x' | 'y', at: number) {
-  const box = await page.locator('.frame').boundingBox();
+  const box = await page.locator('.ov').boundingBox();
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
   const buf = await page.screenshot({ clip: box! });
   return page.evaluate(
@@ -133,7 +133,7 @@ async function profile(page: import('@playwright/test').Page, axis: 'x' | 'y', a
         const d = ax === 'x' ? g.getImageData(i, Math.floor((img.height - 1) * (fr as number)), 1, 1).data : g.getImageData(Math.floor((img.width - 1) * (fr as number)), i, 1, 1).data;
         lum.push((d[0]! + d[1]! + d[2]!) / 3);
       }
-      return { lum, scale: img.width / (document.querySelector('.frame') as HTMLElement).getBoundingClientRect().width };
+      return { lum, scale: img.width / (document.querySelector('.ov') as HTMLElement).getBoundingClientRect().width };
     },
     [buf.toString('base64'), axis, at] as const,
   );
