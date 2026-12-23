@@ -475,7 +475,7 @@ for (const [width, height] of [[440, 300], [600, 384]] as const) {
       await open(page, 'mode=interactive&scenario=assist', 14, lang);
       await answer(page, LONG);
       await page.evaluate(() => {
-        const s = (window as unknown as W).__ovStore;
+        const s: OverlayStore = Reflect.get(window, '__ovStore');
         s.audioLost = true;
         s.aiIssue = 'key';
       });
@@ -492,7 +492,7 @@ for (const [width, height] of [[440, 300], [600, 384]] as const) {
         return bad;
       });
       await expect.poll(overlaps).toEqual([]);
-      await page.evaluate(() => ((window as unknown as W).__ovStore.aiIssue = null));
+      await page.evaluate(() => Reflect.set(Reflect.get(window, '__ovStore'), 'aiIssue', null));
       await expect(page.getByTestId('ai-down')).toHaveCount(0);
     });
   }
