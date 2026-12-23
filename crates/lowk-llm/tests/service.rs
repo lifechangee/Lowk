@@ -302,6 +302,10 @@ fn probe_picks_fastest_provider() {
         &|| true,
     )
     .unwrap();
+    assert!(s
+        .chat_requests()
+        .iter()
+        .all(|q| q.json()["provider"]["allow_fallbacks"] == false));
     assert_eq!(r.best, "fast/fp8");
     assert_eq!(r.samples.len(), 3);
     assert!(r

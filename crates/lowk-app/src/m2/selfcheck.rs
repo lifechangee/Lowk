@@ -604,7 +604,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         r.add(
             j["model"] == DEFAULT_LLM_MODEL_PINNED
                 && j["provider"]["order"][0] == "StubHost"
-                && j["provider"]["allow_fallbacks"] == false
+                && j["provider"]["allow_fallbacks"] == true
                 && j["reasoning"]["enabled"] == false,
             "request pins version + provider, reasoning off",
             "",

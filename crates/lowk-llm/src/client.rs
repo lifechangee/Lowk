@@ -326,7 +326,7 @@ impl OpenAiClient {
             ) {
                 Ok(o) => return Ok(o),
                 Err(f) => {
-                    tracing::info!(attempt = attempt + 1, model, code = ?f.err.code, elapsed_ms = attempt_started.elapsed().as_millis() as u64, "llm attempt failed");
+                    tracing::info!(attempt = attempt + 1, model, code = ?f.err.code, status = f.err.params.get("status").map(String::as_str), elapsed_ms = attempt_started.elapsed().as_millis() as u64, "llm attempt failed");
                     if emitted || !f.retry || opts.single_attempt || attempt >= self.cfg.max_retries {
                         return Err(f);
                     }

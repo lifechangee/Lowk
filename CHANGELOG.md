@@ -4,6 +4,10 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Fixed
+- A pinned OpenRouter provider that no longer serves the model no longer breaks early sending or switches answers to the fallback model: the pin is now a preference, and OpenRouter picks another provider for the same model. The data-collection setting still applies.
+- The log records the HTTP status of a failed AI request.
+
 ## [0.1.0]
 
 First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with whole-system audio only).

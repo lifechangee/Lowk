@@ -40,6 +40,7 @@ pub struct LlmConfig {
     pub model: String,
     pub fallback_model: Option<String>,
     pub pinned_provider: Option<String>,
+    pub pinned_only: bool,
     pub reasoning: bool,
     pub data_collection_deny: bool,
     pub session_id: Option<String>,
@@ -75,6 +76,7 @@ impl LlmConfig {
             model: model.into(),
             fallback_model: None,
             pinned_provider: None,
+            pinned_only: false,
             reasoning: false,
             data_collection_deny: false,
             session_id: None,
@@ -175,7 +177,7 @@ impl LlmConfig {
                 if model == self.model {
                     if let Some(up) = &self.pinned_provider {
                         p.insert("order".into(), json!([up]));
-                        p.insert("allow_fallbacks".into(), json!(false));
+                        p.insert("allow_fallbacks".into(), json!(!self.pinned_only));
                     }
                 }
                 if self.data_collection_deny {

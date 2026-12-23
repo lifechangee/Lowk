@@ -66,7 +66,7 @@ fn streams_deltas_usage_and_request_shape() {
     assert_eq!(j["stream"], true);
     assert_eq!(j["reasoning"]["enabled"], false);
     assert_eq!(j["provider"]["order"][0], "together");
-    assert_eq!(j["provider"]["allow_fallbacks"], false);
+    assert_eq!(j["provider"]["allow_fallbacks"], true);
     assert_eq!(j["provider"]["data_collection"], "deny");
     assert_eq!(j["session_id"], "call-1");
     assert_eq!(j["messages"][1]["content"], "Привет");
