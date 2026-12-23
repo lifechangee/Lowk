@@ -4,6 +4,8 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.2]
+
 ### Added
 - When the call app's audio is gone, the overlay and the main window say so, and a forgotten recording stops and saves itself after an hour of silence. The time is adjustable in Settings, General, and the stop can be turned off.
 - When AI requests keep failing during a call, the overlay and the main window say that AI is not answering and why.
