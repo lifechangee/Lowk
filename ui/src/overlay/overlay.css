@@ -208,6 +208,7 @@ img.thumb { object-fit: cover; display: block; background: none; opacity: 1; }
 .chain .mdl { margin-left: auto; color: var(--tx); opacity: 0.85; font-weight: 400; min-width: 0; flex: 0 1 auto; }
 .ans .bodywrap { flex: 1 1 0; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .ans .body { flex: 1 1 0; min-height: 0; overflow: hidden; overflow-wrap: anywhere; position: relative; overscroll-behavior: contain; }
+.ans .bt { white-space: pre-line; }
 .ans .body b { font-weight: 650; }
 .ans .empty { color: var(--tx2); }
 .ans .err { color: var(--tx); font-style: italic; }

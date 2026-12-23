@@ -6,6 +6,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ### Fixed
 - A pinned OpenRouter provider that no longer serves the model no longer breaks early sending or switches answers to the fallback model: the pin is now a preference, and OpenRouter picks another provider for the same model. The data-collection setting still applies.
+- Answers in the overlay keep their line breaks, so lists and paragraphs no longer run together.
 - The log records the HTTP status of a failed AI request.
 
 ## [0.1.0]

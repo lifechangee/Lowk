@@ -19,7 +19,7 @@ const start = { type: 'start', req_id: 'v1', qa_id: 'q1' };
 for (const lang of ['ru', 'en'] as const) {
   test(`overlay shows the screenshot count and the answering model (${lang})`, async ({ page }) => {
     await open(page, lang);
-    await send(page, [start, { type: 'meta', req_id: 'v1', model: 'anthropic/claude-haiku-5.5', images: 2 }, { type: 'delta', req_id: 'v1', seq: 0, text: 'B' }]);
+    await send(page, [start, { type: 'meta', req_id: 'v1', model: 'anthropic/claude-haiku-5.5', images: 2 }, { type: 'delta', req_id: 'v1', seq: 0, text: 'B' }, { type: 'done', req_id: 'v1', truncated: false, usage: null }]);
     await expect(page.getByTestId('ans-images')).toHaveText(lang === 'ru' ? 'Отправлено скриншотов: 2' : 'Screenshots sent: 2');
     await expect(page.getByTestId('ans-model')).toHaveText('claude-haiku-5.5');
   });
