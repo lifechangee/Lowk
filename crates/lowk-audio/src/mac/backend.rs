@@ -5,7 +5,7 @@ use crate::aec::{aec_should_run, mic_action, AecLink, MicAction};
 use crate::pipeline::{spawn_worker, Meter, WorkerHandle};
 use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
 use lowk_platform::perm;
-use lowk_types::{AppError, AudioApp, DeviceInfo, ErrorCode, PermKind, PermState, Result, Stream, Target};
+use lowk_types::{AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, Target};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -111,6 +111,7 @@ struct Supervisor {
     mic_zero_checked: bool,
     mic_was_off: bool,
     sys_perm_reported: bool,
+    mic_issue: Option<MicIssue>,
 }
 
 impl Supervisor {
@@ -162,6 +163,7 @@ impl Supervisor {
             mic_zero_checked: false,
             mic_was_off,
             sys_perm_reported: false,
+            mic_issue: None,
         };
 
         let mic_res = if s.want_mic() && s.mic_switched_on() {
@@ -221,17 +223,32 @@ impl Supervisor {
             .filter(|m| !m.is_empty() && *m != "default")
     }
 
+    fn report_mic(&mut self, issue: Option<MicIssue>) {
+        if issue != self.mic_issue {
+            self.mic_issue = issue;
+            self.emit(AudioEvent::Mic(issue));
+        }
+    }
+
     fn start_mic(&mut self) -> Result<()> {
         self.last_mic_try = Instant::now();
+        let r = self.open_mic();
+        let issue = r.as_ref().err().map(MicIssue::of);
+        if let (Err(e), true) = (&r, issue != self.mic_issue) {
+            tracing::warn!(?e, "mic start failed, trying again every 3 s");
+        }
+        self.report_mic(issue);
+        r
+    }
+
+    fn open_mic(&mut self) -> Result<()> {
         match perm::status(PermKind::Microphone) {
             PermState::Denied => {
-                self.emit(AudioEvent::Permission(PermKind::Microphone));
                 return Err(AppError::new(ErrorCode::PermMicrophone));
             }
             PermState::NotDetermined
                 if perm::request(PermKind::Microphone).ok() == Some(PermState::Denied) =>
             {
-                self.emit(AudioEvent::Permission(PermKind::Microphone));
                 return Err(AppError::new(ErrorCode::PermMicrophone));
             }
             _ => {}
@@ -254,7 +271,9 @@ impl Supervisor {
         let res = match tap::start_mic(uid.as_deref(), ring) {
             Ok(m) => Ok(m),
             Err(e) if uid.is_some() => {
-                tracing::warn!(?e, "selected mic unavailable, using default input");
+                if self.mic_issue.is_none() {
+                    tracing::warn!(?e, "selected mic unavailable, using default input");
+                }
                 ring2 = w.new_ring(96_000);
                 tap::start_mic(None, ring2)
             }
@@ -267,10 +286,7 @@ impl Supervisor {
                 self.mic_zero_checked = false;
                 Ok(())
             }
-            Err(e) => {
-                tracing::warn!(?e, "mic start failed");
-                Err(e)
-            }
+            Err(e) => Err(e),
         }
     }
 
@@ -351,7 +367,7 @@ impl Supervisor {
 
     fn check(&mut self) {
         match mic_action(self.want_mic(), self.mic_switched_on(), self.mic.is_some()) {
-            MicAction::Idle => {}
+            MicAction::Idle => self.report_mic(None),
             MicAction::Close => {
                 tracing::info!("mic switched off: releasing the input device");
                 self.mic = None;
@@ -364,8 +380,9 @@ impl Supervisor {
             }
             MicAction::Open => {
                 if self.mic_was_off || self.last_mic_try.elapsed() > Duration::from_secs(3) {
-                    self.mic_was_off = false;
-                    tracing::info!("mic switched on: opening the input device");
+                    if std::mem::take(&mut self.mic_was_off) {
+                        tracing::info!("mic switched on: opening the input device");
+                    }
                     if self.start_mic().is_ok() {
                         self.aec.restart();
                         self.update_aec();
@@ -397,7 +414,7 @@ impl Supervisor {
                             if w.shared.zero_ms.load(Ordering::Relaxed) >= 3_000 {
                                 self.mic_zero_checked = true;
                                 if perm::status(PermKind::Microphone) == PermState::Denied {
-                                    self.emit(AudioEvent::Permission(PermKind::Microphone));
+                                    self.report_mic(Some(MicIssue::NoPermission));
                                 }
                             } else if w.shared.loud_frames.load(Ordering::Relaxed) > 0 {
                                 self.mic_zero_checked = true;

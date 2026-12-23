@@ -184,6 +184,10 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                     "binds://failed",
                     serde_json::json!({ "action": ev.action, "perm": perm }),
                 );
+            } else if ev.action == ActionId::ToggleRecord && e.code != ErrorCode::EngineNotReady {
+                crate::windows::open_main(&st.app);
+                st.emitter
+                    .broadcast(lowk_types::events::APP_NOTICE, serde_json::json!({ "code": e.code }));
             }
         }
     }

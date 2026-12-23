@@ -1,6 +1,6 @@
 use crate::bind::*;
 use crate::hw::Os;
-use crate::{LangTag, MicMode, Target};
+use crate::{LangTag, MicMode, Scenario, Target};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::BTreeMap;
@@ -272,6 +272,7 @@ pub enum AecMode {
 pub struct AudioSettings {
     pub default_source: Option<Target>,
     pub last_source: Option<Target>,
+    pub last_scenario: Option<Scenario>,
     pub mic_device: Option<String>,
     pub aec: AecMode,
     pub keep_audio: bool,
@@ -279,11 +280,12 @@ pub struct AudioSettings {
     pub stop_after_lost_min: u32,
 }
 impl AudioSettings {
-    pub fn start_source(&self, explicit: Option<&Target>) -> Option<Target> {
+    pub fn start_source(&self, explicit: Option<&Target>) -> Target {
         explicit
+            .or(self.last_source.as_ref())
+            .or(self.default_source.as_ref())
             .cloned()
-            .or_else(|| self.last_source.clone())
-            .or_else(|| self.default_source.clone())
+            .unwrap_or(Target::WholeSystem)
     }
 }
 
@@ -292,6 +294,7 @@ impl Default for AudioSettings {
         Self {
             default_source: None,
             last_source: None,
+            last_scenario: None,
             mic_device: None,
             aec: AecMode::Auto,
             keep_audio: false,

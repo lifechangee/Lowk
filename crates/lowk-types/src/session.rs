@@ -1,4 +1,4 @@
-use crate::{CallId, FolderRef, MicMode, SessionClock, Target, TranscriptLine};
+use crate::{AppError, CallId, ErrorCode, FolderRef, MicMode, SessionClock, Target, TranscriptLine};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -72,9 +72,28 @@ pub struct SessionState {
     #[serde(default)]
     pub mic_auto_unsupported: bool,
     #[serde(default)]
+    pub mic_issue: Option<MicIssue>,
+    #[serde(default)]
     pub audio_lost: bool,
     #[serde(default)]
     pub auto_stop: Option<AutoStop>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MicIssue {
+    NotFound,
+    NoPermission,
+}
+
+impl MicIssue {
+    pub fn of(e: &AppError) -> Self {
+        if e.code == ErrorCode::PermMicrophone {
+            Self::NoPermission
+        } else {
+            Self::NotFound
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

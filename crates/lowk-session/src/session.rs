@@ -120,6 +120,7 @@ impl Core {
                 mic_on: true,
                 mic_mode: MicMode::On,
                 mic_auto_unsupported: false,
+                mic_issue: None,
                 audio_lost: false,
                 auto_stop: None,
             },
@@ -167,6 +168,7 @@ impl Core {
             SessionPhase::Starting | SessionPhase::Stopping => Err(AppError::new(ErrorCode::SessionBusy)),
             _ => {
                 self.state.audio_lost = false;
+                self.state.mic_issue = None;
                 self.set_phase(SessionPhase::Stopping, out);
                 Ok(())
             }
@@ -511,12 +513,18 @@ impl Session {
             };
             c.state.demo = o.demo;
             c.state.audio_lost = false;
+            c.state.mic_issue = None;
             c.state.auto_stop = None;
             c.state.scenario = o.scenario;
             c.state.call = None;
             let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
-            let mode = (inner.deps.folder_mic)(&folder).resolve(settings.audio.record_mic);
-            let target = settings.audio.start_source(o.system.as_ref());
+            let usual = if o.scenario == Some(Scenario::Listen) {
+                MicMode::Off
+            } else {
+                settings.audio.record_mic
+            };
+            let mode = (inner.deps.folder_mic)(&folder).resolve(usual);
+            let target = Some(settings.audio.start_source(o.system.as_ref()));
             let unsupported = mode == MicMode::Auto && !inner.auto_supported(&target, o.demo);
             let mic_on = match mode {
                 MicMode::On => true,
@@ -544,7 +552,7 @@ impl Session {
                 inner.teardown(std::time::Instant::now());
                 let rec = inner.core().recorder.take();
                 if let Some(r) = rec {
-                    let _ = r.finish();
+                    r.discard();
                 }
                 inner.core().set_phase(SessionPhase::Idle, &mut out);
                 inner.flush(out);
@@ -1181,6 +1189,19 @@ impl Inner {
         self.flush(out);
     }
 
+    fn set_mic_issue(&self, issue: Option<MicIssue>) {
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping) || c.state.mic_issue == issue {
+                return;
+            }
+            c.state.mic_issue = issue;
+            out.events.push(AppEvent::Session(c.state.clone()));
+        }
+        self.flush(out);
+    }
+
     fn pause_resume(&self, pause: bool) -> Result<()> {
         let mut out = Out::default();
         {
@@ -1222,7 +1243,7 @@ impl Inner {
             UiLanguage::En => ("Me", "System"),
             _ => ("Я", "Система"),
         };
-        let system = settings.audio.start_source(o.system.as_ref());
+        let system = Some(settings.audio.start_source(o.system.as_ref()));
         if !o.demo {
             self.remember_source(settings, system.as_ref());
         }
@@ -1395,6 +1416,12 @@ impl Inner {
                     i.set_audio_lost(false);
                 }
             }
+            AudioEvent::Mic(issue) => {
+                tracing::info!(?issue, "microphone");
+                if let Some(i) = weak.upgrade() {
+                    i.set_mic_issue(issue);
+                }
+            }
             other => tracing::warn!(?other, "audio event"),
         });
         let handle = self.deps.audio.lock().unwrap().start(
@@ -1406,7 +1433,14 @@ impl Inner {
             },
             frame_sink,
             ev_sink,
-        )?;
+        );
+        let handle = handle.map_err(|e| match e.code {
+            ErrorCode::AudioDevice => AppError {
+                code: ErrorCode::NoAudioSource,
+                ..e
+            },
+            _ => e,
+        })?;
         self.core().capture = Some(handle);
         Ok(id)
     }

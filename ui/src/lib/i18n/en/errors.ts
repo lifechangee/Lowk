@@ -17,6 +17,7 @@ export const errors = {
   'error.format_invalid': 'The file is in an unexpected format',
   'error.settings_invalid': 'Invalid settings',
   'error.secret_store': 'Could not reach the system keychain',
+  'error.no_audio_source': 'No sound: neither the call nor a microphone was found',
   'error.audio_device': 'Audio device error',
   'error.audio_target_lost': 'The selected app stopped playing audio',
   'error.stt_engine': 'Speech recognition engine error',

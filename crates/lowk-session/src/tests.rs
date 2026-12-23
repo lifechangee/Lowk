@@ -138,7 +138,8 @@ fn live_lifecycle_pause_and_errors() {
     assert_eq!(r.session.state().phase, SessionPhase::Idle);
     assert_eq!(r.audio.stops(), 1);
     assert!(!r.audio.is_capturing());
-    assert_eq!(*r.store.finished.lock().unwrap(), 1);
+    assert_eq!(*r.store.finished.lock().unwrap(), 0);
+    assert_eq!(*r.store.discarded.lock().unwrap(), 1);
 
     use SessionPhase::*;
     assert_eq!(
@@ -710,6 +711,48 @@ fn s5_target_lost_and_restored_reach_the_bus_in_the_session_state() {
     assert_eq!(got, vec![true, false]);
     assert_eq!(r.session.state().phase, SessionPhase::Recording);
     r.session.stop().unwrap();
+}
+
+#[test]
+fn a_missing_microphone_is_told_once_and_the_call_goes_on() {
+    use lowk_audio::AudioEvent::Mic;
+    let r = rig(|_| {});
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let _ = rx.try_iter().count();
+    for issue in [Some(MicIssue::NotFound), Some(MicIssue::NotFound), None] {
+        assert!(r.audio.push_event(Mic(issue)));
+    }
+    let got: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Session(s) => Some((s.phase, s.mic_on, s.mic_issue)),
+            _ => None,
+        })
+        .collect();
+    let rec = SessionPhase::Recording;
+    assert_eq!(got, vec![(rec, true, Some(MicIssue::NotFound)), (rec, true, None)]);
+    assert!(r.audio.push_event(Mic(Some(MicIssue::NoPermission))));
+    r.session.stop().unwrap();
+    assert_eq!(r.session.state().mic_issue, None);
+}
+
+#[test]
+fn a_lecture_starts_with_the_microphone_off() {
+    let r = rig(|_| {});
+    let start = |scenario| {
+        r.session
+            .start(StartOpts {
+                scenario: Some(scenario),
+                ..opts(false)
+            })
+            .unwrap();
+        let on = r.session.state().mic_on;
+        r.session.stop().unwrap();
+        on
+    };
+    assert!(!start(Scenario::Listen));
+    assert!(start(Scenario::Assist));
 }
 
 const LOST_UNIT: Duration = Duration::from_millis(500);

@@ -17,6 +17,9 @@ pub trait CallRecorder: Send {
     }
     fn materialize(&mut self) -> Result<()>;
     fn finish(self: Box<Self>) -> Result<Option<CallMeta>>;
+    fn discard(self: Box<Self>) {
+        let _ = self.finish();
+    }
     fn keep_audio(&mut self, _clock: SessionClock) -> Option<AudioTap> {
         None
     }
@@ -57,6 +60,7 @@ pub struct MemCallStore {
     pub entries: Arc<Mutex<Vec<CallEntry>>>,
     pub materializations: Arc<Mutex<u32>>,
     pub finished: Arc<Mutex<u32>>,
+    pub discarded: Arc<Mutex<u32>>,
     pub kept_frames: Arc<Mutex<Vec<(lowk_types::Stream, u64)>>>,
     pub images: Arc<Mutex<Vec<(String, usize)>>>,
     pub heartbeats: Arc<Mutex<Vec<u32>>>,
@@ -65,6 +69,7 @@ struct MemRecorder {
     entries: Arc<Mutex<Vec<CallEntry>>>,
     mats: Arc<Mutex<u32>>,
     finished: Arc<Mutex<u32>>,
+    discarded: Arc<Mutex<u32>>,
     kept: Arc<Mutex<Vec<(lowk_types::Stream, u64)>>>,
     images: Arc<Mutex<Vec<(String, usize)>>>,
     heartbeats: Arc<Mutex<Vec<u32>>>,
@@ -100,6 +105,9 @@ impl CallRecorder for MemRecorder {
         *self.finished.lock().unwrap() += 1;
         Ok(None)
     }
+    fn discard(self: Box<Self>) {
+        *self.discarded.lock().unwrap() += 1;
+    }
     fn keep_audio(&mut self, _clock: SessionClock) -> Option<AudioTap> {
         let kept = self.kept.clone();
         Some(Arc::new(move |f: &Frame16k| {
@@ -116,6 +124,7 @@ impl CallStore for MemCallStore {
                 entries: self.entries.clone(),
                 mats: self.materializations.clone(),
                 finished: self.finished.clone(),
+                discarded: self.discarded.clone(),
                 kept: self.kept_frames.clone(),
                 images: self.images.clone(),
                 heartbeats: self.heartbeats.clone(),

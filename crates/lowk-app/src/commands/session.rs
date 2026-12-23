@@ -67,9 +67,16 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
         st.open_vault(None)?;
     }
     st.heal_engine_setting();
-    let o = effective(st, o)?;
+    let mut o = effective(st, o)?;
     let folder = o.folder.clone();
-    let scenario = o.scenario.unwrap_or(Scenario::Listen);
+    let last = st.settings.get().audio.last_scenario;
+    let scenario = o.scenario.or(last).unwrap_or(Scenario::Assist);
+    o.scenario = Some(scenario);
+    if last != Some(scenario) {
+        let _ = st.settings.patch(SettingsPatch(
+            serde_json::json!({ "audio": { "last_scenario": scenario } }),
+        ));
+    }
     st.session.start(o)?;
     *st.template.lock() = scenario.template().into();
     st.spawn_ask_warmup(folder);

@@ -41,6 +41,7 @@ pub enum AudioEvent {
     SilentTap,
     TargetLost,
     TargetRestored,
+    Mic(Option<lowk_types::MicIssue>),
     Permission(lowk_types::PermKind),
 }
 

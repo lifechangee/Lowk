@@ -17,6 +17,7 @@ export const errors = {
   'error.format_invalid': 'Файл в неожиданном формате',
   'error.settings_invalid': 'Некорректные настройки',
   'error.secret_store': 'Не удалось обратиться к связке ключей системы',
+  'error.no_audio_source': 'Нет звука: не найдены ни звонок, ни микрофон',
   'error.audio_device': 'Ошибка аудиоустройства',
   'error.audio_target_lost': 'Выбранное приложение перестало воспроизводить звук',
   'error.stt_engine': 'Ошибка движка распознавания речи',

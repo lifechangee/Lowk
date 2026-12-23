@@ -59,6 +59,9 @@ export const commands = {
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
+	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
+	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
+	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),
 	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
 	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
 	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
@@ -208,6 +211,7 @@ export type AudioLevel = {
 export type AudioSettings = {
 	default_source?: Target | null,
 	last_source?: Target | null,
+	last_scenario?: Scenario | null,
 	mic_device?: string | null,
 	aec?: AecMode,
 	keep_audio?: boolean,
@@ -474,7 +478,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -661,6 +665,8 @@ export type LocalizedName = {
 	en: string,
 };
 
+export type MicIssue = "not_found" | "no_permission";
+
 export type MicMode = "on" | "off" | "auto";
 
 export type MicPreset = "inherit" | "on" | "off" | "auto";
@@ -735,25 +741,58 @@ export type Os = "macos" | "windows" | "linux";
 
 export type OverlayEvent = { type: "mode"; data: OverlayMode } | { type: "tone"; data: Tone };
 
-export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
-
-export type OverlayPos = {
-	x: number | null,
-	y: number | null,
+export type OverlayLayout = {
+	bottom: boolean,
+	height: number | null,
+	above: number | null,
+	limit: number | null,
+	own: number | null,
 };
 
-export type OverlaySettings = {
+export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
+
+export type OverlayPos = OverlayPos_Serialize | OverlayPos_Deserialize;
+
+export type OverlayPos_Deserialize = {
+	x: number | null,
+	y: number | null,
+	bottom?: boolean | null,
+};
+
+export type OverlayPos_Serialize = {
+	x: number | null,
+	y: number | null,
+	bottom?: boolean | null,
+};
+
+export type OverlaySettings = OverlaySettings_Serialize | OverlaySettings_Deserialize;
+
+export type OverlaySettings_Deserialize = {
 	opacity?: number,
 	font_px?: number,
 	display?: string,
-	positions?: { [key in string]: OverlayPos },
-	pill_positions?: { [key in string]: OverlayPos },
+	positions?: { [key in string]: OverlayPos_Deserialize },
+	pill_positions?: { [key in string]: OverlayPos_Deserialize },
 	size?: OverlaySize | null,
 	visibility?: OverlayVisibility,
 	pill_edge?: PillEdge,
 	tone_mode?: ToneMode,
 	accent?: string,
 	adaptive_scrim?: boolean,
+};
+
+export type OverlaySettings_Serialize = {
+	opacity: number,
+	font_px: number,
+	display: string,
+	positions: { [key in string]: OverlayPos_Serialize },
+	pill_positions: { [key in string]: OverlayPos_Serialize },
+	size: OverlaySize | null,
+	visibility: OverlayVisibility,
+	pill_edge: PillEdge,
+	tone_mode: ToneMode,
+	accent: string,
+	adaptive_scrim: boolean,
 };
 
 export type OverlaySize = {
@@ -958,6 +997,7 @@ export type SessionState = {
 	mic_on?: boolean,
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
+	mic_issue?: MicIssue | null,
 	audio_lost?: boolean,
 	auto_stop?: AutoStop | null,
 };
@@ -976,7 +1016,7 @@ export type Settings_Deserialize = {
 	llm?: LlmSettings,
 	embedder?: EmbedderSettings,
 	docs?: DocsSettings,
-	overlay?: OverlaySettings,
+	overlay?: OverlaySettings_Deserialize,
 	capture?: CaptureSettings,
 	binds?: BindSpec_Deserialize[],
 	hold_delay_ms?: number,
@@ -996,7 +1036,7 @@ export type Settings_Serialize = {
 	llm: LlmSettings,
 	embedder: EmbedderSettings,
 	docs: DocsSettings,
-	overlay: OverlaySettings,
+	overlay: OverlaySettings_Serialize,
 	capture: CaptureSettings,
 	binds: BindSpec_Serialize[],
 	hold_delay_ms: number,

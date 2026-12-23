@@ -61,6 +61,23 @@ impl CallRecorder for Recorder {
         }));
         Ok(Some(meta))
     }
+    fn discard(self: Box<Self>) {
+        use lowk_types::EventSink;
+        let (id, vault, emitter) = (self.w.id(), self.vault.clone(), self.emitter.clone());
+        let removed = self
+            .w
+            .finish()
+            .and_then(|_| vault.delete(&id))
+            .and_then(|()| vault.delete_forever(&id));
+        if let Err(e) = removed {
+            tracing::warn!(?e, "a call that never started stays in the library");
+        }
+        emitter.emit(AppEvent::Store(StoreChange {
+            kind: StoreChangeKind::Removed,
+            id,
+            is_folder: false,
+        }));
+    }
 }
 
 impl CallStore for VaultCallStore {

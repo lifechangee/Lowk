@@ -43,6 +43,8 @@ pub enum ErrorCode {
     SecretStore,
     #[error("audio device error")]
     AudioDevice,
+    #[error("neither the call audio nor a microphone was found")]
+    NoAudioSource,
     #[error("audio target lost")]
     AudioTargetLost,
     #[error("speech engine failed")]

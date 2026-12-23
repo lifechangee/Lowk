@@ -217,6 +217,7 @@ fn events_roundtrip_and_names() {
             mic_on: true,
             mic_mode: MicMode::On,
             mic_auto_unsupported: false,
+            mic_issue: None,
             audio_lost: false,
             auto_stop: None,
         }),
@@ -568,20 +569,21 @@ fn old_settings_file_migrates_to_gradient_off_and_mic_on() {
 
 #[test]
 fn new_call_source_is_explicit_then_last_used_then_default() {
+    assert_eq!(AudioSettings::default().start_source(None), Target::WholeSystem);
     let mut a = AudioSettings {
         default_source: Some(Target::App("ktalk.exe".into())),
         ..AudioSettings::default()
     };
-    assert_eq!(a.start_source(None), Some(Target::App("ktalk.exe".into())));
+    assert_eq!(a.start_source(None), Target::App("ktalk.exe".into()));
     assert_eq!(
         a.start_source(Some(&Target::WholeSystem)),
-        Some(Target::WholeSystem)
+        Target::WholeSystem
     );
     a.last_source = Some(Target::WholeSystem);
-    assert_eq!(a.start_source(None), Some(Target::WholeSystem));
+    assert_eq!(a.start_source(None), Target::WholeSystem);
     assert_eq!(
         a.start_source(Some(&Target::App("x".into()))),
-        Some(Target::App("x".into()))
+        Target::App("x".into())
     );
 }
 

@@ -3,7 +3,7 @@ use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
 use crate::target_watch::TargetWatch;
 use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
 use lowk_types::{
-    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, Result, SourceInfo, SourceKind, Stream, Target,
+    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, Result, SourceInfo, SourceKind, Stream, Target,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -368,6 +368,7 @@ impl AudioBackend for Wasapi {
                 stop.clone(),
                 None,
                 matches!(t, Target::App(_)).then(|| ev.clone()),
+                None,
                 ready_tx.clone(),
                 move || open_system(&t),
             ));
@@ -381,6 +382,7 @@ impl AudioBackend for Wasapi {
                 stop.clone(),
                 Some(mic_on.clone()),
                 None,
+                Some(ev.clone()),
                 ready_tx.clone(),
                 move || open_mic(dev.as_deref()),
             ));
@@ -520,6 +522,7 @@ fn spawn_capture(
     stop: Arc<AtomicBool>,
     gate: Option<Arc<AtomicBool>>,
     target_events: Option<AudioEventSink>,
+    mic_events: Option<AudioEventSink>,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
@@ -540,6 +543,14 @@ fn spawn_capture(
                     sink(e);
                 }
             };
+            let failing = std::cell::Cell::new(None);
+            let report = |issue: Option<MicIssue>| {
+                if failing.replace(issue) != issue {
+                    if let Some(sink) = &mic_events {
+                        sink(AudioEvent::Mic(issue));
+                    }
+                }
+            };
             let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
             while !stop.load(Ordering::Relaxed) {
                 if !allowed() {
@@ -547,6 +558,7 @@ fn spawn_capture(
                         first = false;
                         let _ = ready.send(Ok(()));
                     }
+                    report(None);
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
@@ -566,6 +578,7 @@ fn spawn_capture(
                     };
                     let r = capture_loop(c, attach(), &stop, &keep, || {
                         tell(target.present());
+                        report(None);
                         if first {
                             first = false;
                             let _ = ready.send(Ok(()));
@@ -582,7 +595,11 @@ fn spawn_capture(
                         first = false;
                         let _ = ready.send(Err(e.clone()));
                     }
-                    tracing::warn!(?e, "wasapi capture ended, retrying");
+                    let issue = Some(mic_issue(&e));
+                    if failing.get() != issue {
+                        tracing::warn!(?e, "wasapi capture ended, trying again every 2 s");
+                    }
+                    report(issue);
                     let gone = e.code == ErrorCode::AudioTargetLost;
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) {
@@ -597,6 +614,16 @@ fn spawn_capture(
             }
         })
         .expect("spawn wasapi capture")
+}
+
+const ACCESS_DENIED: &str = "0x80070005";
+
+fn mic_issue(e: &AppError) -> MicIssue {
+    if e.detail.as_deref().is_some_and(|d| d.contains(ACCESS_DENIED)) {
+        MicIssue::NoPermission
+    } else {
+        MicIssue::NotFound
+    }
 }
 
 struct RingFactory {
