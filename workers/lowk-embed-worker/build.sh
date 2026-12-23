@@ -17,6 +17,9 @@ case "$(uname -s)" in
   Darwin) flags+=(-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON) ;;
   *) [ "${LOWK_EMBED_VULKAN:-0}" = 1 ] && flags+=(-DGGML_VULKAN=ON) ;;
 esac
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) flags+=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_OPENMP=OFF) ;;
+esac
 cmake -S "$SRC" -B .build/out "${flags[@]}"
 cmake --build .build/out --config Release --target llama-server -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 mkdir -p target/release

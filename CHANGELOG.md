@@ -20,6 +20,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ### Fixed
 - Stopping a recording while an answer is still being written no longer waits for the whole answer.
+- Local speech recognition and search by meaning work on a Windows PC without the Visual C++ runtime; before, their helpers could not start there.
 - Export in the call menu asks where to save and writes the file; before, nothing happened on macOS.
 
 ## [0.1.1]

@@ -12,6 +12,11 @@ case "$(uname -m)" in
   x86_64|AMD64|amd64|i686)
     export TRANSCRIBE_CMAKE_ARGS="${TRANSCRIBE_CMAKE_ARGS:-} $(tools/worker-isa-flags.sh)";;
 esac
+case "$triple" in
+  *windows-msvc)
+    export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
+    export TRANSCRIBE_CMAKE_ARGS="${TRANSCRIBE_CMAKE_ARGS:-} -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded";;
+esac
 args=(--release --manifest-path workers/lowk-stt-worker/Cargo.toml --no-default-features)
 [ -n "$feat" ] && args+=(--features "$feat")
 cargo build "${args[@]}"
