@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
+  import type { SourceRef } from '../lib/ipc/bindings';
   import { answerParts } from './cite';
   import { et, ot } from './i18n';
   import { copyPlainAnswer } from './clipboard';
@@ -21,6 +22,8 @@
   const lang = $derived(store.lang);
   const parts = $derived(answerParts(store.answer.trim(), (n) => n in store.citeRefs, store.streaming));
   const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
+  const isFile = (r?: SourceRef) => !!r && r.kind !== 'instructions';
+  const noFiles = $derived(store.hasAnswered && !store.answerError && !store.cancelled && !!store.answer && Object.values(store.citeRefs).some(isFile) && !parts.some((p) => p.cite !== undefined && isFile(store.citeRefs[p.cite])));
   const order = ['question', 'hint', 'my'] as const;
   const idx = $derived(order.indexOf(store.stage));
   const labels = $derived(store.scenario === 'assist' ? (['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const) : (['overlay.chain.question', 'overlay.chain.hint'] as const));
@@ -72,8 +75,9 @@
               {#if store.imagesSent > 0 && !store.answerError}<span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
             </div>
           {/if}
-          {#if sources.length || store.withheld}
+          {#if sources.length || store.withheld || noFiles}
             <div class="srcs" use:hscroll data-testid="ans-srcs">
+              {#if noFiles}<span class="chip held" data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
               {#each sources as s, i (i)}<button class="chip lbl" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
               {#if store.withheld}<span class="chip held">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
             </div>

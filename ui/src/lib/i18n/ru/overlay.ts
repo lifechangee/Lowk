@@ -95,6 +95,7 @@ export const overlay = {
   'overlay.answer.imageTooLarge': 'Скриншоты слишком большие для модели даже после сжатия. Они остались в очереди: очистите её или сделайте скриншот поменьше.',
   'overlay.answer.imagesSent': 'Отправлено скриншотов: {n}',
   'overlay.src.instructions': 'Инструкции папки',
+  'overlay.src.none': 'без ссылок на файлы',
   'overlay.src.page': 'стр. {n}',
   'overlay.src.withheld': 'скрыто (только локально): {n}',
   'overlay.pill.start': 'Начать запись',

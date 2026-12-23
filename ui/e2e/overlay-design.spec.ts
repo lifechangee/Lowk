@@ -273,6 +273,23 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   expect(Math.abs(cc[2]!)).toBeGreaterThan(5);
 });
 
+test('resize ends when the button is no longer held, even if its release was lost', async ({ page }) => {
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  const b = (await page.getByTestId('ov-resize-corner').boundingBox())!;
+  const [x, y] = [b.x + b.width - 5, b.y + b.height - 5];
+  await page.evaluate(() => window.addEventListener('pointerup', (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+  await page.evaluate(() => window.addEventListener('lostpointercapture', (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 10, y - 10);
+  await page.mouse.up();
+  await page.mouse.move(x - 8, y - 8);
+  await page.mouse.move(x - 4, y - 4);
+  const calls: string[] = await page.evaluate(() => Reflect.get(window, '__ovResize'));
+  expect(calls.filter((c) => c === 'end')).toHaveLength(1);
+  expect(calls.at(-1)).toBe('end');
+});
+
 for (const sc of ['listen', 'run', 'assist'] as const) {
   test(`chain: «Мой ответ» is a step of Assist only (${sc})`, async ({ page }) => {
     await open(page, `scenario=${sc}`, 14);

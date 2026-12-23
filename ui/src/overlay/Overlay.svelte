@@ -183,6 +183,7 @@
     source.resizeStart?.();
   }
   function rzMove(e: PointerEvent) {
+    if (!(e.buttons & 1)) return rzUp();
     if (rz) source.resizeTo?.(rz.w ? e.screenX - rz.x : 0, e.screenY - rz.y);
   }
   function rzUp() {
@@ -217,8 +218,8 @@
     {#if store.mode === 'interactive'}<InputRow {store} {source} />{/if}
     <Hints {store} />
     {#if canResize}
-      <div class="rz" data-testid="ov-resize" role="separator" aria-orientation="horizontal" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, false)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp}></div>
-      <div class="rz corner" data-testid="ov-resize-corner" role="separator" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, true)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp}></div>
+      <div class="rz" data-testid="ov-resize" role="separator" aria-orientation="horizontal" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, false)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp} onlostpointercapture={rzUp}></div>
+      <div class="rz corner" data-testid="ov-resize-corner" role="separator" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, true)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp} onlostpointercapture={rzUp}></div>
     {/if}
     {#if store.sentinel}<div class="sentinel"></div>{/if}
   </div>

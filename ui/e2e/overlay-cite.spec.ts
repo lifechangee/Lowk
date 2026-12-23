@@ -106,6 +106,24 @@ test('a marker still being streamed is not shown, and an earlier answer\'s numbe
   await expect(text).not.toContainText('[');
 });
 
+test('an answer that cites no file says so beside the text, not inside it or in the copy', async ({ page }) => {
+  await answer(page);
+  const mark = page.getByTestId('ans-no-files');
+  await expect(mark).toHaveCount(0);
+  await page.evaluate(() => {
+    const s = Reflect.get(window, '__ovStore');
+    s.applyLlm({ type: 'start', req_id: 'c3', qa_id: 'q-c3' });
+    s.applyLlm({ type: 'sources', req_id: 'c3', sources: [], withheld: 0 });
+    s.applyLlm({ type: 'delta', req_id: 'c3', text: 'Инфляция - это рост цен [1].', seq: 0 });
+  });
+  await expect(mark).toHaveCount(0);
+  await page.evaluate(() => Reflect.get(window, '__ovStore').applyLlm({ type: 'done', req_id: 'c3', truncated: false, usage: null }));
+  await expect(mark).toHaveText('без ссылок на файлы');
+  await expect(page.getByTestId('ans-body').locator('.bt')).not.toContainText('без ссылок');
+  await page.getByTestId('ans-copy').click();
+  expect(await page.evaluate(() => Reflect.get(window, '__copied'))).toBe('Инфляция - это рост цен.');
+});
+
 async function dir() {
   await mkdir(SHOTS, { recursive: true });
   return SHOTS;

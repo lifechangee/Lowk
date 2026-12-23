@@ -95,6 +95,7 @@ export const overlay = {
   'overlay.answer.imageTooLarge': 'Screenshots are too large for the model even after shrinking. They stay queued: clear the queue or capture a smaller area.',
   'overlay.answer.imagesSent': 'Screenshots sent: {n}',
   'overlay.src.instructions': 'Folder instructions',
+  'overlay.src.none': 'no file cited',
   'overlay.src.page': 'p. {n}',
   'overlay.src.withheld': 'withheld (local-only): {n}',
   'overlay.pill.start': 'Start recording',

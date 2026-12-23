@@ -4,6 +4,13 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+- General questions (a term, a theory, common practice) are answered from general knowledge; facts about your own project still come only from your files. A folder instruction that says "only the documents" is respected.
+- An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.
+
+### Fixed
+- The overlay no longer keeps resizing after the mouse button is released.
+
 ## [0.1.2]
 
 ### Added
