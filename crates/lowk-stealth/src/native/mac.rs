@@ -9,7 +9,7 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSString,
+    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSRect, NSSize, NSString,
 };
 use parking_lot::Mutex;
 use raw_window_handle::RawWindowHandle;
@@ -271,6 +271,14 @@ impl WindowBackend for Win {
             x,
             y: primary_height() - y,
         });
+    }
+
+    fn set_frame(&self, r: Rect) {
+        let f = crate::magnet::flip_y(r, primary_height());
+        self.win.setFrame_display(
+            NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h)),
+            true,
+        );
     }
 
     fn display_frames(&self) -> Vec<Rect> {

@@ -283,6 +283,21 @@ impl WindowBackend for Win {
         }
     }
 
+    fn set_frame(&self, r: Rect) {
+        // SAFETY: valid HWND.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd(),
+                None,
+                r.x.round() as i32,
+                r.y.round() as i32,
+                r.w.round() as i32,
+                r.h.round() as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     fn display_frames(&self) -> Vec<Rect> {
         // SAFETY: EnumDisplayMonitors calls this with the `LPARAM` passed by `display_frames` on the same thread.
         unsafe extern "system" fn cb(m: HMONITOR, _dc: HDC, _r: *mut RECT, data: LPARAM) -> BOOL {

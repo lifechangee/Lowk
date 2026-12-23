@@ -71,6 +71,7 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
         }
         ["overlay-move", ..] => {
             stealth.overlay.set_origin(f(1), f(2));
+            crate::commands::stealth::remember_position(st);
             "ok".into()
         }
         ["mode", m] => {

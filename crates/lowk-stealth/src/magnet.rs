@@ -60,7 +60,7 @@ pub fn clamp_origin(
     (origin.0.clamp(d.x, max_x), origin.1.clamp(d.y, max_y))
 }
 
-pub const OVERLAY_MIN: (f64, f64) = (560.0, 320.0);
+pub const OVERLAY_MIN: (f64, f64) = (560.0, 172.0);
 pub const OVERLAY_MAX: (f64, f64) = (1400.0, 1000.0);
 pub const OVERLAY_DEFAULT: (f64, f64) = (600.0, 384.0);
 
@@ -80,6 +80,60 @@ pub fn clamp_overlay_size(want: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
         want.0.clamp(min_w, max_w).round(),
         want.1.clamp(min_h, max_h).round(),
     )
+}
+
+pub const OVERLAY_EDGE: f64 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Home {
+    pub rect: Rect,
+    pub bottom: bool,
+}
+
+impl Home {
+    pub fn place(rect: Rect, displays: &[Rect]) -> Self {
+        let mid = rect.y + rect.h / 2.0;
+        let bottom = display_for((rect.x + rect.w / 2.0, mid), displays).is_some_and(|d| mid > d.y + d.h / 2.0);
+        Self { rect, bottom }
+    }
+
+    pub fn with_height(self, h: f64) -> Self {
+        let mut rect = self.rect;
+        if self.bottom {
+            rect.y += rect.h - h;
+        }
+        rect.h = h;
+        Self { rect, ..self }
+    }
+
+    pub fn display(&self, displays: &[Rect]) -> Option<Rect> {
+        let r = self.rect;
+        let y = if self.bottom { r.y + r.h } else { r.y };
+        display_for((r.x + r.w / 2.0, y), displays)
+    }
+
+    pub fn panel(&self, h: f64, edge: f64, displays: &[Rect]) -> Rect {
+        let Some(d) = self.display(displays) else {
+            return self.with_height(h).rect;
+        };
+        let h = h.min(d.h - 2.0 * edge);
+        let r = self.with_height(h).rect;
+        let w = r.w.min(d.w - 2.0 * edge);
+        Rect {
+            x: r.x.clamp(d.x + edge, d.x + d.w - edge - w).round(),
+            y: r.y.clamp(d.y + edge, d.y + d.h - edge - h).round(),
+            w: w.round(),
+            h: h.round(),
+        }
+    }
+}
+
+pub fn overlay_limit(display_h: f64) -> f64 {
+    (display_h * 2.0 / 3.0)
+        .min(OVERLAY_MAX.1)
+        .min(display_h - 80.0)
+        .max(OVERLAY_MIN.1)
+        .round()
 }
 
 pub fn flip_y(r: Rect, primary_height: f64) -> Rect {
@@ -138,6 +192,7 @@ mod tests {
         let screen = (1440.0, 900.0);
         assert_eq!(clamp_overlay_size((600.0, 384.0), screen), (600.0, 384.0));
         assert_eq!(clamp_overlay_size((100.0, 100.0), screen), OVERLAY_MIN);
+        assert_eq!(clamp_overlay_size((700.0, 250.0), screen), (700.0, 250.0));
         assert_eq!(clamp_overlay_size((5000.0, 5000.0), screen), (1400.0, 900.0));
         assert_eq!(
             clamp_overlay_size((5000.0, 5000.0), (3000.0, 2000.0)),
@@ -146,6 +201,54 @@ mod tests {
         assert_eq!(clamp_overlay_size((600.0, 384.0), (500.0, 300.0)), (500.0, 300.0));
         assert_eq!(clamp_overlay_size((700.5, 400.4), (0.0, 0.0)), (701.0, 400.0));
         assert_eq!(clamp_overlay_size((f64::NAN, 10.0), screen), OVERLAY_DEFAULT);
+    }
+
+    #[test]
+    fn upper_half_grows_down_and_lower_half_grows_up() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let top = Home::place(r(420.0, 48.0, 600.0, 384.0), &d);
+        assert_eq!(top.panel(600.0, 8.0, &d), r(420.0, 48.0, 600.0, 600.0));
+        assert_eq!(top.panel(172.0, 8.0, &d), r(420.0, 48.0, 600.0, 172.0));
+        let low = Home::place(r(420.0, 480.0, 600.0, 384.0), &d);
+        assert!(low.bottom);
+        assert_eq!(low.panel(600.0, 8.0, &d), r(420.0, 264.0, 600.0, 600.0));
+        assert_eq!(low.panel(172.0, 8.0, &d), r(420.0, 692.0, 600.0, 172.0));
+    }
+
+    #[test]
+    fn a_grown_panel_shifts_inside_the_screen_and_comes_back() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let home = Home::place(r(1000.0, 250.0, 600.0, 384.0), &d);
+        assert!(!home.bottom);
+        assert_eq!(home.panel(800.0, 8.0, &d), r(832.0, 92.0, 600.0, 800.0));
+        assert_eq!(home.panel(384.0, 8.0, &d), r(832.0, 250.0, 600.0, 384.0));
+        assert_eq!(home.rect, r(1000.0, 250.0, 600.0, 384.0));
+        assert_eq!(home.panel(5000.0, 8.0, &d).h, 884.0);
+    }
+
+    #[test]
+    fn a_low_short_panel_keeps_its_bottom_edge_through_a_height_change() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let dropped = Home::place(r(420.0, 380.0, 600.0, 172.0), &d);
+        assert!(dropped.bottom);
+        let home = dropped.with_height(384.0);
+        assert_eq!(home.rect.y + home.rect.h, 552.0);
+        assert_eq!(home.panel(172.0, 8.0, &d), r(420.0, 380.0, 600.0, 172.0));
+    }
+
+    #[test]
+    fn a_home_on_a_missing_display_moves_in_whole() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let home = Home::place(r(2000.0, 300.0, 600.0, 384.0), &d);
+        assert_eq!(home.panel(384.0, 8.0, &d), r(832.0, 300.0, 600.0, 384.0));
+        assert_eq!(home.panel(384.0, 8.0, &[]), home.rect);
+    }
+
+    #[test]
+    fn the_automatic_limit_follows_the_screen() {
+        assert_eq!(overlay_limit(996.0), 664.0);
+        assert_eq!(overlay_limit(2000.0), 1000.0);
+        assert_eq!(overlay_limit(220.0), 172.0);
     }
 
     #[test]

@@ -64,6 +64,15 @@ pub struct SelfTestReport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct OverlayLayout {
+    pub bottom: bool,
+    pub height: f64,
+    pub above: f64,
+    pub limit: f64,
+    pub own: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,

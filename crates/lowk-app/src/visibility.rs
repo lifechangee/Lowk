@@ -44,6 +44,7 @@ pub fn apply(st: &AppState, phase: SessionPhase) {
         }
         Act::Hide => {
             stealth.controller.hide();
+            st.place_overlay();
             tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
         }
         Act::Keep => {}

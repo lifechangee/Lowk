@@ -28,6 +28,7 @@ pub trait WindowBackend: Send + Sync {
     fn set_interaction(&self, i: Interaction) -> Result<()>;
     fn frame(&self) -> Rect;
     fn set_origin(&self, x: f64, y: f64);
+    fn set_frame(&self, r: Rect);
     fn display_frames(&self) -> Vec<Rect>;
     fn is_key(&self) -> bool;
     fn ignores_mouse(&self) -> Option<bool> {
@@ -143,6 +144,12 @@ pub mod fake {
         }
         fn set_origin(&self, x: f64, y: f64) {
             self.0.lock().origin = (x, y);
+        }
+        fn set_frame(&self, r: Rect) {
+            let mut s = self.0.lock();
+            s.calls.push("set_frame".into());
+            s.origin = (r.x, r.y);
+            s.size = (r.w, r.h);
         }
         fn display_frames(&self) -> Vec<Rect> {
             self.0.lock().displays.clone()
