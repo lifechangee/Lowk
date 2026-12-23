@@ -830,7 +830,9 @@ mod tests {
         ask_n(&r, FolderRef::Unsorted, Ulid::new(), 0, 4);
         assert_eq!(summaries(&srv), 0);
         let a = asks(&srv);
-        assert!(a.iter().all(|j| j["temperature"].as_f64().is_some_and(|t| t < 0.2)));
+        assert!(a
+            .iter()
+            .all(|j| j["temperature"].as_f64().is_some_and(|t| t < 0.2)));
         for w in a.windows(2) {
             let (p, n) = (
                 w[0]["messages"].as_array().unwrap(),
