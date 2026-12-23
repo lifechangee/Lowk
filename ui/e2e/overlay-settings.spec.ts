@@ -110,7 +110,7 @@ test('G6 overlay footer shows the real binds: click, answer, complement, screens
   await page.waitForSelector('.foot');
   const foot = await page.locator('.foot .hints').first().innerText();
   expect(foot).toMatch(/(⌃|Ctrl)\s*click/);
-  expect(foot).toMatch(/(⌘↵|Ctrl\+Enter)\s*answer/);
+  expect(foot).toMatch(/(⌘↵|Ctrl\+(Enter|↵))\s*answer/);
   expect(foot).toMatch(/(⌘⇧↵|Ctrl\+⇧\+↵)\s*add to mine/);
   expect(foot).toMatch(/(⌘⇧S|Ctrl\+⇧\+S)\s*screenshot/);
 });

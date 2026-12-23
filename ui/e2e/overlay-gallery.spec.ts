@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 
-const DIR = process.env.GALLERY_DIR ?? '/private/tmp/claude-501/s/025459540078/scratchpad/gallery';
+const DIR = process.env.GALLERY_DIR ?? 'e2e/out/gallery';
 const SIZES = [14, 18] as const;
 
 test.skip(process.env.GALLERY !== '1', 'manual gallery: set GALLERY=1');

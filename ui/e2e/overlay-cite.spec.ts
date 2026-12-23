@@ -5,7 +5,7 @@ import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 
 test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US', timezoneId: 'UTC' });
-const SHOTS = process.env.CITE_SCREENSHOT_DIR ?? '/private/tmp/claude-501/s/025459540078/scratchpad/cite-shots';
+const SHOTS = process.env.CITE_SCREENSHOT_DIR ?? 'e2e/out/cite-shots';
 const base: SourceRef = { kind: 'doc', id: 'doc-1', folder: { kind: 'unsorted' }, title: '01_SHPARGALKA_zakrepit', at_s: null, page: 3, heading_path: [], chunk_id: 'c1', pinned: false };
 const refs: SourceRef[] = [
   { ...base, kind: 'instructions', id: 'folder-1', title: 'Инструкции папки', page: null, cite: 1 },

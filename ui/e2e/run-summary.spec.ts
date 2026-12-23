@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 
 const CALL = { ru: '01JC8Z3K6Q9X2M4N7R5T0V0101', en: '01JC8Z3K6Q9X2M4N7R5T0V0103' } as const;
-const SHOTS = '/private/tmp/claude-501/s/025459540078/scratchpad/p6-shots';
+const SHOTS = 'e2e/out/p6-shots';
 const T = {
   ru: { tab: 'Итоги встречи', chat: 'Копировать для чата', pinned: 'Зафиксировано', summary: 'Саммари', head: ['Решения', 'Задачи', 'Открытые вопросы'], hk: 'Зафиксировать' },
   en: { tab: 'Meeting summary', chat: 'Copy for chat', pinned: 'Pinned', summary: 'Summary', head: ['Decisions', 'Tasks', 'Open questions'], hk: 'Pin moment' },
