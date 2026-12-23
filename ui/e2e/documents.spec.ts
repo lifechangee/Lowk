@@ -168,6 +168,66 @@ test.describe('search', () => {
   });
 });
 
+test.describe('search by meaning next to the documents', () => {
+  const open = (page: Page, q: string, folder = ACME) => page.goto(`/main.html?${q}#/folder/${folder}/documents`);
+  const line = (page: Page) => page.getByTestId('enable-semantic');
+
+  for (const [width, height] of [[960, 640], [1280, 800]] as const) {
+    for (const [lang, lead, button] of [['ru', 'только совпадающие слова', 'Скачать (310 МБ)'], ['en', 'only match the exact words', 'Download (310 MB)']] as const) {
+      test(`missing model is said on the folder page, ${lang} ${width}x${height}`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height });
+        await open(page, `lang=${lang}&embedder=missing`);
+        await expect(line(page)).toContainText(lead);
+        await expect(line(page).getByRole('button', { name: button })).toBeInViewport();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: info.outputPath(`missing-${lang}-${width}.png`) });
+        await open(page, `lang=${lang}&embedder=failed`);
+        await expect(page.getByTestId('mode-notice').getByRole('link')).toBeInViewport();
+        await page.screenshot({ path: info.outputPath(`failed-${lang}-${width}.png`) });
+      });
+    }
+  }
+
+  test('nothing without documents, when turned off or when ready', async ({ page }) => {
+    await open(page, 'lang=en&embedder=missing', EMPTY);
+    await expect(page.getByTestId('docs-empty')).toBeVisible();
+    await expect(line(page)).toHaveCount(0);
+    for (const q of ['lang=en&embedder=off', 'lang=en']) {
+      await open(page, q);
+      await expect(page.locator('[data-doc]').first()).toBeVisible();
+      await expect(line(page)).toHaveCount(0);
+      await expect(page.getByTestId('mode-notice')).toHaveCount(0);
+    }
+  });
+
+  test('the download shows progress, the line goes away when ready', async ({ page }) => {
+    await open(page, 'lang=en&embedder=missing');
+    await line(page).getByRole('button', { name: 'Download (310 MB)' }).click();
+    await expect(line(page).getByRole('progressbar')).toBeVisible();
+    await expect(line(page)).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test('a download in progress is still there after leaving the page, and can be cancelled', async ({ page }) => {
+    await open(page, 'lang=en&embedder=hold');
+    await line(page).getByRole('button', { name: 'Download (310 MB)' }).click();
+    await expect(line(page).getByRole('progressbar')).toBeVisible();
+    await page.getByRole('tab', { name: /Instructions/ }).click();
+    await expect(line(page)).toHaveCount(0);
+    await page.getByRole('tab', { name: /Documents/ }).click();
+    await line(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(line(page).getByRole('button', { name: 'Download (310 MB)' })).toBeVisible();
+    await expect(line(page).getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a failed download is explained and can be retried', async ({ page }) => {
+    await open(page, 'lang=en&embedder=fail');
+    await line(page).getByRole('button', { name: 'Download (310 MB)' }).click();
+    await expect(line(page).getByRole('alert')).toContainText('integrity');
+    await line(page).getByRole('button', { name: 'Retry' }).click();
+    await expect(line(page).getByRole('progressbar')).toBeVisible();
+  });
+});
+
 test.describe('summary', () => {
   test('stream, done: the summary is kept and no tag suggestions appear', async ({ page }) => {
     await page.goto(`/main.html?lang=en#/call/${CALL4}`);

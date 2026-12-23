@@ -20,6 +20,7 @@ export const search = {
   'search.filter.anyDate': 'Any date',
   'semantic.enable': 'Turn on search by meaning (≈{mb} MB)',
   'semantic.lead': 'Search currently matches words only. The model runs on your computer: your text never goes to the cloud.',
+  'semantic.folderLead': 'Right now I only match the exact words in your files. With search by meaning I can find the answer even when the question is worded differently.',
   'search.filter.from': 'From date',
   'search.filter.to': 'To date',
   'search.filter.clear': 'Clear filters',
@@ -27,7 +28,7 @@ export const search = {
   'search.mode.building': 'Keyword only: the semantic index is building ({done} of {total})',
   'search.mode.missing': 'Keyword only: the semantic search model is not installed',
   'search.mode.off': 'Keyword only: semantic search is off',
-  'search.mode.failed': 'Keyword only: the semantic index failed to build',
+  'search.mode.failed': 'Search by meaning is not working right now: matching words only',
   'search.mode.settings': 'Settings',
   'search.mode.hint': 'Results are matched by words only for now. Semantic search is set up in Settings (“Documents & search”).',
 } as const;

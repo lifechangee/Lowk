@@ -638,7 +638,11 @@ export class MockBackend implements Backend {
     for (let i = 1; i <= 10; i++) {
       await delay(60);
       if (mode === 'hold' && i >= 4) { while (!this.#embCancel) await delay(60); }
-      if (this.#embCancel) { this.#embInstalling = false; throw appErr('ingest_cancelled'); }
+      if (this.#embCancel) {
+        this.#embInstalling = false;
+        for (const f of this.#engineSubs) f({ engine: 'embedder', file: '', phase: 'failed', done_bytes: 0, total_bytes: 0, message: 'Cancelled' });
+        throw appErr('ingest_cancelled');
+      }
       for (const f of this.#engineSubs) f({ engine: 'embedder', file: 'embeddinggemma.gguf', phase: i === 10 ? 'verifying' : 'downloading', done_bytes: (total / 10) * i, total_bytes: total, message: null });
       if (mode === 'fail' && i === 6) {
         this.#embInstalling = false;
