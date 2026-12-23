@@ -2375,6 +2375,58 @@ fn an_ask_during_an_early_send_wins_and_sees_every_line_once() {
     assert_eq!(*h.sent.lock().unwrap(), vec![2], "and none sent twice");
 }
 
+struct EndlessAnswer;
+impl HintGenerator for EndlessAnswer {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        d("Начало ответа");
+        let t = std::time::Instant::now();
+        while !req.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "Stop never cancelled the answer"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(HintOutcome {
+            answer: "Начало ответа".into(),
+            truncated: true,
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
+    let r = rig(|d| d.hints = Arc::new(EndlessAnswer));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session.ask(brief(None)).unwrap();
+    while !matches!(
+        rx.recv_timeout(Duration::from_secs(5)).expect("first words"),
+        AppEvent::Llm(LlmEvent::Delta { .. })
+    ) {}
+    let t = std::time::Instant::now();
+    r.session.stop().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    assert!(r
+        .store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа")));
+}
+
 #[test]
 fn stop_does_not_wait_for_an_early_send() {
     let h = Arc::new(Presender {

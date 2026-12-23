@@ -1101,6 +1101,9 @@ impl Inner {
             f.store(true, Ordering::SeqCst);
         }
         self.teardown(t0);
+        if let Some(f) = self.ask_cancel.lock().unwrap().as_ref() {
+            f.store(true, Ordering::SeqCst);
+        }
         let (demo, threads) = {
             let mut c = self.core();
             (c.demo_thread.take(), std::mem::take(&mut c.threads))
