@@ -257,6 +257,7 @@ pub struct SessionDeps {
     pub keep_warm_every: std::time::Duration,
     pub presend_every: std::time::Duration,
     pub lost_stop_unit: std::time::Duration,
+    pub presend_max_wait: std::time::Duration,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -303,6 +304,7 @@ impl SessionDeps {
             keep_warm_every: std::time::Duration::from_secs(10),
             presend_every: std::time::Duration::from_secs(120),
             lost_stop_unit: std::time::Duration::from_secs(60),
+            presend_max_wait: std::time::Duration::from_secs(15 * 60),
         }
     }
 }

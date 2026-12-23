@@ -2392,3 +2392,168 @@ fn stop_does_not_wait_for_an_early_send() {
         h.saw_cancel.load(std::sync::atomic::Ordering::SeqCst)
     });
 }
+
+#[derive(Default)]
+struct Flaky {
+    down: std::sync::atomic::AtomicBool,
+    local_only: bool,
+    sends: Mutex<Vec<(std::time::Instant, usize)>>,
+    asked: Mutex<Vec<usize>>,
+}
+impl Flaky {
+    fn result(&self) -> Result<()> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::new(ErrorCode::LlmProvider).with_param("status", 404));
+        }
+        Ok(())
+    }
+    fn sent(&self) -> usize {
+        self.sends.lock().unwrap().len()
+    }
+}
+impl HintGenerator for Flaky {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn preflight(&self, _f: &FolderRef) -> Result<Preflight> {
+        Ok(Preflight {
+            cloud: !self.local_only,
+            folder_allows_cloud: !self.local_only,
+        })
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        self.asked.lock().unwrap().push(req.delta.len());
+        self.result().map(|()| HintOutcome::default())
+    }
+    fn presend(&self, req: &PresendRequest, commit: &dyn Fn() -> bool) -> Result<bool> {
+        self.sends
+            .lock()
+            .unwrap()
+            .push((std::time::Instant::now(), req.lines.len()));
+        self.result().map(|()| commit())
+    }
+}
+
+fn flaky(local_only: bool) -> Arc<Flaky> {
+    Arc::new(Flaky {
+        down: true.into(),
+        local_only,
+        ..Flaky::default()
+    })
+}
+
+fn flaky_rig(h: Arc<Flaky>, every_ms: u64, presend: bool) -> Rig {
+    rig(|d| {
+        d.hints = h;
+        d.presend_every = Duration::from_millis(every_ms);
+        d.presend_max_wait = Duration::from_millis(every_ms * 8);
+        if !presend {
+            d.settings
+                .patch(SettingsPatch(serde_json::json!({ "llm": { "presend": false } })))
+                .unwrap();
+        }
+    })
+}
+
+fn health(rx: &std::sync::mpsc::Receiver<AppEvent>) -> Vec<Option<AiIssue>> {
+    rx.try_iter()
+        .filter_map(|e| match e {
+            AppEvent::AiHealth(h) => Some(h),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ask_and_wait(r: &Rig, h: &Flaky) {
+    let n = h.asked.lock().unwrap().len();
+    r.session.ask(brief(None)).unwrap();
+    wait_for("ask", || h.asked.lock().unwrap().len() > n);
+    std::thread::sleep(Duration::from_millis(60));
+}
+
+#[test]
+fn a_failing_early_send_backs_off_keeps_the_lines_and_recovers() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 50, true);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    wait_for("four failed sends", || h.sent() == 4);
+    let at: Vec<_> = h.sends.lock().unwrap().iter().map(|s| s.0).collect();
+    for (i, min_ms) in [50u64, 100, 200].into_iter().enumerate() {
+        let gap = at[i + 1] - at[i];
+        assert!(gap >= Duration::from_millis(min_ms), "pause {i} was {gap:?}");
+    }
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Вторая."));
+    h.down.store(false, SeqCst);
+    wait_for("the send after recovery", || h.sent() == 5);
+    assert_eq!(h.sends.lock().unwrap()[4].1, 2, "the failed line goes again");
+    std::thread::sleep(Duration::from_millis(30));
+    let t = std::time::Instant::now();
+    r.session.inject_stt(ev(Stream::System, 3, 6, 8, "Третья."));
+    wait_for("the next send", || h.sent() == 6);
+    assert!(t.elapsed() < Duration::from_millis(300), "normal schedule again");
+    assert_eq!(h.sends.lock().unwrap()[5].1, 1);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![Some(AiIssue::Unavailable), None]);
+}
+
+#[test]
+fn an_ask_is_not_delayed_by_the_pause_and_carries_the_failed_lines() {
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 50, true);
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Вторая."));
+    wait_for("three failed sends", || h.sent() == 3);
+    ask_and_wait(&r, &h);
+    assert_eq!(*h.asked.lock().unwrap(), vec![2]);
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn the_notice_needs_two_failures_and_clears_on_success_and_on_call_end() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 3_600_000, true);
+    let rx = r.session.subscribe();
+    let issue = Some(AiIssue::Unavailable);
+    r.session.start(opts(false)).unwrap();
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![], "one blip is silent");
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![issue]);
+    h.down.store(false, SeqCst);
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![None]);
+    h.down.store(true, SeqCst);
+    ask_and_wait(&r, &h);
+    ask_and_wait(&r, &h);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![issue, None]);
+    r.session.start(opts(false)).unwrap();
+    ask_and_wait(&r, &h);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![], "a new call counts from zero");
+}
+
+#[test]
+fn no_notice_with_early_send_off_or_in_a_folder_that_forbids_the_cloud() {
+    for (local_only, presend) in [(false, false), (true, true)] {
+        let h = flaky(local_only);
+        let r = flaky_rig(h.clone(), 3_600_000, presend);
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        ask_and_wait(&r, &h);
+        ask_and_wait(&r, &h);
+        ask_and_wait(&r, &h);
+        r.session.stop().unwrap();
+        assert_eq!(health(&rx), vec![], "local_only={local_only} presend={presend}");
+    }
+}

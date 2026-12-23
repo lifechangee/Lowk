@@ -44,6 +44,7 @@ fn payload(ev: &AppEvent) -> Value {
         AppEvent::Index(e) => v(serde_json::to_value(e)),
         AppEvent::Summary(e) => v(serde_json::to_value(e)),
         AppEvent::Retx(e) => v(serde_json::to_value(e)),
+        AppEvent::AiHealth(issue) => json!({ "issue": issue }),
     }
 }
 

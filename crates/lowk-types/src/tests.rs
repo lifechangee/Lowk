@@ -663,3 +663,19 @@ fn mark_moment_default_migrates_only_when_free() {
         assert_eq!(s.binds, before);
     }
 }
+
+#[test]
+fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
+    let http = |status: u16| AppError::new(ErrorCode::LlmProvider).with_param("status", status);
+    let of = |e: AppError| AiIssue::of(&e);
+    assert_eq!(of(AppError::new(ErrorCode::Network)), Some(AiIssue::Offline));
+    assert_eq!(of(AppError::new(ErrorCode::ApiKeyMissing)), Some(AiIssue::Key));
+    assert_eq!(of(http(402)), Some(AiIssue::Credit));
+    assert_eq!(of(http(404)), Some(AiIssue::Unavailable));
+    assert_eq!(of(http(503)), Some(AiIssue::Unavailable));
+    assert_eq!(of(http(429)), Some(AiIssue::Busy));
+    assert_eq!(of(http(418)), Some(AiIssue::Unknown));
+    assert_eq!(of(AppError::new(ErrorCode::LlmCancelled)), None);
+    assert_eq!(of(AppError::new(ErrorCode::LocalOnlyBlocked)), None);
+    assert_eq!(of(AppError::new(ErrorCode::ImageTooLarge)), None);
+}

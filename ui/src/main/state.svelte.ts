@@ -1,6 +1,6 @@
 import { locale } from '../lib/i18n/locale.svelte';
 import type { Key, LangSetting } from '../lib/i18n';
-import type { CallMeta, Document, FolderMeta, IndexStatus, MicMode, Settings, SourceInfo, Target, TrashedFolder } from '../lib/ipc';
+import type { AiIssue, CallMeta, Document, FolderMeta, IndexStatus, MicMode, Settings, SourceInfo, Target, TrashedFolder } from '../lib/ipc';
 import { api, CommandError, folderKey, folderRef, hasTauri, SYS_TRASH, SYS_UNSORTED, type EngineNeeded, type FolderKey, type LiveLine } from './api';
 import { EVENTS, on } from '../lib/ipc';
 import type { SessionState, Scenario } from '../lib/ipc';
@@ -191,6 +191,7 @@ class Session {
   sttLoading = $state(false);
   audioLost = $state(false);
   autoStop = $state<SessionState['auto_stop']>(null);
+  aiIssue = $state<AiIssue | null>(null);
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
@@ -232,6 +233,7 @@ class Session {
     this.sourceLabel = sourceLabel;
     this.startedAt = Date.now();
     this.now = this.startedAt;
+    this.aiIssue = null;
     this.lines = [];
     this.#tick = setInterval(() => (this.now = Date.now()), 1000);
     void this.#checkBackend();
@@ -366,6 +368,7 @@ export async function focusMainWindow(): Promise<void> {
 export function attachEvents(): void {
   installs.ensure();
   api.onEngineNeeded((e) => { ui.engineNeeded = e; });
+  api.onAiHealth((issue) => { session.aiIssue = issue; });
   if (!hasTauri) return;
   let t: ReturnType<typeof setTimeout> | undefined;
   void on(EVENTS.storeChanged, () => { clearTimeout(t); t = setTimeout(() => void library.reload(), 300); });

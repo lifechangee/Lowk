@@ -51,6 +51,7 @@ pub fn phase_allowed(from: SessionPhase, to: SessionPhase) -> bool {
     )
 }
 
+mod ai_health;
 pub(crate) mod engine_watch;
 
 type SharedEngine = Arc<Mutex<Box<dyn SttEngine>>>;
@@ -82,6 +83,7 @@ struct Core {
     ask_prev: Option<u64>,
     ask_gen: u64,
     presend_floor: Option<u64>,
+    ai: ai_health::AiHealth,
     range_from: MonoNs,
     last_materialize: MonoNs,
     materialize_failing: bool,
@@ -141,6 +143,7 @@ impl Core {
             ask_prev: None,
             ask_gen: 0,
             presend_floor: None,
+            ai: Default::default(),
             range_from: 0,
             last_materialize: 0,
             materialize_failing: false,
@@ -552,6 +555,7 @@ impl Session {
         {
             let mut c = inner.core();
             c.state.call = Some(call_id);
+            c.ai = Default::default();
             if let Some(scenario) = o.scenario {
                 c.push_entry(CallEntry::Marker {
                     at_s: 0,
@@ -881,7 +885,11 @@ impl Session {
                         text: t.to_owned(),
                     }));
                 };
-                match me.deps.hints.generate_ex(&hint_req, &mut sources, &mut deltas) {
+                let answered = me.deps.hints.generate_ex(&hint_req, &mut sources, &mut deltas);
+                if hint_req.folder_allows_cloud {
+                    me.ai_result(call, answered.as_ref().map(drop));
+                }
+                match answered {
                     Ok(out) => {
                         {
                             let mut c = me.core();
@@ -960,7 +968,7 @@ impl Inner {
     }
 
     fn presend_once(&self, call: CallId, folder: &FolderRef) {
-        if !self.deps.settings.get().llm.presend {
+        if !self.deps.settings.get().llm.presend || self.core().ai.waiting() {
             return;
         }
         let _gate = match self.ask_gate.try_lock() {
@@ -1001,8 +1009,13 @@ impl Inner {
             }
             ok
         };
-        if let Err(e) = self.deps.hints.presend(&req, &commit) {
-            tracing::debug!(code = ?e.code, "early send failed");
+        match self.deps.hints.presend(&req, &commit) {
+            Ok(true) => self.ai_result(Some(call), Ok(())),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::debug!(code = ?e.code, "early send failed");
+                self.ai_result(Some(call), Err(&e));
+            }
         }
     }
 
@@ -1118,6 +1131,9 @@ impl Inner {
             }
             c.state.call = None;
             c.state.demo = false;
+            if std::mem::take(&mut c.ai).shown.is_some() {
+                out.events.push(AppEvent::AiHealth(None));
+            }
             if auto {
                 c.state.auto_stop = Some(if res.is_ok() {
                     AutoStop::Saved

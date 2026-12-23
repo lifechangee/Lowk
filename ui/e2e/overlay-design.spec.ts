@@ -467,3 +467,33 @@ test('an answer keeps its line breaks and list items on their own lines', async 
   const lines = await page.getByTestId('ans-body').evaluate((e) => (e.querySelector('.bt') as HTMLElement).innerText.split('\n').map((l) => l.trim()));
   expect(lines).toEqual(['Срок 30 дней.', '', '- Предоплата 40%', '- Штраф 0,1%']);
 });
+
+for (const [width, height] of [[440, 300], [600, 384]] as const) {
+  for (const lang of LANGS) {
+    test(`AI-down notice sits beside the audio notice and covers neither the answer nor the input (${width}x${height}, ${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, 'mode=interactive&scenario=assist', 14, lang);
+      await answer(page, LONG);
+      await page.evaluate(() => {
+        const s = (window as unknown as W).__ovStore;
+        s.audioLost = true;
+        s.aiIssue = 'key';
+      });
+      await expect(page.getByTestId('ai-down')).toBeVisible();
+      await expect(page.getByTestId('audio-lost')).toBeVisible();
+      const overlaps = () => page.evaluate(() => {
+        const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        const ov = box('.ov');
+        const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+        const notice = box('[data-testid=ai-down]');
+        const bad = ['.sub', '.ans .body', '.my', '[data-testid=audio-lost]', 'input, textarea'].filter((s) => hit(notice, box(s)));
+        if (notice.bottom > ov.bottom || notice.right > ov.right) bad.push('outside');
+        if (box('.ans .body').height < 20) bad.push('answer squeezed');
+        return bad;
+      });
+      await expect.poll(overlaps).toEqual([]);
+      await page.evaluate(() => ((window as unknown as W).__ovStore.aiIssue = null));
+      await expect(page.getByTestId('ai-down')).toHaveCount(0);
+    });
+  }
+}

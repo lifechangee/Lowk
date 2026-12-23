@@ -22,8 +22,11 @@
   {#if store.audioLost}
     <div class="lost" role="alert" data-testid="audio-lost" data-blk>
       {ot('overlay.audioLost', lang)}
-      {#if store.stopAfterLostMin > 0}{ot('overlay.audioLostAutoStop', lang, { n: store.stopAfterLostMin })}{/if}
+      {#if store.stopAfterLostMin > 0 && !store.aiIssue}{ot('overlay.audioLostAutoStop', lang, { n: store.stopAfterLostMin })}{/if}
     </div>
+  {/if}
+  {#if store.aiIssue}
+    <div class="hints r2"><span class="toast amber warn" role="alert" data-testid="ai-down" data-blk>{et(`ai.down.${store.aiIssue}`, lang)}</span></div>
   {/if}
   <div class="hints r2">
     {#if store.toast}

@@ -164,6 +164,8 @@ export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | "pin
 
 export type AecMode = "auto" | "on" | "off";
 
+export type AiIssue = "offline" | "key" | "credit" | "unavailable" | "busy" | "unknown";
+
 export type AppError = {
 	code: ErrorCode,
 	params?: { [key in string]: string },
@@ -175,12 +177,12 @@ export type AppEvent = AppEvent_Serialize | AppEvent_Deserialize;
 export type AppEvent_Deserialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Deserialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: AiIssue | null };
 
 export type AppEvent_Serialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Serialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: AiIssue | null };
 
 export type AskRequest = {
 	template_id: string,

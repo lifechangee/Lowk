@@ -372,3 +372,12 @@ describe('scenario view state', () => {
     expect(store.templateId).toBe('explain');
   });
 });
+
+describe('AI-down notice', () => {
+  it('is cleared when a new call resets the overlay', () => {
+    const s = new OverlayStore();
+    s.aiIssue = 'offline';
+    s.reset();
+    expect(s.aiIssue).toBeNull();
+  });
+});

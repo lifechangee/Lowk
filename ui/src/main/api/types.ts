@@ -1,4 +1,5 @@
 import type {
+  AiIssue,
   AboutInfo,
   AppError,
   DiagnosticsSaved,
@@ -170,6 +171,7 @@ export interface Backend {
   indexStatus(): Promise<IndexStatus>;
   indexRebuild(scope: ReindexScope): Promise<void>;
   onIndexStatus(cb: (s: IndexStatus) => void): () => void;
+  onAiHealth(cb: (issue: AiIssue | null) => void): () => void;
   embedderInfo(): Promise<EmbedderInfo>;
   embedderInstall(): Promise<void>;
   embedderInstallCancel(): Promise<void>;

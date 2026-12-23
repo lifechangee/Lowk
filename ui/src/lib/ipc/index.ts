@@ -20,6 +20,7 @@ export const EVENTS = {
   sttLoading: 'stt://loading',
   sttBehind: 'stt://behind',
   appNotice: 'app://notice',
+  aiHealth: 'ai://health',
   engineProgress: 'engine://progress',
   myAnswer: 'qa://my-answer',
 } as const;
