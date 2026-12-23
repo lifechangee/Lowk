@@ -194,6 +194,7 @@ export interface Backend {
 
   pickSavePath(defaultName: string): Promise<string | null>;
   pickOpenPath(extension: string): Promise<string | null>;
+  callExport(id: string, dest: string): Promise<void>;
   folderExport(folder: string, dest: string): Promise<number>;
   folderImport(src: string): Promise<ImportSummary>;
   exportVault(dest: string): Promise<number>;

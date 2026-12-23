@@ -15,6 +15,10 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The stealth badge says what it actually hides: when only the overlay is hidden, it says that the main window is visible.
 - The Readable text tab is fully translated.
 
+### Fixed
+- Stopping a recording while an answer is still being written no longer waits for the whole answer.
+- Export in the call menu asks where to save and writes the file; before, nothing happened on macOS.
+
 ## [0.1.1]
 
 ### Fixed

@@ -144,6 +144,7 @@ macro_rules! all_commands {
             crate::commands::retx::retx_start,
             crate::commands::retx::retx_cancel,
             crate::commands::retx::retx_restore,
+            crate::commands::transfer::call_export,
             crate::commands::transfer::folder_export,
             crate::commands::transfer::folder_import,
             crate::commands::settings::app_about,

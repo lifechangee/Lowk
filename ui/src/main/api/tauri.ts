@@ -217,12 +217,14 @@ export class TauriBackend implements Backend {
   onRetxEvent(cb: (e: RetxEvent) => void): () => void { return TauriBackend.#listen('retx://event', cb); }
 
   async pickSavePath(defaultName: string): Promise<string | null> {
-    return invoke<string | null>('plugin:dialog|save', { options: { defaultPath: defaultName, filters: [{ name: 'Zip', extensions: ['zip'] }] } });
+    const extension = defaultName.split('.').pop() ?? '';
+    return invoke<string | null>('plugin:dialog|save', { options: { defaultPath: defaultName.replace(/[\\/:*?"<>|]/g, '-'), filters: [{ name: extension, extensions: [extension] }] } });
   }
   async pickOpenPath(extension: string): Promise<string | null> {
     const r = await invoke<string | string[] | null>('plugin:dialog|open', { options: { multiple: false, directory: false, filters: [{ name: extension, extensions: [extension] }] } });
     return Array.isArray(r) ? (r[0] ?? null) : r;
   }
+  async callExport(id: string, dest: string): Promise<void> { ok(await commands.callExport(id, dest)); }
   async folderExport(folder: string, dest: string): Promise<number> { return ok(await commands.folderExport(folder, dest)); }
   async folderImport(src: string): Promise<ImportSummary> { return ok(await commands.folderImport(src)); }
   async exportVault(dest: string): Promise<number> { return ok(await commands.exportVault(dest, false)); }

@@ -11,7 +11,7 @@
   import { tPlural } from '../../lib/i18n/locale.svelte';
   import { api, CommandError, folderKey, type CallDetail } from '../api';
   import { appErrorText, errText } from '../errors';
-  import { clock, download, duration, fullDate, langTag } from '../fmt';
+  import { clock, duration, fullDate, langTag } from '../fmt';
   import { tm } from '../i18n';
   import Md from '../Md.svelte';
   import CallMissing from './CallMissing.svelte';
@@ -196,7 +196,13 @@
   const cancelSummary = () => detail && void api.llmSummarizeCancel(detail.meta.id);
 
   async function doExport() {
-    if (detail) download(`${detail.meta.title}.md`, await api.exportMarkdown(detail.meta.id));
+    if (!detail) return;
+    try {
+      const dest = await api.pickSavePath(`${detail.meta.title}.md`);
+      if (!dest) return;
+      await api.callExport(detail.meta.id, dest);
+      ui.notify(tm('main.callExported'));
+    } catch (e) { ui.notify(errText(e)); }
   }
   async function trashCall() {
     if (!detail) return;

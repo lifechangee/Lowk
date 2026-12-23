@@ -801,6 +801,7 @@ export class MockBackend implements Backend {
 
   async pickSavePath(defaultName: string): Promise<string | null> { return `~/Downloads/${defaultName}`; }
   async pickOpenPath(extension: string): Promise<string | null> { return `~/Downloads/lowk-export.${extension}`; }
+  async callExport(_id: string, _dest: string): Promise<void> { await delay(200); }
   async folderExport(_folder: string, _dest: string): Promise<number> { await delay(400); return 14; }
   async folderImport(_src: string): Promise<ImportSummary> {
     await delay(400);

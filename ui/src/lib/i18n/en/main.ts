@@ -63,6 +63,7 @@ export const main = {
   'main.folderMenuOf': 'Actions for folder “{title}”',
   'main.folderActions': 'Folder menu',
   'main.exportFolder': 'Export folder (.zip)',
+  'main.callExported': 'Call file saved',
   'main.folderExported': 'Folder exported, {n} files',
   'main.revealFolder': 'Show on disk',
   'main.newCallHere': 'New call here',

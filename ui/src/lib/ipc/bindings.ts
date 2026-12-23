@@ -143,6 +143,7 @@ export const commands = {
 	retxStart: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("retx_start", { call })),
 	retxCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("retx_cancel", { call })),
 	retxRestore: (call: Ulid, rev: number) => typedError<null, AppError>(__TAURI_INVOKE("retx_restore", { call, rev })),
+	callExport: (id: Ulid, dest: string) => typedError<null, AppError>(__TAURI_INVOKE("call_export", { id, dest })),
 	folderExport: (id: Ulid, dest: string) => typedError<number, AppError>(__TAURI_INVOKE("folder_export", { id, dest })),
 	folderImport: (src: string) => typedError<ImportSummary, AppError>(__TAURI_INVOKE("folder_import", { src })),
 	appAbout: () => __TAURI_INVOKE<AboutInfo>("app_about"),
