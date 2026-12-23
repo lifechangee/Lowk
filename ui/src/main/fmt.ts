@@ -42,15 +42,6 @@ export function langTag(langs: string[]): string {
   return langs.map((l) => l.toUpperCase()).join(' + ');
 }
 
-export function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function fmtGb(gb: number): string {
   const n = new Intl.NumberFormat(locale.lang, { maximumFractionDigits: gb < 10 ? 1 : 0 }).format(gb);
   return `${n} ${tm('m.unit.gb')}`;

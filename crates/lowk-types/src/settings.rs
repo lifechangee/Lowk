@@ -276,6 +276,7 @@ pub struct AudioSettings {
     pub aec: AecMode,
     pub keep_audio: bool,
     pub record_mic: MicMode,
+    pub stop_after_lost_min: u32,
 }
 impl AudioSettings {
     pub fn start_source(&self, explicit: Option<&Target>) -> Option<Target> {
@@ -295,6 +296,7 @@ impl Default for AudioSettings {
             aec: AecMode::Auto,
             keep_audio: false,
             record_mic: MicMode::On,
+            stop_after_lost_min: 60,
         }
     }
 }

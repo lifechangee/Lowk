@@ -71,6 +71,17 @@ pub struct SessionState {
     pub mic_mode: MicMode,
     #[serde(default)]
     pub mic_auto_unsupported: bool,
+    #[serde(default)]
+    pub audio_lost: bool,
+    #[serde(default)]
+    pub auto_stop: Option<AutoStop>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoStop {
+    Saved,
+    SaveFailed,
 }
 
 fn mic_default() -> bool {

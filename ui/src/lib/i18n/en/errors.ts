@@ -52,4 +52,10 @@ export const errors = {
   'error.cpu_unsupported': 'This processor lacks the instruction set (AVX2) that local recognition needs. Use a cloud engine',
   'error.engine_load_timeout': 'The speech engine did not start within a minute. See the log; stop the recording and start again',
   'error.archive_invalid': 'The archive is damaged or is not a Lowk archive',
+  'ai.down.offline': 'AI is not answering: no connection to the server, check the internet',
+  'ai.down.key': 'AI is not answering: the key is wrong or missing',
+  'ai.down.credit': 'AI is not answering: no credit left at the provider',
+  'ai.down.unavailable': 'AI is not answering: the model or provider is unavailable',
+  'ai.down.busy': 'AI is not answering: too many requests',
+  'ai.down.unknown': 'AI is not answering: provider error',
 } as const;

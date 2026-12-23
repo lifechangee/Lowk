@@ -1,6 +1,7 @@
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
-use crate::{AudioBackend, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
+use crate::target_watch::TargetWatch;
+use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
 use lowk_types::{
     now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, Result, SourceInfo, SourceKind, Stream, Target,
 };
@@ -191,6 +192,7 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
     let mut v: Vec<SourceInfo> = sessions()?
         .into_iter()
         .map(|a| SourceInfo {
+            icon_png_b64: crate::icon::of_exe(&a.exe),
             id: if a.exe.is_empty() {
                 a.root.to_string()
             } else {
@@ -199,7 +201,6 @@ pub fn list_sources() -> Result<Vec<SourceInfo>> {
             name: a.name,
             bundle_id: String::new(),
             pid: a.root,
-            icon_png_b64: None,
             producing_audio: a.producing,
             kind: SourceKind::App,
         })
@@ -280,7 +281,7 @@ pub fn list_installed() -> Result<Vec<SourceInfo>> {
                 name: display_name(&exe, &stem),
                 bundle_id: String::new(),
                 pid: root,
-                icon_png_b64: None,
+                icon_png_b64: crate::icon::of_exe(&exe),
                 producing_audio: false,
                 kind: SourceKind::App,
             },
@@ -366,6 +367,7 @@ impl AudioBackend for Wasapi {
                 w,
                 stop.clone(),
                 None,
+                matches!(t, Target::App(_)).then(|| ev.clone()),
                 ready_tx.clone(),
                 move || open_system(&t),
             ));
@@ -378,6 +380,7 @@ impl AudioBackend for Wasapi {
                 w,
                 stop.clone(),
                 Some(mic_on.clone()),
+                None,
                 ready_tx.clone(),
                 move || open_mic(dev.as_deref()),
             ));
@@ -485,7 +488,7 @@ fn open_system(t: &Target) -> Result<(AudioClient, Option<u32>)> {
 
 fn find_pid(sys: &System, id: &str) -> Option<u32> {
     if let Ok(p) = id.parse::<u32>() {
-        return Some(p);
+        return sys.process(Pid::from_u32(p)).map(|_| p);
     }
     let want = id.to_lowercase();
     sys.processes().values().find_map(|p| {
@@ -516,6 +519,7 @@ fn spawn_capture(
     w: &WorkerHandle,
     stop: Arc<AtomicBool>,
     gate: Option<Arc<AtomicBool>>,
+    target_events: Option<AudioEventSink>,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
@@ -530,6 +534,12 @@ fn spawn_capture(
             let _ = initialize_mta();
             let _ = &shared;
             let mut first = true;
+            let mut target = TargetWatch::default();
+            let tell = |e: Option<AudioEvent>| {
+                if let (Some(sink), Some(e)) = (&target_events, e) {
+                    sink(e);
+                }
+            };
             let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
             while !stop.load(Ordering::Relaxed) {
                 if !allowed() {
@@ -555,6 +565,7 @@ fn spawn_capture(
                         allowed() && alive.get()
                     };
                     let r = capture_loop(c, attach(), &stop, &keep, || {
+                        tell(target.present());
                         if first {
                             first = false;
                             let _ = ready.send(Ok(()));
@@ -572,9 +583,13 @@ fn spawn_capture(
                         let _ = ready.send(Err(e.clone()));
                     }
                     tracing::warn!(?e, "wasapi capture ended, retrying");
+                    let gone = e.code == ErrorCode::AudioTargetLost;
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) {
                             return;
+                        }
+                        if gone {
+                            tell(target.missing(Instant::now()));
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }

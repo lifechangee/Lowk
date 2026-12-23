@@ -179,7 +179,14 @@ impl LlmHints {
             return Ok(false);
         }
         let settings = self.env.settings.get();
-        let route = self.route_for(true, Some(req.call))?;
+        let route = match self.route_for(true, Some(req.call)) {
+            Err(e)
+                if e.code == ErrorCode::ApiKeyMissing && settings.llm.provider == LlmProvider::Openrouter =>
+            {
+                return Ok(false)
+            }
+            r => r?,
+        };
         if !route.cloud || route.cfg.api_key.is_none() {
             return Ok(false);
         }
@@ -1113,7 +1120,7 @@ mod tests {
         let res = r
             .hints
             .presend(&early(Ulid::new(), FolderRef::Unsorted, lines(0, 6)), &|| true);
-        assert!(!res.unwrap_or(false));
+        assert!(!res.unwrap(), "no key and no choice of cloud AI is not a failure");
         assert!(cloud.requests().is_empty() && none.requests().is_empty());
     }
 

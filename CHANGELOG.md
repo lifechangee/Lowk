@@ -4,6 +4,24 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Added
+- When the call app's audio is gone, the overlay and the main window say so, and a forgotten recording stops and saves itself after an hour of silence. The time is adjustable in Settings, General, and the stop can be turned off.
+- When AI requests keep failing during a call, the overlay and the main window say that AI is not answering and why.
+- The folder's Documents tab says when search by meaning is not installed and offers the download there.
+- App icons in the audio source list on Windows.
+
+### Changed
+- An answer in the overlay stays at its first line while it is being written instead of scrolling along; scroll down or press "more" to follow it.
+- An early send that keeps failing is repeated less and less often instead of every two minutes.
+- The stealth badge says what it actually hides: when only the overlay is hidden, it says that the main window is visible.
+- The Readable text tab is fully translated.
+
+### Fixed
+- Stopping a recording while an answer is still being written no longer waits for the whole answer.
+- Export in the call menu asks where to save and writes the file; before, nothing happened on macOS.
+
 ## [0.1.1]
 
 ### Fixed

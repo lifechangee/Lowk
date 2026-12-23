@@ -15,6 +15,8 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
       const root = document.querySelector(rootSel) ?? document.body;
       const res: { sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] = [];
       const modal = document.querySelector('[role=dialog]');
+      const menu = document.querySelector('[role=menu]');
+      const over = menu?.getBoundingClientRect();
       for (const el of root.querySelectorAll('*')) {
         if (ignore.some((s) => el.closest(s))) continue;
         if (modal && !modal.contains(el)) continue;
@@ -46,6 +48,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
           u = new DOMRect(l, t, r - l, b - t);
         }
         if (clipped) continue;
+        if (over && !menu!.contains(el) && u.left < over.right && u.right > over.left && u.top < over.bottom && u.bottom > over.top) continue;
         let op = 1;
         for (let p: Element | null = el; p; p = p.parentElement) op *= Number(getComputedStyle(p).opacity);
         const m = cs.color.match(/[\d.]+/g)!.map(Number);

@@ -18,9 +18,9 @@ export const EVENTS = {
   settingsChanged: 'settings://changed',
   sttError: 'stt://error',
   sttLoading: 'stt://loading',
-  audioNotice: 'audio://notice',
   sttBehind: 'stt://behind',
   appNotice: 'app://notice',
+  aiHealth: 'ai://health',
   engineProgress: 'engine://progress',
   myAnswer: 'qa://my-answer',
 } as const;

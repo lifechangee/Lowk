@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "call_get",
     "call_image",
     "call_get_md",
+    "call_export",
     "call_save_md",
     "call_move",
     "call_delete",

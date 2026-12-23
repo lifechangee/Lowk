@@ -1,6 +1,6 @@
 import { locale } from '../lib/i18n/locale.svelte';
 import type { Key, LangSetting } from '../lib/i18n';
-import type { CallMeta, Document, FolderMeta, IndexStatus, MicMode, Settings, SourceInfo, Target, TrashedFolder } from '../lib/ipc';
+import type { AiIssue, CallMeta, Document, FolderMeta, IndexStatus, MicMode, Settings, SourceInfo, Target, TrashedFolder } from '../lib/ipc';
 import { api, CommandError, folderKey, folderRef, hasTauri, SYS_TRASH, SYS_UNSORTED, type EngineNeeded, type FolderKey, type LiveLine } from './api';
 import { EVENTS, on } from '../lib/ipc';
 import type { SessionState, Scenario } from '../lib/ipc';
@@ -189,6 +189,9 @@ class Session {
   callId = $state<string | null>(null);
   lines = $state<(LiveLine & { at_s: number })[]>([]);
   sttLoading = $state(false);
+  audioLost = $state(false);
+  autoStop = $state<SessionState['auto_stop']>(null);
+  aiIssue = $state<AiIssue | null>(null);
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
@@ -213,6 +216,7 @@ class Session {
     this.#pendingStart = null;
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
     this.#mirrorMic(st);
+    this.#mirrorAudio(st);
     this.#begin(st.call, folder ?? SYS_UNSORTED, sourceLabel);
     await library.reload();
   }
@@ -229,6 +233,7 @@ class Session {
     this.sourceLabel = sourceLabel;
     this.startedAt = Date.now();
     this.now = this.startedAt;
+    this.aiIssue = null;
     this.lines = [];
     this.#tick = setInterval(() => (this.now = Date.now()), 1000);
     void this.#checkBackend();
@@ -250,6 +255,7 @@ class Session {
   }
   sync(s: SessionState): void {
     this.#mirrorMic(s);
+    this.#mirrorAudio(s);
     if (s.phase === 'recording' && this.phase === 'idle') this.#begin(s.call, SYS_UNSORTED, '');
     else if (s.phase === 'idle' && this.phase === 'recording') {
       const done = this.callId;
@@ -262,6 +268,7 @@ class Session {
   async hydrate(): Promise<void> {
     if (this.phase !== 'idle') return;
     const s = await api.sessionState().catch(() => null);
+    if (s) this.#mirrorAudio(s);
     if (!s || s.phase !== 'recording' || this.phase !== 'idle') return;
     this.sync(s);
     const c = s.call ? library.call(s.call) : undefined;
@@ -274,8 +281,12 @@ class Session {
     await library.reload().catch(() => undefined);
     ui.justFinished = call;
     router.go(hrefs.home);
-    void focusMainWindow();
+    if (!this.autoStop) void focusMainWindow();
     setTimeout(() => { if (ui.justFinished === call) ui.justFinished = null; }, 6000);
+  }
+  #mirrorAudio(s: SessionState): void {
+    this.audioLost = s.audio_lost ?? false;
+    this.autoStop = s.auto_stop ?? null;
   }
   #mirrorMic(s: SessionState): void {
     this.micOn = s.mic_on ?? true;
@@ -298,6 +309,7 @@ class Session {
     if (this.#tick) clearInterval(this.#tick);
     this.phase = 'idle';
     const done = this.callId;
+    this.audioLost = false;
     await api.sessionStop();
     await this.#finished(done);
   }
@@ -356,6 +368,7 @@ export async function focusMainWindow(): Promise<void> {
 export function attachEvents(): void {
   installs.ensure();
   api.onEngineNeeded((e) => { ui.engineNeeded = e; });
+  api.onAiHealth((issue) => { session.aiIssue = issue; });
   if (!hasTauri) return;
   let t: ReturnType<typeof setTimeout> | undefined;
   void on(EVENTS.storeChanged, () => { clearTimeout(t); t = setTimeout(() => void library.reload(), 300); });

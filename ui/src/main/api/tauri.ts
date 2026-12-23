@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { commands, EVENTS, on } from '../../lib/ipc';
-import type { AboutInfo, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { AboutInfo, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
 
 export { CommandError };
@@ -196,6 +196,7 @@ export class TauriBackend implements Backend {
   async indexStatus(): Promise<IndexStatus> { return ok(await commands.indexStatus()); }
   async indexRebuild(scope: ReindexScope): Promise<void> { ok(await commands.indexRebuild(scope)); }
   onIndexStatus(cb: (s: IndexStatus) => void): () => void { return TauriBackend.#listen('index://status', cb); }
+  onAiHealth(cb: (issue: AiIssue | null) => void): () => void { return TauriBackend.#listen<{ issue: AiIssue | null }>(EVENTS.aiHealth, (e) => cb(e.issue)); }
   async embedderInfo(): Promise<EmbedderInfo> { return ok(await commands.embedderInfo()); }
   async embedderInstall(): Promise<void> { ok(await commands.embedderInstall()); }
   async embedderInstallCancel(): Promise<void> { ok(await commands.embedderInstallCancel()); }
@@ -216,12 +217,14 @@ export class TauriBackend implements Backend {
   onRetxEvent(cb: (e: RetxEvent) => void): () => void { return TauriBackend.#listen('retx://event', cb); }
 
   async pickSavePath(defaultName: string): Promise<string | null> {
-    return invoke<string | null>('plugin:dialog|save', { options: { defaultPath: defaultName, filters: [{ name: 'Zip', extensions: ['zip'] }] } });
+    const extension = defaultName.split('.').pop() ?? '';
+    return invoke<string | null>('plugin:dialog|save', { options: { defaultPath: defaultName.replace(/[\\/:*?"<>|]/g, '-'), filters: [{ name: extension, extensions: [extension] }] } });
   }
   async pickOpenPath(extension: string): Promise<string | null> {
     const r = await invoke<string | string[] | null>('plugin:dialog|open', { options: { multiple: false, directory: false, filters: [{ name: extension, extensions: [extension] }] } });
     return Array.isArray(r) ? (r[0] ?? null) : r;
   }
+  async callExport(id: string, dest: string): Promise<void> { ok(await commands.callExport(id, dest)); }
   async folderExport(folder: string, dest: string): Promise<number> { return ok(await commands.folderExport(folder, dest)); }
   async folderImport(src: string): Promise<ImportSummary> { return ok(await commands.folderImport(src)); }
   async exportVault(dest: string): Promise<number> { return ok(await commands.exportVault(dest, false)); }

@@ -693,22 +693,116 @@ fn s4_echo_is_not_transcribed_journaled_or_collected_as_my_answer() {
 }
 
 #[test]
-fn s5_target_lost_and_restored_reach_the_bus_as_notices() {
+fn s5_target_lost_and_restored_reach_the_bus_in_the_session_state() {
     let r = rig(|_| {});
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
+    let _ = rx.try_iter().count();
     assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetLost));
     assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetRestored));
-    let got: Vec<AudioNotice> = rx
+    let got: Vec<bool> = rx
         .try_iter()
         .filter_map(|e| match e {
-            AppEvent::AudioNotice(n) => Some(n),
+            AppEvent::Session(s) => Some(s.audio_lost),
             _ => None,
         })
         .collect();
-    assert_eq!(got, vec![AudioNotice::TargetLost, AudioNotice::TargetRestored]);
+    assert_eq!(got, vec![true, false]);
     assert_eq!(r.session.state().phase, SessionPhase::Recording);
     r.session.stop().unwrap();
+}
+
+const LOST_UNIT: Duration = Duration::from_millis(500);
+
+fn lost_rig(minutes: u32) -> Rig {
+    rig(|d| {
+        d.lost_stop_unit = LOST_UNIT;
+        let mut s = d.settings.get();
+        s.audio.stop_after_lost_min = minutes;
+        d.settings = Arc::new(MemSettingsStore::new(s));
+    })
+}
+
+fn lose(r: &Rig) {
+    assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetLost));
+}
+
+fn wait_idle(r: &Rig) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while r.session.state().phase != SessionPhase::Idle {
+        assert!(std::time::Instant::now() < until, "the call was not stopped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_lost_app_and_silence_stop_and_save_the_call_once() {
+    let r = lost_rig(1);
+    r.session.start(opts(false)).unwrap();
+    lose(&r);
+    wait_idle(&r);
+    let st = r.session.state();
+    assert_eq!((st.auto_stop, st.audio_lost), (Some(AutoStop::Saved), false));
+    assert_eq!(*r.store.finished.lock().unwrap(), 1);
+    assert_eq!(r.audio.stops(), 1);
+    assert_eq!(r.session.stop().unwrap_err().code, ErrorCode::SessionIdle);
+
+    r.session.start(opts(false)).unwrap();
+    let st = r.session.state();
+    assert_eq!((st.auto_stop, st.audio_lost), (None, false));
+    lose(&r);
+    r.session.stop().unwrap();
+    assert_eq!(r.session.state().auto_stop, None);
+    r.session.start(opts(false)).unwrap();
+    assert!(!r.session.state().audio_lost);
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn the_returning_app_or_a_zero_setting_keeps_recording() {
+    for (minutes, returns) in [(1, true), (0, false)] {
+        let r = lost_rig(minutes);
+        r.session.start(opts(false)).unwrap();
+        lose(&r);
+        if returns {
+            assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetRestored));
+        }
+        std::thread::sleep(LOST_UNIT * 3);
+        assert_eq!(r.session.state().phase, SessionPhase::Recording, "{minutes}");
+        r.session.stop().unwrap();
+    }
+}
+
+#[test]
+fn speech_on_either_stream_restarts_the_timer() {
+    let r = lost_rig(1);
+    r.session.start(opts(false)).unwrap();
+    lose(&r);
+    for utt in 1..=8 {
+        std::thread::sleep(LOST_UNIT / 5);
+        let stream = if utt % 2 == 0 { Stream::Me } else { Stream::System };
+        let t = now_mono_ns() / 1_000_000_000 + utt * 10;
+        r.session.inject_stt(ev(stream, utt, t, t + 1, "ещё говорим"));
+    }
+    assert_eq!(r.session.state().phase, SessionPhase::Recording);
+    wait_idle(&r);
+    assert_eq!(r.session.state().auto_stop, Some(AutoStop::Saved));
+}
+
+#[test]
+fn a_manual_stop_at_the_same_moment_stops_once() {
+    for early_ms in [0, 30, 60, 90] {
+        let r = lost_rig(1);
+        r.session.start(opts(false)).unwrap();
+        lose(&r);
+        std::thread::sleep(LOST_UNIT - Duration::from_millis(early_ms));
+        if let Err(e) = r.session.stop() {
+            assert!(matches!(e.code, ErrorCode::SessionIdle | ErrorCode::SessionBusy));
+        }
+        wait_idle(&r);
+        assert_eq!(*r.store.finished.lock().unwrap(), 1);
+        assert_eq!(r.audio.stops(), 1);
+    }
 }
 
 #[test]
@@ -2281,6 +2375,54 @@ fn an_ask_during_an_early_send_wins_and_sees_every_line_once() {
     assert_eq!(*h.sent.lock().unwrap(), vec![2], "and none sent twice");
 }
 
+struct EndlessAnswer;
+impl HintGenerator for EndlessAnswer {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        d("Начало ответа");
+        let t = std::time::Instant::now();
+        while !req.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "Stop never cancelled the answer"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Err(AppError::new(ErrorCode::LlmCancelled))
+    }
+}
+
+#[test]
+fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
+    let r = rig(|d| d.hints = Arc::new(EndlessAnswer));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session.ask(brief(None)).unwrap();
+    while !matches!(
+        rx.recv_timeout(Duration::from_secs(5)).expect("first words"),
+        AppEvent::Llm(LlmEvent::Delta { .. })
+    ) {}
+    let t = std::time::Instant::now();
+    r.session.stop().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    assert!(r
+        .store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа")));
+}
+
 #[test]
 fn stop_does_not_wait_for_an_early_send() {
     let h = Arc::new(Presender {
@@ -2297,4 +2439,169 @@ fn stop_does_not_wait_for_an_early_send() {
     wait_for("the send is told to stop", || {
         h.saw_cancel.load(std::sync::atomic::Ordering::SeqCst)
     });
+}
+
+#[derive(Default)]
+struct Flaky {
+    down: std::sync::atomic::AtomicBool,
+    local_only: bool,
+    sends: Mutex<Vec<(std::time::Instant, usize)>>,
+    asked: Mutex<Vec<usize>>,
+}
+impl Flaky {
+    fn result(&self) -> Result<()> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::new(ErrorCode::LlmProvider).with_param("status", 404));
+        }
+        Ok(())
+    }
+    fn sent(&self) -> usize {
+        self.sends.lock().unwrap().len()
+    }
+}
+impl HintGenerator for Flaky {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        Ok(String::new())
+    }
+    fn preflight(&self, _f: &FolderRef) -> Result<Preflight> {
+        Ok(Preflight {
+            cloud: !self.local_only,
+            folder_allows_cloud: !self.local_only,
+        })
+    }
+    fn generate_ex(
+        &self,
+        req: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        self.asked.lock().unwrap().push(req.delta.len());
+        self.result().map(|()| HintOutcome::default())
+    }
+    fn presend(&self, req: &PresendRequest, commit: &dyn Fn() -> bool) -> Result<bool> {
+        self.sends
+            .lock()
+            .unwrap()
+            .push((std::time::Instant::now(), req.lines.len()));
+        self.result().map(|()| commit())
+    }
+}
+
+fn flaky(local_only: bool) -> Arc<Flaky> {
+    Arc::new(Flaky {
+        down: true.into(),
+        local_only,
+        ..Flaky::default()
+    })
+}
+
+fn flaky_rig(h: Arc<Flaky>, every_ms: u64, presend: bool) -> Rig {
+    rig(|d| {
+        d.hints = h;
+        d.presend_every = Duration::from_millis(every_ms);
+        d.presend_max_wait = Duration::from_millis(every_ms * 8);
+        if !presend {
+            d.settings
+                .patch(SettingsPatch(serde_json::json!({ "llm": { "presend": false } })))
+                .unwrap();
+        }
+    })
+}
+
+fn health(rx: &std::sync::mpsc::Receiver<AppEvent>) -> Vec<Option<AiIssue>> {
+    rx.try_iter()
+        .filter_map(|e| match e {
+            AppEvent::AiHealth(h) => Some(h),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ask_and_wait(r: &Rig, h: &Flaky) {
+    let n = h.asked.lock().unwrap().len();
+    r.session.ask(brief(None)).unwrap();
+    wait_for("ask", || h.asked.lock().unwrap().len() > n);
+    std::thread::sleep(Duration::from_millis(60));
+}
+
+#[test]
+fn a_failing_early_send_backs_off_keeps_the_lines_and_recovers() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 50, true);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    wait_for("four failed sends", || h.sent() == 4);
+    let at: Vec<_> = h.sends.lock().unwrap().iter().map(|s| s.0).collect();
+    for (i, min_ms) in [50u64, 100, 200].into_iter().enumerate() {
+        let gap = at[i + 1] - at[i];
+        assert!(gap >= Duration::from_millis(min_ms), "pause {i} was {gap:?}");
+    }
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Вторая."));
+    h.down.store(false, SeqCst);
+    wait_for("the send after recovery", || h.sent() == 5);
+    assert_eq!(h.sends.lock().unwrap()[4].1, 2, "the failed line goes again");
+    std::thread::sleep(Duration::from_millis(30));
+    let t = std::time::Instant::now();
+    r.session.inject_stt(ev(Stream::System, 3, 6, 8, "Третья."));
+    wait_for("the next send", || h.sent() == 6);
+    assert!(t.elapsed() < Duration::from_millis(300), "normal schedule again");
+    assert_eq!(h.sends.lock().unwrap()[5].1, 1);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![Some(AiIssue::Unavailable), None]);
+}
+
+#[test]
+fn an_ask_is_not_delayed_by_the_pause_and_carries_the_failed_lines() {
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 50, true);
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::System, 1, 0, 2, "Первая."));
+    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Вторая."));
+    wait_for("three failed sends", || h.sent() == 3);
+    ask_and_wait(&r, &h);
+    assert_eq!(*h.asked.lock().unwrap(), vec![2]);
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn the_notice_needs_two_failures_and_clears_on_success_and_on_call_end() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = flaky(false);
+    let r = flaky_rig(h.clone(), 3_600_000, true);
+    let rx = r.session.subscribe();
+    let issue = Some(AiIssue::Unavailable);
+    r.session.start(opts(false)).unwrap();
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![], "one blip is silent");
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![issue]);
+    h.down.store(false, SeqCst);
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![None]);
+    h.down.store(true, SeqCst);
+    ask_and_wait(&r, &h);
+    ask_and_wait(&r, &h);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![issue, None]);
+    r.session.start(opts(false)).unwrap();
+    ask_and_wait(&r, &h);
+    r.session.stop().unwrap();
+    assert_eq!(health(&rx), vec![], "a new call counts from zero");
+}
+
+#[test]
+fn no_notice_with_early_send_off_or_in_a_folder_that_forbids_the_cloud() {
+    for (local_only, presend) in [(false, false), (true, true)] {
+        let h = flaky(local_only);
+        let r = flaky_rig(h.clone(), 3_600_000, presend);
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        ask_and_wait(&r, &h);
+        ask_and_wait(&r, &h);
+        ask_and_wait(&r, &h);
+        r.session.stop().unwrap();
+        assert_eq!(health(&rx), vec![], "local_only={local_only} presend={presend}");
+    }
 }

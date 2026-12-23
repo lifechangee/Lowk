@@ -1,4 +1,4 @@
-import type { AboutInfo, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
@@ -564,6 +564,10 @@ export class MockBackend implements Backend {
     this.#emitIndex();
   }
   onIndexStatus(cb: (s: IndexStatus) => void): () => void { this.#idxSubs.add(cb); return () => this.#idxSubs.delete(cb); }
+  onAiHealth(cb: (issue: AiIssue | null) => void): () => void {
+    (globalThis as { __lowkAiHealth?: typeof cb }).__lowkAiHealth = cb;
+    return () => undefined;
+  }
 
   #searchable(includeTrash: boolean): Searchable[] {
     const out: Searchable[] = [];
@@ -638,7 +642,11 @@ export class MockBackend implements Backend {
     for (let i = 1; i <= 10; i++) {
       await delay(60);
       if (mode === 'hold' && i >= 4) { while (!this.#embCancel) await delay(60); }
-      if (this.#embCancel) { this.#embInstalling = false; throw appErr('ingest_cancelled'); }
+      if (this.#embCancel) {
+        this.#embInstalling = false;
+        for (const f of this.#engineSubs) f({ engine: 'embedder', file: '', phase: 'failed', done_bytes: 0, total_bytes: 0, message: 'Cancelled' });
+        throw appErr('ingest_cancelled');
+      }
       for (const f of this.#engineSubs) f({ engine: 'embedder', file: 'embeddinggemma.gguf', phase: i === 10 ? 'verifying' : 'downloading', done_bytes: (total / 10) * i, total_bytes: total, message: null });
       if (mode === 'fail' && i === 6) {
         this.#embInstalling = false;
@@ -793,6 +801,7 @@ export class MockBackend implements Backend {
 
   async pickSavePath(defaultName: string): Promise<string | null> { return `~/Downloads/${defaultName}`; }
   async pickOpenPath(extension: string): Promise<string | null> { return `~/Downloads/lowk-export.${extension}`; }
+  async callExport(_id: string, _dest: string): Promise<void> { await delay(200); }
   async folderExport(_folder: string, _dest: string): Promise<number> { await delay(400); return 14; }
   async folderImport(_src: string): Promise<ImportSummary> {
     await delay(400);

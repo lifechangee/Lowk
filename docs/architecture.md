@@ -163,6 +163,7 @@ Invariants and OS limits that shape the code.
 
 ### lowk-session
 
+- A forgotten recording ends itself: while the captured app is lost (`SessionState.audio_lost`) and neither stream produces transcript text for `audio.stop_after_lost_min` minutes (0 = never), the session does the normal stop and sets `auto_stop`, which keeps the main window from being raised and lets a window opened later say what happened.
 - The session wires feature crates only. The bus publishes after the core lock is released and a slow consumer never blocks the producer (it resyncs from `Session::snapshot`); a subscriber must not block or call back into the session.
 - Transcript lines keep the `seq` assigned when an utterance is first seen. A late partial cannot reopen a final; a same-revision final is stale, a strictly newer one revises. Every engine (and the demo feed) goes through one choke point that removes replacement characters and control characters. An Ask includes the utterance still being spoken, never waits for a final, and sends everything since the last successful Ask.
 - Echo suppression drops System-stream words that match what the microphone just said (fuzzily for longer words), so the echo never reaches the transcript, the journal or «Мой ответ»; real double-talk survives, and a single word is never judged.

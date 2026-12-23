@@ -1,9 +1,12 @@
 pub mod aec;
 pub mod file;
+#[cfg(any(windows, test))]
+mod icon;
 pub mod mic_use;
 pub mod pipeline;
 pub mod pipeline_file;
 mod proc_tree;
+pub mod target_watch;
 
 #[cfg(target_os = "macos")]
 pub mod mac;

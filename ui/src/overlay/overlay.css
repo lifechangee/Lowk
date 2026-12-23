@@ -266,6 +266,8 @@ img.thumb { object-fit: cover; display: block; background: none; opacity: 1; }
 .hints .toast { background: var(--toast); border: 1px solid var(--chipbd); color: var(--tx); }
 .hints .toast.amber { background: rgba(245, 165, 36, 0.2); border-color: rgba(245, 165, 36, 0.75); font-weight: 600; }
 .hints .warn { white-space: normal; overflow: visible; }
+.lost { font-size: var(--hint-fs); line-height: calc(var(--hint-fs) + 5px); padding: 2px 12px; border-radius: 8px; color: var(--tx); font-weight: 600; background: rgba(245, 165, 36, 0.2); border: 1px solid rgba(245, 165, 36, 0.75); text-shadow: none; }
+.hints .toast.warn { flex-shrink: 0; }
 .hints.r2:has(.warn) { align-items: flex-start; }
 
 .pill {
@@ -322,8 +324,9 @@ img.thumb { object-fit: cover; display: block; background: none; opacity: 1; }
 .ov[data-tight] .my-content { flex-direction: row; align-items: baseline; gap: 8px; }
 .ov[data-tight] .my .tx, .ov[data-tight] .my.expanded .tx { flex: 1 1 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: none; }
 .ov[data-tight] .my .limit-note { display: none; }
-.ov[data-tight='2'] .foot:not(:has(.toast, .badge, .warn)) { display: none; }
-.ov[data-tight='2'] .foot .hints:not(.r2) { display: none; }
+.ov[data-tight='2'] .foot:not(:has(.toast, .badge, .warn, .lost)) { display: none; }
+.ov[data-tight='2'] .foot .hints:not(.r2), .ov[data-tight='2'] .foot .hints:has(> .plain) { display: none; }
+.ov[data-tight='2'] .foot { padding-top: 4px; padding-bottom: 4px; }
 
 .ov .rz { position: absolute; left: 24px; right: 28px; bottom: 0; height: 8px; z-index: 30; cursor: ns-resize; touch-action: none; }
 .ov .rz::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 32px; height: 3px; margin-left: -16px; border-radius: 2px; background: var(--tx2); opacity: 0.45; transition: opacity 0.1s; }

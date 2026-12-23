@@ -1,6 +1,7 @@
 export interface FollowOpts {
   idleMs: number;
   endSelector?: string;
+  fromTop?: boolean;
   done?: boolean;
   epoch?: number;
   onState?: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => void;
@@ -10,8 +11,8 @@ const SLACK = 4;
 
 export function follow(node: HTMLElement, initial: FollowOpts) {
   let opts = initial;
-  let pinned = true;
-  let lastSet = -1;
+  let pinned = !opts.fromTop;
+  let lastSet = opts.fromTop ? 0 : -1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = '';
   let lastEnd = -1;
@@ -35,13 +36,11 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
     if (touched) return;
     node.style.setProperty('--snap-pad', '0px');
     const need = node.scrollHeight - node.clientHeight;
-    const textOver = textEnd() > node.clientHeight + SLACK;
     if (need > SLACK) {
       const lh = lineH();
-      const snapped = lh ? Math.ceil(need / lh) * lh : need;
-      node.style.setProperty('--snap-pad', `${snapped - need}px`);
-      node.scrollTop = textOver ? 0 : snapped;
-    } else node.scrollTop = 0;
+      if (lh) node.style.setProperty('--snap-pad', `${Math.ceil(need / lh) * lh - need}px`);
+    }
+    node.scrollTop = 0;
     lastSet = node.scrollTop;
     pinned = false;
     settled = !!node.querySelector('.message-footer');
@@ -64,11 +63,19 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
     clearTimeout(timer);
     timer = undefined;
     pinned = true;
+    touched = true;
     toEnd(node.scrollHeight);
+  };
+  const restart = () => {
+    touched = false;
+    settled = false;
+    pinned = !opts.fromTop;
+    node.style.setProperty('--snap-pad', '0px');
+    if (opts.fromTop) node.scrollTop = lastSet = 0;
   };
   const onScroll = () => {
     if (opts.done && node.scrollTop !== lastSet) touched = true;
-    if (textEnd() - node.clientHeight - node.scrollTop <= SLACK) {
+    if (!(opts.fromTop && node.scrollTop <= SLACK) && textEnd() - node.clientHeight - node.scrollTop <= SLACK) {
       pinned = true;
       clearTimeout(timer);
     } else {
@@ -115,10 +122,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
       if (o.epoch !== epoch) {
         epoch = o.epoch;
         wasDone = false;
-        touched = false;
-        settled = false;
-        pinned = true;
-        node.style.setProperty('--snap-pad', '0px');
+        restart();
       }
       const done = !!o.done;
       if (done && !wasDone) {
@@ -126,10 +130,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
         lastSettleHeight = -1;
         requestAnimationFrame(() => opts.done && !touched && (settled = false, onChange()));
       } else if (!done && wasDone) {
-        touched = false;
-        settled = false;
-        pinned = true;
-        node.style.setProperty('--snap-pad', '0px');
+        restart();
       }
       wasDone = done;
     },

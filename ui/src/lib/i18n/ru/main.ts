@@ -63,6 +63,7 @@ export const main = {
   'main.folderMenuOf': 'Действия с папкой «{title}»',
   'main.folderActions': 'Меню папки',
   'main.exportFolder': 'Экспорт папки (.zip)',
+  'main.callExported': 'Файл созвона сохранён',
   'main.folderExported': 'Папка экспортирована, файлов: {n}',
   'main.revealFolder': 'Показать на диске',
   'main.newCallHere': 'Новый созвон здесь',

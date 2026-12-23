@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-call-export"
+description = "Enables the call_export command without any pre-configured scope."
+commands.allow = ["call_export"]
+
+[[permission]]
+identifier = "deny-call-export"
+description = "Denies the call_export command without any pre-configured scope."
+commands.deny = ["call_export"]

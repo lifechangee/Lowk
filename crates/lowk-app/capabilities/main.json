@@ -18,6 +18,7 @@
     "allow-call-get",
     "allow-call-image",
     "allow-call-get-md",
+    "allow-call-export",
     "allow-call-list",
     "allow-call-move",
     "allow-call-rename",

@@ -33,3 +33,16 @@ test('local-only calls without a local model cannot be sent to the cloud', async
   await page.getByRole('tab', { name: 'Читаемый текст' }).click();
   await expect(page.getByTestId('readable-tab').getByRole('button', { name: 'Подготовить' })).toBeDisabled();
 });
+
+test('the readable tab has no Russian text in English', async ({ page }) => {
+  await page.goto(`/main.html?lang=en&readable=hold#/call/${call}`);
+  await page.getByRole('tab', { name: 'Readable text' }).click();
+  const panel = page.getByTestId('readable-tab');
+  await expect(panel.getByRole('button', { name: 'Prepare' })).toBeVisible();
+  await expect(panel).not.toContainText(/[А-Яа-яЁё]/);
+  await page.screenshot({ path: 'e2e/out/readable-en.png' });
+  await panel.getByRole('button', { name: 'Prepare' }).click();
+  await expect(panel.getByRole('status')).toContainText('part 3 of 15');
+  await expect(panel).not.toContainText(/[А-Яа-яЁё]/);
+  await page.screenshot({ path: 'e2e/out/readable-en-busy.png' });
+});

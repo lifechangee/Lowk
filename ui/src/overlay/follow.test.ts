@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { follow } from './follow';
 
-function scroller() {
+function scroller(fromTop = false) {
   let mutate = () => {};
   let resize = () => {};
   vi.stubGlobal('MutationObserver', class {
@@ -34,7 +34,7 @@ function scroller() {
   vi.stubGlobal('cancelAnimationFrame', () => {});
   const node = new Scroller();
   const onState = vi.fn();
-  const opts = { idleMs: Infinity, endSelector: '.bt', onState };
+  const opts = { idleMs: Infinity, endSelector: '.bt', fromTop, onState };
   const action = follow(node as unknown as HTMLElement, opts);
   return { node, action, onState, opts, mutate: () => mutate(), resize: () => resize() };
 }
@@ -118,14 +118,14 @@ describe('answer text follow', () => {
     action.destroy();
   });
 
-  it('a short answer whose footer overflows scrolls just enough (whole lines) to show the footer', () => {
+  it('a short answer whose footer overflows still starts at its first line', () => {
     const { node, action, mutate, opts } = scroller();
     node.textHeight = 60;
     node.clientHeight = 100;
     node.footerHeight = 50;
     action.update({ ...opts, done: true });
     mutate();
-    expect(node.scrollTop).toBe(25);
+    expect(node.scrollTop).toBe(0);
     expect(node.scrollHeight - node.clientHeight).toBe(25);
     action.destroy();
   });
@@ -138,6 +138,34 @@ describe('answer text follow', () => {
     node.scrollTo(75);
     mutate();
     expect(node.scrollTop).toBe(75);
+    action.destroy();
+  });
+
+  it('from the top: a growing answer never moves by itself, and the next one starts at the top too', () => {
+    const { node, action, mutate, opts } = scroller(true);
+    expect(node.scrollTop).toBe(0);
+    node.textHeight += 200;
+    mutate();
+    expect(node.scrollTop).toBe(0);
+    action.update({ ...opts, done: true });
+    mutate();
+    expect(node.scrollTop).toBe(0);
+    node.scrollTo(200);
+    action.update({ ...opts, epoch: 2 });
+    expect(node.scrollTop).toBe(0);
+    node.dispatchEvent(new Event('scroll'));
+    node.textHeight += 200;
+    mutate();
+    expect(node.scrollTop).toBe(0);
+    action.destroy();
+  });
+
+  it('from the top: scrolling to the end or pressing more follows the text again', () => {
+    const { node, action, mutate } = scroller(true);
+    node.dispatchEvent(new Event('lowk-jump'));
+    node.textHeight += 50;
+    mutate();
+    expect(node.scrollTop).toBe(350);
     action.destroy();
   });
 });

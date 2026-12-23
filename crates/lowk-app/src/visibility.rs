@@ -98,8 +98,10 @@ pub(crate) fn toggle_allowed(phase: SessionPhase) -> bool {
     !matches!(phase, SessionPhase::Idle | SessionPhase::Stopping)
 }
 
-pub fn session_ended(st: &AppState) {
-    crate::windows::open_main(&st.app);
+pub fn session_ended(st: &AppState, raise_main: bool) {
+    if raise_main {
+        crate::windows::open_main(&st.app);
+    }
     st.emitter.broadcast(
         lowk_types::events::SESSION_ENDED,
         serde_json::json!({ "route": "home" }),

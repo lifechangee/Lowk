@@ -109,7 +109,7 @@
   {:else}
     <div class="app">
       <Sidebar {folder} />
-      <div class="mainc" class:ld={session.phase === 'recording' && session.sttLoading}>
+      <div class="mainc">
         <header class="tb">
           <nav class="crumb" aria-label="breadcrumb">
             {#each crumbs as c, i (i)}
@@ -120,6 +120,15 @@
         </header>
         {#if session.phase === 'recording' && session.sttLoading}
           <div class="loadbar lbl" role="status" data-testid="stt-loading"><i class="spin"></i>{tm('main.sttLoading')}</div>
+        {/if}
+        {#if session.phase === 'recording' && session.audioLost}
+          {@const n = prefs.value.audio?.stop_after_lost_min ?? 60}
+          <div class="lostbar" role="alert" data-testid="audio-lost">{tm('m.audioLost')}{#if n > 0}{' '}{tm('m.audioLostAutoStop', { n })}{/if}</div>
+        {:else if session.phase === 'idle' && session.autoStop}
+          <div class="lostbar" role="status" data-testid="auto-stopped"><span>{tm(session.autoStop === 'saved' ? 'm.autoStopped' : 'm.autoStopFailed')}</span><button type="button" onclick={() => (session.autoStop = null)}>{tm('common.close')}</button></div>
+        {/if}
+        {#if session.phase === 'recording' && session.aiIssue}
+          <div class="lostbar" role="alert" data-testid="ai-down">{tm(`ai.down.${session.aiIssue}`)}</div>
         {/if}
         <div class="content">
           {#if route.name === 'home'}<Home />
@@ -152,6 +161,9 @@
 {/if}
 
 <style>
+  .lostbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) var(--s4); background: rgba(245, 165, 36, 0.2); border-bottom: 1px solid rgba(245, 165, 36, 0.75); color: var(--tx); font-size: 13px; line-height: 20px; }
+  .lostbar button { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; }
+  .lostbar button:focus-visible { text-decoration: underline; }
   .loadbar { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); background: var(--acbg); color: var(--ac); font-size: 12px; line-height: 20px; }
   .loadbar .spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: ldspin 0.9s linear infinite; flex: none; }
   @keyframes ldspin { to { transform: rotate(360deg); } }
@@ -162,15 +174,14 @@
   :global([data-drop].dropping) { outline: 2px solid var(--ac) !important; outline-offset: -2px; background: var(--acbg) !important; }
   .ghost { position: fixed; z-index: 80; pointer-events: none; display: flex; align-items: center; gap: var(--s2); max-width: 280px; height: 32px; padding: 0 var(--s3); border-radius: var(--r); background: var(--panel); border: 1px solid var(--ac); box-shadow: var(--sh); font-size: 13px; color: var(--tx); }
   .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: calc(100vh / var(--z, 1)); background: var(--bg); }
-  .mainc { display: grid; grid-template-rows: 48px minmax(0, 1fr); min-width: 0; min-height: 0; }
-  .mainc.ld { grid-template-rows: 48px auto minmax(0, 1fr); }
-  .tb { display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s6); border-bottom: 1px solid var(--line); min-width: 0; }
+  .mainc { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .tb { flex: 0 0 48px; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s6); border-bottom: 1px solid var(--line); min-width: 0; }
   .crumb { display: flex; gap: var(--s1); align-items: center; color: var(--tx2); font-size: 13px; min-width: 0; overflow: hidden; }
   .crumb a { color: var(--tx2); text-decoration: none; flex: none; max-width: 200px; }
   .crumb a:hover { color: var(--tx); }
   .crumb b { color: var(--tx); font-weight: 550; }
   .s { color: var(--tx3); flex: none; display: grid; }
-  .content { min-height: 0; min-width: 0; overflow: hidden; }
+  .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
   .ctr { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; min-height: 0; height: 100%; }
   .toast { display: flex; align-items: center; gap: var(--s3); position: fixed; bottom: var(--s6); left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); padding: var(--s2) var(--s4); font-size: 13px; box-shadow: var(--sh); z-index: 60; max-width: calc(100% - 32px); }
   .ta { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; flex: none; }

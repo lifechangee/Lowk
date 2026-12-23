@@ -1,6 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { EVENTS, on, commands } from '../lib/ipc';
-import type { SourceRef, BindReport, ActionId, LlmEvent, OverlayMode, QaUpdate, QueueState, SessionState, Settings, SttEvent } from '../lib/ipc/bindings';
+import type { AiIssue, SourceRef, BindReport, ActionId, LlmEvent, OverlayMode, QaUpdate, QueueState, SessionState, Settings, SttEvent } from '../lib/ipc/bindings';
 import { bindFor, triggerText } from '../main/binds';
 import { et, resolveOverlayLang } from './i18n';
 import type { AppError } from '../lib/ipc/bindings';
@@ -47,9 +47,9 @@ export class TauriSource implements OverlaySource {
       });
     add(on<SttEvent>(EVENTS.sttSegment, (e) => store.applyStt(e)));
     add(on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (store.sttLoading = e.loading)));
-    add(on<{ kind: 'target_lost' | 'target_restored' }>(EVENTS.audioNotice, (e) => (store.audioLost = e.kind === 'target_lost')));
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
     add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
+    add(on<{ issue: AiIssue | null }>(EVENTS.aiHealth, (e) => (store.aiIssue = e.issue)));
     add(on<{ recoverable: boolean }>(EVENTS.sttError, (e) => (store.sttError = { recoverable: e.recoverable })));
     for (const n of ['start', 'sources', 'meta', 'delta', 'done', 'error'] as const) {
       add(on<Omit<LlmEvent, 'type'>>(`llm://${n}`, (e) => store.applyLlm({ ...e, type: n } as LlmEvent)));
@@ -94,15 +94,17 @@ export class TauriSource implements OverlaySource {
       store.reset();
       this.#action(commands.queueClear());
     }
-    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; }
+    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
+    store.audioLost = e.audio_lost ?? false;
     store.micOn = e.mic_on ?? true;
     store.micAuto = e.mic_mode === 'auto' && !e.mic_auto_unsupported;
   }
 
   #applySettings(s: Settings): void {
     const store = this.#store!;
+    store.stopAfterLostMin = s.audio?.stop_after_lost_min ?? store.stopAfterLostMin;
     store.transparency = s.overlay?.opacity ?? store.transparency;
     store.fontPx = s.overlay?.font_px ?? store.fontPx;
     store.visibility = s.overlay?.visibility ?? store.visibility;

@@ -32,6 +32,9 @@
 <SettingRow label={tm('m.recordMic')} hint={tm('m.recordMicHint')}>
   <Select label={tm('m.recordMic')} value={micValue} options={[{ value: 'on', label: tm('m.folderMic.on') }, { value: 'off', label: tm('m.folderMic.off') }, { value: 'auto', label: tm('m.folderMic.auto') }]} onchange={(v) => prefs.patch({ audio: { record_mic: v as MicMode } })} />
 </SettingRow>
+<SettingRow label={tm('m.stopAfterLost')} hint={tm('m.stopAfterLostHint')}>
+  <Select label={tm('m.stopAfterLost')} value={String(s.audio?.stop_after_lost_min ?? 60)} options={([0, 15, 30, 60, 120] as const).map((n) => ({ value: String(n), label: tm(`m.stopAfterLost.${n}`) }))} onchange={(v) => prefs.patch({ audio: { stop_after_lost_min: Number(v) } })} />
+</SettingRow>
 <SettingRow label={tm('settings.keepAudio')} hint={tm('m.keepAudioHint')}>
   <Toggle checked={s.audio?.keep_audio ?? false} label={tm('settings.keepAudio')} onchange={(v) => prefs.patch({ audio: { keep_audio: v } })} />
 </SettingRow>

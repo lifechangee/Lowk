@@ -13,6 +13,6 @@ add darwin-x86_64 "Lowk-$ver-macos-x86_64.app.tar.gz"
 w="$(cd "$dir" && ls *-setup.exe 2>/dev/null | head -1 || true)"
 [ -n "$w" ] && add windows-x86_64 "$w"
 [ "$platforms" != '{}' ] || { echo "no signed update bundles; latest.json not written" >&2; exit 3; }
-jq -n --arg v "$ver" --arg n "$(cat "${notes:-/dev/null}")" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+jq -n --arg v "$ver" --arg n "$(sed '/^---$/,$d' "${notes:-/dev/null}")" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
   '{version:$v, notes:$n, pub_date:$d, platforms:$p}' > "$dir/latest.json"
 cat "$dir/latest.json"

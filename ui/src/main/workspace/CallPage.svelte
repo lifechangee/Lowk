@@ -11,7 +11,7 @@
   import { tPlural } from '../../lib/i18n/locale.svelte';
   import { api, CommandError, folderKey, type CallDetail } from '../api';
   import { appErrorText, errText } from '../errors';
-  import { clock, download, duration, fullDate, langTag } from '../fmt';
+  import { clock, duration, fullDate, langTag } from '../fmt';
   import { tm } from '../i18n';
   import Md from '../Md.svelte';
   import CallMissing from './CallMissing.svelte';
@@ -196,7 +196,13 @@
   const cancelSummary = () => detail && void api.llmSummarizeCancel(detail.meta.id);
 
   async function doExport() {
-    if (detail) download(`${detail.meta.title}.md`, await api.exportMarkdown(detail.meta.id));
+    if (!detail) return;
+    try {
+      const dest = await api.pickSavePath(`${detail.meta.title}.md`);
+      if (!dest) return;
+      await api.callExport(detail.meta.id, dest);
+      ui.notify(tm('main.callExported'));
+    } catch (e) { ui.notify(errText(e)); }
   }
   async function trashCall() {
     if (!detail) return;
@@ -249,7 +255,7 @@
   $effect(() => { if (assist && ui.callTab === 'qa') ui.callTab = 'summary'; });
   const tabs = $derived([
     { id: 'transcript' as const, label: tm('main.transcript') },
-    { id: 'readable' as const, label: 'Читаемый текст' },
+    { id: 'readable' as const, label: tm('m.readable.title') },
     { id: 'summary' as const, label: assist ? tm('review.tab') : run ? tm('meeting.tab') : tm('main.summary') },
     ...(assist ? [] : [{ id: 'qa' as const, label: tm('main.aiQuestions'), count: detail?.qa.length ?? 0 }]),
     { id: 'shots' as const, label: tm('main.screenshots'), count: detail?.shots.length ?? 0 },
@@ -348,14 +354,14 @@
           <div class="sumbox" data-testid="readable-tab">
             {#if summaryNotice?.kind === 'blocked'}<small class="note warnl">{tm('summary.route.blocked')}</small>{/if}
             {#if readablePhase === 'generating'}
-              <Button size="sm" disabled>{detail.readable_text ? "Обновить" : "Подготовить"}</Button><div role="status"><i class="spin"></i> Обрабатываю… {#if readableProgress}часть {readableProgress.step} из {readableProgress.total}{/if}</div><Button size="sm" onclick={() => api.llmReadableTextCancel(id)}>Остановить</Button>
+              <Button size="sm" disabled>{detail.readable_text ? tm('m.readable.refresh') : tm('m.readable.prepare')}</Button><div role="status"><i class="spin"></i> {tm('m.readable.working')} {#if readableProgress}{tm('m.readable.part', readableProgress)}{/if}</div><Button size="sm" onclick={() => api.llmReadableTextCancel(id)}>{tm('m.readable.stop')}</Button>
             {:else}
-              {#if readablePhase === 'error'}<div class="err" role="alert">Не удалось подготовить текст: {readableError}</div>{/if}
+              {#if readablePhase === 'error'}<div class="err" role="alert">{tm('m.readable.failed', { reason: readableError })}</div>{/if}
               {#if detail.readable_text}
-                <div class="sh"><span></span><span class="acts"><Button size="sm" icon="copy" onclick={copyReadable}>{tm('common.copy')}</Button><Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={makeReadable}>Обновить</Button></span></div>
+                <div class="sh"><span></span><span class="acts"><Button size="sm" icon="copy" onclick={copyReadable}>{tm('common.copy')}</Button><Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={makeReadable}>{tm('m.readable.refresh')}</Button></span></div>
                 <Md md={detail.readable_text} />
               {:else}
-                <div class="start"><h2>Читаемый текст</h2><p>Исправим ошибки и разделим текст на абзацы.</p><Button variant="primary" icon="sparkle" disabled={summaryNotice?.kind === 'blocked'} onclick={makeReadable}>Подготовить</Button></div>
+                <div class="start"><h2>{tm('m.readable.title')}</h2><p>{tm('m.readable.hint')}</p><Button variant="primary" icon="sparkle" disabled={summaryNotice?.kind === 'blocked'} onclick={makeReadable}>{tm('m.readable.prepare')}</Button></div>
               {/if}
             {/if}
           </div>

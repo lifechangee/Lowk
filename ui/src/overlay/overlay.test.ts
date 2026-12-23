@@ -242,6 +242,7 @@ describe('S5 audio notice', () => {
   it('shows a notice only while the app audio is lost, in both languages', () => {
     const hints = readFileSync(new URL('./Hints.svelte', import.meta.url), 'utf8');
     expect(hints).toContain('store.audioLost');
+    expect(hints).toContain("ot('overlay.audioLostAutoStop'");
     for (const l of ['ru', 'en']) {
       expect(readFileSync(new URL(`../lib/i18n/${l}/overlay.ts`, import.meta.url), 'utf8')).toContain("'overlay.audioLost'");
     }
@@ -369,5 +370,14 @@ describe('scenario view state', () => {
     expect(store.templateId).toBe('explain');
     store.setScenario(null);
     expect(store.templateId).toBe('explain');
+  });
+});
+
+describe('AI-down notice', () => {
+  it('is cleared when a new call resets the overlay', () => {
+    const s = new OverlayStore();
+    s.aiIssue = 'offline';
+    s.reset();
+    expect(s.aiIssue).toBeNull();
   });
 });

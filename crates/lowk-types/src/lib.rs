@@ -109,6 +109,7 @@ pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<IndexItem>();
     types.register_mut::<IndexFolder>();
     types.register_mut::<LlmEvent>();
+    types.register_mut::<AiIssue>();
     types.register_mut::<Summary>();
     types.register_mut::<SummaryEvent>();
     types.register_mut::<LlmProviderStatus>();
@@ -121,9 +122,9 @@ pub mod events {
     pub const STT_SEGMENT: &str = "stt://segment";
     pub const STT_ERROR: &str = "stt://error";
     pub const STT_LOADING: &str = "stt://loading";
-    pub const AUDIO_NOTICE: &str = "audio://notice";
     pub const STT_BEHIND: &str = "stt://behind";
     pub const APP_NOTICE: &str = "app://notice";
+    pub const AI_HEALTH: &str = "ai://health";
     pub const QA_MY_ANSWER: &str = "qa://my-answer";
     pub const SESSION_STATE: &str = "session://state";
     pub const INDICATOR_STATE: &str = "indicator://state";

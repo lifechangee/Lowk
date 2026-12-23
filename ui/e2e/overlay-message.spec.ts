@@ -71,10 +71,10 @@ for (const px of [14, 18]) {
   });
 }
 
-test('B19 a finished long answer is parked at its start, not left at the tail', async ({ page }) => {
+test('B19 a long answer stays at its start while it is written and after', async ({ page }) => {
   await start(page, 18);
   const body = page.getByTestId('ans-body');
-  expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
+  expect(await body.evaluate((e) => e.scrollTop)).toBe(0);
   await finish(page);
   await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
 });

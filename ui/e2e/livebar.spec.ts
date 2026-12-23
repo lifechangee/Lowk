@@ -46,3 +46,16 @@ for (const width of [1000, 1280]) {
     });
   }
 }
+
+test('AI-down notice is shown during a call, above the content, and goes away', async ({ page }) => {
+  await openLive(page, 'ru');
+  const send = (issue: string | null) => page.evaluate((i) => Reflect.get(window, '__lowkAiHealth')(i), issue);
+  await send('credit');
+  const notice = page.getByTestId('ai-down');
+  await expect(notice).toHaveText('ИИ не отвечает: на счёте провайдера нет денег');
+  const n = (await notice.boundingBox())!;
+  const bar = (await page.locator('.livebar').boundingBox())!;
+  expect(n.y + n.height).toBeLessThanOrEqual(bar.y);
+  await send(null);
+  await expect(notice).toHaveCount(0);
+});

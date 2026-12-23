@@ -19,20 +19,40 @@ pub enum AppEvent {
     SttError(SttError),
     SttLoading(bool),
     EngineProgress(EngineProgress),
-    AudioNotice(AudioNotice),
     SttBehind(SttBehind),
     Notice(ErrorCode),
     Ingest(IngestProgress),
     Index(IndexStatus),
     Summary(SummaryEvent),
     Retx(RetxEvent),
+    AiHealth(Option<AiIssue>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
-pub enum AudioNotice {
-    TargetLost,
-    TargetRestored,
+pub enum AiIssue {
+    Offline,
+    Key,
+    Credit,
+    Unavailable,
+    Busy,
+    Unknown,
+}
+
+impl AiIssue {
+    pub fn of(e: &AppError) -> Option<Self> {
+        let status = e.params.get("status").and_then(|s| s.parse::<u16>().ok());
+        Some(match (e.code, status) {
+            (ErrorCode::Network, _) => Self::Offline,
+            (ErrorCode::ApiKeyMissing, _) => Self::Key,
+            (ErrorCode::ProviderBlocked, _) => Self::Unavailable,
+            (ErrorCode::LlmProvider, Some(402)) => Self::Credit,
+            (ErrorCode::LlmProvider, Some(429)) => Self::Busy,
+            (ErrorCode::LlmProvider, Some(400 | 404 | 500..)) => Self::Unavailable,
+            (ErrorCode::LlmProvider | ErrorCode::LlmBadResponse, _) => Self::Unknown,
+            _ => return None,
+        })
+    }
 }
 
 impl AppEvent {
@@ -59,13 +79,13 @@ impl AppEvent {
             AppEvent::SttError(_) => STT_ERROR,
             AppEvent::SttLoading(_) => STT_LOADING,
             AppEvent::EngineProgress(_) => ENGINE_PROGRESS,
-            AppEvent::AudioNotice(_) => AUDIO_NOTICE,
             AppEvent::SttBehind(_) => STT_BEHIND,
             AppEvent::Notice(_) => APP_NOTICE,
             AppEvent::Ingest(_) => DOC_PROGRESS,
             AppEvent::Index(_) => INDEX_STATUS,
             AppEvent::Summary(_) => SUMMARY_EVENT,
             AppEvent::Retx(_) => RETX_EVENT,
+            AppEvent::AiHealth(_) => AI_HEALTH,
         }
     }
 }

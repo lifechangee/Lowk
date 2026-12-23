@@ -1,4 +1,4 @@
-import type { Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, QaUpdate, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
+import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, QaUpdate, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
 import type { Lang } from '../lib/i18n';
 import { keyLabels, type KeyLabels } from './keys';
 import { GRID_COLS, GRID_ROWS, PRESETS, kFromTransparency, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
@@ -61,6 +61,8 @@ export class OverlayStore {
   sttError = $state<{ recoverable: boolean } | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
+  stopAfterLostMin = $state(60);
+  aiIssue = $state<AiIssue | null>(null);
   sttBehind = $state(0);
   sttDropped = $state(false);
   notice = $state<string | null>(null);
@@ -273,6 +275,7 @@ export class OverlayStore {
   reset(): void {
     this.lines = [];
     this.sttError = null;
+    this.aiIssue = null;
     this.answer = '';
     this.streaming = false;
     clearInterval(this.#slowTimer);

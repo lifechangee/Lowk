@@ -9,7 +9,9 @@
   import { errText } from '../errors';
   import { tm } from '../i18n';
   import { hrefs, router } from '../router.svelte';
-  import { library, prefs, ui } from '../state.svelte';
+  import { index, library, prefs, ui } from '../state.svelte';
+  import EnableSemantic from '../search/EnableSemantic.svelte';
+  import ModeNotice from '../search/ModeNotice.svelte';
   import DocRow from './DocRow.svelte';
   import { fmtSize, fmtTokens, pinnedOverflow } from './util';
 
@@ -142,6 +144,7 @@
       <small class="lbl">{tm('docs.formats')}</small>
     </section>
   {:else}
+    {#if index.status?.semantic.state === 'failed'}<div><ModeNotice /></div>{:else}<EnableSemantic folder />{/if}
     <div class="bar">
       <div class="pin" data-testid="pinned-meter">
         <div class="pt"><Icon name="star-fill" size={14} /><b class="lbl">{tm('docs.pinned.title')}</b>
