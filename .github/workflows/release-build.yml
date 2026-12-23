@@ -100,6 +100,8 @@ jobs:
           tools/release/stage-sidecars.sh
       - name: Worker CPU baseline (no host-tuned or AVX-512 code)
         run: tools/check-worker-isa.sh
+      - name: Workers run on a clean Windows (no Visual C++ runtime needed)
+        run: tools/check-worker-runtime.sh crates/lowk-app/binaries/*.exe
       - name: NSIS installer
         working-directory: crates/lowk-app
         env:
