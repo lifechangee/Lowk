@@ -7,20 +7,17 @@
   import type { OverlaySource } from './source';
   import { GRID_ROWS, SCRIM_TRANSITION, blockTone, cellsToStyle, registerCellProps, scrimRowStyle, textGradient, varsToStyle } from './tone';
   import { tick } from 'svelte';
-    import Header from './Header.svelte';
+  import { SHRINK_MS, panelHeight } from './fit';
+  import Header from './Header.svelte';
   import Subtitle from './Subtitle.svelte';
   import Answer from './Answer.svelte';
-  import MyAnswer from './MyAnswer.svelte';
   import InputRow from './InputRow.svelte';
   import Hints from './Hints.svelte';
   import Pill from './Pill.svelte';
   import { ot } from './i18n';
-  import type { Scenario } from '../lib/ipc/bindings';
-  const scenarios: Scenario[] = ['listen', 'assist', 'run'];
-  const MIN_ANSWER_LINES = 4;
 
   let { store, source }: { store: OverlayStore; source: OverlaySource } = $props();
-  const style = $derived(varsToStyle(store.tone, store.k, store.fontPx));
+  const style = $derived(varsToStyle(store.tone, store.transparency, store.fontPx));
   registerCellProps();
   const scrimStyle = $derived(`${cellsToStyle(store.cells)};transition:${SCRIM_TRANSITION}`);
   const rowStyles = Array.from({ length: GRID_ROWS }, (_, r) => scrimRowStyle(r));
@@ -77,36 +74,95 @@
       el.setAttribute('data-grad', '');
     }
   }
-  function budget(): boolean {
-    if (!root) return false;
-    const was = root.getAttribute('data-tight');
-    const body = root.querySelector<HTMLElement>('.ans .body');
-    root.removeAttribute('data-tight');
-    if (body) {
-      const lh = parseFloat(getComputedStyle(body).lineHeight) || store.fontPx + 7;
-      const short = () => body.clientHeight < MIN_ANSWER_LINES * lh - 1;
-      if (short()) {
-        root.setAttribute('data-tight', '1');
-        if (short()) root.setAttribute('data-tight', '2');
-      }
+
+  const HOLD_GRACE_MS = 400;
+  const MENU_GAP = 8;
+  let acted = 0;
+  let grown = false;
+  let resized = -1;
+  let turn = 0;
+  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+  let easing = $state(false);
+  let resizing = $state(false);
+
+  function contentHeights(el: HTMLElement): { rest: number; text: number } {
+    const answer = el.querySelector<HTMLElement>('.ans');
+    if (!answer) return { rest: el.offsetHeight, text: 0 };
+    const pad = getComputedStyle(answer);
+    let rest = 2 + parseFloat(pad.paddingTop) + parseFloat(pad.paddingBottom) + (answer.querySelector<HTMLElement>('.fo')?.offsetHeight ?? 0);
+    for (const c of el.children) if (c instanceof HTMLElement && !c.matches('.scrim, .ans, .rz, .sentinel')) rest += c.offsetHeight;
+    return { rest, text: answer.querySelector<HTMLElement>('.bt')?.offsetHeight ?? 0 };
+  }
+  function settle() {
+    const layout = store.layout;
+    if (!root || !layout || resizing) return;
+    const limit = layout.limit ?? 664;
+    const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && performance.now() - acted > HOLD_GRACE_MS;
+    let height = store.panel;
+    if (!held || !height) {
+      const { rest, text } = contentHeights(root);
+      const next = panelHeight({ rest, text, hasText: store.hasAnswered, writing: store.streaming && store.fresh, grown, now: store.panel, font: store.fontPx, short: store.short, limit, own: layout.own, held: resized === store.askSeq });
+      grown = next.grown;
+      height = next.height;
     }
-    return was !== root.getAttribute('data-tight');
+    let above = 0;
+    const menu = root.querySelector<HTMLElement>('.menu');
+    if (menu) {
+      const top = menu.parentElement!.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      if (store.menuAbove) above = Math.max(0, Math.ceil(menu.offsetHeight + 2 * MENU_GAP - top));
+      else height = Math.max(height, top + menu.parentElement!.offsetHeight + MENU_GAP + menu.offsetHeight + 12);
+    }
+    void apply(Math.round(Math.min(height, limit)), above);
+  }
+  async function apply(height: number, above: number) {
+    const have = store.layout;
+    if (!have || !source.fit) return;
+    if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinkTimer)) return;
+    const me = ++turn;
+    clearTimeout(shrinkTimer);
+    shrinkTimer = undefined;
+    const tall = have.height ?? height;
+    if (height > tall || above !== (have.above ?? 0)) await source.fit(Math.max(height, tall), above);
+    if (me !== turn) return;
+    const got = store.layout!;
+    if (above && (got.above ?? 0) + 1 < above) {
+      store.menuAbove = false;
+      later();
+      return;
+    }
+    const target = Math.min(height, got.height ?? height);
+    easing = target < store.panel;
+    store.panel = target;
+    if (target >= (got.height ?? target)) return;
+    const wait = store.mode === 'passive' && !matchMedia('(prefers-reduced-motion: reduce)').matches ? SHRINK_MS + 40 : 0;
+    shrinkTimer = setTimeout(() => {
+      shrinkTimer = undefined;
+      if (me === turn) void source.fit?.(target, above);
+    }, wait);
   }
   let raf = 0;
-  let wantBudget = false;
-  const later = (withBudget: boolean) => {
-    wantBudget ||= withBudget;
+  const later = () => {
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
-      const b = wantBudget;
-      wantBudget = false;
-      if (b && budget()) measure();
+      settle();
       measureText();
     });
   };
-  const soon = () => later(true);
-  const scrolled = () => later(false);
+  const layoutKey = $derived(JSON.stringify([store.layout?.height, store.layout?.limit, store.layout?.own, store.layout?.bottom]));
+  $effect(() => {
+    void layoutKey;
+    void store.typing;
+    void store.hasAnswered;
+    void store.streaming;
+    void store.short;
+    void store.menuAbove;
+    if (store.mode === 'interactive') acted = performance.now();
+    void tick().then(settle);
+  });
+  $effect(() => {
+    store.menuAbove = store.menuOpen && !!store.layout?.bottom;
+  });
   $effect(() => {
     store.grid;
     store.mode;
@@ -116,30 +172,22 @@
     store.scenario;
     if (!root) return;
     void tick().then(() => {
-      budget();
       measure();
       measureText();
     });
-    const onResize = () => {
-      if (budget()) measure();
-      measureText();
-    };
-    window.addEventListener('resize', onResize);
     const ro = new ResizeObserver(() => {
       measure();
-      measureText();
-      soon();
+      later();
     });
     ro.observe(root);
-    const mo = new MutationObserver(soon);
+    const mo = new MutationObserver(later);
     mo.observe(root, { childList: true, subtree: true, characterData: true });
-    root.addEventListener('scroll', scrolled, true);
+    root.addEventListener('scroll', later, true);
     const el = root;
     return () => {
-      window.removeEventListener('resize', onResize);
       ro.disconnect();
       mo.disconnect();
-      el.removeEventListener('scroll', scrolled, true);
+      el.removeEventListener('scroll', later, true);
     };
   });
 
@@ -161,6 +209,7 @@
     nativeClick = false;
   }
   function seen() {
+    acted = performance.now();
     nativeClick = true;
   }
   function up() {
@@ -180,6 +229,10 @@
     }
     e.preventDefault();
     e.stopPropagation();
+    turn++;
+    clearTimeout(shrinkTimer);
+    shrinkTimer = undefined;
+    resizing = true;
     source.resizeStart?.();
   }
   function rzMove(e: PointerEvent) {
@@ -187,38 +240,34 @@
     if (rz) source.resizeTo?.(rz.w ? e.screenX - rz.x : 0, e.screenY - rz.y);
   }
   function rzUp() {
-    if (rz) source.resizeEnd?.();
+    if (!rz) return;
     rz = null;
+    resized = store.askSeq;
+    store.panel = root?.offsetHeight ?? store.panel;
+    acted = performance.now();
+    resizing = false;
+    source.resizeEnd?.();
   }
   const canResize = $derived((store.mode === 'interactive' || store.mode === 'hover') && !!source.resizeStart);
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && store.mode === 'interactive') {
-      if ((e.target as HTMLElement).closest?.('.my') && store.myAnswerState === 'listening') {
-        e.preventDefault();
-        source.doneMyAnswer?.();
-      } else source.escape?.();
-    }
+    if (e.key === 'Escape' && store.mode === 'interactive') source.escape?.();
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onblur={rzUp} onpointerup={rzUp} />
 
 {#if store.showPill}
   <div class="ovp" {style} style:width="100%" style:height="100%"><Pill {store} {source} /></div>
 {:else}
-  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} {style} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
+  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} class:easing class:bottom={store.layout?.bottom} class:idle={store.phase === 'idle'} {style} style:height={store.layout && !resizing && store.panel ? `${store.panel}px` : '100%'} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
     <div class="scrim" style={scrimStyle} aria-hidden="true">{#each rowStyles as rs}<i style={rs}></i>{/each}</div>
     <Header {store} {source} />
     <Subtitle {store} />
-    {#if store.scenario === null && store.phase === 'recording'}
-      <div class="scenario-prompt" data-blk data-testid="scenario-prompt"><span>{ot('overlay.scenario.prompt', store.lang)}</span>{#each scenarios as item}<button type="button" onclick={() => source.setScenario(item)}>{ot(`overlay.scenario.${item}`, store.lang)}</button>{/each}</div>
-    {/if}
     <Answer {store} {source} />
-    {#if store.scenario === 'assist'}<MyAnswer {store} {source} />{/if}
     {#if store.mode === 'interactive'}<InputRow {store} {source} />{/if}
-    <Hints {store} />
+    <Hints {store} {source} />
     {#if canResize}
-      <div class="rz" data-testid="ov-resize" role="separator" aria-orientation="horizontal" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, false)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp} onlostpointercapture={rzUp}></div>
+      <div class="rz" data-testid="ov-resize" role="separator" aria-orientation="horizontal" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} ondblclick={() => source.resizeReset?.()} onpointerdown={(e) => rzDown(e, false)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp} onlostpointercapture={rzUp}></div>
       <div class="rz corner" data-testid="ov-resize-corner" role="separator" aria-label={ot('overlay.resize', store.lang)} title={ot('overlay.resize', store.lang)} onpointerdown={(e) => rzDown(e, true)} onpointermove={rzMove} onpointerup={rzUp} onpointercancel={rzUp} onlostpointercapture={rzUp}></div>
     {/if}
     {#if store.sentinel}<div class="sentinel"></div>{/if}

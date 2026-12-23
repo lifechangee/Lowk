@@ -4,15 +4,30 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.3]
+
 ### Added
+- A new overlay: the window is as tall as its content, grows down at the top of the screen and up at the bottom, and shrinks smoothly when it is no longer needed.
+- Reading aloud: the sentences you have said dim, the next one is marked, and a long answer shrinks to the part you are reading.
+- Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent.
+- The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.
+- "Visible to all" in the overlay header while others can see it; one click hides the overlay from them. It turns off by itself after every call.
 - The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
 
 ### Changed
+- A problem no longer removes the answer you are reading: the old answer stays until the first word of the new one, and the problem gets its own line with one button.
+- While the overlay is hidden by hand, only the hotkeys for showing it, recording and marking a moment work; the rest are free for other apps.
+- The transparency slider works along its whole length, and text stays readable at any value. The same number now looks different: if you moved the slider before, check it in Settings, Appearance.
+- A new call records the whole system unless you chose an app, and a lecture starts with the microphone off.
+- After Stop the main window no longer opens by itself.
+- The "My answer" block and the scenario menu left the overlay. What you say is still saved next to each question.
 - General questions (a term, a theory, common practice) are answered from general knowledge; facts about your own project still come only from your files. A folder instruction that says "only the documents" is respected.
 - An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.
 
 ### Fixed
 - The overlay no longer keeps resizing after the mouse button is released.
+- A call that could not start no longer leaves an empty record in the library.
+- When the system refuses to hide the overlay from screen sharing, the main window and the tray icon say that the overlay was removed and why.
 
 ## [0.1.2]
 
@@ -79,6 +94,8 @@ First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with 
 - Installers are not signed or notarized (see the README for the Gatekeeper and SmartScreen steps).
 - No speaker diarization, vault encryption or sync.
 
-[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/lifechangee/Lowk/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/lifechangee/Lowk/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/lifechangee/Lowk/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lifechangee/Lowk/releases/tag/v0.1.0

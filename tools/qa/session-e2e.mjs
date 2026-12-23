@@ -91,7 +91,7 @@ async function stageLive(o = {}) {
     const st0 = JSON.parse(await a.ev('main', `JSON.stringify(await window.__TAURI_INTERNALS__.invoke('session_set_scenario', { scenario: 'assist' }))`));
     add({ name: P + 'record bind starts a REAL call (not the demo) with the file sources', ok: st0.phase === 'recording' && st0.demo === false, detail: JSON.stringify(st0) });
 
-    const probe = `(()=>{const q=s=>document.querySelector(s);const sub=[...document.querySelectorAll('.sub .txt')].pop();return {sub:sub?sub.innerText:null,caret:!!q('.sub .caret'),my:(q('.my .tx.ph')?'':((q('.my .tx')||{}).innerText||'')),ans:(q('.ans .body')||{}).innerText||'',wait:(q('.sub .wait')||{}).innerText||null}})()`;
+    const probe = `(()=>{const q=s=>document.querySelector(s);const sub=[...document.querySelectorAll('.sub .txt')].pop();return {sub:sub?sub.innerText:null,caret:!!q('.sub .caret'),ans:(q('.ans .body')||{}).innerText||'',wait:(q('.sub .wait')||{}).innerText||null}})()`;
     const samples = [];
     let firstSub = null, askAt = null, ask1 = null, ask2 = null, shots = [];
     let phase = 'pre';
@@ -107,13 +107,10 @@ async function stageLive(o = {}) {
         ask1 = { t, tA: tA - t0, shown: before };
         phase = 'ask1';
       }
-      if (ask1 && !ask2 && s && s.my.length > 0 && t > ask1.t + 20_000 && (s.caret || t > ask1.t + 45_000)) {
-        const myBefore = s.my;
+      if (ask1 && !ask2 && s && t > ask1.t + 20_000 && (s.caret || t > ask1.t + 45_000)) {
         await a.cmd('bind ask down'); await a.cmd('bind ask up');
-        ask2 = { t, myBefore, shown: s.sub };
+        ask2 = { t, shown: s.sub };
         await sleep(400);
-        const s2 = await a.ev('overlay', probe).catch(() => ({}));
-        ask2.myAfter = s2.my;
         const n = await a.shot('overlay', P + 'live-after-ask2.png'); if (n) shots.push(n);
       }
       if (ask1 && !shots.includes(P + 'live-answer.png') && t > ask1.t + 6000) { const n = await a.shot('overlay', P + 'live-answer.png'); if (n) shots.push(n); }
@@ -124,10 +121,6 @@ async function stageLive(o = {}) {
       }
       await sleep(120);
     }
-    const between = samples.filter((s) => ask1 && ask2 && s.t > ask1.t + 4000 && s.t < ask2.t).map((s) => s.my);
-    const lens = between.map((m) => m.length);
-    const monotonic = lens.every((l, i) => i === 0 || l >= lens[i - 1] - 0);
-    const grew = lens.length && lens[lens.length - 1] > lens[0];
 
     const tStop = Date.now();
     await a.cmd('nav #/settings/general');
@@ -143,7 +136,7 @@ async function stageLive(o = {}) {
     let hash = await a.ev('main', 'location.hash').catch(() => '?');
     let homeAfter = 800;
     for (; hash !== '#/' && hash !== '' && homeAfter < 5000; homeAfter += 250) { await sleep(250); hash = await a.ev('main', 'location.hash').catch(() => '?'); }
-    add({ name: P + 'stop (overlay button) ends the call and opens the main window on library home', ok: stopMs !== null && w.visible && (hash === '#/' || hash === ''), detail: `idle after ${stopMs} ms; main visible=${w.visible} hash=${hash} (home reached ${homeAfter} ms after idle); session://ended events seen by the main webview: ${JSON.stringify(await a.ev('main', 'window.__ended').catch(() => null))}` });
+    add({ name: P + 'stop (overlay button) ends the call; the main window goes to library home', ok: stopMs !== null && (hash === '#/' || hash === ''), detail: `idle after ${stopMs} ms; main visible=${w.visible} hash=${hash} (home reached ${homeAfter} ms after idle); session://ended events seen by the main webview: ${JSON.stringify(await a.ev('main', 'window.__ended').catch(() => null))}` });
 
     const events = await a.ev('main', 'window.__ev');
     const llm = await a.ev('main', 'window.__llm');
@@ -187,7 +180,6 @@ async function stageLive(o = {}) {
     const shownTxt = (ask1?.shown ?? '').replace(/^(СИСТЕМА|SYSTEM)/i, '').toLowerCase();
     add({ name: P + 'Ask sent while the System utterance was still a partial: the question is that live text (snapshot_for_ask includes the partial)', ok: !!ask1 && qa.length >= 1 && qText.length > 0 && qText.toLowerCase().startsWith(shownTxt.slice(0, 3)), detail: `ask #1 at ${ask1?.tA} ms with on screen: "${(ask1?.shown ?? '').slice(0, 80)}"; question stored: "${qText.slice(0, 120)}"; qa blocks ${qline.length}` });
 
-    add({ name: P + '«Мой ответ» keeps collecting until the NEXT Ask (not closed by time or System speech)', ok: !!o.noMic || !!ask1 && !!ask2 && monotonic && (grew || !!o.audible) && (ask2.myBefore ?? '').length > 0 && (ask2.myAfter ?? '').length < (ask2.myBefore ?? '').length, detail: `between asks: ${lens.length} samples, length ${lens[0]} -> ${lens.at(-1)}, never shrank=${monotonic}; at ask #2 ${ask2?.myBefore?.length} chars -> new link ${ask2?.myAfter?.length} chars` });
     const hasMy = /Мой ответ|My answer|my-answer|lowk-my/i.test(md);
     add({ name: P + 'closed «Мой ответ» is saved in the .md', ok: hasMy || !!o.noMic, detail: o.noMic ? 'SKIPPED (no mic speech: speaker output is muted, the mic hears nothing)' : hasMy ? 'present' : 'missing in md' });
 

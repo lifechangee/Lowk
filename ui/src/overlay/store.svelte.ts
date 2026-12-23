@@ -1,7 +1,10 @@
-import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, QaUpdate, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
+import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, MicIssue, OverlayLayout, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
 import type { Lang } from '../lib/i18n';
+import { ot } from './i18n';
 import { keyLabels, type KeyLabels } from './keys';
-import { GRID_COLS, GRID_ROWS, PRESETS, kFromTransparency, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
+import { answerBlocks } from './blocks';
+import { readOn, words, type Reading } from './reading';
+import { GRID_COLS, GRID_ROWS, PRESETS, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
 
 export type LlmIn = LlmEvent & { seq?: number };
 
@@ -15,16 +18,25 @@ export interface SubLine {
 
 export const MAX_SUB_LINES = 60;
 
-export type ChainStage = 'question' | 'hint' | 'my';
+export const NOTE_MS = 8000;
+
+export interface Note {
+  text: string;
+  amber: boolean;
+  action: 'show' | 'permissions' | null;
+}
+
+export const LIVE_CODE = 'livecode';
 
 export const DEFAULT_TEMPLATES: Template[] = [
-  { id: 'explain', names: { ru: 'Объясни', en: 'Explain' }, instruction: '' },
   { id: 'brief', names: { ru: 'Кратко ответить', en: 'Brief answer' }, instruction: '' },
+  { id: LIVE_CODE, names: { ru: 'Лайвкодинг', en: 'Live coding' }, instruction: '' },
   { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: '', needs_my_answer: true },
   { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: '' },
   { id: 'factcheck', names: { ru: 'Фактчек', en: 'Fact-check' }, instruction: '' },
   { id: 'followup', names: { ru: 'Follow-up вопросы', en: 'Follow-up questions' }, instruction: '' },
   { id: 'recap', names: { ru: 'Рекап за 5 минут', en: '5-minute recap' }, instruction: '' },
+  { id: 'explain', names: { ru: 'Объясни', en: 'Explain' }, instruction: '' },
 ];
 
 export class OverlayStore {
@@ -33,11 +45,12 @@ export class OverlayStore {
   phase = $state<SessionPhase>('idle');
   micOn = $state(true);
   micAuto = $state(false);
+  micIssue = $state<MicIssue | null>(null);
   elapsedMs = $state(0);
   tone = $state<ToneVars>(PRESETS.dark);
   toneKind = $state<ToneKind>('dark');
   grid = $state<ToneVars[] | null>(null);
-  transparency = $state(60);
+  transparency = $state(25);
   fontPx = $state(13);
   visibility = $state<OverlayVisibility>('recording_only');
   pillEdge = $state<PillEdge>('right');
@@ -45,14 +58,16 @@ export class OverlayStore {
   keysOverride = $state<Partial<KeyLabels> | null>(null);
   keys = $derived<KeyLabels>({ ...keyLabels(this.isMac), ...this.keysOverride });
   pillWindow = $state<boolean | null>(null);
-  serverMyAnswer = false;
+  layout = $state<OverlayLayout | null>(null);
+  typing = $state(false);
+  panel = $state(0);
+  menuAbove = $state(false);
   sentinel = $state(false);
   captureVisible = $state(false);
   holdDegraded = $state(false);
 
   templates = $state<Template[]>(DEFAULT_TEMPLATES);
   scenario = $state<Scenario | null>(null);
-  scenarioMenuOpen = $state(false);
   templateId = $state('explain');
   menuOpen = $state(false);
 
@@ -72,38 +87,39 @@ export class OverlayStore {
   copied = $state(false);
   answerError = $state(false);
   errorCode = $state<string | null>(null);
-  errorDetail = $state<string | null>(null);
   sources = $state<SourceRef[]>([]);
   withheld = $state(0);
   citeRefs = $state<Record<number, SourceRef>>({});
   hasAnswered = $state(false);
-  model = $state('DeepSeek V4.1 Flash');
+  fresh = $state(false);
   imagesSent = $state(0);
-  myAnswer = $state('');
-  myAnswerState = $state<QaUpdate['state']>('before_first_ask');
-  myAnswerPartial = $state('');
-  myAnswerElapsedMs = $state(0);
-  myAnswerQaId: QaUpdate['qa_id'] = null;
-  armed = $state(false);
-  stage = $state<ChainStage>('question');
+  said = $state(-1);
+  full = $state(false);
+  codeLine = $state<number | null>(null);
+  onCode: (lines: string[]) => void = () => {};
 
   shots = $state(0);
   thumbs = $state<string[]>([]);
-  toast = $state<string | null>(null);
+  note = $state<Note | null>(null);
 
-  k = $derived(kFromTransparency(this.transparency));
   cells = $derived(this.grid ?? Array.from({ length: GRID_COLS * GRID_ROWS }, () => this.tone));
   template = $derived(this.templates.find((x) => x.id === this.templateId) ?? this.templates[0]);
   recording = $derived(this.phase === 'recording');
+  waiting = $derived(this.streaming && !this.fresh);
+  short = $derived<'reading' | 'code' | null>(this.full || this.streaming ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
-  #toastTimer: ReturnType<typeof setTimeout> | undefined;
+  #noteTimer: ReturnType<typeof setTimeout> | undefined;
+  #next = { sources: [] as SourceRef[], withheld: 0, images: 0 };
+  #template = '';
+  #sentences: string[] = [];
+  #reading: Reading = { said: -1, used: 0 };
+  #before = new Map<number, number>();
   #copyTimer: ReturnType<typeof setTimeout> | undefined;
   #req: string | null = null;
   #started = new Set<string>();
   #seq = -1;
   #slowTimer: ReturnType<typeof setInterval> | undefined;
-  #myAnswerTimer: ReturnType<typeof setInterval> | undefined;
   #askStartedAt = 0;
   slowSeconds = $state(0);
   askSeq = $state(0);
@@ -129,13 +145,44 @@ export class OverlayStore {
       this.lines.push({ stream, utt: e.utt, rev: e.rev, text: e.text, partial });
       if (this.lines.length > MAX_SUB_LINES) this.lines.splice(0, this.lines.length - MAX_SUB_LINES);
     }
-    if (!partial) {
-      if (stream === 'system' && this.stage !== 'hint') this.stage = 'question';
-      if (stream === 'me' && this.armed && !this.serverMyAnswer) {
-        this.myAnswer = (this.myAnswer ? this.myAnswer + ' ' : '') + e.text.trim();
-        this.stage = 'my';
-      }
+    if (stream === 'me') this.#follow();
+  }
+
+  #follow(): void {
+    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.scenario === 'listen') return;
+    const heard = this.lines.filter((l) => l.stream === 'me').map((l) => l.text.slice(this.#before.get(l.utt) ?? 0)).join(' ');
+    this.#reading = readOn(this.#reading, this.#sentences, words(heard));
+    this.said = this.#reading.said;
+  }
+
+  #show(): void {
+    this.fresh = true;
+    this.hasAnswered = true;
+    this.answer = '';
+    this.cancelled = false;
+    this.copied = false;
+    this.sources = this.#next.sources;
+    this.withheld = this.#next.withheld;
+    this.imagesSent = this.#next.images;
+    this.said = -1;
+    this.full = false;
+    this.#dropCode();
+    this.askSeq++;
+    clearInterval(this.#slowTimer);
+  }
+
+  #finish(): void {
+    this.streaming = false;
+    clearInterval(this.#slowTimer);
+    if (!this.fresh) return;
+    this.#sentences = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? [] : b.sentences.map((x) => x.text)));
+    const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n >= 0).map((l) => l.text) : []));
+    if (this.#template === LIVE_CODE && code.length) {
+      this.codeLine = 0;
+      this.onCode(code);
     }
+    this.#reading = { said: -1, used: 0 };
+    this.#before = new Map(this.lines.filter((l) => l.stream === 'me').map((l) => [l.utt, l.text.length]));
   }
 
   applyLlm(e: LlmIn): void {
@@ -144,34 +191,27 @@ export class OverlayStore {
       this.#req = e.req_id;
       this.#started.add(e.req_id);
       this.#seq = -1;
-      this.answer = '';
+      this.#next = { sources: [], withheld: 0, images: 0 };
       this.answerError = false;
-      this.cancelled = false;
-      this.copied = false;
       this.errorCode = null;
-      this.errorDetail = null;
-      this.sources = [];
-      this.withheld = 0;
-      this.imagesSent = 0;
+      this.aiIssue = null;
+      this.fresh = false;
       this.streaming = true;
-      this.askSeq++;
       this.#askStartedAt = Date.now();
       this.slowSeconds = 0;
       clearInterval(this.#slowTimer);
       this.#slowTimer = setInterval(() => {
-        if (this.streaming && !this.answer) this.slowSeconds = Math.floor((Date.now() - this.#askStartedAt) / 1000);
+        if (this.waiting) this.slowSeconds = Math.floor((Date.now() - this.#askStartedAt) / 1000);
       }, 250);
-      this.hasAnswered = true;
-      this.armed = false;
-      this.stage = 'hint';
     } else if (e.type === 'meta') {
       if (this.#req !== e.req_id) return;
-      this.model = modelLabel(e.model);
-      this.imagesSent = e.images;
+      this.#template = e.template_id;
+      this.#next.images = e.images;
+      if (this.fresh) this.imagesSent = e.images;
     } else if (e.type === 'sources') {
       if (this.#req !== e.req_id) return;
-      this.sources = e.sources;
-      this.withheld = e.withheld;
+      Object.assign(this.#next, { sources: e.sources, withheld: e.withheld });
+      if (this.fresh) Object.assign(this, { sources: e.sources, withheld: e.withheld });
       for (const s of e.sources) if (typeof s.cite === 'number' && !(s.cite in this.citeRefs)) this.citeRefs[s.cite] = s;
     } else if (e.type === 'delta') {
       if (this.#req !== e.req_id || !this.streaming) return;
@@ -179,53 +219,39 @@ export class OverlayStore {
         if (e.seq <= this.#seq) return;
         this.#seq = e.seq;
       }
+      if (!this.fresh) this.#show();
       this.answer += e.text;
-      if (this.answer) clearInterval(this.#slowTimer);
     } else if (e.type === 'done') {
       if (!this.streaming || this.#req !== e.req_id) return;
-      this.streaming = false;
-      clearInterval(this.#slowTimer);
-      this.armed = true;
+      if (!this.fresh) this.#show();
+      this.#finish();
     } else {
       if (this.#req !== null && this.#req !== e.req_id) {
         if (this.#started.has(e.req_id)) return;
-        this.answerError = true;
-        this.errorCode = e.error.code;
-        this.errorDetail = e.error.detail ?? null;
-        return;
-      }
-      this.streaming = false;
-      clearInterval(this.#slowTimer);
-      if (e.error.code === 'llm_cancelled') {
-        this.cancelled = true;
-        return;
+      } else {
+        this.#finish();
+        if (e.error.code === 'llm_cancelled') {
+          this.cancelled = this.fresh;
+          return;
+        }
       }
       this.answerError = true;
       this.errorCode = e.error.code;
-      this.errorDetail = e.error.detail ?? null;
     }
   }
 
-  applyMyAnswer(text: string): void {
-    this.myAnswer = text;
-    if (text) this.stage = 'my';
+  setCodeLine(n: number): void {
+    if (this.codeLine !== null) this.codeLine = n;
+  }
+
+  #dropCode(): void {
+    if (this.codeLine !== null) this.onCode([]);
+    this.codeLine = null;
   }
 
   backdateAsk(ms: number): void {
     this.#askStartedAt -= ms;
     this.slowSeconds = Math.floor((Date.now() - this.#askStartedAt) / 1000);
-  }
-
-  applyQa(e: QaUpdate): void {
-    if (e.state === 'closed' && e.qa_id !== this.myAnswerQaId) return;
-    clearInterval(this.#myAnswerTimer);
-    this.myAnswerState = e.state;
-    this.myAnswerQaId = e.qa_id;
-    this.myAnswer = e.text;
-    this.myAnswerPartial = e.partial_text;
-    this.myAnswerElapsedMs = e.elapsed_ms;
-    if (e.state === 'listening') this.#myAnswerTimer = setInterval(() => (this.myAnswerElapsedMs += 1000), 1000);
-    if (e.text || e.partial_text) this.stage = 'my';
   }
 
   applyTone(t: ToneEvent): void {
@@ -236,9 +262,13 @@ export class OverlayStore {
     this.tone = grid ? { ...global, smin: Math.max(global.smin, ...grid.map((c) => c.smin)) } : global;
   }
 
+  micWarning(): void {
+    if (this.micIssue) this.say(ot(this.micIssue === 'no_permission' ? 'overlay.mic.denied' : 'overlay.mic.missing', this.lang), true, this.micIssue === 'no_permission' ? 'permissions' : null);
+  }
+
   setMode(m: OverlayMode): void {
     this.mode = m;
-    if (m !== 'interactive' && m !== 'hover') { this.menuOpen = false; this.scenarioMenuOpen = false; }
+    if (m !== 'interactive' && m !== 'hover') this.menuOpen = false;
   }
 
   setQueue(shots: number, thumbs: string[] = []): void {
@@ -247,10 +277,10 @@ export class OverlayStore {
     if (shots === 0) this.thumbs = [];
   }
 
-  flash(msg: string): void {
-    this.toast = msg;
-    clearTimeout(this.#toastTimer);
-    this.#toastTimer = setTimeout(() => (this.toast = null), 1600);
+  say(text: string, amber = false, action: Note['action'] = null): void {
+    this.note = { text, amber, action };
+    clearTimeout(this.#noteTimer);
+    this.#noteTimer = setTimeout(() => (this.note = null), NOTE_MS);
   }
 
   markCopied(): void {
@@ -264,7 +294,6 @@ export class OverlayStore {
       this.scenario = scenario;
       this.templateId = scenario === 'assist' ? 'brief' : scenario === 'run' ? 'say' : 'explain';
     }
-    this.scenarioMenuOpen = false;
   }
 
   selectTemplate(id: string): void {
@@ -278,37 +307,27 @@ export class OverlayStore {
     this.aiIssue = null;
     this.answer = '';
     this.streaming = false;
+    this.fresh = false;
     clearInterval(this.#slowTimer);
     this.slowSeconds = 0;
     this.answerError = false;
     this.cancelled = false;
     this.copied = false;
     this.errorCode = null;
-    this.errorDetail = null;
     this.sources = [];
     this.withheld = 0;
     this.citeRefs = {};
     this.imagesSent = 0;
     this.hasAnswered = false;
-    this.myAnswer = '';
-    this.myAnswerPartial = '';
-    this.myAnswerElapsedMs = 0;
-    this.myAnswerState = 'before_first_ask';
-    this.myAnswerQaId = null;
-    clearInterval(this.#myAnswerTimer);
-    this.armed = false;
+    this.said = -1;
+    this.full = false;
+    this.#dropCode();
+    this.note = null;
     this.#req = null;
     this.#started.clear();
-    this.stage = 'question';
     this.shots = 0;
     this.thumbs = [];
   }
-}
-
-export function modelLabel(slug: string): string {
-  if (slug.startsWith('deepseek/deepseek-v4.1-flash')) return 'DeepSeek V4.1 Flash';
-  const name = slug.split('/').pop() || slug;
-  return name;
 }
 
 export function formatElapsed(ms: number): string {

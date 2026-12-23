@@ -142,6 +142,7 @@ pub mod events {
     pub const RETX_EVENT: &str = "retx://event";
     pub const OVERLAY_MODE: &str = "overlay://mode";
     pub const OVERLAY_TONE: &str = "overlay://tone";
+    pub const OVERLAY_CODE_LINE: &str = "overlay://code-line";
     pub const STEALTH_CAPTURE: &str = "stealth://capture";
     pub const STEALTH_STATUS: &str = "stealth://status";
     pub const QUEUE_CHANGED: &str = "queue://changed";

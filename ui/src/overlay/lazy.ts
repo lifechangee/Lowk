@@ -3,7 +3,7 @@ import type { OverlaySource } from './source';
 import type { TauriSource } from './tauri';
 
 type M = Exclude<keyof OverlaySource, 'start' | 'stop'>;
-const ACTIONS: M[] = ['ask', 'copyAnswer', 'cancelAnswer', 'doneMyAnswer', 'screenshot', 'clearQueue', 'submitText', 'setTemplate', 'setScenario', 'openSource', 'openSettings', 'toggleRecord', 'stopRecording', 'setMic', 'escape', 'dragStart', 'dragTo', 'dragEnd', 'resizeStart', 'resizeTo', 'resizeEnd', 'pillDragStart', 'pillDragTo', 'pillDragEnd'];
+const ACTIONS: M[] = ['ask', 'copyAnswer', 'cancelAnswer', 'screenshot', 'clearQueue', 'submitText', 'setTemplate', 'openSource', 'openSettings', 'showToOthers', 'fit', 'resizeReset', 'codeAt', 'toggleRecord', 'stopRecording', 'setMic', 'escape', 'dragStart', 'dragTo', 'dragEnd', 'resizeStart', 'resizeTo', 'resizeEnd', 'pillDragStart', 'pillDragTo', 'pillDragEnd'];
 
 export class LazyTauriSource implements OverlaySource {
   #real: TauriSource | undefined;
@@ -14,16 +14,15 @@ export class LazyTauriSource implements OverlaySource {
   screenshot!: () => void;
   submitText!: (text: string) => void;
   setTemplate!: (id: string) => void;
-  setScenario!: (scenario: import('../lib/ipc/bindings').Scenario) => void;
   toggleRecord!: () => void;
 
   constructor() {
     for (const m of ACTIONS) {
-      (this as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => {
-        const call = () => ((this.#real as unknown as Record<string, (...x: unknown[]) => void>)[m]!)(...a);
-        if (this.#real) call();
-        else this.#pending.push(call);
-      };
+      Reflect.set(this, m, (...a: unknown[]) => {
+        const call = () => (Reflect.get(this.#real!, m) as (...x: unknown[]) => unknown).apply(this.#real, a);
+        if (this.#real) return call();
+        this.#pending.push(call);
+      });
     }
   }
 

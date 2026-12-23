@@ -59,6 +59,9 @@ export const commands = {
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
+	overlayCaptureVisible: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("overlay_capture_visible", { on })),
+	overlayCodeAt: (line: number) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_at", { line })),
+	overlayCodeFollow: (lines: string[]) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_follow", { lines })),
 	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
 	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
 	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),
@@ -612,7 +615,7 @@ export type InstallPhase = "downloading" | "retrying" | "verifying" | "repairing
 
 export type KeyCode = string;
 
-export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number };
+export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number; template_id: string };
 
 export type LlmProvider = "openrouter" | "deepseek" | "ollama" | "lmstudio" | "llama_server" | "custom";
 

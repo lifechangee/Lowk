@@ -11,6 +11,7 @@
   let el = $state<HTMLElement | null>(null);
   const safe = $derived(stealth.level === 'safe');
   const hideMain = $derived(prefs.value.stealth?.hide_main ?? false);
+  const gone = $derived(stealth.status?.state === 'unavailable');
   const reason = $derived(stealth.status && stealth.status.state !== 'verified' ? stealth.status.reason : '');
   const mac = api.platform() === 'macos';
 
@@ -24,7 +25,7 @@
 
 <div class="wrap" bind:this={el}>
   <button class="badge" class:safe class:risk={!safe} data-testid="stealth-badge" data-level={stealth.level} aria-haspopup="dialog" aria-expanded={open} onclick={() => (open = !open)}>
-    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm(hideMain ? 'm.stealth.safeAll' : 'm.stealth.safe') : tm('m.stealth.risk')}</span>
+    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm(hideMain ? 'm.stealth.safeAll' : 'm.stealth.safe') : tm(gone ? 'm.stealth.gone' : 'm.stealth.risk')}</span>
   </button>
   {#if open}
     <div class="pop" role="dialog" aria-label={tm('m.stealth.title')} data-testid="stealth-popover">

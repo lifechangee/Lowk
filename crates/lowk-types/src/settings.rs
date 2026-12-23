@@ -20,6 +20,7 @@ pub const TEMPLATE_COMPLEMENT: &str = "complement";
 pub const TEMPLATE_SUMMARY: &str = "summary";
 pub const TEMPLATE_SAY: &str = "say";
 pub const TEMPLATE_RECAP: &str = "recap";
+pub const TEMPLATE_LIVE_CODE: &str = "livecode";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -83,10 +84,15 @@ impl Settings {
             }
         }
         for builtin in default_templates() {
-            if [TEMPLATE_SAY, TEMPLATE_RECAP, "explain"].contains(&builtin.id.as_str())
+            if [TEMPLATE_SAY, TEMPLATE_RECAP, "explain", TEMPLATE_LIVE_CODE].contains(&builtin.id.as_str())
                 && !self.templates.iter().any(|t| t.id == builtin.id)
             {
-                self.templates.push(builtin);
+                if builtin.id == TEMPLATE_LIVE_CODE {
+                    let after = self.templates.iter().position(|t| t.id == TEMPLATE_BRIEF);
+                    self.templates.insert(after.map_or(0, |i| i + 1), builtin);
+                } else {
+                    self.templates.push(builtin);
+                }
                 changed = true;
             }
         }
@@ -494,7 +500,7 @@ pub struct OverlaySettings {
 impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
-            opacity: 60,
+            opacity: 25,
             font_px: 14,
             display: "primary".into(),
             positions: BTreeMap::new(),
@@ -673,6 +679,7 @@ pub fn default_templates() -> Vec<Template> {
             vision: false,
             reasoning: None,
         },
+        short_template(TEMPLATE_LIVE_CODE, "Лайвкодинг", "Live coding", "Я пишу код руками на живом собеседовании или на работе и повторяю его за тобой. Сначала два-три коротких предложения, которые я произнесу вслух: как решаю и почему так. Без заголовка и без кода. Потом решение по шагам. Каждый шаг: одна короткая фраза от первого лица, которую можно сказать вслух, отдельной строкой жирным, и сразу под ней блок кода в тройных обратных кавычках. Блоки идут в том порядке, в каком код пишут сверху вниз, начиная с импортов и объявления функции, и вместе дают полное рабочее решение без пропусков и повторов: код не дописывают выше уже показанного. Язык и стиль кода бери из задачи и с экрана. Не пиши комментарии в коде и ничего после последнего блока. Все фразы на языке вопроса: if the question is in English, write every spoken phrase in English."),
         Template {
             id: TEMPLATE_COMPLEMENT.into(),
             names: LocalizedName {

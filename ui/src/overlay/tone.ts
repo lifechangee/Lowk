@@ -48,9 +48,13 @@ export function toneToVars(t: Pick<Tone, 'tone' | 'rgb' | 'fg' | 'inv' | 'int' |
   return { rgb, fg, inv: pick(t.inv, base.inv), int: pick(t.int, base.int), mv: pick(t.mv, base.mv), mrgb: menuRgb(rgb, fg), smin: Math.min(0.95, Math.max(0, t.scrim_min ?? 0)) };
 }
 
-export function kFromTransparency(percent: number): number {
-  const p = Math.min(90, Math.max(0, Number.isFinite(percent) ? percent : 60));
-  return Math.round((1 - p / 100) * 1000) / 1000;
+export function density(transparency: number): number {
+  const p = Math.min(90, Math.max(0, Number.isFinite(transparency) ? transparency : 25));
+  return Math.round((1 - p / 200) * 1000) / 1000;
+}
+
+export function lineTones(fg: string): string {
+  return luma(fg) < 0.5 ? '--said:.54;--mark:.42;--recs:rgb(190,18,28)' : '--said:.5;--mark:.3;--recs:rgb(255,107,109)';
 }
 
 export interface ToneGrid {
@@ -179,6 +183,7 @@ export function registerCellProps(): void {
   }
 }
 
-export function varsToStyle(v: ToneVars, k: number, fontPx: number): string {
-  return `--rgb:${v.rgb};--fg:${v.fg};--inv:${v.inv};--int:${v.int};--mv:${v.mv};--mrgb:${v.mrgb};--smin:${v.smin};--k:${k};--ov-fs:${fontPx}px`;
+export function varsToStyle(v: ToneVars, transparency: number, fontPx: number): string {
+  const lift = Math.round(Math.max(0, Math.min(90, transparency) - 25) * 3) / 1000;
+  return `--rgb:${v.rgb};--fg:${v.fg};--inv:${v.inv};--int:${v.int};--mv:${v.mv};--mrgb:${v.mrgb};--smin:${v.smin};--floor:${density(transparency)};--tra:${lift};${lineTones(v.fg)};--ov-fs:${fontPx}px`;
 }

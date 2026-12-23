@@ -40,7 +40,8 @@ fn settings_defaults_reflect_brief() {
     assert_eq!(s.stt.languages, vec!["ru", "en"]);
     assert_eq!(s.templates[0].id, "brief");
     assert_eq!(s.hold_delay_ms, 250);
-    assert!(s.templates[1].needs_my_answer);
+    assert_eq!(s.templates[1].id, TEMPLATE_LIVE_CODE);
+    assert!(s.templates[2].needs_my_answer);
     assert_eq!(s.llm.default_template, s.templates[0].id);
     assert!(!s.onboarding.recording_notice_ack);
 }
@@ -575,10 +576,7 @@ fn new_call_source_is_explicit_then_last_used_then_default() {
         ..AudioSettings::default()
     };
     assert_eq!(a.start_source(None), Target::App("ktalk.exe".into()));
-    assert_eq!(
-        a.start_source(Some(&Target::WholeSystem)),
-        Target::WholeSystem
-    );
+    assert_eq!(a.start_source(Some(&Target::WholeSystem)), Target::WholeSystem);
     a.last_source = Some(Target::WholeSystem);
     assert_eq!(a.start_source(None), Target::WholeSystem);
     assert_eq!(

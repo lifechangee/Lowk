@@ -381,7 +381,11 @@ impl LlmHints {
 
         let client = self.client_for(&route.cfg);
         let opts = ChatOptions {
-            max_tokens: Some(1024),
+            max_tokens: Some(if req.template_id == TEMPLATE_LIVE_CODE {
+                4096
+            } else {
+                1024
+            }),
             temperature: Some(0.1),
             session_id: route.cfg.session_id.clone(),
             single_attempt: false,

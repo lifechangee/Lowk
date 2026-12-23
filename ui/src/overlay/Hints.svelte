@@ -1,46 +1,72 @@
 <script lang="ts">
   import type { OverlayStore } from './store.svelte';
-  import { ot, et } from './i18n';
+  import type { OverlaySource } from './source';
+  import { ot, type OKey } from './i18n';
+  import { problems, type SettingsPage } from './problem';
 
-  let { store }: { store: OverlayStore } = $props();
+  let { store, source }: { store: OverlayStore; source: OverlaySource } = $props();
   const lang = $derived(store.lang);
-  const k = $derived(store.keys);
+  const list = $derived(problems(store));
+  const short = (key: string) => key.replace('Shift', '⇧').replace('Enter', '↵');
+  const keys = $derived.by(() => {
+    const k = store.keys;
+    const typing = store.mode === 'interactive';
+    const idle = store.phase === 'idle';
+    const all: [string, OKey, boolean][] = [
+      [k.click, 'overlay.hint.click', !typing],
+      [k.move, 'overlay.hint.move', true],
+      [k.ask, 'overlay.hint.ask', !idle],
+      [k.mark, 'overlay.hint.mark', !idle && store.scenario === 'listen'],
+      [k.complement, 'overlay.hint.complement', !idle && store.scenario !== 'listen'],
+      [k.shot, 'overlay.hint.shot', !idle],
+      [k.interactive, 'overlay.hint.type', !idle && !typing],
+    ];
+    return all.filter(([key, , on]) => key && on);
+  });
+
+  let row: HTMLDivElement | undefined = $state();
+  function squeeze() {
+    if (!row) return;
+    row.classList.remove('tight', 'two');
+    for (const c of ['tight', 'two']) if (row.scrollHeight > row.clientHeight + 2) row.classList.add(c);
+  }
+  $effect(() => {
+    if (!row) return;
+    void keys;
+    void store.fontPx;
+    const ro = new ResizeObserver(squeeze);
+    ro.observe(row.parentElement!);
+    squeeze();
+    return () => ro.disconnect();
+  });
 </script>
 
+{#snippet settings(page: SettingsPage)}
+  <button class="tb" type="button" data-testid="open-settings" onclick={() => source.openSettings?.(page)}>{ot('overlay.answer.openSettings', lang)}</button>
+{/snippet}
+
 <div class="foot" data-blk data-testid="foot">
-  {#if store.mode !== 'interactive'}
-    <div class="hints">
-      {#if k.click}<span data-blk><kbd>{k.click}</kbd><span class="lbl">{ot('overlay.hint.click', lang)}</span></span>{/if}
-      {#if k.ask}<span data-blk><kbd>{k.ask}</kbd><span class="lbl">{ot('overlay.hint.ask', lang)}</span></span>{/if}
-      {#if k.complement}<span data-blk><kbd>{k.complement}</kbd><span class="lbl">{ot('overlay.hint.complement', lang)}</span></span>{/if}
-      {#if store.scenario === 'listen' && k.mark}<span data-blk><kbd>{k.mark}</kbd><span class="lbl">{lang === 'ru' ? 'Отметить момент' : 'Mark moment'}</span></span>{/if}
-      {#if store.scenario === 'run' && k.pin}<span data-blk><kbd>{k.pin}</kbd><span class="lbl">{lang === 'ru' ? 'Зафиксировать' : 'Pin'}</span></span>{/if}
-      {#if store.scenario === 'listen' && k.recap}<span data-blk><kbd>{k.recap}</kbd><span class="lbl">{lang === 'ru' ? 'Что я пропустил?' : 'What did I miss?'}</span></span>{/if}
-      {#if k.shot}<span data-blk><kbd>{k.shot}</kbd><span class="lbl">{ot('overlay.hint.shot', lang)}</span></span>{/if}
+  {#if store.note}
+    <div class="hints" data-testid="note">
+      <span class="toast" class:amber={store.note.amber} role="status">{store.note.text}</span>
+      {#if store.note.action === 'show'}<button class="tb" type="button" onclick={() => source.showToOthers?.(true)}>{ot('overlay.captureVisible.again', lang)}</button>
+      {:else if store.note.action}{@render settings(store.note.action)}{/if}
     </div>
   {/if}
-  {#if store.audioLost}
-    <div class="lost" role="alert" data-testid="audio-lost" data-blk>
-      {ot('overlay.audioLost', lang)}
-      {#if store.stopAfterLostMin > 0 && !store.aiIssue}{ot('overlay.audioLostAutoStop', lang, { n: store.stopAfterLostMin })}{/if}
+  {#each list as p (p.id)}
+    <div class="hints" data-testid={p.id}>
+      <span class="toast amber" role="alert">{p.text}</span>
+      {#if p.settings}{@render settings(p.settings)}
+      {:else if p.retry}<button class="tb" type="button" data-testid="ans-retry" onclick={() => source.ask()}>{ot('overlay.answer.retry', lang)} <kbd>{short(store.keys.ask)}</kbd></button>{/if}
     </div>
-  {/if}
-  {#if store.aiIssue}
-    <div class="hints r2"><span class="toast amber warn" role="alert" data-testid="ai-down" data-blk>{et(`ai.down.${store.aiIssue}`, lang)}</span></div>
-  {/if}
-  <div class="hints r2">
-    {#if store.toast}
-      <span class="toast" role="status" data-blk>{store.toast}</span>
-    {:else if store.sttDropped}
-      <span class="toast amber" role="alert" data-testid="stt-dropped" data-blk>{ot('overlay.sttDropped', lang)}</span>
-    {:else if store.notice}
-      <span class="toast amber" role="alert" data-testid="app-notice" data-blk>{et(`error.${store.notice}` as Parameters<typeof et>[0], lang)}</span>
-    {:else if store.mode === 'moving'}
-      <span class="badge" role="status" data-blk>{ot('overlay.move.badge', lang, { key: k.move })}</span>
-    {:else if store.holdDegraded}
-      <span class="lbl warn" role="status" data-testid="hold-degraded" data-blk>{ot('overlay.hint.degraded', lang, { key: k.move })}</span>
+  {/each}
+  {#if !store.note && !list.length}
+    {#if store.mode === 'moving'}
+      <div class="hints"><span class="toast amber" role="status">{ot('overlay.move.badge', lang, { key: store.keys.move })}</span></div>
     {:else}
-      <span class="lbl plain" data-blk>{ot('overlay.hint.move', lang, { key: k.move, type: k.interactive })}</span>
+      <div class="hints keys" bind:this={row}>
+        {#each keys as [key, label] (label)}<span><kbd>{short(key)}</kbd><span class="lbl">{ot(label, lang)}</span></span>{/each}
+      </div>
     {/if}
-  </div>
+  {/if}
 </div>

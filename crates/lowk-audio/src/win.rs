@@ -3,7 +3,8 @@ use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
 use crate::target_watch::TargetWatch;
 use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
 use lowk_types::{
-    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, Result, SourceInfo, SourceKind, Stream, Target,
+    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, Result, SourceInfo, SourceKind, Stream,
+    Target,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -368,7 +369,6 @@ impl AudioBackend for Wasapi {
                 stop.clone(),
                 None,
                 matches!(t, Target::App(_)).then(|| ev.clone()),
-                None,
                 ready_tx.clone(),
                 move || open_system(&t),
             ));
@@ -381,7 +381,6 @@ impl AudioBackend for Wasapi {
                 w,
                 stop.clone(),
                 Some(mic_on.clone()),
-                None,
                 Some(ev.clone()),
                 ready_tx.clone(),
                 move || open_mic(dev.as_deref()),
@@ -521,8 +520,7 @@ fn spawn_capture(
     w: &WorkerHandle,
     stop: Arc<AtomicBool>,
     gate: Option<Arc<AtomicBool>>,
-    target_events: Option<AudioEventSink>,
-    mic_events: Option<AudioEventSink>,
+    events: Option<AudioEventSink>,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
@@ -539,14 +537,14 @@ fn spawn_capture(
             let mut first = true;
             let mut target = TargetWatch::default();
             let tell = |e: Option<AudioEvent>| {
-                if let (Some(sink), Some(e)) = (&target_events, e) {
+                if let (Some(sink), Some(e)) = (&events, e) {
                     sink(e);
                 }
             };
             let failing = std::cell::Cell::new(None);
             let report = |issue: Option<MicIssue>| {
                 if failing.replace(issue) != issue {
-                    if let Some(sink) = &mic_events {
+                    if let (Some(sink), true) = (&events, gate.is_some()) {
                         sink(AudioEvent::Mic(issue));
                     }
                 }

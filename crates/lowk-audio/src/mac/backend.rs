@@ -5,7 +5,9 @@ use crate::aec::{aec_should_run, mic_action, AecLink, MicAction};
 use crate::pipeline::{spawn_worker, Meter, WorkerHandle};
 use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
 use lowk_platform::perm;
-use lowk_types::{AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, Target};
+use lowk_types::{
+    AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, Target,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;

@@ -93,7 +93,8 @@ pub struct Home {
 impl Home {
     pub fn place(rect: Rect, displays: &[Rect]) -> Self {
         let mid = rect.y + rect.h / 2.0;
-        let bottom = display_for((rect.x + rect.w / 2.0, mid), displays).is_some_and(|d| mid > d.y + d.h / 2.0);
+        let bottom =
+            display_for((rect.x + rect.w / 2.0, mid), displays).is_some_and(|d| mid > d.y + d.h / 2.0);
         Self { rect, bottom }
     }
 

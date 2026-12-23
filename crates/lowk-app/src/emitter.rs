@@ -126,6 +126,10 @@ fn interactive_edge(was: &AtomicBool, m: OverlayMode) -> bool {
 
 impl EventSink for UiEmitter {
     fn emit(&self, ev: AppEvent) {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let AppEvent::Stealth(s) = &ev {
+            crate::tray::stealth_changed(&self.app, s);
+        }
         if let AppEvent::Overlay(OverlayEvent::Mode(m)) = &ev {
             if interactive_edge(&self.was_interactive, *m) {
                 lowk_input::platform::request_resync();

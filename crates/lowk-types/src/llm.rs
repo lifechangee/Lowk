@@ -89,6 +89,7 @@ pub enum LlmEvent {
         req_id: ReqId,
         model: String,
         images: u32,
+        template_id: String,
     },
 }
 

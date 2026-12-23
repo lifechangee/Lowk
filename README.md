@@ -11,7 +11,7 @@ Lowk is an open-source (AGPL-3.0-or-later) desktop copilot for calls and intervi
 - **Live transcription** of your microphone ("Me") and of the call app you pick ("System"), local by default (Nemotron streaming, with a Whisper pass that corrects finished phrases). Cloud engines (Deepgram, Soniox) are optional.
 - **Scenarios.** Every call starts as *I'm listening*, *I need help* or *I'm running the meeting*; the scenario decides which tools and which post-call result you get, and can be switched during the call.
 - **Stealth overlay** with subtitles and answers, excluded from screen sharing where the OS allows it (a setting can make it visible on recordings). It is resizable, exists only during a call, and has a tray / menu-bar icon outside calls.
-- **AI answers on a hotkey**, not automatically: one scrolling message with numbered `[n]` citations that match the source chips, copy and cancel while it streams, and "My answer" with a "Complement" request. Cloud: DeepSeek through OpenRouter or DeepSeek directly (bring your own key). Local: Ollama or LM Studio.
+- **AI answers on a hotkey**, not automatically: one scrolling message with numbered `[n]` citations that match the source chips, copy and cancel while it streams, "Complement" for what you already said, a mark that follows you while you read aloud, and a live coding style that follows the code you type. Cloud: DeepSeek through OpenRouter or DeepSeek directly (bring your own key). Local: Ollama or LM Studio.
 - **A Markdown vault** (Obsidian-compatible): folders, calls as `.md` files, documents, hybrid search, post-call result that fits the scenario (summary, question review, meeting outcome), readable transcript text, marked moments, screenshots saved to the call, rename and move, trash with restore.
 - English and Russian interface, no telemetry.
 
@@ -90,7 +90,7 @@ Layout: `crates/` (Rust crates, `lowk-types` at the bottom), `ui/` (Svelte 5 + V
 
 ## Roadmap
 
-Available now: scenarios, live transcription and overlay, AI answers with citations, "My answer", marked moments and screenshots, documents, search, post-call results, library management. Next: a post-call result screen after Stop, faster answers, a Windows build from current main. Later: diarization, slide capture, virtual camera, encryption, sync, per-app audio capture on Windows 10. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+Available now: scenarios, live transcription and overlay, AI answers with citations, live coding, marked moments and screenshots, documents, search, post-call results, library management. Next: a post-call result screen after Stop, faster answers, a Windows build from current main. Later: diarization, slide capture, virtual camera, encryption, sync, per-app audio capture on Windows 10. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License and contributing
 

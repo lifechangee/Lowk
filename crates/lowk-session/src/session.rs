@@ -880,6 +880,7 @@ impl Session {
                         req_id,
                         model: me.deps.hints.model(),
                         images: n_images,
+                        template_id: hint_req.template_id.clone(),
                     }));
                     me.bus.emit(AppEvent::Llm(LlmEvent::Sources {
                         req_id,
@@ -1193,7 +1194,9 @@ impl Inner {
         let mut out = Out::default();
         {
             let mut c = self.core();
-            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping) || c.state.mic_issue == issue {
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping)
+                || c.state.mic_issue == issue
+            {
                 return;
             }
             c.state.mic_issue = issue;

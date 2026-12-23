@@ -10,6 +10,7 @@ pub mod datadir;
 mod diagnostics;
 mod emitter;
 mod engines;
+mod follow_code;
 mod indicator;
 pub mod m2;
 mod mainthread;

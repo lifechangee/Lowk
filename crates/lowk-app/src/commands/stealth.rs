@@ -20,6 +20,30 @@ pub fn stealth_capture_applied(st: State<'_, Shared>) -> bool {
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
+    crate::visibility::show_to_others(&st, on, "overlay button")
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_code_follow(st: State<'_, Shared>, lines: Vec<String>) -> Result<()> {
+    crate::visibility::follow_code(st.inner(), &lines);
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_code_at(st: State<'_, Shared>, line: u32) -> Result<()> {
+    if let Some(f) = st.code.lock().as_mut() {
+        f.jump_to(line as usize);
+        st.emitter
+            .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(f.line()));
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub async fn stealth_selftest(st: State<'_, Shared>) -> Result<SelfTestReport> {
     let stealth = st.stealth()?.clone();
     let app = st.app.clone();
@@ -62,7 +86,9 @@ pub fn overlay_show(st: State<'_, Shared>) -> Result<()> {
     }
     st.overlay_user_hidden
         .store(false, std::sync::atomic::Ordering::SeqCst);
-    st.stealth()?.controller.show()
+    st.stealth()?.controller.show()?;
+    crate::visibility::sync_binds(&st);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -71,6 +97,7 @@ pub fn overlay_hide(st: State<'_, Shared>) -> Result<()> {
     st.overlay_user_hidden
         .store(true, std::sync::atomic::Ordering::SeqCst);
     st.stealth()?.controller.hide();
+    crate::visibility::sync_binds(&st);
     Ok(())
 }
 
@@ -180,7 +207,11 @@ pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<Ove
             ..panel
         };
         stealth.overlay.set_frame(frame);
-        *st.overlay_place.lock() = Some(crate::state::OverlayPlace { frame, above, ..place });
+        *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
+            frame,
+            above,
+            ..place
+        });
     }
     layout_of(&st)
 }
@@ -204,14 +235,17 @@ pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> 
         let k = native_scale(&st);
         let edge = magnet::OVERLAY_EDGE * k;
         let bottom = place.home.bottom;
-        let room = place.home.display(&stealth.overlay.display_frames()).map_or((0.0, 0.0), |d| {
-            let tall = if bottom {
-                s.y + s.h - d.y - edge
-            } else {
-                d.y + d.h - edge - s.y
-            };
-            ((d.x + d.w - edge - s.x) / k, tall / k)
-        });
+        let room = place
+            .home
+            .display(&stealth.overlay.display_frames())
+            .map_or((0.0, 0.0), |d| {
+                let tall = if bottom {
+                    s.y + s.h - d.y - edge
+                } else {
+                    d.y + d.h - edge - s.y
+                };
+                ((d.x + d.w - edge - s.x) / k, tall / k)
+            });
         let dh = if bottom { -dh } else { dh };
         let (w, h) = magnet::clamp_overlay_size((s.w / k + dw, s.h / k + dh), room);
         let (w, h) = ((w * k).round(), (h * k).round());
@@ -260,9 +294,8 @@ pub fn overlay_layout(st: State<'_, Shared>) -> Result<OverlayLayout> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn overlay_resize_reset(st: State<'_, Shared>) -> Result<()> {
-    st.settings.patch(SettingsPatch(
-        serde_json::json!({ "overlay": { "size": null } }),
-    ))?;
+    st.settings
+        .patch(SettingsPatch(serde_json::json!({ "overlay": { "size": null } })))?;
     st.place_overlay();
     Ok(())
 }
@@ -317,7 +350,9 @@ pub fn overlay_input_submit(st: State<'_, Shared>, text: String) -> Result<QaId>
 
 pub fn remember_position(st: &Arc<AppState>) {
     let Ok(stealth) = st.stealth() else { return };
-    let Some(place) = *st.overlay_place.lock() else { return };
+    let Some(place) = *st.overlay_place.lock() else {
+        return;
+    };
     let f = stealth.overlay.frame();
     if (f.x - place.frame.x).abs() < 1.0 && (f.y - place.frame.y).abs() < 1.0 {
         return;

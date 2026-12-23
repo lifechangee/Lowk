@@ -138,18 +138,15 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
             ActionId::ToggleOverlay => crate::visibility::toggle(st)?,
             ActionId::ToggleCaptureVisible => {
                 if down {
-                    let stealth = st.stealth()?;
-                    let on = !stealth.capture.applied();
-                    stealth.capture.change(on, "bind", &|v| {
-                        st.settings
-                            .patch(SettingsPatch(
-                                serde_json::json!({ "stealth": { "overlay_capture_visible": v } }),
-                            ))
-                            .map(|_| ())
-                    })?;
+                    crate::visibility::show_to_others(st, !st.stealth()?.capture.applied(), "bind")?;
                 }
             }
-            ActionId::PanicHide => st.stealth()?.controller.panic_hide(),
+            ActionId::PanicHide => {
+                st.stealth()?.controller.panic_hide();
+                st.overlay_user_hidden
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                crate::visibility::sync_binds(st);
+            }
             ActionId::ToggleMain => crate::windows::open_main(&st.app),
             ActionId::Screenshot => {
                 let shots = crate::commands::capture::capture_into_queue(st)?;
@@ -186,8 +183,10 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 );
             } else if ev.action == ActionId::ToggleRecord && e.code != ErrorCode::EngineNotReady {
                 crate::windows::open_main(&st.app);
-                st.emitter
-                    .broadcast(lowk_types::events::APP_NOTICE, serde_json::json!({ "code": e.code }));
+                st.emitter.broadcast(
+                    lowk_types::events::APP_NOTICE,
+                    serde_json::json!({ "code": e.code }),
+                );
             }
         }
     }
@@ -207,7 +206,12 @@ fn resolve_default(ts: &[Template], want: &str) -> String {
         .into_iter()
         .find(|id| ts.iter().any(|t| t.id == *id))
         .map(str::to_string)
-        .or_else(|| ts.first().map(|t| t.id.clone()))
+        .or_else(|| {
+            ts.iter()
+                .find(|t| t.id != TEMPLATE_LIVE_CODE)
+                .or(ts.first())
+                .map(|t| t.id.clone())
+        })
         .unwrap_or_else(|| TEMPLATE_BRIEF.to_string())
 }
 

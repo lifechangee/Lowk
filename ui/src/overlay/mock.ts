@@ -2,7 +2,6 @@ import type { LlmIn, OverlayStore } from './store.svelte';
 import type { OverlaySource } from './source';
 import { ot } from './i18n';
 import type { SourceRef, Stream } from '../lib/ipc/bindings';
-import type { QaUpdate } from '../lib/ipc/bindings';
 
 interface Beat {
   stream: Stream;
@@ -65,14 +64,13 @@ export class MockSource implements OverlaySource {
   start(store: OverlayStore): void {
     this.#store = store;
     store.phase = 'recording';
+    store.layout ??= { bottom: false, limit: 664, own: null, height: 384, above: 0 };
     store.elapsedMs = SEED_ELAPSED_MS;
     this.#tick = setInterval(() => {
       if (this.#store.phase === 'recording') this.#store.elapsedMs += 1000;
     }, 1000);
     if (this.#autoplay) void this.#run(++this.#gen);
   }
-
-  setScenario = (scenario: import('../lib/ipc/bindings').Scenario) => this.#store.setScenario(scenario);
 
   stop(): void {
     this.#gen++;
@@ -162,14 +160,9 @@ export class MockSource implements OverlaySource {
     this.#answerReq = null;
   }
 
-  doneMyAnswer(): void {
-    this.#store.applyQa({ qa_id: 'mock-qa' as never, state: 'closed', text: this.#store.myAnswer, partial_text: '', elapsed_ms: this.#store.myAnswerElapsedMs, char_count: this.#store.myAnswer.length } satisfies QaUpdate);
-  }
-
   screenshot(): void {
     const s = this.#store;
     s.setQueue(s.shots + 1, [...s.thumbs, fakeThumb(s.shots)]);
-    s.flash(s.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added');
   }
 
   clearQueue(): void {
@@ -193,11 +186,29 @@ export class MockSource implements OverlaySource {
   stopRecording(): void {
     const s = this.#store;
     s.phase = 'idle';
-    s.flash(s.lang === 'ru' ? 'Запись остановлена' : 'Recording stopped');
   }
 
   openSource(s: SourceRef): void {
     ((window as unknown as { __ovOpened?: SourceRef[] }).__ovOpened ??= []).push(s);
+  }
+
+  fit(height: number, above: number): void {
+    const l = this.#store.layout;
+    this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, height, above };
+  }
+  showToOthers(on: boolean): void {
+    const s = this.#store;
+    s.captureVisible = on;
+    s.say(ot(on ? 'overlay.captureVisible.on' : 'overlay.captureVisible.off', s.lang), on, on ? null : 'show');
+  }
+  openSettings(page?: string): void {
+    ((Reflect.get(window, '__ovSettings') as string[] | undefined) ?? (Reflect.set(window, '__ovSettings', []), Reflect.get(window, '__ovSettings') as string[])).push(page ?? 'providers');
+  }
+  codeAt(line: number): void {
+    this.#store.setCodeLine(line);
+  }
+  resizeReset(): void {
+    this.#resize('reset');
   }
 
   #resize(call: string) {
@@ -214,9 +225,7 @@ export class MockSource implements OverlaySource {
   }
 
   setMic(on: boolean): void {
-    const s = this.#store;
-    s.micOn = on;
-    s.flash(ot(on ? 'overlay.mic.live' : 'overlay.mic.muted', s.lang));
+    this.#store.micOn = on;
   }
 
   toggleRecord(): void {

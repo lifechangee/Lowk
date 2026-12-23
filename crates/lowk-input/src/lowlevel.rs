@@ -50,6 +50,10 @@ impl LowLevelBackend {
         self.engine.on_raw(crate::matcher::Raw::Reset);
     }
 
+    pub fn watch_typing(&self, tx: Option<Sender<crate::Typed>>) {
+        self.engine.watch_typing(tx);
+    }
+
     pub fn set_hold_delay(&self, delay: Duration) {
         self.engine.set_hold_delay(delay);
     }

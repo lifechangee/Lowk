@@ -1,4 +1,5 @@
 use crate::matcher::{Fire, Matcher, Raw};
+use crate::typing::{typed, Typed};
 use lowk_types::{now_mono_ns, BindEvent, BindSpec, KeyCode, Mods, MouseBtn, Trigger};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -22,6 +23,8 @@ struct Inner {
     matcher: Matcher,
     recorder: Option<Recorder>,
     pending_up: (Vec<&'static str>, Vec<MouseBtn>),
+    mods: Mods,
+    typist: Option<Sender<Typed>>,
 }
 
 pub struct Engine {
@@ -124,6 +127,10 @@ impl Engine {
         self.lock().recorder.is_some()
     }
 
+    pub fn watch_typing(&self, tx: Option<Sender<Typed>>) {
+        self.lock().typist = tx;
+    }
+
     pub fn held(&self) -> (Vec<&'static str>, u32) {
         let g = self.lock();
         (g.matcher.held_keys(), g.matcher.mouse_held())
@@ -144,13 +151,21 @@ impl Engine {
     }
 
     pub fn baseline_mods(&self, m: Mods) {
-        self.lock().matcher.set_baseline_mods(m);
+        let mut g = self.lock();
+        g.mods = m;
+        g.matcher.set_baseline_mods(m);
+        drop(g);
         self.core.wake.notify_one();
     }
 
     pub fn on_raw(&self, raw: Raw) -> bool {
         let mut guard = self.lock();
         let g = &mut *guard;
+        match raw {
+            Raw::Mods(m) => g.mods = m,
+            Raw::Reset => g.mods = Mods::NONE,
+            _ => {}
+        }
         if let Some(rec) = g.recorder.as_mut() {
             let (swallow, done) = Self::record_step(rec, raw);
             match raw {
@@ -174,6 +189,11 @@ impl Engine {
             return s;
         }
         let out = g.matcher.handle(raw);
+        if let (Some(tx), true) = (&g.typist, out.events.is_empty()) {
+            if let Some(t) = typed(raw, g.mods) {
+                let _ = tx.send(t);
+            }
+        }
         mask_alt_hold(&out);
         drop(guard);
         self.core.wake.notify_one();
@@ -346,6 +366,37 @@ mod tests {
         let b = rx.try_recv().unwrap();
         assert_eq!((a.phase, b.phase), (Phase::Down, Phase::Up));
         assert!(b.t_mono_ns >= a.t_mono_ns);
+    }
+
+    #[test]
+    fn typing_is_seen_only_while_watched_and_never_as_a_hotkey() {
+        let (e, _rx) = engine();
+        e.set_binds(vec![BindSpec {
+            action: ActionId::Ask,
+            trigger: Trigger::Combo {
+                mods: Mods::NONE,
+                key: KeyCode::new("KeyJ"),
+            },
+            swallow: false,
+            template: None,
+        }]);
+        let press = |code| {
+            for down in [true, false] {
+                e.on_raw(Raw::Key {
+                    code,
+                    down,
+                    repeat: false,
+                });
+            }
+        };
+        press("KeyA");
+        let (tx, typed) = channel();
+        e.watch_typing(Some(tx));
+        press("KeyB");
+        press("KeyJ");
+        e.watch_typing(None);
+        press("KeyC");
+        assert_eq!(typed.iter().collect::<Vec<_>>(), [Typed::Char('b')]);
     }
 
     #[test]

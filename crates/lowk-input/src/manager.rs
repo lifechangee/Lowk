@@ -53,6 +53,10 @@ impl InputManager {
         self.low.reset_holds();
     }
 
+    pub fn watch_typing(&self, tx: Option<std::sync::mpsc::Sender<crate::Typed>>) {
+        self.low.watch_typing(tx);
+    }
+
     pub fn status(&self) -> InputStatus {
         let mut st = self.status.clone();
         let info = self.low.hook_info();

@@ -1,92 +1,160 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import type { SourceRef } from '../lib/ipc/bindings';
-  import { answerParts } from './cite';
-  import { et, ot } from './i18n';
+  import { answerBlocks, inlineCode, type Sentence } from './blocks';
+  import { ot } from './i18n';
   import { copyPlainAnswer } from './clipboard';
-  import { follow } from './follow';
   import { hscroll } from './hscroll';
+  import { answerProblem } from './problem';
   import { answerChips } from './source-groups';
 
   let { store, source }: { store: OverlayStore; source?: OverlaySource } = $props();
-  const ERR_KEYS: Record<string, Parameters<typeof ot>[0]> = {
-    api_key_missing: 'overlay.answer.noKey',
-    provider_blocked: 'overlay.answer.blocked',
-    local_only_blocked: 'overlay.answer.localOnly',
-    image_local_only: 'overlay.answer.imageLocalOnly',
-    image_too_large: 'overlay.answer.imageTooLarge',
-    no_vision: 'overlay.answer.noVision',
-  };
-  const errKey = $derived(ERR_KEYS[store.errorCode ?? ''] ?? 'overlay.answer.error');
   const lang = $derived(store.lang);
-  const parts = $derived(answerParts(store.answer.trim(), (n) => n in store.citeRefs, store.streaming));
-  const sources = $derived(answerChips(store.sources, store.citeRefs, parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite])), lang));
+  const blocks = $derived(answerBlocks(store.answer, (n) => n in store.citeRefs, store.streaming));
+  const cited = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [] : b.sentences.flatMap((s) => s.parts.flatMap((p) => (p.cite === undefined ? [] : [p.cite]))))));
+  const sources = $derived(answerChips(store.sources, store.citeRefs, cited, lang));
   const isFile = (r?: SourceRef) => !!r && r.kind !== 'instructions';
-  const noFiles = $derived(store.hasAnswered && !store.answerError && !store.cancelled && !!store.answer && Object.values(store.citeRefs).some(isFile) && !parts.some((p) => p.cite !== undefined && isFile(store.citeRefs[p.cite])));
-  const order = ['question', 'hint', 'my'] as const;
-  const idx = $derived(order.indexOf(store.stage));
-  const labels = $derived(store.scenario === 'assist' ? (['overlay.chain.question', 'overlay.chain.hint', 'overlay.chain.my'] as const) : (['overlay.chain.question', 'overlay.chain.hint'] as const));
-  const generic = $derived(errKey === 'overlay.answer.error');
+  const ready = $derived(store.hasAnswered && !store.streaming);
+  const noFiles = $derived(ready && !store.cancelled && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
+  const problem = $derived(store.hasAnswered ? null : answerProblem(store));
+  const slow = $derived(store.waiting && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
+  const lastBlock = $derived(blocks.length - 1);
+  const titleEnd = $derived(
+    blocks.map((b, i) => {
+      if (store.codeLine === null || b.kind === 'code') return Infinity;
+      const next = blocks.slice(i + 1).findIndex((x) => x.kind === 'code');
+      if (next < 0) return Infinity;
+      if (next > 0) return blocks.slice(0, i).some((x) => x.kind === 'code') ? Infinity : 0;
+      const code = blocks[i + 1]!;
+      return code.kind === 'code' ? Math.max(0, ...code.lines.map((l) => l.n)) : Infinity;
+    }),
+  );
+  const over = (i: number) => store.codeLine !== null && store.codeLine > titleEnd[i]!;
+
   let body: HTMLDivElement | undefined = $state();
-  let more = $state(false);
-  const opts = $derived({ idleMs: Infinity, endSelector: '.bt', fromTop: true, epoch: store.askSeq, done: !store.streaming && store.hasAnswered && !!store.answer, onState: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => (more = s.overflow && !s.atEnd) });
+  let below = $state(false);
+  let scrolled = $state(false);
+  function look() {
+    if (!body) return;
+    below = body.scrollHeight - body.clientHeight - body.scrollTop > 4;
+    scrolled = body.scrollTop > 4;
+  }
+  const more = $derived(store.hasAnswered && (below || (store.short !== null && scrolled) || store.full));
+  const moreLabel = $derived(ot(store.full ? 'overlay.more.less' : store.short === 'code' ? 'overlay.more.code' : store.short ? 'overlay.more.all' : 'overlay.more.ans', lang));
+  function showMore() {
+    if (store.full || store.short) store.full = !store.full;
+    else body?.scrollBy({ top: 120, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  let run = 0;
+  const stop = () => void run++;
+  function keepInView() {
+    const el = body?.querySelector<HTMLElement>('.now, .cur');
+    const root = body?.closest<HTMLElement>('.ov');
+    if (!body || !el || !root) return;
+    const me = ++run;
+    const lines = el.classList.contains('now') ? 3 * (store.fontPx + 6) : 24;
+    const y = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - lines;
+    const from = body.scrollTop;
+    const t0 = performance.now();
+    const h0 = root.getBoundingClientRect().height;
+    const step = (now: number) => {
+      if (me !== run || !body) return;
+      const h = root.getBoundingClientRect().height;
+      const goal = store.panel || h;
+      const shrinking = Math.abs(h - goal) > 0.5;
+      const part = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : shrinking && h0 - goal > 1 ? (h0 - h) / (h0 - goal) : Math.min(1, (now - t0) / 300);
+      body.scrollTop = from + (Math.max(0, y) - from) * Math.min(1, Math.max(0, part));
+      if (shrinking || part < 1) requestAnimationFrame(step);
+      else look();
+    };
+    requestAnimationFrame(step);
+  }
+  $effect(() => {
+    void store.askSeq;
+    stop();
+    if (body) body.scrollTop = 0;
+  });
+  $effect(() => {
+    const at = store.codeLine ?? store.said;
+    const full = store.full;
+    if (at < 0 || (store.codeLine === 0 && !full)) return;
+    void untrack(() => tick().then(keepInView));
+  });
+  $effect(() => {
+    if (!body) return;
+    const ro = new ResizeObserver(look);
+    ro.observe(body);
+    for (const el of body.children) ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   async function copy() {
     try {
       await copyPlainAnswer(store.answer);
       store.markCopied();
     } catch {
-      store.flash(ot('overlay.answer.copyFailed', lang));
+      store.say(ot('overlay.answer.copyFailed', lang), true);
     }
   }
 </script>
 
+{#snippet said(list: Sentence[], end: boolean)}
+  {#each list as s, k (s.i)}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{#each s.parts as p, j (j)}{#if p.cite !== undefined}<button class="cite" type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else}{#each inlineCode(p.text) as c, n (n)}{#if c.code}<code>{c.text}</code>{:else if p.bold}<b>{c.text}</b>{:else}{c.text}{/if}{/each}{/if}{/each}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{/each}
+{/snippet}
+
 <div class="ans" data-blk>
-  <div class="chain" data-blk>
-    {#each labels as l, i (l)}
-      {#if i}<em data-gt>›</em>{/if}
-      <span data-gt class:on={i === idx} class:done={i < idx}>{ot(l, lang)}</span>
-    {/each}
-    {#if more}<button class="more" tabindex="-1" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={() => body?.dispatchEvent(new Event('lowk-jump'))}>{ot('overlay.more.ans', lang)}</button>{/if}
-    <b class="mdl lbl" data-gt data-testid="ans-model">{store.model}</b>
+  <div class="body" role="presentation" bind:this={body} onscroll={look} onwheel={stop} onpointerdown={stop} data-more={below || undefined} data-testid="ans-body">
+    <div class="bt" data-testid="ans-text">
+      {#if store.hasAnswered}
+        {#each blocks as b, i (i)}
+          {#if b.kind === 'code'}
+            <div class="cb" class:steps={store.codeLine !== null}>
+              {#each b.lines as l, k (k)}
+                <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n >= 0 && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n >= 0 && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if store.streaming && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
+              {/each}
+            </div>
+          {:else if b.kind === 'item'}
+            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark}>{@render said(b.sentences, store.streaming && i === lastBlock)}</div>
+          {:else}
+            <div class="p" class:gap={b.gap} class:ok={over(i)}>{@render said(b.sentences, store.streaming && i === lastBlock)}</div>
+          {/if}
+        {/each}
+      {:else if slow}<span class="empty" role="status">{slow}</span>
+      {:else if problem}<span class="why" role="alert" data-testid="ans-problem">{problem.text}</span>
+      {:else if store.phase !== 'idle'}<span class="empty">{ot(store.waiting ? 'overlay.answer.thinking' : 'overlay.answer.empty', lang, { key: store.keys.ask })}</span>
+      {/if}
+    </div>
   </div>
-  <div class="bodywrap">
-    <div class="body" bind:this={body} use:follow={opts} data-more={more || undefined} data-testid="ans-body"><div class="bt" data-gt>
-      {#if store.errorCode === 'my_answer_empty'}
-        <span class="empty" role="status">{et('error.my_answer_empty', lang)}</span>
-      {:else if store.streaming && store.slowSeconds >= 6 && !store.answer}
-        <span class="empty" role="status">{ot('overlay.answer.slow', lang, { seconds: store.slowSeconds })}{#if store.slowSeconds >= 20}<br />{ot('overlay.answer.slowAgain', lang)}{/if}</span>
-      {:else if store.answerError}
-        <span class="err">{ot(errKey, lang)}</span>
-        {#if store.errorCode === 'api_key_missing'}<button class="lnk" onclick={() => source?.openSettings?.()}>{ot('overlay.answer.openSettings', lang)}</button>{/if}
-        {#if generic}<div class="err-row"><button class="answer-action" type="button" data-testid="ans-retry" onclick={() => source?.ask()}>{ot('overlay.answer.retry', lang)}</button>{#if store.errorDetail}<span class="err-detail" data-testid="ans-err-detail">{store.errorDetail.slice(0, 80)}</span>{/if}</div>{/if}
-      {:else if !store.hasAnswered}
-        <span class="empty">{ot('overlay.answer.empty', lang, { key: store.keys.ask })}</span>
-      {:else}
-        {#each parts as p, i (i)}{#if p.cite !== undefined}<button class="cite" type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else if p.bold}<b>{p.text}</b>{:else}{p.text}{/if}{/each}{#if store.streaming}<span class="caret"></span>{/if}
-      {/if}
-    </div>
-      {#if !store.streaming}
-        <div class="message-footer" data-testid="ans-footer">
-          {#if (store.hasAnswered && !store.answerError) || store.cancelled || (store.imagesSent > 0 && !store.answerError)}
-            <div class="answer-actions">
-              {#if store.hasAnswered && !store.answerError}<button class="answer-action" type="button" data-testid="ans-copy" onclick={copy}>{ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)}</button>{/if}
-              {#if store.cancelled}<span class="answer-status" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
-              {#if store.imagesSent > 0 && !store.answerError}<span class="chip held" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
-            </div>
-          {/if}
-          {#if sources.length || store.withheld || noFiles}
-            <div class="srcs" use:hscroll data-testid="ans-srcs">
-              {#if noFiles}<span class="chip held" data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
-              {#each sources as s, i (i)}<button class="chip lbl" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
-              {#if store.withheld}<span class="chip held">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
+  <div class="fo">
     {#if store.streaming}
-      <button class="answer-action cancel" type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
+      <div class="row">
+        <button class="tb" type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
+        {#if slow && store.hasAnswered}<span class="st" role="status">{slow}</span>{/if}
+      </div>
+    {:else if store.hasAnswered}
+      <div class="row" data-testid="ans-footer">
+        <button class="stop" type="button" data-testid="ans-copy" title={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} aria-label={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} onclick={copy}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">{#if store.copied}<path d="M3 8.5l3.5 3.5L13 4.5" />{:else}<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" />{/if}</svg>
+        </button>
+        {#if store.cancelled}<span class="st" role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
+        {#if store.imagesSent > 0}<span class="st" data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
+        {#if sources.length || store.withheld || noFiles}
+          <div class="srcs" use:hscroll data-testid="ans-srcs">
+            {#if noFiles}<span class="st" data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
+            {#each sources as s, i (i)}<button class="chip lbl" type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}>{s.label}</button>{/each}
+            {#if store.withheld}<span class="st">{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}
+          </div>
+        {/if}
+      </div>
+    {:else if problem?.settings || problem?.retry}
+      <div class="row">
+        {#if problem.settings}<button class="tb" type="button" data-testid="open-settings" onclick={() => source?.openSettings?.(problem.settings)}>{ot('overlay.answer.openSettings', lang)}</button>
+        {:else}<button class="tb" type="button" data-testid="ans-retry" onclick={() => source?.ask()}>{ot('overlay.answer.retry', lang)}</button>{/if}
+      </div>
     {/if}
+    {#if more}<button class="tb more" type="button" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={showMore}>{moreLabel}</button>{/if}
   </div>
 </div>

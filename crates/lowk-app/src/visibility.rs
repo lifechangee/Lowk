@@ -1,4 +1,4 @@
-use crate::state::AppState;
+use crate::state::{AppState, Shared};
 use lowk_types::*;
 use std::sync::atomic::Ordering;
 use tauri::Manager;
@@ -49,6 +49,7 @@ pub fn apply(st: &AppState, phase: SessionPhase) {
         }
         Act::Keep => {}
     }
+    sync_binds(st);
     match pill {
         Act::Hide if overlay != Act::Show => {
             if let Some(p) = &stealth.pill {
@@ -92,17 +93,79 @@ pub fn toggle(st: &AppState) -> Result<()> {
         }
         stealth.controller.show()?;
     }
+    sync_binds(st);
     Ok(())
+}
+
+pub fn works_while_hidden(a: ActionId) -> bool {
+    matches!(
+        a,
+        ActionId::ToggleOverlay | ActionId::ToggleRecord | ActionId::MarkMoment
+    )
+}
+
+fn hidden_by_hand(st: &AppState) -> bool {
+    st.overlay_user_hidden.load(Ordering::SeqCst) && toggle_allowed(st.session.state().phase)
+}
+
+pub fn sync_binds(st: &AppState) {
+    let hidden = hidden_by_hand(st);
+    if st.binds_released.swap(hidden, Ordering::SeqCst) != hidden {
+        crate::boot::apply_binds(st);
+    }
+}
+
+pub fn show_to_others(st: &AppState, on: bool, source: &str) -> Result<()> {
+    st.stealth()?.capture.change(on, source, &|v| {
+        st.settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "stealth": { "overlay_capture_visible": v } }),
+            ))
+            .map(|_| ())
+    })
+}
+
+pub fn follow_code(st: &Shared, lines: &[String]) {
+    if lines.is_empty() {
+        st.input.lock().watch_typing(None);
+        *st.code.lock() = None;
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    *st.code.lock() = Some(crate::follow_code::CodeFollower::new(lines));
+    st.input.lock().watch_typing(Some(tx));
+    let st = st.clone();
+    let spawned = std::thread::Builder::new()
+        .name("lowk-follow-code".into())
+        .spawn(move || {
+            for key in rx {
+                let Ok(stealth) = st.stealth() else { continue };
+                if !stealth.guard.is_visible(lowk_stealth::OVERLAY)
+                    || stealth.controller.mode() == OverlayMode::Interactive
+                {
+                    continue;
+                }
+                let moved = st.code.lock().as_mut().and_then(|f| {
+                    let was = f.line();
+                    let now = f.feed(key);
+                    (now != was).then_some(now)
+                });
+                if let Some(line) = moved {
+                    st.emitter
+                        .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(line));
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(%e, "typed code is not followed");
+    }
 }
 
 pub(crate) fn toggle_allowed(phase: SessionPhase) -> bool {
     !matches!(phase, SessionPhase::Idle | SessionPhase::Stopping)
 }
 
-pub fn session_ended(st: &AppState, raise_main: bool) {
-    if raise_main {
-        crate::windows::open_main(&st.app);
-    }
+pub fn session_ended(st: &AppState) {
     st.emitter.broadcast(
         lowk_types::events::SESSION_ENDED,
         serde_json::json!({ "route": "home" }),
@@ -122,6 +185,23 @@ mod tests {
         assert!(toggle_allowed(P::Starting));
         assert!(toggle_allowed(P::Recording));
         assert!(toggle_allowed(P::Paused));
+    }
+
+    #[test]
+    fn a_hidden_overlay_keeps_only_three_hotkeys() {
+        let kept: Vec<ActionId> = default_binds(Os::Macos)
+            .into_iter()
+            .map(|b| b.action)
+            .filter(|a| works_while_hidden(*a))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ActionId::ToggleOverlay,
+                ActionId::ToggleRecord,
+                ActionId::MarkMoment
+            ]
+        );
     }
 
     #[test]

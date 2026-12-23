@@ -138,8 +138,8 @@ fn live_lifecycle_pause_and_errors() {
     assert_eq!(r.session.state().phase, SessionPhase::Idle);
     assert_eq!(r.audio.stops(), 1);
     assert!(!r.audio.is_capturing());
-    assert_eq!(*r.store.finished.lock().unwrap(), 0);
-    assert_eq!(*r.store.discarded.lock().unwrap(), 1);
+    assert_eq!(*r.store.finished.lock().unwrap(), 1);
+    assert_eq!(*r.store.discarded.lock().unwrap(), 0);
 
     use SessionPhase::*;
     assert_eq!(
@@ -318,7 +318,8 @@ fn failed_start_rolls_back_to_idle() {
     assert_eq!(r.session.state().phase, SessionPhase::Idle);
     assert_eq!(phases(&rx), vec![SessionPhase::Starting, SessionPhase::Idle]);
     assert!(!r.audio.is_capturing());
-    assert_eq!(*r.store.finished.lock().unwrap(), 1);
+    assert_eq!(*r.store.finished.lock().unwrap(), 0);
+    assert_eq!(*r.store.discarded.lock().unwrap(), 1);
 }
 
 fn run_demo(r: &Rig) {
@@ -731,7 +732,10 @@ fn a_missing_microphone_is_told_once_and_the_call_goes_on() {
         })
         .collect();
     let rec = SessionPhase::Recording;
-    assert_eq!(got, vec![(rec, true, Some(MicIssue::NotFound)), (rec, true, None)]);
+    assert_eq!(
+        got,
+        vec![(rec, true, Some(MicIssue::NotFound)), (rec, true, None)]
+    );
     assert!(r.audio.push_event(Mic(Some(MicIssue::NoPermission))));
     r.session.stop().unwrap();
     assert_eq!(r.session.state().mic_issue, None);

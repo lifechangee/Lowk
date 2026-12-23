@@ -1,11 +1,13 @@
 use crate::{area, indicator, state::Shared, windows};
-use lowk_types::{AttentionReason, Indicator, SessionPhase};
+use lowk_types::{AttentionReason, Indicator, SessionPhase, StealthStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 #[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
-use tauri::App;
+use tauri::{App, AppHandle, Manager};
 
+const TRAY_ID: &str = "lowk";
 const OPEN_ID: &str = "open-lowk";
 const QUIT_ID: &str = "quit-lowk";
 
@@ -26,6 +28,30 @@ fn tooltip(state: Indicator, ru: bool) -> &'static str {
             false,
         ) => "Lowk: the speech model needs downloading",
         (Indicator::Hidden, _) => "Lowk",
+    }
+}
+
+static OVERLAY_GONE: AtomicBool = AtomicBool::new(false);
+
+fn render(app: &AppHandle, indicator: Indicator) {
+    let (Some(tray), Some(st)) = (app.tray_by_id(TRAY_ID), app.try_state::<Shared>()) else {
+        return;
+    };
+    let ru = area::lang(&st) == "ru";
+    let gone = OVERLAY_GONE.load(Ordering::SeqCst);
+    let text = match (gone, ru) {
+        (true, true) => "Оверлей убран: система не даёт скрыть его от показа экрана",
+        (true, false) => "Overlay removed: the system refuses to hide it from screen sharing",
+        (false, _) => tooltip(indicator, ru),
+    };
+    let _ = tray.set_tooltip(Some(text));
+    let _ = tray.set_visible(gone || indicator != Indicator::Hidden);
+}
+
+pub fn stealth_changed(app: &AppHandle, status: &StealthStatus) {
+    let gone = matches!(status, StealthStatus::Unavailable(_));
+    if OVERLAY_GONE.swap(gone, Ordering::SeqCst) != gone {
+        render(app, indicator::current());
     }
 }
 
@@ -56,7 +82,7 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
     #[cfg(windows)]
     let handle = app.handle().clone();
     let state_for_menu = state.clone();
-    let builder = TrayIconBuilder::with_id("lowk");
+    let builder = TrayIconBuilder::with_id(TRAY_ID);
     #[cfg(target_os = "macos")]
     let builder = builder.icon_templated(icon);
     #[cfg(windows)]
@@ -89,19 +115,9 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
             windows::open_main(&handle);
         }
     });
-    let tray = builder.build(app)?;
-
-    let tray = tray.clone();
-    let state_for_render = state.clone();
-    indicator::subscribe(Box::new(move |indicator| {
-        if indicator == Indicator::Hidden {
-            let _ = tray.set_visible(false);
-        } else {
-            let ru = area::lang(&state_for_render) == "ru";
-            let _ = tray.set_tooltip(Some(tooltip(indicator, ru)));
-            let _ = tray.set_visible(true);
-        }
-    }));
+    builder.build(app)?;
+    let app = app.handle().clone();
+    indicator::subscribe(Box::new(move |indicator| render(&app, indicator)));
     Ok(())
 }
 

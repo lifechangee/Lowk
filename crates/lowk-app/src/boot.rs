@@ -56,7 +56,13 @@ impl EventSink for PhaseWatcher {
                 visibility::apply(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
                 if ended {
-                    visibility::session_ended(&st2, s.auto_stop.is_none());
+                    visibility::follow_code(&st2, &[]);
+                    if st2.stealth().is_ok_and(|s| s.capture.applied()) {
+                        if let Err(e) = visibility::show_to_others(&st2, false, "call ended") {
+                            tracing::warn!(%e, "overlay is still visible to others after the call");
+                        }
+                    }
+                    visibility::session_ended(&st2);
                 }
             });
         }
@@ -188,7 +194,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         main_thread.clone(),
         StealthConfig {
             hide_main: s.stealth.hide_main,
-            overlay_capture_visible: s.stealth.overlay_capture_visible,
+            overlay_capture_visible: false,
             verify_interval_ms: s.stealth.verify_interval_ms,
         },
         Box::new(move |t| tone_emitter.emit(AppEvent::Overlay(OverlayEvent::Tone(t)))),
@@ -275,6 +281,17 @@ pub fn apply_binds(st: &AppState) {
         settings.hold_delay_ms.min(3000) as u64
     ));
     let r = input.set_binds(&binds);
+    if st.binds_released.load(std::sync::atomic::Ordering::SeqCst) {
+        let kept: Vec<_> = binds
+            .iter()
+            .filter(|b| visibility::works_while_hidden(b.action))
+            .cloned()
+            .collect();
+        if let Err(e) = input.set_binds(&kept) {
+            tracing::error!(%e, "hotkeys were not released while the overlay is hidden");
+        }
+        tracing::info!(kept = kept.len(), "overlay hidden: other hotkeys released");
+    }
     drop(input);
     match r {
         Ok(rep) => {
@@ -367,6 +384,12 @@ fn migrate_settings(settings: &lowk_store::FileSettingsStore) {
     if let Some(p) = llm_migration(&settings.get().llm) {
         tracing::info!("migrating the llm models to the current defaults");
         let _ = settings.patch(SettingsPatch(p));
+    }
+    if settings.get().stealth.overlay_capture_visible {
+        tracing::info!("overlay visibility to others ended with the last run");
+        let _ = settings.patch(SettingsPatch(
+            serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
+        ));
     }
 }
 
