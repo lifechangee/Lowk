@@ -121,7 +121,6 @@ pub mod events {
     pub const STT_SEGMENT: &str = "stt://segment";
     pub const STT_ERROR: &str = "stt://error";
     pub const STT_LOADING: &str = "stt://loading";
-    pub const AUDIO_NOTICE: &str = "audio://notice";
     pub const STT_BEHIND: &str = "stt://behind";
     pub const APP_NOTICE: &str = "app://notice";
     pub const QA_MY_ANSWER: &str = "qa://my-answer";

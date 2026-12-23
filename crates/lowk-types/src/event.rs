@@ -19,20 +19,12 @@ pub enum AppEvent {
     SttError(SttError),
     SttLoading(bool),
     EngineProgress(EngineProgress),
-    AudioNotice(AudioNotice),
     SttBehind(SttBehind),
     Notice(ErrorCode),
     Ingest(IngestProgress),
     Index(IndexStatus),
     Summary(SummaryEvent),
     Retx(RetxEvent),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioNotice {
-    TargetLost,
-    TargetRestored,
 }
 
 impl AppEvent {
@@ -59,7 +51,6 @@ impl AppEvent {
             AppEvent::SttError(_) => STT_ERROR,
             AppEvent::SttLoading(_) => STT_LOADING,
             AppEvent::EngineProgress(_) => ENGINE_PROGRESS,
-            AppEvent::AudioNotice(_) => AUDIO_NOTICE,
             AppEvent::SttBehind(_) => STT_BEHIND,
             AppEvent::Notice(_) => APP_NOTICE,
             AppEvent::Ingest(_) => DOC_PROGRESS,

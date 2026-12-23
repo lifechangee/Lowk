@@ -56,7 +56,7 @@ impl EventSink for PhaseWatcher {
                 visibility::apply(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
                 if ended {
-                    visibility::session_ended(&st2);
+                    visibility::session_ended(&st2, s.auto_stop.is_none());
                 }
             });
         }

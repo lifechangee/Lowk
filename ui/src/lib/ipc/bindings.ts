@@ -175,12 +175,12 @@ export type AppEvent = AppEvent_Serialize | AppEvent_Deserialize;
 export type AppEvent_Deserialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Deserialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
 
 export type AppEvent_Serialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Serialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "audio_notice"; data: AudioNotice } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent };
 
 export type AskRequest = {
 	template_id: string,
@@ -201,8 +201,6 @@ export type AudioLevel = {
 	sys: number | null,
 };
 
-export type AudioNotice = "target_lost" | "target_restored";
-
 export type AudioSettings = {
 	default_source?: Target | null,
 	last_source?: Target | null,
@@ -210,7 +208,10 @@ export type AudioSettings = {
 	aec?: AecMode,
 	keep_audio?: boolean,
 	record_mic?: MicMode,
+	stop_after_lost_min?: number,
 };
+
+export type AutoStop = "saved" | "save_failed";
 
 export type BindEvent = BindEvent_Serialize | BindEvent_Deserialize;
 
@@ -953,6 +954,8 @@ export type SessionState = {
 	mic_on?: boolean,
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
+	audio_lost?: boolean,
+	auto_stop?: AutoStop | null,
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;

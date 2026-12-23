@@ -256,6 +256,7 @@ pub struct SessionDeps {
     pub mic_auto: MicAutoCfg,
     pub keep_warm_every: std::time::Duration,
     pub presend_every: std::time::Duration,
+    pub lost_stop_unit: std::time::Duration,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -301,6 +302,7 @@ impl SessionDeps {
             mic_auto: MicAutoCfg::default(),
             keep_warm_every: std::time::Duration::from_secs(10),
             presend_every: std::time::Duration::from_secs(120),
+            lost_stop_unit: std::time::Duration::from_secs(60),
         }
     }
 }

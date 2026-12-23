@@ -18,7 +18,6 @@ export const EVENTS = {
   settingsChanged: 'settings://changed',
   sttError: 'stt://error',
   sttLoading: 'stt://loading',
-  audioNotice: 'audio://notice',
   sttBehind: 'stt://behind',
   appNotice: 'app://notice',
   engineProgress: 'engine://progress',

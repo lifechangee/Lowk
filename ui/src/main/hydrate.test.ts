@@ -21,3 +21,16 @@ describe('Session.hydrate', () => {
     expect(session.folder).toBe('sys:unsorted');
   });
 });
+
+describe('forgotten recording', () => {
+  it('mirrors the lost app while recording and keeps the auto-stop message until the next call', async () => {
+    const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
+    session.sync({ ...running, audio_lost: true });
+    expect(session.audioLost).toBe(true);
+    session.sync({ ...running, phase: 'idle', call: null, audio_lost: false, auto_stop: 'saved' });
+    expect([session.phase, session.audioLost, session.autoStop]).toEqual(['idle', false, 'saved']);
+    session.sync(running);
+    expect(session.autoStop).toBeNull();
+    session.sync({ ...running, phase: 'idle', call: null });
+  });
+});

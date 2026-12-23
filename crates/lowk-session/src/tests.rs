@@ -693,22 +693,116 @@ fn s4_echo_is_not_transcribed_journaled_or_collected_as_my_answer() {
 }
 
 #[test]
-fn s5_target_lost_and_restored_reach_the_bus_as_notices() {
+fn s5_target_lost_and_restored_reach_the_bus_in_the_session_state() {
     let r = rig(|_| {});
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
+    let _ = rx.try_iter().count();
     assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetLost));
     assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetRestored));
-    let got: Vec<AudioNotice> = rx
+    let got: Vec<bool> = rx
         .try_iter()
         .filter_map(|e| match e {
-            AppEvent::AudioNotice(n) => Some(n),
+            AppEvent::Session(s) => Some(s.audio_lost),
             _ => None,
         })
         .collect();
-    assert_eq!(got, vec![AudioNotice::TargetLost, AudioNotice::TargetRestored]);
+    assert_eq!(got, vec![true, false]);
     assert_eq!(r.session.state().phase, SessionPhase::Recording);
     r.session.stop().unwrap();
+}
+
+const LOST_UNIT: Duration = Duration::from_millis(500);
+
+fn lost_rig(minutes: u32) -> Rig {
+    rig(|d| {
+        d.lost_stop_unit = LOST_UNIT;
+        let mut s = d.settings.get();
+        s.audio.stop_after_lost_min = minutes;
+        d.settings = Arc::new(MemSettingsStore::new(s));
+    })
+}
+
+fn lose(r: &Rig) {
+    assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetLost));
+}
+
+fn wait_idle(r: &Rig) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while r.session.state().phase != SessionPhase::Idle {
+        assert!(std::time::Instant::now() < until, "the call was not stopped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_lost_app_and_silence_stop_and_save_the_call_once() {
+    let r = lost_rig(1);
+    r.session.start(opts(false)).unwrap();
+    lose(&r);
+    wait_idle(&r);
+    let st = r.session.state();
+    assert_eq!((st.auto_stop, st.audio_lost), (Some(AutoStop::Saved), false));
+    assert_eq!(*r.store.finished.lock().unwrap(), 1);
+    assert_eq!(r.audio.stops(), 1);
+    assert_eq!(r.session.stop().unwrap_err().code, ErrorCode::SessionIdle);
+
+    r.session.start(opts(false)).unwrap();
+    let st = r.session.state();
+    assert_eq!((st.auto_stop, st.audio_lost), (None, false));
+    lose(&r);
+    r.session.stop().unwrap();
+    assert_eq!(r.session.state().auto_stop, None);
+    r.session.start(opts(false)).unwrap();
+    assert!(!r.session.state().audio_lost);
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn the_returning_app_or_a_zero_setting_keeps_recording() {
+    for (minutes, returns) in [(1, true), (0, false)] {
+        let r = lost_rig(minutes);
+        r.session.start(opts(false)).unwrap();
+        lose(&r);
+        if returns {
+            assert!(r.audio.push_event(lowk_audio::AudioEvent::TargetRestored));
+        }
+        std::thread::sleep(LOST_UNIT * 3);
+        assert_eq!(r.session.state().phase, SessionPhase::Recording, "{minutes}");
+        r.session.stop().unwrap();
+    }
+}
+
+#[test]
+fn speech_on_either_stream_restarts_the_timer() {
+    let r = lost_rig(1);
+    r.session.start(opts(false)).unwrap();
+    lose(&r);
+    for utt in 1..=8 {
+        std::thread::sleep(LOST_UNIT / 5);
+        let stream = if utt % 2 == 0 { Stream::Me } else { Stream::System };
+        let t = now_mono_ns() / 1_000_000_000 + utt * 10;
+        r.session.inject_stt(ev(stream, utt, t, t + 1, "ещё говорим"));
+    }
+    assert_eq!(r.session.state().phase, SessionPhase::Recording);
+    wait_idle(&r);
+    assert_eq!(r.session.state().auto_stop, Some(AutoStop::Saved));
+}
+
+#[test]
+fn a_manual_stop_at_the_same_moment_stops_once() {
+    for early_ms in [0, 30, 60, 90] {
+        let r = lost_rig(1);
+        r.session.start(opts(false)).unwrap();
+        lose(&r);
+        std::thread::sleep(LOST_UNIT - Duration::from_millis(early_ms));
+        if let Err(e) = r.session.stop() {
+            assert!(matches!(e.code, ErrorCode::SessionIdle | ErrorCode::SessionBusy));
+        }
+        wait_idle(&r);
+        assert_eq!(*r.store.finished.lock().unwrap(), 1);
+        assert_eq!(r.audio.stops(), 1);
+    }
 }
 
 #[test]

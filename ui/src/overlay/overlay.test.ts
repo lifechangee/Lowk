@@ -242,6 +242,7 @@ describe('S5 audio notice', () => {
   it('shows a notice only while the app audio is lost, in both languages', () => {
     const hints = readFileSync(new URL('./Hints.svelte', import.meta.url), 'utf8');
     expect(hints).toContain('store.audioLost');
+    expect(hints).toContain("ot('overlay.audioLostAutoStop'");
     for (const l of ['ru', 'en']) {
       expect(readFileSync(new URL(`../lib/i18n/${l}/overlay.ts`, import.meta.url), 'utf8')).toContain("'overlay.audioLost'");
     }

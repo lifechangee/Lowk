@@ -217,6 +217,8 @@ fn events_roundtrip_and_names() {
             mic_on: true,
             mic_mode: MicMode::On,
             mic_auto_unsupported: false,
+            audio_lost: false,
+            auto_stop: None,
         }),
         AppEvent::Llm(LlmEvent::Delta {
             req_id: Ulid::new(),

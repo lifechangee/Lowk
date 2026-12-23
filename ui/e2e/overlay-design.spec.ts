@@ -366,9 +366,10 @@ test('generic error: «Повторить» asks again, the short detail is show
   await expect(page.getByTestId('ans-retry')).toHaveCount(0);
 });
 
-test('audio-lost toast is amber like the badge, not the neutral toast grey', async ({ page }) => {
+test('audio-lost notice is amber like the badge and stays while a toast shows', async ({ page }) => {
   await open(page, 'scenario=assist', 14);
   await page.evaluate(() => ((window as unknown as W).__ovStore.audioLost = true));
+  await page.evaluate('window.__ovStore.toast = "x"');
   const amber = await page.getByTestId('audio-lost').evaluate((e) => getComputedStyle(e).borderTopColor);
   const [r, g, b] = amber.match(/\d+/g)!.map(Number);
   expect(r).toBeGreaterThan(200);

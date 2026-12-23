@@ -47,7 +47,6 @@ export class TauriSource implements OverlaySource {
       });
     add(on<SttEvent>(EVENTS.sttSegment, (e) => store.applyStt(e)));
     add(on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (store.sttLoading = e.loading)));
-    add(on<{ kind: 'target_lost' | 'target_restored' }>(EVENTS.audioNotice, (e) => (store.audioLost = e.kind === 'target_lost')));
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
     add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
     add(on<{ recoverable: boolean }>(EVENTS.sttError, (e) => (store.sttError = { recoverable: e.recoverable })));
@@ -97,12 +96,14 @@ export class TauriSource implements OverlaySource {
     if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
+    store.audioLost = e.audio_lost ?? false;
     store.micOn = e.mic_on ?? true;
     store.micAuto = e.mic_mode === 'auto' && !e.mic_auto_unsupported;
   }
 
   #applySettings(s: Settings): void {
     const store = this.#store!;
+    store.stopAfterLostMin = s.audio?.stop_after_lost_min ?? store.stopAfterLostMin;
     store.transparency = s.overlay?.opacity ?? store.transparency;
     store.fontPx = s.overlay?.font_px ?? store.fontPx;
     store.visibility = s.overlay?.visibility ?? store.visibility;

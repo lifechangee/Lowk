@@ -189,6 +189,8 @@ class Session {
   callId = $state<string | null>(null);
   lines = $state<(LiveLine & { at_s: number })[]>([]);
   sttLoading = $state(false);
+  audioLost = $state(false);
+  autoStop = $state<SessionState['auto_stop']>(null);
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
@@ -213,6 +215,7 @@ class Session {
     this.#pendingStart = null;
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
     this.#mirrorMic(st);
+    this.#mirrorAudio(st);
     this.#begin(st.call, folder ?? SYS_UNSORTED, sourceLabel);
     await library.reload();
   }
@@ -250,6 +253,7 @@ class Session {
   }
   sync(s: SessionState): void {
     this.#mirrorMic(s);
+    this.#mirrorAudio(s);
     if (s.phase === 'recording' && this.phase === 'idle') this.#begin(s.call, SYS_UNSORTED, '');
     else if (s.phase === 'idle' && this.phase === 'recording') {
       const done = this.callId;
@@ -262,6 +266,7 @@ class Session {
   async hydrate(): Promise<void> {
     if (this.phase !== 'idle') return;
     const s = await api.sessionState().catch(() => null);
+    if (s) this.#mirrorAudio(s);
     if (!s || s.phase !== 'recording' || this.phase !== 'idle') return;
     this.sync(s);
     const c = s.call ? library.call(s.call) : undefined;
@@ -274,8 +279,12 @@ class Session {
     await library.reload().catch(() => undefined);
     ui.justFinished = call;
     router.go(hrefs.home);
-    void focusMainWindow();
+    if (!this.autoStop) void focusMainWindow();
     setTimeout(() => { if (ui.justFinished === call) ui.justFinished = null; }, 6000);
+  }
+  #mirrorAudio(s: SessionState): void {
+    this.audioLost = s.audio_lost ?? false;
+    this.autoStop = s.auto_stop ?? null;
   }
   #mirrorMic(s: SessionState): void {
     this.micOn = s.mic_on ?? true;
@@ -298,6 +307,7 @@ class Session {
     if (this.#tick) clearInterval(this.#tick);
     this.phase = 'idle';
     const done = this.callId;
+    this.audioLost = false;
     await api.sessionStop();
     await this.#finished(done);
   }

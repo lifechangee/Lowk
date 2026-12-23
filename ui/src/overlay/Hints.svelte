@@ -19,6 +19,12 @@
       {#if k.shot}<span data-blk><kbd>{k.shot}</kbd><span class="lbl">{ot('overlay.hint.shot', lang)}</span></span>{/if}
     </div>
   {/if}
+  {#if store.audioLost}
+    <div class="lost" role="alert" data-testid="audio-lost" data-blk>
+      {ot('overlay.audioLost', lang)}
+      {#if store.stopAfterLostMin > 0}{ot('overlay.audioLostAutoStop', lang, { n: store.stopAfterLostMin })}{/if}
+    </div>
+  {/if}
   <div class="hints r2">
     {#if store.toast}
       <span class="toast" role="status" data-blk>{store.toast}</span>
@@ -26,8 +32,6 @@
       <span class="toast amber" role="alert" data-testid="stt-dropped" data-blk>{ot('overlay.sttDropped', lang)}</span>
     {:else if store.notice}
       <span class="toast amber" role="alert" data-testid="app-notice" data-blk>{et(`error.${store.notice}` as Parameters<typeof et>[0], lang)}</span>
-    {:else if store.audioLost}
-      <span class="toast amber" role="alert" data-testid="audio-lost" data-blk>{ot('overlay.audioLost', lang)}</span>
     {:else if store.mode === 'moving'}
       <span class="badge" role="status" data-blk>{ot('overlay.move.badge', lang, { key: k.move })}</span>
     {:else if store.holdDegraded}

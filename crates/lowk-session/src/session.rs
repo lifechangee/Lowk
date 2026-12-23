@@ -95,6 +95,7 @@ struct Core {
     stt_errors: Vec<SttError>,
     stt_loading: bool,
     mic_target: Option<Target>,
+    lost_since: Option<Instant>,
 }
 
 struct QaOutcome<'a> {
@@ -117,6 +118,8 @@ impl Core {
                 mic_on: true,
                 mic_mode: MicMode::On,
                 mic_auto_unsupported: false,
+                audio_lost: false,
+                auto_stop: None,
             },
             clock: None,
             transcript: TranscriptBuf::default(),
@@ -151,6 +154,19 @@ impl Core {
             stt_errors: vec![],
             stt_loading: false,
             mic_target: None,
+            lost_since: None,
+        }
+    }
+
+    fn begin_stop(&mut self, out: &mut Out) -> Result<()> {
+        match self.state.phase {
+            SessionPhase::Idle => Err(AppError::new(ErrorCode::SessionIdle)),
+            SessionPhase::Starting | SessionPhase::Stopping => Err(AppError::new(ErrorCode::SessionBusy)),
+            _ => {
+                self.state.audio_lost = false;
+                self.set_phase(SessionPhase::Stopping, out);
+                Ok(())
+            }
         }
     }
 
@@ -491,6 +507,8 @@ impl Session {
                 ..Core::new()
             };
             c.state.demo = o.demo;
+            c.state.audio_lost = false;
+            c.state.auto_stop = None;
             c.state.scenario = o.scenario;
             c.state.call = None;
             let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
@@ -554,6 +572,9 @@ impl Session {
                             return;
                         }
                         std::thread::sleep(Duration::from_millis(100));
+                        if inner.auto_stop_if_due() {
+                            return;
+                        }
                     }
                     if inner.cancel.load(Ordering::SeqCst) {
                         return;
@@ -612,65 +633,11 @@ impl Session {
     pub fn stop(&self) -> Result<()> {
         let inner = &self.inner;
         let t0 = std::time::Instant::now();
-        let ms = |t: std::time::Instant| t.elapsed().as_millis() as u64;
         tracing::info!("call stop: pressed");
         let mut out = Out::default();
-        {
-            let mut c = inner.core();
-            match c.state.phase {
-                SessionPhase::Idle => return Err(AppError::new(ErrorCode::SessionIdle)),
-                SessionPhase::Starting | SessionPhase::Stopping => {
-                    return Err(AppError::new(ErrorCode::SessionBusy))
-                }
-                _ => c.set_phase(SessionPhase::Stopping, &mut out),
-            }
-        }
+        inner.core().begin_stop(&mut out)?;
         inner.flush(out);
-        tracing::info!(
-            ms = ms(t0),
-            "call stop: Stopping announced (the overlay hides now)"
-        );
-
-        inner.cancel.store(true, Ordering::SeqCst);
-        if let Some(f) = inner.presend_cancel.lock().unwrap().as_ref() {
-            f.store(true, Ordering::SeqCst);
-        }
-        inner.teardown(t0);
-        let (demo, threads) = {
-            let mut c = inner.core();
-            (c.demo_thread.take(), std::mem::take(&mut c.threads))
-        };
-        for h in demo.into_iter().chain(threads) {
-            let _ = h.join();
-        }
-        tracing::info!(ms = ms(t0), "call stop: worker threads joined");
-        inner.deps.shots.clear();
-        inner.core().saved_shots.clear();
-
-        let mut out = Out::default();
-        let recorder = {
-            let mut c = inner.core();
-            let o = c.qa.close(CloseReason::SessionEnd);
-            c.absorb_qa(o, &mut out);
-            c.recorder.take()
-        };
-        let res = match recorder {
-            Some(r) => r.finish(),
-            None => Ok(None),
-        };
-        tracing::info!(ms = ms(t0), ok = res.is_ok(), "call stop: call file written");
-        {
-            let mut c = inner.core();
-            if let Ok(m) = &res {
-                c.last_meta = m.clone();
-            }
-            c.state.call = None;
-            c.state.demo = false;
-            c.set_phase(SessionPhase::Idle, &mut out);
-        }
-        inner.flush(out);
-        tracing::info!(ms = ms(t0), "call stop: done (Idle)");
-        res.map(|_| ())
+        inner.finish_stop(t0, false)
     }
 
     pub fn cancel_ask(&self) {
@@ -1079,6 +1046,106 @@ impl Inner {
         }
     }
 
+    fn auto_stop_if_due(self: &Arc<Self>) -> bool {
+        if self.core().lost_since.is_none() {
+            return false;
+        }
+        let minutes = self.deps.settings.get().audio.stop_after_lost_min;
+        if minutes == 0 {
+            return false;
+        }
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            let limit = self.deps.lost_stop_unit * minutes;
+            if !c.lost_since.is_some_and(|t| t.elapsed() >= limit) || c.begin_stop(&mut out).is_err() {
+                return false;
+            }
+        }
+        tracing::info!(minutes, "call stop: the call app is gone and nobody is speaking");
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("lowk-call-auto-stop".into())
+            .spawn(move || {
+                me.flush(out);
+                if let Err(e) = me.finish_stop(Instant::now(), true) {
+                    tracing::error!(?e, "could not save the call after the automatic stop");
+                }
+            })
+            .expect("spawn auto stop");
+        true
+    }
+
+    fn finish_stop(&self, t0: Instant, auto: bool) -> Result<()> {
+        let ms = |t: std::time::Instant| t.elapsed().as_millis() as u64;
+        tracing::info!(
+            ms = ms(t0),
+            "call stop: Stopping announced (the overlay hides now)"
+        );
+
+        self.cancel.store(true, Ordering::SeqCst);
+        if let Some(f) = self.presend_cancel.lock().unwrap().as_ref() {
+            f.store(true, Ordering::SeqCst);
+        }
+        self.teardown(t0);
+        let (demo, threads) = {
+            let mut c = self.core();
+            (c.demo_thread.take(), std::mem::take(&mut c.threads))
+        };
+        for h in demo.into_iter().chain(threads) {
+            let _ = h.join();
+        }
+        tracing::info!(ms = ms(t0), "call stop: worker threads joined");
+        self.deps.shots.clear();
+        self.core().saved_shots.clear();
+
+        let mut out = Out::default();
+        let recorder = {
+            let mut c = self.core();
+            let o = c.qa.close(CloseReason::SessionEnd);
+            c.absorb_qa(o, &mut out);
+            c.recorder.take()
+        };
+        let res = match recorder {
+            Some(r) => r.finish(),
+            None => Ok(None),
+        };
+        tracing::info!(ms = ms(t0), ok = res.is_ok(), "call stop: call file written");
+        {
+            let mut c = self.core();
+            if let Ok(m) = &res {
+                c.last_meta = m.clone();
+            }
+            c.state.call = None;
+            c.state.demo = false;
+            if auto {
+                c.state.auto_stop = Some(if res.is_ok() {
+                    AutoStop::Saved
+                } else {
+                    AutoStop::SaveFailed
+                });
+            }
+            c.set_phase(SessionPhase::Idle, &mut out);
+        }
+        self.flush(out);
+        tracing::info!(ms = ms(t0), "call stop: done (Idle)");
+        res.map(|_| ())
+    }
+
+    fn set_audio_lost(&self, lost: bool) {
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping) {
+                return;
+            }
+            c.lost_since = lost.then(Instant::now);
+            c.state.audio_lost = lost;
+            out.events.push(AppEvent::Session(c.state.clone()));
+        }
+        self.flush(out);
+    }
+
     fn pause_resume(&self, pause: bool) -> Result<()> {
         let mut out = Out::default();
         {
@@ -1284,13 +1351,13 @@ impl Inner {
             AudioEvent::TargetLost => {
                 tracing::warn!("audio target lost and not re-acquired within 3 s");
                 if let Some(i) = weak.upgrade() {
-                    i.bus.emit(AppEvent::AudioNotice(AudioNotice::TargetLost));
+                    i.set_audio_lost(true);
                 }
             }
             AudioEvent::TargetRestored => {
                 tracing::info!("audio target restored");
                 if let Some(i) = weak.upgrade() {
-                    i.bus.emit(AppEvent::AudioNotice(AudioNotice::TargetRestored));
+                    i.set_audio_lost(false);
                 }
             }
             other => tracing::warn!(?other, "audio event"),
@@ -1549,6 +1616,9 @@ impl Inner {
             }
             if c.transcript.apply(&ev, &clock) == Applied::Stale {
                 return;
+            }
+            if c.lost_since.is_some() {
+                c.lost_since = Some(Instant::now());
             }
             out.events.push(AppEvent::Stt(ev.clone()));
             let qa = c.qa.on_stt(&ev);
