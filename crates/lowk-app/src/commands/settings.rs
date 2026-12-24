@@ -121,7 +121,8 @@ pub fn relaunch(app: &tauri::AppHandle) {
             let _ = lowk_platform::process::command("/bin/sh")
                 .arg("-c")
                 .arg(format!(
-                    "sleep 1; /usr/bin/open -n '{}'",
+                    "while /bin/kill -0 {} 2>/dev/null; do sleep 0.1; done; /usr/bin/open -n '{}'",
+                    std::process::id(),
                     bundle.display().to_string().replace('\'', "")
                 ))
                 .spawn();
@@ -129,7 +130,7 @@ pub fn relaunch(app: &tauri::AppHandle) {
             return;
         }
     }
-    app.restart();
+    app.request_restart();
 }
 
 #[cfg(any(windows, test))]
