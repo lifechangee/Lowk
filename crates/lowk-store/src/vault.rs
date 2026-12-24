@@ -120,6 +120,12 @@ fn mtime_ns(m: &fs::Metadata) -> u128 {
         .unwrap_or(0)
 }
 
+fn stand_in_id(dir_name: &str) -> Ulid {
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&blake3::hash(dir_name.as_bytes()).as_bytes()[..16]);
+    Ulid::from_parts(0, u128::from_be_bytes(b))
+}
+
 fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -329,10 +335,8 @@ impl VaultInner {
             let (fref, doc, hash) = if name == UNSORTED_DIR {
                 (FolderRef::Unsorted, None, String::new())
             } else {
-                match self.load_or_adopt_folder(&dir, &name)? {
-                    Some((id, doc, hash)) => (FolderRef::User(id), Some(doc), hash),
-                    None => continue,
-                }
+                let (id, doc, hash) = self.load_or_adopt_folder(&dir, &name)?;
+                (FolderRef::User(id), doc, hash)
             };
             if let FolderRef::User(id) = &fref {
                 if !seen.insert(*id) {
@@ -373,11 +377,13 @@ impl VaultInner {
         Ok(sc)
     }
 
-    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<Option<(Ulid, FolderDoc, String)>> {
+    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<(Ulid, Option<FolderDoc>, String)> {
         let f = dir.join(FOLDER_FILE);
-        let (mut doc, existing) = match fs::read_to_string(&f) {
-            Ok(t) => (folder_codec::parse(&t), true),
-            Err(_) => (FolderDoc::new("", name), false),
+        let hash = || hash_bytes(&fs::read(&f).unwrap_or_default());
+        let mut doc = match fs::read_to_string(&f) {
+            Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FolderDoc::new("", name),
+            _ => return Ok((stand_in_id(name), None, hash())),
         };
         let id = match doc.id.parse::<Ulid>() {
             Ok(id) => id,
@@ -387,13 +393,11 @@ impl VaultInner {
                 if doc.title.is_empty() {
                     doc.title = name.to_string();
                 }
-                let _ = existing;
                 atomic_write(&f, folder_codec::render(&doc).as_bytes())?;
                 id
             }
         };
-        let hash = hash_bytes(&fs::read(&f).unwrap_or_default());
-        Ok(Some((id, doc, hash)))
+        Ok((id, Some(doc), hash()))
     }
 
     pub(crate) fn resync(&self) -> Result<()> {
@@ -515,9 +519,12 @@ impl VaultInner {
                     d.retx,
                 ),
                 None => (
-                    "Unsorted".into(),
+                    match f.fref {
+                        FolderRef::Unsorted => "Unsorted".into(),
+                        _ => f.dir.clone(),
+                    },
                     vec![],
-                    true,
+                    f.fref == FolderRef::Unsorted,
                     None,
                     MicPreset::Inherit,
                     RetxPreset::Inherit,
@@ -915,7 +922,10 @@ impl VaultInner {
                     ));
                 }
             }
-            let t = fo.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
+            let t = fo
+                .doc
+                .as_ref()
+                .map_or_else(|| fo.dir.clone(), |d| d.title.clone());
             (
                 ItemKind::Folder,
                 t,
