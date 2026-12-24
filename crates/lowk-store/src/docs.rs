@@ -1,6 +1,6 @@
 use crate::doc_codec::{self, estimate_tokens, DocFm};
 use crate::util::*;
-use crate::vault::{FileRec, ItemKind, TrashItem, VaultInner, FOLDER_FILE};
+use crate::vault::{user_id, FileRec, ItemKind, TrashItem, VaultInner, FOLDER_FILE};
 use crate::{fm, folder_codec};
 use lowk_types::*;
 use sha2::{Digest, Sha256};
@@ -612,6 +612,7 @@ impl VaultInner {
             orig_path: rec.rel.clone(),
             deleted_at: now(),
             names,
+            folder: user_id(&rec.folder),
         };
         let json = serde_json::to_vec_pretty(&item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
         atomic_write(&self.trash_root().join(format!("{}.trash.json", rec.id)), &json)?;
@@ -623,9 +624,7 @@ impl VaultInner {
     pub(crate) fn restore_doc_locked(&self, item: &TrashItem) -> Result<()> {
         let tdir = self.trash_root().join(item.id.to_string());
         let md_name = &item.names[0];
-        let orig = self.root.join(&item.orig_path);
-        let parent = orig.parent().unwrap_or(&self.root).to_path_buf();
-        fs::create_dir_all(&parent)?;
+        let parent = self.restore_dir(item)?;
         let old_stem = stem_of(md_name);
         let md_in_trash = tdir.join(md_name);
         let text = fs::read_to_string(&md_in_trash)?;

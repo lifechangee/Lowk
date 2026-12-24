@@ -91,3 +91,134 @@ fn a_folder_without_a_card_still_gets_one() {
     assert!(meta(&v, "Mine").allow_cloud);
     assert!(d.path().join("Mine/_folder.md").is_file());
 }
+
+fn local_folder(v: &Vault, title: &str) -> FolderRef {
+    v.create_folder(NewFolder {
+        title: title.into(),
+        allow_cloud: false,
+        instructions: String::new(),
+    })
+    .unwrap()
+    .id
+}
+
+fn call_in(v: &Vault, folder: FolderRef) -> Ulid {
+    let clock = SessionClock {
+        t0_mono: 0,
+        t0_wall_ms: 0,
+    };
+    let call = NewCall {
+        title: "Invented".into(),
+        folder,
+        started: "2026-10-19T10:30:12+03:00".into(),
+        sources: CallSources {
+            me: None,
+            system: None,
+        },
+        stt_engine: None,
+        languages: vec![],
+        speaker_me: "Me".into(),
+        speaker_system: "Them".into(),
+        clock: None,
+    };
+    let w = v.begin_call_with_clock(call, clock).unwrap();
+    w.finish_at("2026-10-19T10:31:12+03:00".into()).unwrap().id
+}
+
+fn doc_in(v: &Vault, folder: FolderRef) -> Ulid {
+    let src = tempfile::tempdir().unwrap();
+    let file = src.path().join("notes.txt");
+    fs::write(&file, "invented").unwrap();
+    v.add_doc(&NewDocument {
+        source_path: file.to_string_lossy().into_owned(),
+        folder,
+        title: None,
+        pin: false,
+        on_duplicate: DupAction::Reject,
+    })
+    .unwrap()
+    .id
+}
+
+fn folder_of(v: &Vault, call: Ulid) -> FolderMeta {
+    let folder = v.read_call(&call).unwrap().meta.folder;
+    v.folders().unwrap().into_iter().find(|f| f.id == folder).unwrap()
+}
+
+fn forget_folder_of(v: &Vault, item: Ulid) {
+    let record = v.root().join(format!(".lowk/trash/{item}.trash.json"));
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("folder");
+    fs::write(record, serde_json::to_vec(&json).unwrap()).unwrap();
+}
+
+#[test]
+fn restoring_into_a_vanished_folder_stays_local_only() {
+    for old_record in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let secret = local_folder(&v, "Secret");
+        let (a, b, doc) = (
+            call_in(&v, secret.clone()),
+            call_in(&v, secret.clone()),
+            doc_in(&v, secret.clone()),
+        );
+        for id in [a, b, doc] {
+            v.delete(&id).unwrap();
+            if old_record {
+                forget_folder_of(&v, id);
+            }
+        }
+        fs::remove_dir_all(d.path().join("Secret")).unwrap();
+        for id in [a, b, doc] {
+            v.restore(&id).unwrap();
+        }
+        assert!(!folder_of(&v, a).allow_cloud, "old record: {old_record}");
+        assert_eq!(folder_of(&v, a).id, folder_of(&v, b).id);
+        assert_eq!(v.get_doc(&doc).unwrap().folder, folder_of(&v, a).id);
+    }
+}
+
+#[test]
+fn a_new_folder_with_the_old_name_does_not_receive_local_only_items() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let secret = local_folder(&v, "Secret");
+    let call = call_in(&v, secret.clone());
+    v.delete(&call).unwrap();
+    fs::remove_dir_all(d.path().join("Secret")).unwrap();
+    v.create_folder(NewFolder {
+        title: "Secret".into(),
+        allow_cloud: true,
+        instructions: String::new(),
+    })
+    .unwrap();
+    v.restore(&call).unwrap();
+    assert!(!folder_of(&v, call).allow_cloud);
+}
+
+#[test]
+fn restoring_follows_a_renamed_folder_and_old_records_keep_their_place() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let secret = local_folder(&v, "Secret");
+    let FolderRef::User(fid) = secret.clone() else {
+        panic!()
+    };
+    let call = call_in(&v, secret.clone());
+    v.delete(&call).unwrap();
+    v.update_folder(
+        &fid,
+        FolderPatch {
+            title: Some("Renamed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    v.restore(&call).unwrap();
+    assert_eq!(folder_of(&v, call).id, secret);
+    v.delete(&call).unwrap();
+    forget_folder_of(&v, call);
+    v.restore(&call).unwrap();
+    assert_eq!(folder_of(&v, call).id, secret);
+}

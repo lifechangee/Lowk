@@ -33,6 +33,8 @@ pub struct TrashItem {
     pub orig_path: String,
     pub deleted_at: String,
     pub names: Vec<String>,
+    #[serde(default)]
+    pub folder: Option<Ulid>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,6 +120,13 @@ fn mtime_ns(m: &fs::Metadata) -> u128 {
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0)
+}
+
+pub(crate) fn user_id(folder: &FolderRef) -> Option<Ulid> {
+    match folder {
+        FolderRef::User(id) => Some(*id),
+        _ => None,
+    }
 }
 
 fn stand_in_id(dir_name: &str) -> Ulid {
@@ -881,6 +890,7 @@ impl VaultInner {
             };
         }
         let tdir = self.trash_root().join(id.to_string());
+        let mut folder = None;
         let (kind, title, orig, names, moves): (
             ItemKind,
             String,
@@ -891,6 +901,7 @@ impl VaultInner {
             if f.deleted {
                 return Ok(());
             }
+            folder = user_id(&f.folder);
             let src = self.root.join(&f.rel);
             let stem = src
                 .file_stem()
@@ -947,6 +958,7 @@ impl VaultInner {
             orig_path: orig,
             deleted_at: fmt_rfc3339(::time::OffsetDateTime::now_utc()),
             names,
+            folder,
         };
         let json = serde_json::to_vec_pretty(&item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
         atomic_write(&self.trash_root().join(format!("{id}.trash.json")), &json)?;
@@ -1038,15 +1050,13 @@ impl VaultInner {
             return self.restore_doc_locked(&item);
         }
         let tdir = self.trash_root().join(id.to_string());
-        let orig = self.root.join(&item.orig_path);
-        let parent = orig.parent().unwrap_or(&self.root).to_path_buf();
-        fs::create_dir_all(&parent)?;
         match item.kind {
             ItemKind::Folder => {
-                let dst = unique_path(&parent, &item.names[0], "");
+                let dst = unique_path(&self.root, &item.names[0], "");
                 fs::rename(tdir.join(&item.names[0]), dst)?;
             }
             _ => {
+                let parent = self.restore_dir(&item)?;
                 let md_name = &item.names[0];
                 let stem = md_name.strip_suffix(".md").unwrap_or(md_name);
                 let dst = unique_path(&parent, stem, "md");
@@ -1069,6 +1079,47 @@ impl VaultInner {
         let _ = fs::remove_dir_all(&tdir);
         fs::remove_file(self.trash_root().join(format!("{id}.trash.json")))?;
         self.resync()
+    }
+
+    pub(crate) fn restore_dir(&self, item: &TrashItem) -> Result<PathBuf> {
+        let mut rel = Path::new(&item.orig_path).components();
+        let orig = rel
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .ok_or_else(|| err(ErrorCode::FormatInvalid, "trash record has no path"))?;
+        let dir = self
+            .root
+            .join(self.restore_home(item.folder, &orig)?)
+            .join(rel.as_path().parent().unwrap_or(Path::new("")));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn restore_home(&self, folder: Option<Ulid>, orig: &str) -> Result<String> {
+        let folders = self.scan()?.folders;
+        if let Some(f) = folder.and_then(|id| folders.iter().find(|f| f.fref == FolderRef::User(id))) {
+            return Ok(f.dir.clone());
+        }
+        if orig == UNSORTED_DIR || (folder.is_none() && self.root.join(orig).is_dir()) {
+            return Ok(orig.into());
+        }
+        let mut name = orig.to_string();
+        let mut n = 1;
+        loop {
+            match folders.iter().find(|f| f.dir == name) {
+                Some(f) if f.doc.as_ref().is_none_or(|d| !d.allow_cloud) => return Ok(name),
+                None if !self.root.join(&name).exists() => break,
+                _ => {}
+            }
+            n += 1;
+            name = format!("{orig} ({n})");
+        }
+        let mut card = FolderDoc::new(&Ulid::new().to_string(), &name);
+        card.allow_cloud = false;
+        let dir = self.root.join(&name);
+        fs::create_dir_all(dir.join(CALLS_SUBDIR))?;
+        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&card).as_bytes())?;
+        Ok(name)
     }
 
     pub fn empty_trash(&self) -> Result<usize> {
