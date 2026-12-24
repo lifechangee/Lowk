@@ -11,6 +11,7 @@ const WINDOW: usize = 5;
 const BEHIND: usize = 4;
 const AHEAD_PENALTY: f64 = 0.02;
 const MAX_FRAGMENT: usize = 60;
+const MAX_TYPED: usize = 240;
 
 struct Line {
     raw: String,
@@ -152,6 +153,13 @@ impl CodeFollower {
         self.tabbed = false;
     }
 
+    fn push(&mut self, c: Option<char>) {
+        self.frag.push(c);
+        if self.frag.len() > MAX_TYPED {
+            self.frag.remove(0);
+        }
+    }
+
     fn joined(&self) -> Frag {
         let mut all = self.old.clone();
         all.push(None);
@@ -239,9 +247,11 @@ impl CodeFollower {
     pub fn feed(&mut self, t: Typed) -> usize {
         match t {
             Typed::Char(c) => {
-                self.text.push(c);
+                if self.text.len() + c.len_utf8() <= MAX_TYPED {
+                    self.text.push(c);
+                }
                 if let Some(c) = normal(c) {
-                    self.frag.push(Some(c));
+                    self.push(Some(c));
                     self.jump();
                 }
             }
@@ -257,7 +267,7 @@ impl CodeFollower {
                 self.text.clear();
             }
             Typed::Tab | Typed::Paste => {
-                self.frag.push(None);
+                self.push(None);
                 self.tabbed = true;
                 self.inserted = true;
             }
@@ -447,5 +457,20 @@ mod tests {
         assert_eq!(t.reconcile(on, |_| Err(denied.clone())).err(), Some(denied));
         assert!(t.follower().is_none());
         assert!(t.reconcile(on, |_| panic!("asked again")).unwrap().is_none());
+    }
+
+    #[test]
+    fn endless_typing_does_not_grow_the_buffers() {
+        let mut f = follower();
+        for _ in 0..2_000 {
+            f.feed(Typed::Char('x'));
+            f.feed(Typed::Paste);
+        }
+        assert!(
+            f.frag.len() <= MAX_TYPED && f.text.len() <= MAX_TYPED,
+            "{} {}",
+            f.frag.len(),
+            f.text.len()
+        );
     }
 }

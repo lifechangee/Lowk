@@ -14,33 +14,14 @@ pub enum Typed {
     Click,
 }
 
-const PLAIN: &[(&str, char, char)] = &[
-    ("Digit1", '1', '!'),
-    ("Digit2", '2', '@'),
-    ("Digit3", '3', '#'),
-    ("Digit4", '4', '$'),
-    ("Digit5", '5', '%'),
-    ("Digit6", '6', '^'),
-    ("Digit7", '7', '&'),
-    ("Digit8", '8', '*'),
-    ("Digit9", '9', '('),
-    ("Digit0", '0', ')'),
-    ("Minus", '-', '_'),
-    ("Equal", '=', '+'),
-    ("BracketLeft", '[', '{'),
-    ("BracketRight", ']', '}'),
-    ("Backslash", '\\', '|'),
-    ("Semicolon", ';', ':'),
-    ("Quote", '\'', '"'),
-    ("Comma", ',', '<'),
-    ("Period", '.', '>'),
-    ("Slash", '/', '?'),
-    ("Backquote", '`', '~'),
-    ("Space", ' ', ' '),
-];
-
 fn printable(c: char) -> bool {
     !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn layout_text(n: i32, buf: &[u16]) -> Option<char> {
+    let len = usize::try_from(n).ok()?;
+    char::decode_utf16(buf.iter().copied().take(len)).next()?.ok()
 }
 
 pub(crate) fn typed(raw: Raw, mods: Mods, text: impl FnOnce() -> Option<char>) -> Option<Typed> {
@@ -70,16 +51,7 @@ pub(crate) fn typed(raw: Raw, mods: Mods, text: impl FnOnce() -> Option<char>) -
         "Tab" => Some(Typed::Tab),
         "ArrowUp" | "ArrowDown" => Some(Typed::Vertical),
         _ if mods.alt && cfg!(windows) => None,
-        _ if text.is_some() => text.map(Typed::Char),
-        _ if mods.alt => None,
-        _ => match code.strip_prefix("Key").and_then(|k| k.chars().next()) {
-            Some(c) if mods.shift => Some(Typed::Char(c)),
-            Some(c) => Some(Typed::Char(c.to_ascii_lowercase())),
-            None => PLAIN
-                .iter()
-                .find(|(k, ..)| *k == code)
-                .map(|&(_, plain, shifted)| Typed::Char(if mods.shift { shifted } else { plain })),
-        },
+        _ => text.map(Typed::Char),
     }
 }
 
@@ -92,10 +64,6 @@ mod tests {
         ..Mods::NONE
     };
 
-    fn press(code: &'static str, mods: Mods) -> Option<Typed> {
-        press_text(code, mods, None)
-    }
-
     fn press_text(code: &'static str, mods: Mods, text: Option<char>) -> Option<Typed> {
         let raw = Raw::Key {
             code,
@@ -107,9 +75,9 @@ mod tests {
 
     #[test]
     fn keys_become_characters_and_editing_steps() {
-        assert_eq!(press("KeyA", Mods::NONE), Some(Typed::Char('a')));
-        assert_eq!(press("KeyA", SHIFT), Some(Typed::Char('A')));
-        assert_eq!(press("Digit9", SHIFT), Some(Typed::Char('(')));
+        let press = |code, mods| press_text(code, mods, None);
+        assert_eq!(press_text("KeyA", Mods::NONE, Some('a')), Some(Typed::Char('a')));
+        assert_eq!(press_text("Digit9", SHIFT, Some('(')), Some(Typed::Char('(')));
         assert_eq!(press("Backspace", Mods::ALT), Some(Typed::WordBack));
         assert_eq!(press("KeyV", Mods::META), Some(Typed::Paste));
         assert_eq!(press("KeyS", Mods::CTRL), None, "a shortcut types nothing");
@@ -140,6 +108,19 @@ mod tests {
         assert_eq!(press_text("KeyV", Mods::META, Some('k')), None, "Dvorak");
         assert_eq!(press_text("KeyV", Mods::META, Some('м')), Some(Typed::Paste));
         assert_eq!(press_text("KeyS", Mods::META, Some('s')), None);
+    }
+
+    #[test]
+    fn a_key_the_system_gives_no_character_for_types_nothing() {
+        assert_eq!(press_text("KeyA", Mods::NONE, None), None);
+        assert_eq!(press_text("Digit9", SHIFT, None), None);
+    }
+
+    #[test]
+    fn a_dead_key_types_nothing() {
+        assert_eq!(layout_text(-1, &[0x00b4]), None);
+        assert_eq!(layout_text(0, &[0, 0]), None);
+        assert_eq!(layout_text(1, &[0x0061]), Some('a'));
     }
 
     #[cfg(not(windows))]

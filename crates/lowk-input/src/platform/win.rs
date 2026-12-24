@@ -5,6 +5,7 @@ use super::{
 use crate::engine::Engine;
 use crate::keys::{from_win_vk, to_win_vk};
 use crate::matcher::Raw;
+use crate::typing::layout_text;
 use lowk_types::{Mods, MouseBtn};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer,
     PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
     KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN,
-    WM_XBUTTONUP,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER,
+    WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
 const LLKHF_INJECTED: u32 = 0x10;
@@ -306,8 +307,7 @@ fn layout_char(vk: u16, scan: u32, mods: Mods) -> Option<char> {
             Some(layout),
         )
     };
-    let len = if n < 0 { 1 } else { n as usize };
-    char::decode_utf16(buf.into_iter().take(len)).next()?.ok()
+    layout_text(n, &buf)
 }
 
 fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
@@ -377,6 +377,13 @@ fn on_mouse(msg: u32, ms: &MSLLHOOKSTRUCT) -> bool {
         return false;
     }
     let (button, down) = match msg {
+        WM_LBUTTONDOWN => {
+            let engine = STATE.lock().unwrap_or_else(|e| e.into_inner()).engine.clone();
+            if let Some(engine) = engine {
+                engine.click();
+            }
+            return false;
+        }
         WM_MBUTTONDOWN => (MouseBtn::Middle, true),
         WM_MBUTTONUP => (MouseBtn::Middle, false),
         WM_XBUTTONDOWN | WM_XBUTTONUP => {
