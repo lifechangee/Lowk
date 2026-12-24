@@ -110,6 +110,7 @@ fn link(vendor: Vendor, url: String) -> Link {
         backoff: ms(20),
         backoff_cap: ms(200),
         healthy: ms(5000),
+        write: ms(500),
         ..Link::new(vendor, Stream::Me, vec![], "k".into())
     }
 }
@@ -165,12 +166,11 @@ fn a_silent_soniox_stream_is_kept_open() {
         }
     });
     let mut rig = start(link(Vendor::Soniox, url));
-    std::thread::sleep(ms(1500));
+    wait_until("keepalives past the server's idle limit", || {
+        got.lock().unwrap().len() >= 15
+    });
+    assert_eq!(got.lock().unwrap()[14], r#"{"type":"keepalive"}"#);
     assert_eq!(rig.sink.recoverable(), Vec::<bool>::new());
-    assert!(got
-        .lock()
-        .unwrap()
-        .contains(&r#"{"type":"keepalive"}"#.to_string()));
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert!(rig.stop(ms(3000)));
 }
@@ -186,7 +186,7 @@ fn a_request_timeout_is_not_fatal() {
         drain(ws);
     });
     let mut rig = start(link(Vendor::Soniox, url));
-    std::thread::sleep(ms(2000));
+    wait_until("text after the timeout", || !rig.sink.texts().is_empty());
     assert_eq!(rig.sink.recoverable(), vec![true]);
     assert_eq!(rig.sink.texts(), vec!["back"]);
     assert!(rig.stop(ms(3000)));
@@ -204,7 +204,8 @@ fn authorisation_and_payment_errors_are_fatal() {
             fail(ws, code, kind);
         });
         let mut rig = start(link(Vendor::Soniox, url));
-        std::thread::sleep(ms(1500));
+        wait_until("the error", || !rig.sink.recoverable().is_empty());
+        std::thread::sleep(ms(300));
         assert_eq!(rig.sink.recoverable(), vec![false], "{code}");
         assert_eq!(connections.load(Ordering::SeqCst), 1, "{code}");
         assert!(rig.stop(ms(1000)));
@@ -218,7 +219,8 @@ fn a_key_refused_at_the_handshake_is_fatal() {
         let _ = c.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
     });
     let mut rig = start(link(Vendor::Deepgram, url));
-    std::thread::sleep(ms(2500));
+    wait_until("the error", || !rig.sink.recoverable().is_empty());
+    std::thread::sleep(ms(300));
     assert_eq!(rig.sink.recoverable(), vec![false]);
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert!(rig.stop(ms(1000)));
@@ -302,7 +304,7 @@ fn audio_over_a_gap_is_kept_up_to_a_limit_and_the_rest_counted() {
 fn a_busy_server_is_retried_less_and_less_often() {
     let times = Arc::new(Mutex::new(Vec::new()));
     let (seen, t0) = (times.clone(), Instant::now());
-    let (url, connections) = mock(move |_, mut ws| {
+    let (url, _) = mock(move |_, mut ws| {
         seen.lock().unwrap().push(t0.elapsed().as_millis());
         let _ = ws.read();
         fail(ws, 503, "service_unavailable");
@@ -312,7 +314,7 @@ fn a_busy_server_is_retried_less_and_less_often() {
         backoff_cap: ms(10_000),
         ..link(Vendor::Soniox, url)
     });
-    wait_until("five attempts", || connections.load(Ordering::SeqCst) >= 5);
+    wait_until("five attempts", || times.lock().unwrap().len() >= 5);
     let t = times.lock().unwrap().clone();
     assert!(t[4] - t[0] >= 1500, "attempts at {t:?}");
     assert_eq!(rig.sink.recoverable(), vec![true]);
@@ -364,4 +366,51 @@ fn timestamps_follow_capture_time_over_a_pause() {
     assert_eq!(at, vec![(500, 1000), (10_200, 10_500)]);
     assert!(rig.stop(ms(3000)));
     assert_eq!(samples.load(Ordering::SeqCst), 32_000);
+}
+
+#[test]
+fn a_peer_that_stops_reading_does_not_hang_stop() {
+    let (url, _) = mock(|i, mut ws| {
+        if i == 0 {
+            say(
+                &mut ws,
+                json!({"tokens": [{"text": "half", "start_ms": 0, "end_ms": 100, "is_final": false}]}),
+            );
+        }
+        std::thread::sleep(ms(60_000));
+    });
+    let mut rig = start(Link {
+        gap_samples: usize::MAX,
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("the partial", || !rig.sink.texts().is_empty());
+    for i in 0..40 {
+        rig.audio(i * 25_000, 400_000);
+    }
+    std::thread::sleep(ms(500));
+    assert!(rig.stop(ms(10_000)), "stop hangs");
+    let events = rig.sink.events.lock().unwrap();
+    let kept = events.iter().filter(|e| e.kind == SttKind::Final);
+    assert_eq!(kept.map(|e| e.text.as_str()).collect::<Vec<_>>(), ["half"]);
+}
+
+#[test]
+fn stop_does_not_send_a_long_backlog_to_a_slow_peer_to_the_end() {
+    let (url, _) = mock(|_, mut ws| {
+        say(&mut ws, words("here", 0, 100));
+        while ws.read().is_ok() {
+            std::thread::sleep(ms(150));
+        }
+    });
+    let mut rig = start(Link {
+        gap_samples: usize::MAX,
+        drain: ms(500),
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("the text", || !rig.sink.texts().is_empty());
+    for i in 0..60 {
+        rig.audio(i * 25_000, 400_000);
+    }
+    assert!(rig.stop(ms(4_000)), "stop waits for the whole backlog");
+    assert!(rig.stats.dropped_frames.load(Ordering::Relaxed) > 0);
 }

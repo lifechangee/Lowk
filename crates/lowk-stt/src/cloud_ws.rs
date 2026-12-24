@@ -20,6 +20,8 @@ const BACKOFF: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(10);
 const HEALTHY: Duration = Duration::from_secs(10);
 const GAP_SAMPLES: usize = 30 * 16_000;
+const DRAIN: Duration = Duration::from_secs(6);
+const WRITE: Duration = Duration::from_secs(5);
 const MESSAGE_SAMPLES: usize = 16_000;
 
 struct Link {
@@ -33,6 +35,8 @@ struct Link {
     backoff_cap: Duration,
     healthy: Duration,
     gap_samples: usize,
+    drain: Duration,
+    write: Duration,
 }
 
 impl Link {
@@ -51,6 +55,8 @@ impl Link {
             backoff_cap: BACKOFF_CAP,
             healthy: HEALTHY,
             gap_samples: GAP_SAMPLES,
+            drain: DRAIN,
+            write: WRITE,
         }
     }
 }
@@ -132,7 +138,7 @@ fn handshake_failure<R: tungstenite::handshake::HandshakeRole>(e: tungstenite::H
     }
 }
 
-fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, Failure> {
+fn connect(url: &str, auth: Option<(&str, String)>, write: Duration) -> std::result::Result<Ws, Failure> {
     let mut req = url.into_client_request()?;
     if let Some((k, v)) = auth {
         req.headers_mut().insert(
@@ -148,6 +154,7 @@ fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, F
     )?;
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
+    tcp.set_write_timeout(Some(write))?;
     let (mut ws, _) = tungstenite::client_tls_with_config(
         req,
         tcp,
@@ -199,12 +206,16 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
     } = link;
     let mut ws = match vendor {
         Vendor::Soniox => {
-            let mut ws = connect(&link.url, None)?;
+            let mut ws = connect(&link.url, None, link.write)?;
             let cfg = soniox_config(key, langs);
             ws.send(Message::text(cfg.to_string()))?;
             ws
         }
-        Vendor::Deepgram => connect(&link.url, Some(("Authorization", format!("Token {key}"))))?,
+        Vendor::Deepgram => connect(
+            &link.url,
+            Some(("Authorization", format!("Token {key}"))),
+            link.write,
+        )?,
     };
     set_timeout(&mut ws, Some(POLL));
     Ok(Conn {
@@ -296,10 +307,12 @@ impl Queue {
         }
     }
 
-    fn abandon(&self, stats: &StreamStats) {
+    fn abandon(&mut self, stats: &StreamStats) {
         stats
             .dropped_frames
             .fetch_add(self.frames.len() as u64, Ordering::Relaxed);
+        self.frames.clear();
+        self.samples = 0;
     }
 }
 
@@ -351,6 +364,7 @@ fn serve(
     stats: &StreamStats,
 ) -> Ended {
     let mut failure = None;
+    let mut deadline = None;
     loop {
         let wait = if feed.queue.frames.is_empty() {
             POLL
@@ -358,10 +372,13 @@ fn serve(
             Duration::ZERO
         };
         feed.take(wait, link.gap_samples, stats);
+        if feed.stop && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + link.drain) {
+            feed.queue.abandon(stats);
+        }
         if !feed.queue.frames.is_empty() {
             let (frames, bytes) = feed.queue.message();
             if let Err(e) = conn.ws.send(Message::binary(bytes)) {
-                return Ended::Lost(Some(e.into()));
+                return lost(conn, sink, stats, e);
             }
             feed.queue.sent(frames, &mut conn.parser);
             conn.last_tx = Instant::now();
@@ -374,7 +391,7 @@ fn serve(
                 Vendor::Deepgram => json!({"type":"Finalize"}),
             };
             if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
-                return Ended::Lost(Some(e.into()));
+                return lost(conn, sink, stats, e);
             }
         } else if conn.last_tx.elapsed() > link.keepalive {
             let m = match link.vendor {
@@ -382,7 +399,7 @@ fn serve(
                 Vendor::Deepgram => json!({"type":"KeepAlive"}),
             };
             if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
-                return Ended::Lost(Some(e.into()));
+                return lost(conn, sink, stats, e);
             }
             conn.last_tx = Instant::now();
         }
@@ -390,6 +407,12 @@ fn serve(
             return Ended::Lost(failure);
         }
     }
+}
+
+fn lost(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, e: tungstenite::Error) -> Ended {
+    let mut said = None;
+    pump(conn, sink, stats, &mut said);
+    Ended::Lost(said.filter(|f| f.fatal).or_else(|| Some(e.into())))
 }
 
 fn finalize(link: &Link, conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
@@ -400,7 +423,7 @@ fn finalize(link: &Link, conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &Strea
     if conn.ws.send(end).is_ok() {
         let t0 = Instant::now();
         let mut failure = None;
-        while t0.elapsed() < Duration::from_secs(6) && pump(conn, sink, stats, &mut failure) {}
+        while t0.elapsed() < link.drain && pump(conn, sink, stats, &mut failure) {}
     }
     for ev in conn.parser.flush(now_mono_ns()) {
         stats.note_event(&ev);
@@ -505,14 +528,14 @@ impl SttEngine for CloudEngine {
 
     fn flush(&mut self) -> Result<()> {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Out::Flush);
+            let _ = tx.try_send(Out::Flush);
         }
         Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Out::Stop);
+            let _ = tx.try_send(Out::Stop);
         }
         if let Some(h) = self.th.take() {
             let _ = h.join();
@@ -590,13 +613,13 @@ mod proxy_tests {
         for kind in [Kind::HttpConnect, Kind::Socks5] {
             let p = MockProxy::start(kind, backend);
             assert!(proxy::set_manual(&p.url()));
-            let mut ws = connect("ws://stt.mock.test:4443/v1/listen", None).unwrap();
+            let mut ws = connect("ws://stt.mock.test:4443/v1/listen", None, WRITE).unwrap();
             let Message::Text(t) = ws.read().unwrap() else {
                 panic!("text")
             };
             assert_eq!(t.as_str(), "hello");
             assert_eq!(p.seen(), vec!["stt.mock.test:4443".to_string()], "{kind:?}");
-            let mut ws = connect(&format!("ws://{backend}/x"), None).unwrap();
+            let mut ws = connect(&format!("ws://{backend}/x"), None, WRITE).unwrap();
             assert!(matches!(ws.read().unwrap(), Message::Text(_)));
             assert_eq!(p.seen().len(), 1, "{kind:?}: loopback went direct");
         }

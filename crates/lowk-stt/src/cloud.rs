@@ -162,6 +162,9 @@ impl Parser {
 
     pub fn flush(&mut self, now: MonoNs) -> Vec<SttEvent> {
         let mut out = vec![];
+        if !self.last_partial.is_empty() {
+            self.text = std::mem::take(&mut self.last_partial);
+        }
         self.close_utt(&mut out, now);
         out
     }
