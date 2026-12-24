@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 
 pub const ENDPOINT: &str = "https://github.com/lifechangee/Lowk/releases/latest/download/latest.json";
 pub const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+pub const FAILED_CHECK_PAUSE_SECS: i64 = 60 * 60;
 const NOTES_MAX: usize = 400;
 const TICK: std::time::Duration = std::time::Duration::from_secs(45);
 
@@ -132,7 +133,7 @@ pub fn classify(e: &tauri_plugin_updater::Error) -> UpdateErrorKind {
         | E::SignatureUtf8(_)
         | E::SignedVersionMismatch { .. }
         | E::MissingSignedVersion => UpdateErrorKind::Signature,
-        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound | E::Io(_) => UpdateErrorKind::Network,
+        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound => UpdateErrorKind::Network,
         _ => UpdateErrorKind::Other,
     }
 }
@@ -156,6 +157,7 @@ struct Inner {
     error: Option<UpdateErrorKind>,
     restart_pending: bool,
     blocked_by_recording: bool,
+    failed_at: Option<OffsetDateTime>,
 }
 
 pub struct Updates {
@@ -177,6 +179,7 @@ impl Updates {
                 error: None,
                 restart_pending: false,
                 blocked_by_recording: false,
+                failed_at: None,
             }),
         }
     }
@@ -245,6 +248,7 @@ impl Updates {
 pub enum CheckOutcome {
     Blocked(Block),
     Checked,
+    Failed,
 }
 
 pub async fn check<R: Runtime>(
@@ -266,6 +270,13 @@ pub async fn check<R: Runtime>(
         ) {
             return CheckOutcome::Blocked(Block::Busy);
         }
+        let just_failed = i
+            .failed_at
+            .is_some_and(|at| (0..FAILED_CHECK_PAUSE_SECS).contains(&(c.now - at).whole_seconds()));
+        if just_failed && !c.manual {
+            return CheckOutcome::Blocked(Block::TooSoon);
+        }
+        i.failed_at = None;
         i.phase = UpdatePhase::Checking;
         i.error = None;
     }
@@ -297,6 +308,8 @@ pub async fn check<R: Runtime>(
         Err(e) => {
             tracing::warn!(%e, "update check failed");
             ups.fail(classify(&e));
+            ups.inner.lock().failed_at = Some(c.now);
+            return CheckOutcome::Failed;
         }
     }
     CheckOutcome::Checked
@@ -733,12 +746,43 @@ mod tests {
                 .unwrap()
         };
         let s = UpdateSettings::default();
-        assert_eq!(run(&app, &ups, &s, false, true, &dead), CheckOutcome::Checked);
+        assert_eq!(run(&app, &ups, &s, false, true, &dead), CheckOutcome::Failed);
         let st = ups.status(None);
         assert_eq!(
             (st.phase, st.error),
             (UpdatePhase::Error, Some(UpdateErrorKind::Network))
         );
+    }
+
+    #[test]
+    fn a_local_file_error_is_not_a_network_error() {
+        assert_eq!(
+            classify(&tauri_plugin_updater::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            ))),
+            UpdateErrorKind::Other
+        );
+    }
+
+    #[test]
+    fn a_failed_check_is_not_a_check_done_and_is_tried_again_within_the_hour() {
+        let app = app();
+        let ups = Updates::new(true);
+        let dead: url::Url = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://127.0.0.1:{}/latest.json", l.local_addr().unwrap().port())
+                .parse()
+                .unwrap()
+        };
+        let s = UpdateSettings::default();
+        let at = |secs: i64| {
+            let mut c = ctx(&s, false, true, false);
+            c.now = now() + time::Duration::seconds(secs);
+            tauri::async_runtime::block_on(check(app.handle(), &ups, c, &dead))
+        };
+        assert_ne!(at(0), CheckOutcome::Checked, "run_check stamps last_checked on Checked");
+        assert_eq!(at(45), CheckOutcome::Blocked(Block::TooSoon), "not on every tick");
+        assert_ne!(at(3601), CheckOutcome::Blocked(Block::TooSoon));
     }
 
     #[test]
