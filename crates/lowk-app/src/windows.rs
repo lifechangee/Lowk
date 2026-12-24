@@ -29,6 +29,7 @@ pub fn build_overlay(app: &AppHandle) -> Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App(page("overlay.html").into()))
         .title("Lowk Overlay")
         .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
+        .max_inner_size(20_000.0, 20_000.0)
         .position(120.0, 80.0)
         .visible(false)
         .decorations(false)
@@ -40,6 +41,7 @@ pub fn build_overlay(app: &AppHandle) -> Result<WebviewWindow> {
         .focused(false)
         .visible_on_all_workspaces(true)
         .content_protected(true)
+        .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false)
         .build()
         .map_err(err)
@@ -60,6 +62,7 @@ pub fn build_pill(app: &AppHandle) -> Result<WebviewWindow> {
         .focused(false)
         .visible_on_all_workspaces(true)
         .content_protected(true)
+        .browser_accelerator_keys(false)
         .build()
         .map_err(err)
 }
@@ -80,6 +83,7 @@ pub fn build_area(app: &AppHandle) -> Result<WebviewWindow> {
         .accept_first_mouse(true)
         .visible_on_all_workspaces(true)
         .content_protected(true)
+        .browser_accelerator_keys(false)
         .build()
         .map_err(err)
 }

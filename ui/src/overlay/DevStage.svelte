@@ -19,7 +19,7 @@
   store.captureVisible = q.get('capvis') === '1';
   store.setScenario(q.get('scenario') === 'null' ? null : q.get('scenario') === 'listen' ? 'listen' : q.get('scenario') === 'run' ? 'run' : 'assist');
   store.fontPx = Number(q.get('font') ?? 14);
-  if (q.get('place') === 'bottom') store.layout = { bottom: true, limit: 664, own: null, height: 384, above: 0, fixed_window: false };
+  if (q.get('place') === 'bottom') store.layout = { bottom: true, limit: 664, own: null, height: 384, above: 0, inset: null };
   store.lang = q.get('lang') === 'en' ? 'en' : 'ru';
   let view = $state<'overlay' | 'pill'>(q.get('view') === 'pill' ? 'pill' : 'overlay');
   let pos = $state({ x: 0, y: 0 });

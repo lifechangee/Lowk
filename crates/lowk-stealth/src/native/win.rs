@@ -325,6 +325,10 @@ impl WindowBackend for Win {
                     h,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                let got = self.outer();
+                if got != window {
+                    tracing::warn!(?got, ?window, "overlay window was not placed as asked");
+                }
             }
             let shape = clip.then(|| CreateRectRgn(0, above, w, h - below));
             if SetWindowRgn(self.hwnd(), shape, false) == 0 {

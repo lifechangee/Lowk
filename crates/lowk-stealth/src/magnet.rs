@@ -131,17 +131,19 @@ impl Home {
         display_for((r.x + r.w / 2.0, y), displays)
     }
 
-    pub fn window(&self, panel: Rect, displays: &[Rect]) -> Rect {
-        let h = self
-            .display(displays)
-            .map_or(panel.h, |d| d.h.max(panel.h))
-            .round();
-        let y = if self.bottom {
-            panel.y + panel.h - h
-        } else {
-            panel.y
+    pub fn window(&self, panel: Rect, was: Option<(Rect, Rect)>, displays: &[Rect]) -> Rect {
+        let Some(d) = self.display(displays) else {
+            return panel;
         };
-        Rect { y, h, ..panel }
+        let held = |r: Rect| if self.bottom { r.y + r.h } else { r.y };
+        let at = |y: f64| Rect {
+            y,
+            h: (2.0 * d.h).round(),
+            ..panel
+        };
+        was.map(|(panel_was, window_was)| at(window_was.y + held(panel) - held(panel_was)))
+            .filter(|w| w.y <= d.y && w.y + w.h >= d.y + d.h)
+            .unwrap_or_else(|| at((held(panel) - d.h).round()))
     }
 
     pub fn panel(&self, h: f64, edge: f64, displays: &[Rect]) -> Rect {
@@ -250,20 +252,45 @@ mod tests {
     #[test]
     fn the_window_stays_put_while_the_panel_changes_height() {
         let d = [r(0.0, 0.0, 1440.0, 900.0)];
-        let low = Home::place(r(420.0, 480.0, 600.0, 384.0), &d);
-        let top = Home::place(r(420.0, 48.0, 600.0, 384.0), &d);
-        for h in [172.0, 384.0, 600.0] {
-            assert_eq!(
-                low.window(low.panel(h, 8.0, &d), &d),
-                r(420.0, -36.0, 600.0, 900.0)
-            );
-            assert_eq!(
-                top.window(top.panel(h, 8.0, &d), &d),
-                r(420.0, 48.0, 600.0, 900.0)
-            );
+        for (y, window_y) in [(480.0, -36.0), (48.0, -852.0)] {
+            let home = Home::place(r(420.0, y, 600.0, 384.0), &d);
+            let mut was = None;
+            for h in [172.0, 384.0, 600.0, 240.0] {
+                let panel = home.panel(h, 8.0, &d);
+                let window = home.window(panel, was, &d);
+                assert_eq!(window, r(420.0, window_y, 600.0, 1800.0));
+                was = Some((panel, window));
+            }
         }
-        let panel = low.panel(384.0, 8.0, &d);
-        assert_eq!(low.window(panel, &[]), panel);
+        let alone = r(420.0, 480.0, 600.0, 384.0);
+        assert_eq!(Home::place(alone, &d).window(alone, None, &[]), alone);
+    }
+
+    #[test]
+    fn a_drop_across_the_middle_leaves_the_window_where_the_drag_put_it() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let mut panel = r(420.0, 480.0, 600.0, 384.0);
+        let mut window = Home::place(panel, &d).window(panel, None, &d);
+        for y in [60.0, 500.0, 40.0, 420.0, 100.0] {
+            let dropped = r(420.0, y, 600.0, 384.0);
+            let dragged = Rect {
+                y: window.y + y - panel.y,
+                ..window
+            };
+            window = Home::place(dropped, &d).window(dropped, Some((panel, window)), &d);
+            assert_eq!(window, dragged, "dropped at {y}");
+            assert!(window.y <= 0.0 && window.y + window.h >= 900.0);
+            panel = dropped;
+        }
+    }
+
+    #[test]
+    fn a_window_that_no_longer_covers_the_display_is_placed_again() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let panel = r(420.0, 40.0, 600.0, 384.0);
+        let home = Home::place(panel, &d);
+        let off = r(420.0, 10.0, 600.0, 1800.0);
+        assert_eq!(home.window(panel, Some((panel, off)), &d).y, -860.0);
     }
 
     #[test]

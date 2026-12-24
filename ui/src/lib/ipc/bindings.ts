@@ -751,7 +751,7 @@ export type OverlayLayout = {
 	above: number | null,
 	limit: number | null,
 	own: number | null,
-	fixed_window: boolean,
+	inset: number | null,
 };
 
 export type OverlayMode = "passive" | "interactive" | "moving" | "hover";

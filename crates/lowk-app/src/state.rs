@@ -42,6 +42,7 @@ pub type Shared = Arc<AppState>;
 pub struct OverlayPlace {
     pub home: lowk_stealth::magnet::Home,
     pub frame: lowk_types::Rect,
+    pub window: lowk_types::Rect,
     pub above: f64,
 }
 

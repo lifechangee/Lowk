@@ -199,26 +199,40 @@ fn layout_of(st: &AppState) -> Result<OverlayLayout> {
         .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))?;
     let k = native_scale(st);
     let display = place.home.display(&stealth.overlay.display_frames());
+    let (panel, window) = (panel_of(place.frame, place.above), place.window);
+    let inset = if place.home.bottom {
+        window.y + window.h - panel.y - panel.h
+    } else {
+        panel.y - window.y
+    };
     Ok(OverlayLayout {
         bottom: place.home.bottom,
         height: (place.frame.h - place.above) / k,
         above: place.above / k,
         limit: magnet::overlay_limit(display.map_or(900.0, |d| d.h / k)),
         own: st.settings.get().overlay.size.map(|s| s.h),
-        fixed_window: cfg!(windows),
+        inset: cfg!(windows).then_some(inset / k),
     })
 }
 
 fn put_overlay(
-    stealth: &lowk_stealth::Stealth,
-    home: &magnet::Home,
-    panel: Rect,
+    st: &AppState,
+    home: magnet::Home,
+    frame: Rect,
+    above: f64,
     displays: &[Rect],
     clip: bool,
-) {
-    stealth
-        .overlay
-        .set_frame(panel, home.window(panel, displays), clip);
+) -> Result<()> {
+    let was = (*st.overlay_place.lock()).map(|p| (panel_of(p.frame, p.above), p.window));
+    let window = home.window(panel_of(frame, above), was, displays);
+    st.stealth()?.overlay.set_frame(frame, window, clip);
+    *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
+        home,
+        frame,
+        window,
+        above,
+    });
+    Ok(())
 }
 
 fn announce_layout(st: &AppState) {
@@ -248,12 +262,7 @@ pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<Ove
             h: panel.h + above,
             ..panel
         };
-        put_overlay(stealth, &place.home, frame, &displays, true);
-        *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            frame,
-            above,
-            ..place
-        });
+        put_overlay(&st, place.home, frame, above, &displays, true)?;
     }
     layout_of(&st)
 }
@@ -300,12 +309,7 @@ pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<Over
             bottom,
             screen: place.home.display(&displays),
         };
-        put_overlay(stealth, &home, frame, &displays, false);
-        *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            home,
-            frame,
-            above: 0.0,
-        });
+        put_overlay(&st, home, frame, 0.0, &displays, false)?;
     }
     layout_of(&st)
 }
@@ -318,14 +322,8 @@ pub fn overlay_resize_end(st: State<'_, Shared>) -> Result<()> {
     };
     let place = *st.overlay_place.lock();
     if let Some(place) = &place {
-        let stealth = st.stealth()?;
-        put_overlay(
-            stealth,
-            &place.home,
-            place.frame,
-            &stealth.overlay.display_frames(),
-            true,
-        );
+        let displays = st.stealth()?.overlay.display_frames();
+        put_overlay(&st, place.home, place.frame, place.above, &displays, true)?;
     }
     if let Some(place) = place.filter(|p| p.frame != start) {
         let k = native_scale(&st);
@@ -415,12 +413,7 @@ pub fn remember_position(st: &Arc<AppState>) {
     let displays = stealth.overlay.display_frames();
     let home = magnet::Home::place(panel_of(f, place.above), &displays)
         .with_height(home_height(st) * native_scale(st));
-    put_overlay(stealth, &home, f, &displays, true);
-    *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-        home,
-        frame: f,
-        above: place.above,
-    });
+    let _ = put_overlay(st, home, f, place.above, &displays, true);
     save_place(st, home, serde_json::json!({}));
     announce_layout(st);
 }
@@ -498,12 +491,7 @@ impl AppState {
             displays = displays.len(),
             "displays changed, overlay placed again"
         );
-        put_overlay(stealth, &place.home, frame, displays, true);
-        *self.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            frame,
-            above: 0.0,
-            ..place
-        });
+        let _ = put_overlay(self, place.home, frame, 0.0, displays, true);
         announce_layout(self);
         if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
             crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
@@ -544,12 +532,7 @@ impl AppState {
             },
         };
         let frame = home.panel(h, magnet::OVERLAY_EDGE * k, &frames);
-        put_overlay(stealth, &home, frame, &frames, true);
-        *self.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            home,
-            frame,
-            above: 0.0,
-        });
+        let _ = put_overlay(self, home, frame, 0.0, &frames, true);
         announce_layout(self);
     }
 }
