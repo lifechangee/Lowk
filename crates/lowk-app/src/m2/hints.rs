@@ -17,10 +17,19 @@ use std::time::Instant;
 const WINDOW_CLOUD: usize = 128_000;
 const WINDOW_CLAUDE: usize = 200_000;
 const WINDOW_LOCAL: usize = 16_384;
-const ANSWER_RESERVE: usize = 1_024;
+const ANSWER_TOKENS: u32 = 1_024;
+const CODE_ANSWER_TOKENS: u32 = 4_096;
 const PRESEND_MIN_TOKENS: usize = 300;
 
-fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
+fn answer_tokens(template_id: &str) -> u32 {
+    if template_id == TEMPLATE_LIVE_CODE {
+        CODE_ANSWER_TOKENS
+    } else {
+        ANSWER_TOKENS
+    }
+}
+
+fn policy_for(s: &LlmSettings, route: &route::Route, answer_tokens: u32) -> CompactPolicy {
     let window = if s.ask_context_tokens > 0 {
         s.ask_context_tokens as usize
     } else if !route.cloud {
@@ -31,7 +40,7 @@ fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
         WINDOW_CLOUD
     };
     let mut p = CompactPolicy::for_window(window);
-    p.hard_tokens -= ANSWER_RESERVE.min(window / 10);
+    p.hard_tokens -= (answer_tokens as usize).min(window / 4);
     p
 }
 
@@ -209,7 +218,7 @@ impl LlmHints {
             ledger: builder.new_ledger(),
         });
         let message = builder.transcript_message(&req.lines);
-        if policy_for(&settings.llm, &route).need(&conv.ledger, &message) != CompactNeed::None {
+        if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None {
             return Ok(false);
         }
         conv.ledger.append(message);
@@ -382,18 +391,14 @@ impl LlmHints {
 
         let client = self.client_for(&route.cfg);
         let opts = ChatOptions {
-            max_tokens: Some(if req.template_id == TEMPLATE_LIVE_CODE {
-                4096
-            } else {
-                1024
-            }),
+            max_tokens: Some(answer_tokens(&req.template_id)),
             temperature: Some(0.1),
             session_id: route.cfg.session_id.clone(),
             single_attempt: false,
         };
         rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();
-        let policy = policy_for(&settings.llm, &route);
+        let policy = policy_for(&settings.llm, &route, answer_tokens(&req.template_id));
         let local_only = !req.folder_allows_cloud;
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
@@ -1212,5 +1217,32 @@ mod tests {
         );
         let again = builder.transcript_message(&buf.snapshot_for_ask(buf.next_seq()));
         assert!(again.contains("[00:00:05] Other (correction): Что такое CJM?"), "{again}");
+    }
+
+    #[test]
+    fn the_room_kept_for_the_answer_is_the_room_the_request_asks_for() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+        let r = rig("reserve", srv.base_url());
+        r.settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
+            ))
+            .unwrap();
+        let call = Ulid::new();
+        let mut ask = request(FolderRef::Unsorted, vec![]);
+        ask.call = Some(call);
+        ask.typed_text = Some("а".repeat(20_000));
+        run(&r, &ask).unwrap();
+        ask.first_turn = false;
+        ask.template_id = TEMPLATE_LIVE_CODE.into();
+        ask.typed_text = Some("б".repeat(15_000));
+        run(&r, &ask).unwrap();
+        let second = &early_requests(&srv)[1];
+        assert_eq!(second["max_tokens"], 4096);
+        assert_eq!(
+            second["messages"].as_array().unwrap().len(),
+            2,
+            "the earlier turn does not fit beside a 4096 token answer"
+        );
     }
 }
