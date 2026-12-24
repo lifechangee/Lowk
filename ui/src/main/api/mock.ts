@@ -131,7 +131,7 @@ export class MockBackend implements Backend {
     return structuredClone(u);
   }
   async settingsPatch(patch: unknown): Promise<Settings> {
-    this.#settings = mergePatch(this.#settings, patch);
+    this.#settings = mergePatch(this.#settings, JSON.parse(JSON.stringify(patch)));
     return structuredClone(this.#settings);
   }
 

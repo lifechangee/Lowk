@@ -91,3 +91,10 @@ describe('H14 vault export', () => {
     expect(ru['transfer.exportVault']).toMatch(/без аудио/);
   });
 });
+
+describe('the mock core takes what the app sends', () => {
+  it('saves a patch holding reactive proxies, as JSON would', async () => {
+    const patch = { stt: { languages: new Proxy(['en'], {}) } };
+    await expect(api.settingsPatch(patch)).resolves.toMatchObject({ stt: { languages: ['en'] } });
+  });
+});
