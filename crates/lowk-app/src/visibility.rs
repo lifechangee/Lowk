@@ -1,6 +1,7 @@
 use crate::state::{AppState, Shared};
+use lowk_stealth::{PillCtl, StealthGuard};
 use lowk_types::*;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,33 +22,103 @@ pub fn plan(vis: OverlayVisibility, phase: SessionPhase, user_hidden: bool) -> (
     }
 }
 
+pub struct Screen<'a> {
+    pub guard: &'a StealthGuard,
+    pub ctl: &'a dyn OverlayController,
+    pub user_hidden: &'a AtomicBool,
+}
+
+impl Screen<'_> {
+    pub fn overlay(&self, act: Act) {
+        match act {
+            Act::Show => {
+                if let Err(e) = self.ctl.show() {
+                    tracing::error!(%e, "overlay not shown (failed closed)");
+                }
+            }
+            Act::Hide => self.ctl.hide(),
+            Act::Keep => {}
+        }
+    }
+
+    pub fn plan(&self, vis: OverlayVisibility, phase: SessionPhase) -> (Act, Act) {
+        let (overlay, pill, forget_hidden) = plan(vis, phase, self.user_hidden.load(Ordering::SeqCst));
+        if forget_hidden {
+            self.user_hidden.store(false, Ordering::SeqCst);
+        }
+        (overlay, pill)
+    }
+
+    pub fn panic_key(&self) {
+        self.ctl.panic_hide();
+    }
+
+    pub fn end_panic(&self) {
+        if self.guard.panic_active() {
+            self.ctl.panic_hide();
+        }
+    }
+
+    pub fn toggle(&self, phase: SessionPhase, pill: Option<&PillCtl>) -> Result<()> {
+        if !toggle_allowed(phase) {
+            tracing::debug!("toggle_overlay ignored outside a call");
+            return Ok(());
+        }
+        if !self.guard.panic_active() && self.guard.is_visible(lowk_stealth::OVERLAY) {
+            self.user_hidden.store(true, Ordering::SeqCst);
+            self.ctl.hide();
+        } else {
+            self.end_panic();
+            self.user_hidden.store(false, Ordering::SeqCst);
+            if let Some(p) = pill {
+                p.hide();
+            }
+            self.ctl.show()?;
+        }
+        Ok(())
+    }
+
+    pub fn released(&self, phase: SessionPhase) -> Option<Released> {
+        let panic = self.guard.panic_active();
+        ((panic || self.user_hidden.load(Ordering::SeqCst)) && toggle_allowed(phase))
+            .then_some(Released { panic })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Released {
+    pub panic: bool,
+}
+
+impl Released {
+    pub fn keeps(self, a: ActionId) -> bool {
+        works_while_hidden(a) || (self.panic && a == ActionId::PanicHide)
+    }
+}
+
+pub fn screen<'a>(st: &'a AppState, stealth: &'a lowk_stealth::Stealth) -> Screen<'a> {
+    Screen {
+        guard: &stealth.guard,
+        ctl: &*stealth.controller,
+        user_hidden: &st.overlay_user_hidden,
+    }
+}
+
 pub fn apply(st: &AppState, phase: SessionPhase) {
     let t = std::time::Instant::now();
     let Ok(stealth) = st.stealth() else { return };
     let ov = st.settings.get().overlay;
-    let (overlay, pill, forget_hidden) = plan(
-        ov.visibility,
-        phase,
-        st.overlay_user_hidden.load(Ordering::SeqCst),
-    );
-    if forget_hidden {
-        st.overlay_user_hidden.store(false, Ordering::SeqCst);
+    let screen = screen(st, stealth);
+    let (overlay, pill) = screen.plan(ov.visibility, phase);
+    if overlay == Act::Show {
+        if let Some(p) = &stealth.pill {
+            p.hide();
+        }
     }
-    match overlay {
-        Act::Show => {
-            if let Some(p) = &stealth.pill {
-                p.hide();
-            }
-            if let Err(e) = stealth.controller.show() {
-                tracing::error!(%e, "overlay not shown (failed closed)");
-            }
-        }
-        Act::Hide => {
-            stealth.controller.hide();
-            st.place_overlay();
-            tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
-        }
-        Act::Keep => {}
+    screen.overlay(overlay);
+    if overlay == Act::Hide {
+        st.place_overlay();
+        tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
     }
     sync_binds(st);
     match pill {
@@ -80,21 +151,14 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
 }
 
 pub fn toggle(st: &AppState) -> Result<()> {
-    if !toggle_allowed(st.session.state().phase) {
-        tracing::debug!("toggle_overlay ignored outside a call");
-        return Ok(());
-    }
     let stealth = st.stealth()?;
-    if stealth.guard.is_visible(lowk_stealth::OVERLAY) {
-        st.overlay_user_hidden.store(true, Ordering::SeqCst);
-        stealth.controller.hide();
-    } else {
-        st.overlay_user_hidden.store(false, Ordering::SeqCst);
-        if let Some(p) = &stealth.pill {
-            p.hide();
-        }
-        stealth.controller.show()?;
-    }
+    screen(st, stealth).toggle(st.session.state().phase, stealth.pill.as_ref())?;
+    sync_binds(st);
+    Ok(())
+}
+
+pub fn panic_key(st: &AppState) -> Result<()> {
+    screen(st, st.stealth()?).panic_key();
     sync_binds(st);
     Ok(())
 }
@@ -106,14 +170,20 @@ pub fn works_while_hidden(a: ActionId) -> bool {
     )
 }
 
-fn hidden_by_hand(st: &AppState) -> bool {
-    st.overlay_user_hidden.load(Ordering::SeqCst) && toggle_allowed(st.session.state().phase)
+pub fn released(st: &AppState) -> Option<Released> {
+    screen(st, st.stealth().ok()?).released(st.session.state().phase)
 }
 
 pub fn sync_binds(st: &AppState) {
-    let hidden = hidden_by_hand(st);
+    let hidden = released(st).is_some();
     if st.binds_released.swap(hidden, Ordering::SeqCst) != hidden {
         crate::boot::apply_binds(st);
+    }
+}
+
+pub fn call_started(st: &AppState) {
+    if let Ok(stealth) = st.stealth() {
+        screen(st, stealth).end_panic();
     }
 }
 
@@ -177,6 +247,10 @@ pub fn session_ended(st: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lowk_stealth::backend::fake::FakeBackend;
+    use lowk_stealth::{OverlayCtl, WindowPolicy, OVERLAY};
+    use lowk_types::fakes::InlineMainThread;
+    use std::sync::Arc;
     use OverlayVisibility as V;
     use SessionPhase as P;
 
@@ -245,5 +319,119 @@ mod tests {
         }
         assert_eq!(plan(V::Manual, P::Recording, false).0, Act::Keep);
         assert_eq!(plan(V::Pill, P::Idle, false), (Act::Hide, Act::Show, true));
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Start,
+        Stop,
+        Panic,
+        Toggle,
+    }
+
+    fn actions() -> Vec<ActionId> {
+        let mut all: Vec<ActionId> = default_binds(Os::Macos).into_iter().map(|b| b.action).collect();
+        all.push(ActionId::PanicHide);
+        all
+    }
+
+    fn run(vis: V, ops: &[Op]) -> (bool, Vec<ActionId>) {
+        let main: Arc<dyn MainThread> = Arc::new(InlineMainThread);
+        let guard = StealthGuard::new(main.clone());
+        let window = Arc::new(FakeBackend::new());
+        guard
+            .protect_backend(OVERLAY, WindowPolicy::overlay(false), window.clone())
+            .unwrap();
+        let ctl = OverlayCtl::new(guard.clone(), main, window);
+        let user_hidden = AtomicBool::new(false);
+        let screen = Screen {
+            guard: &guard,
+            ctl: &*ctl,
+            user_hidden: &user_hidden,
+        };
+        let mut phase = P::Idle;
+        let live = |phase| -> Vec<ActionId> {
+            let released = screen.released(phase);
+            actions()
+                .into_iter()
+                .filter(|a| released.is_none_or(|r| r.keeps(*a)))
+                .collect()
+        };
+        screen.overlay(screen.plan(vis, phase).0);
+        for op in ops {
+            match op {
+                Op::Start => {
+                    phase = P::Recording;
+                    screen.end_panic();
+                    screen.overlay(screen.plan(vis, phase).0);
+                }
+                Op::Stop => {
+                    phase = P::Idle;
+                    screen.overlay(screen.plan(vis, phase).0);
+                }
+                Op::Panic if live(phase).contains(&ActionId::PanicHide) => screen.panic_key(),
+                Op::Toggle if live(phase).contains(&ActionId::ToggleOverlay) => {
+                    screen.toggle(phase, None).unwrap()
+                }
+                Op::Panic | Op::Toggle => {}
+            }
+        }
+        (guard.is_visible(OVERLAY), live(phase))
+    }
+
+    #[test]
+    fn every_order_of_panic_toggle_stop_and_start() {
+        use Op::{Panic as X, Start as S, Stop as E, Toggle as T};
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Keys {
+            All,
+            Hidden,
+            Panicked,
+        }
+        use Keys::{All, Hidden, Panicked};
+        let table: &[(V, &[Op], bool, Keys)] = &[
+            (V::RecordingOnly, &[S], true, All),
+            (V::RecordingOnly, &[S, X], false, Panicked),
+            (V::RecordingOnly, &[S, X, X], true, All),
+            (V::RecordingOnly, &[S, X, X, X], false, Panicked),
+            (V::RecordingOnly, &[S, T], false, Hidden),
+            (V::RecordingOnly, &[S, T, T], true, All),
+            (V::RecordingOnly, &[S, T, X], false, Hidden),
+            (V::RecordingOnly, &[S, X, T], true, All),
+            (V::RecordingOnly, &[S, X, T, T], false, Hidden),
+            (V::RecordingOnly, &[S, X, T, X], false, Panicked),
+            (V::RecordingOnly, &[S, X, E], false, All),
+            (V::RecordingOnly, &[S, X, E, X], false, All),
+            (V::RecordingOnly, &[S, X, E, T], false, All),
+            (V::RecordingOnly, &[S, X, E, S], true, All),
+            (V::RecordingOnly, &[S, T, E, S], true, All),
+            (V::RecordingOnly, &[X, S], true, All),
+            (V::RecordingOnly, &[X, X, S], true, All),
+            (V::RecordingOnly, &[X, T, S], true, All),
+            (V::RecordingOnly, &[S, E, X, S], true, All),
+            (V::Pill, &[S, X, X], true, All),
+            (V::Pill, &[S, X, E, S], true, All),
+            (V::Manual, &[S], false, All),
+            (V::Manual, &[S, T], true, All),
+            (V::Manual, &[S, T, X, X], true, All),
+            (V::Manual, &[S, X, X], false, All),
+            (V::Manual, &[S, X, T], true, All),
+            (V::Manual, &[X, S, T], true, All),
+        ];
+        let wrong: Vec<String> = table
+            .iter()
+            .filter_map(|&(vis, ops, visible, keys)| {
+                let (is_visible, live) = run(vis, ops);
+                let all = actions().len();
+                let is_keys = match live.len() {
+                    n if n == all => All,
+                    _ if live.contains(&ActionId::PanicHide) => Panicked,
+                    _ => Hidden,
+                };
+                ((is_visible, is_keys) != (visible, keys))
+                    .then(|| format!("{vis:?} {ops:?}: visible={is_visible} keys={is_keys:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 }

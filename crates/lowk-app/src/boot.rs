@@ -45,6 +45,7 @@ impl EventSink for PhaseWatcher {
                 }
             }
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
+            let started = prev == SessionPhase::Idle && s.phase != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
                 if s.phase == SessionPhase::Stopping {
@@ -52,6 +53,9 @@ impl EventSink for PhaseWatcher {
                         waited_ms = queued.elapsed().as_millis() as u64,
                         "call stop: UI driver picked up Stopping"
                     );
+                }
+                if started {
+                    visibility::call_started(&st2);
                 }
                 visibility::apply(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
