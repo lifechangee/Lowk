@@ -15,6 +15,32 @@ use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
 const POLL: Duration = Duration::from_millis(20);
 const MAX_RECONNECTS: u32 = 3;
+const KEEPALIVE: Duration = Duration::from_secs(4);
+
+struct Link {
+    vendor: Vendor,
+    stream: Stream,
+    langs: Vec<LangTag>,
+    key: String,
+    url: String,
+    keepalive: Duration,
+}
+
+impl Link {
+    fn new(vendor: Vendor, stream: Stream, langs: Vec<LangTag>, key: String) -> Self {
+        Self {
+            url: match vendor {
+                Vendor::Soniox => SONIOX_URL.into(),
+                Vendor::Deepgram => deepgram_url(&langs),
+            },
+            vendor,
+            stream,
+            langs,
+            key,
+            keepalive: KEEPALIVE,
+        }
+    }
+}
 
 enum Out {
     Audio(MonoNs, Vec<f32>),
@@ -62,12 +88,43 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
     .clone()
 }
 
-fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, String> {
-    let mut req = url.into_client_request().map_err(|e| e.to_string())?;
+#[derive(Debug)]
+struct Failure {
+    message: String,
+    fatal: bool,
+}
+
+impl<E: ToString> From<E> for Failure {
+    fn from(e: E) -> Self {
+        Self {
+            message: e.to_string(),
+            fatal: false,
+        }
+    }
+}
+
+fn refused(code: u64) -> bool {
+    (400..=403).contains(&code)
+}
+
+fn handshake_failure<R: tungstenite::handshake::HandshakeRole>(e: tungstenite::HandshakeError<R>) -> Failure {
+    let fatal = matches!(
+        &e,
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))
+            if refused(r.status().as_u16().into())
+    );
+    Failure {
+        message: e.to_string(),
+        fatal,
+    }
+}
+
+fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, Failure> {
+    let mut req = url.into_client_request()?;
     if let Some((k, v)) = auth {
         req.headers_mut().insert(
-            tungstenite::http::HeaderName::from_bytes(k.as_bytes()).map_err(|e| e.to_string())?,
-            v.parse().map_err(|_| "bad header".to_string())?,
+            tungstenite::http::HeaderName::from_bytes(k.as_bytes())?,
+            v.parse().map_err(|_| "bad header")?,
         );
     }
     let host = req.uri().host().ok_or("no host")?.to_owned();
@@ -75,8 +132,7 @@ fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, S
         &host,
         req.uri().port_u16().unwrap_or(443),
         Duration::from_secs(10),
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
     let (mut ws, _) = tungstenite::client_tls_with_config(
@@ -85,7 +141,7 @@ fn connect(url: &str, auth: Option<(&str, String)>) -> std::result::Result<Ws, S
         None,
         Some(tungstenite::Connector::Rustls(tls_config())),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(handshake_failure)?;
     set_timeout(&mut ws, Some(POLL));
     Ok(ws)
 }
@@ -119,26 +175,23 @@ struct Conn {
     last_tx: Instant,
 }
 
-fn open(
-    vendor: Vendor,
-    key: &str,
-    langs: &[LangTag],
-    stream: Stream,
-    utt_base: u64,
-) -> std::result::Result<Conn, String> {
+fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
+    let &Link {
+        vendor,
+        stream,
+        ref key,
+        ref langs,
+        ..
+    } = link;
     let (mut ws, first) = match vendor {
         Vendor::Soniox => {
-            let mut ws = connect(SONIOX_URL, None)?;
+            let mut ws = connect(&link.url, None)?;
             let cfg = soniox_config(key, langs);
-            ws.send(Message::text(cfg.to_string()))
-                .map_err(|e| e.to_string())?;
+            ws.send(Message::text(cfg.to_string()))?;
             (ws, false)
         }
         Vendor::Deepgram => (
-            connect(
-                &deepgram_url(langs),
-                Some(("Authorization", format!("Token {key}"))),
-            )?,
+            connect(&link.url, Some(("Authorization", format!("Token {key}"))))?,
             false,
         ),
     };
@@ -155,7 +208,7 @@ fn is_timeout(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
 }
 
-fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, err_msg: &mut Option<String>) -> bool {
+fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mut Option<Failure>) -> bool {
     loop {
         match c.ws.read() {
             Ok(Message::Text(t)) => {
@@ -163,11 +216,14 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, err_msg: &mu
                     .ok()
                     .filter(|v| v["error_code"].is_number())
                 {
-                    *err_msg = Some(format!(
-                        "{} {}",
-                        v["error_code"],
-                        v["error_message"].as_str().unwrap_or("")
-                    ));
+                    *failure = Some(Failure {
+                        message: format!(
+                            "{} {}",
+                            v["error_code"],
+                            v["error_message"].as_str().unwrap_or("")
+                        ),
+                        fatal: v["error_code"].as_u64().is_some_and(refused),
+                    });
                     return false;
                 }
                 for ev in c.parser.on_message(&t, now_mono_ns()) {
@@ -182,37 +238,40 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, err_msg: &mu
             Ok(_) => {}
             Err(e) if is_timeout(&e) => return true,
             Err(e) => {
-                *err_msg = Some(e.to_string());
+                *failure = Some(e.into());
                 return false;
             }
         }
     }
 }
 
-fn run(
-    vendor: Vendor,
-    stream: Stream,
-    langs: Vec<LangTag>,
-    key: String,
-    sink: Arc<dyn SttSink>,
-    rx: Receiver<Out>,
-    stats: Arc<StreamStats>,
-) {
+fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamStats>) {
+    let &Link {
+        vendor,
+        stream,
+        ref key,
+        ..
+    } = &link;
     let mut reconnects = 0u32;
     let mut utt_base = 0u64;
     'conn: loop {
-        let mut conn = match open(vendor, &key, &langs, stream, utt_base) {
+        let mut conn = match open(&link, utt_base) {
             Ok(c) => c,
             Err(e) => {
-                tracing::warn!(vendor = vendor.id(), error = %e.replace(&key, "***"), "cloud stt connect failed");
+                tracing::warn!(vendor = vendor.id(), error = %e.message.replace(key.as_str(), "***"), "cloud stt connect failed");
                 reconnects += 1;
+                let recoverable = !e.fatal && reconnects <= MAX_RECONNECTS;
                 sink.error(SttError {
                     stream,
-                    message: format!("{}: connect failed", vendor.id()),
-                    recoverable: reconnects <= MAX_RECONNECTS,
+                    message: if e.fatal {
+                        format!("{}: {}", vendor.id(), e.message.replace(key.as_str(), "***"))
+                    } else {
+                        format!("{}: connect failed", vendor.id())
+                    },
+                    recoverable,
                     code: None,
                 });
-                if reconnects > MAX_RECONNECTS {
+                if !recoverable {
                     while let Ok(m) = rx.recv() {
                         if matches!(m, Out::Stop) {
                             return;
@@ -230,7 +289,7 @@ fn run(
             }
         };
         let mut buf = Vec::new();
-        let mut err_msg = None;
+        let mut failure = None;
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(Out::Audio(t, pcm)) => {
@@ -264,7 +323,7 @@ fn run(
                     };
                     let t0 = Instant::now();
                     while t0.elapsed() < Duration::from_secs(6)
-                        && pump(&mut conn, &sink, &stats, &mut err_msg)
+                        && pump(&mut conn, &sink, &stats, &mut failure)
                     {}
                     for ev in conn.parser.flush(now_mono_ns()) {
                         stats.note_event(&ev);
@@ -274,15 +333,17 @@ fn run(
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if vendor == Vendor::Deepgram && conn.last_tx.elapsed() > Duration::from_secs(5) {
-                        let _ = conn
-                            .ws
-                            .send(Message::text(json!({"type":"KeepAlive"}).to_string()));
+                    if conn.last_tx.elapsed() > link.keepalive {
+                        let m = match vendor {
+                            Vendor::Soniox => json!({"type":"keepalive"}),
+                            Vendor::Deepgram => json!({"type":"KeepAlive"}),
+                        };
+                        let _ = conn.ws.send(Message::text(m.to_string()));
                         conn.last_tx = Instant::now();
                     }
                 }
             }
-            if !pump(&mut conn, &sink, &stats, &mut err_msg) {
+            if !pump(&mut conn, &sink, &stats, &mut failure) {
                 break;
             }
         }
@@ -292,17 +353,12 @@ fn run(
         }
         reconnects += 1;
         stats.restarts.store(reconnects, Ordering::Relaxed);
-        let fatal = err_msg
-            .as_deref()
-            .is_some_and(|m| m.starts_with("40") || m.contains("HTTP error: 40"));
-        tracing::warn!(vendor = vendor.id(), reason = %err_msg.clone().unwrap_or_default().replace(&key, "***"), "cloud stt connection ended");
+        let fatal = failure.as_ref().is_some_and(|f| f.fatal);
+        let reason = failure.map_or_else(|| "connection closed".into(), |f| f.message);
+        tracing::warn!(vendor = vendor.id(), reason = %reason.replace(key.as_str(), "***"), "cloud stt connection ended");
         sink.error(SttError {
             stream,
-            message: format!(
-                "{}: {}",
-                vendor.id(),
-                err_msg.unwrap_or_else(|| "connection closed".into())
-            ),
+            message: format!("{}: {reason}", vendor.id()),
             recoverable: !fatal && reconnects <= MAX_RECONNECTS,
             code: None,
         });
@@ -334,10 +390,11 @@ impl SttEngine for CloudEngine {
         let (tx, rx) = sync_channel(1000);
         self.tx = Some(tx);
         let (v, s, langs, st) = (self.vendor, self.stream, cfg.langs.clone(), self.stats.clone());
+        let link = Link::new(v, s, langs, key);
         self.th = Some(
             std::thread::Builder::new()
                 .name(format!("lowk-stt-{}-{s:?}", v.id()))
-                .spawn(move || run(v, s, langs, key, sink, rx, st))
+                .spawn(move || run(link, sink, rx, st))
                 .map_err(|e| AppError::new(ErrorCode::SttEngine).with_detail(e.to_string()))?,
         );
         Ok(())
@@ -502,3 +559,7 @@ mod proxy_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "cloud_ws_tests.rs"]
+mod loop_tests;
