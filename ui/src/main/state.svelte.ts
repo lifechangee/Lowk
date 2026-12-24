@@ -237,10 +237,11 @@ class Session {
   }
   discardPendingStart(): void { this.#pendingStart = null; }
   #begin(call: string | null, folder: FolderKey, sourceLabel: string): void {
-    this.phase = 'recording';
     this.callId = call;
     this.folder = folder;
     this.sourceLabel = sourceLabel;
+    if (this.phase === 'recording') return;
+    this.phase = 'recording';
     this.startedAt = Date.now();
     this.now = this.startedAt;
     this.aiIssue = null;

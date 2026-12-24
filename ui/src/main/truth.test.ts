@@ -38,3 +38,23 @@ describe('J2 a refused settings change', () => {
     expect(ok).toBe(false);
   });
 });
+
+describe('J15 the session event arrives before the start response', () => {
+  it('listens once, keeps the lines and frees the listener on stop', async () => {
+    const real = api.sessionStart.bind(api);
+    const off = vi.fn();
+    const listen = vi.spyOn(api, 'onLiveLine').mockImplementation(() => off);
+    vi.spyOn(api, 'sessionStart').mockImplementation(async (o) => {
+      const st = await real(o);
+      session.sync(st);
+      session.lines.push({ speaker: 'me', text: 'early', at_s: 0 });
+      return st;
+    });
+    await session.start(null, { kind: 'whole_system' }, 'System');
+    expect(listen).toHaveBeenCalledTimes(1);
+    expect(session.sourceLabel).toBe('System');
+    expect(session.lines.map((l) => l.text)).toEqual(['early']);
+    await session.stop();
+    expect(off).toHaveBeenCalledTimes(1);
+  });
+});
