@@ -11,7 +11,7 @@ export interface CodeLine {
 }
 export type Block =
   | { kind: 'text'; sentences: Sentence[]; gap: boolean }
-  | { kind: 'item'; sentences: Sentence[]; mark: string; first: boolean; last: boolean }
+  | { kind: 'item'; sentences: Sentence[]; mark: string; depth: number; first: boolean; last: boolean }
   | { kind: 'code'; lines: CodeLine[] }
   | { kind: 'table'; head: Cell[]; rows: Cell[][]; right: boolean[] };
 export interface Cell {
@@ -19,10 +19,12 @@ export interface Cell {
   parts: AnswerPart[];
 }
 
-const ITEM = /^\s*(?:([-*•])|(\d{1,2}[.)]))\s+(.*)$/;
+const ITEM = /^(\s*)(?:([-*•])|(\d{1,2}[.)]))\s+(.*)$/;
 const FENCE = /^\s*```/;
 const ROW = /^\s*\|/;
-const RULE = /^[\s|:-]*-[\s|:-]*$/;
+const RULE = /^(?=.*\|)[\s|:-]*-[\s|:-]*$/;
+const RULE_START = /^[\s|:-]*$/;
+const PARTIAL = /^\s*(?:[-*•]|\d{1,2}[.)]?|#{1,4}|`{1,2}|\*{1,2})\s*$/;
 const NUMBER = /^[−+–~≈-]?\s?[$€£₽]?\d[\d\s.,]*(?:\s?(?:%|п\.\s?п\.|pp|[$€£₽]|млрд|млн|тыс\.?|bn|[kmb]))*$/i;
 const NONE = /^[−–—-]?$/;
 const BREAK = /[.!?…]["»”)*]*(?:[ \t]*\[\d{1,2}\])*[ \t]+(?=["«“(*`]*[\p{Lu}\d])/gu;
@@ -41,9 +43,10 @@ export function splitSentences(line: string): string[] {
   return out;
 }
 
-function table(lines: string[], known: (n: number) => boolean): Block | null {
+const stars = (line: string) => line.replace(/`[^`\n]*`/g, '').split('**').length - 1;
+
+function table(lines: string[], known: (n: number) => boolean): Block {
   const cells = lines
-    .filter((l, k) => k !== 1 || !RULE.test(l))
     .map((l) =>
       l
         .trim()
@@ -55,8 +58,7 @@ function table(lines: string[], known: (n: number) => boolean): Block | null {
           return { text: parts.map((p) => p.text).join('').trim(), parts };
         }),
     );
-  const head = cells[0];
-  if (!head) return null;
+  const head = cells[0]!;
   const rows = cells.slice(1).map((r) => head.map((_, i) => r[i] ?? { text: '', parts: [] }));
   const right = head.map((_, i) => i > 0 && rows.some((r) => NUMBER.test(r[i]!.text)) && rows.every((r) => NUMBER.test(r[i]!.text) || NONE.test(r[i]!.text)));
   return { kind: 'table', head, rows, right };
@@ -75,45 +77,68 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
   const lines = text.trim().split('\n');
   const sentences = (line: string, isLast: boolean): Sentence[] =>
     splitSentences(line).map((s) => ({ i: i++, text: s, parts: answerParts(s, known, streaming && isLast) }));
-  let rows: string[] = [];
-  lines.forEach((line, k) => {
-    if (!code && ROW.test(line)) {
-      const open = streaming && k === lines.length - 1;
-      if (!open) rows.push(line);
-      if (ROW.test(lines[k + 1] ?? '')) return;
-      const t = rows.length > 1 || streaming ? table(rows, known) : null;
-      const lone = rows.length === 1 && !t;
-      rows = [];
-      if (t) out.push(t);
-      if (!lone) {
-        blank = false;
-        return;
-      }
+  const ends = (l: string) => !l.trim() || FENCE.test(l) || ROW.test(l) || ITEM.test(l);
+  const closes = (k: number): boolean => {
+    const next = lines[k + 1];
+    if (next === undefined) return streaming;
+    return !ends(next) && (stars(next) % 2 === 1 || closes(k + 1));
+  };
+  let bold = false;
+  const balanced = (body: string, k: number): string => {
+    let full = !bold ? body : body.startsWith('**') ? body.slice(2) : `**${body}`;
+    bold = false;
+    if (streaming && k === lines.length - 1 && stars(full) % 2) full = full.replace(/\*{1,2}$/, '');
+    if (stars(full) % 2 && closes(k)) {
+      full += '**';
+      bold = true;
     }
+    return full;
+  };
+  let indents: number[] = [];
+  for (let k = 0; k < lines.length; k++) {
+    const line = lines[k]!;
+    const isLast = k === lines.length - 1;
     if (FENCE.test(line)) {
       if (code) code = null;
       else out.push({ kind: 'code', lines: (code = []) });
       blank = false;
-      return;
+      continue;
     }
     if (code) {
       code.push({ n: line.trim() ? n++ : -1, text: line });
-      return;
+      continue;
     }
     if (!line.trim()) {
       blank = true;
-      return;
+      bold = false;
+      continue;
     }
-    const isLast = k === lines.length - 1;
+    const outer = ROW.test(line);
+    const next = lines[k + 1];
+    if (line.includes('|') && RULE.test(next ?? '')) {
+      let end = k + 2;
+      while (end < lines.length && (outer ? ROW.test(lines[end]!) : lines[end]!.includes('|'))) end++;
+      const written = streaming && end === lines.length ? end - 1 : end;
+      out.push(table([line, ...lines.slice(k + 2, Math.max(k + 2, written))], known));
+      k = end - 1;
+      blank = false;
+      continue;
+    }
+    if (streaming && ((outer && (isLast || (k === lines.length - 2 && RULE_START.test(next!)))) || (isLast && PARTIAL.test(line)))) break;
     const item = ITEM.exec(line);
     const prev = out[out.length - 1];
     if (item) {
       const first = prev?.kind !== 'item';
+      const indent = item[1]!.replace(/\t/g, '    ').length;
+      if (first) indents = [indent];
+      while (indents.length > 1 && indent < indents[indents.length - 1]!) indents.pop();
+      if (indent >= indents[indents.length - 1]! + 2) indents.push(indent);
       if (prev?.kind === 'item') prev.last = false;
-      out.push({ kind: 'item', mark: item[1] ? '•' : item[2]!, sentences: sentences(item[3]!, isLast), first, last: true });
-    } else out.push({ kind: 'text', sentences: sentences(line.replace(/^#{1,4}\s+(.*)$/, '**$1**'), isLast), gap: blank && !!prev });
+      bold = false;
+      out.push({ kind: 'item', mark: item[2] ? '•' : item[3]!, depth: indents.length - 1, sentences: sentences(balanced(item[4]!, k), isLast), first, last: true });
+    } else out.push({ kind: 'text', sentences: sentences(balanced(line.replace(/^#{1,4}\s+(.*)$/, '**$1**'), k), isLast), gap: blank && !!prev });
     blank = false;
-  });
+  }
   return out;
 }
 

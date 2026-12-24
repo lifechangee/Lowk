@@ -137,7 +137,7 @@
               <tbody>{#each b.rows as r, k (k)}<tr>{#each r as c, n (n)}<td class:n={b.right[n]}>{@render pieces(c.parts)}</td>{/each}</tr>{/each}</tbody>
             </table>
           {:else if b.kind === 'item'}
-            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark}>{@render said(b.sentences, writing && i === lastBlock)}</div>
+            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark} style:margin-left={b.depth ? `${b.depth * 16}px` : undefined}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {:else}
             <div class="p" class:gap={b.gap} class:ok={over(i)}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {/if}
