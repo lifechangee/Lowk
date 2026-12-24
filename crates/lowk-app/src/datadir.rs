@@ -55,6 +55,10 @@ fn set_progress(done: u64, total: u64) {
     });
 }
 
+pub fn moving() -> bool {
+    status().moving.is_some()
+}
+
 pub fn log_startup() {
     if let Some(missing) = status().missing.as_deref() {
         tracing::warn!(missing, "data folder is missing, using the default meanwhile");

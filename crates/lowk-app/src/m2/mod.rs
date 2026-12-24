@@ -151,6 +151,13 @@ impl Services {
         Ok(svc)
     }
 
+    pub fn busy(&self) -> bool {
+        !self.summaries.lock().is_empty()
+            || !self.readable_runs.lock().is_empty()
+            || self.ingest.busy()
+            || self.retx.running()
+    }
+
     pub fn settings(&self) -> Settings {
         self.env.settings.get()
     }
@@ -216,5 +223,35 @@ pub fn folder_allows_cloud(vault: &Vault, folder: &FolderRef) -> bool {
             .is_some_and(|f| f.allow_cloud),
         FolderRef::Unsorted => true,
         FolderRef::Trash => false,
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use lowk_types::test_support::CollectEventSink;
+
+    #[test]
+    fn summary_readable_text_and_import_each_count_as_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(lowk_store::FileSettingsStore::open(dir.path()).unwrap());
+        let env = Env {
+            settings,
+            sink: Arc::new(CollectEventSink::default()),
+            keys: Arc::new(StaticKey(None)),
+            models: ModelStore::new(dir.path().join("models")),
+            embed_worker: None,
+        };
+        let svc = Services::start(env, Vault::open(&dir.path().join("vault")).unwrap()).unwrap();
+        let id = Ulid::new();
+        assert!(!svc.busy());
+        svc.summaries.lock().insert(id, Arc::default());
+        assert!(svc.busy(), "summary");
+        svc.summaries.lock().clear();
+        svc.readable_runs.lock().insert(id, Arc::default());
+        assert!(svc.busy(), "readable text");
+        svc.readable_runs.lock().clear();
+        svc.ingest.hold_for_test(id);
+        assert!(svc.busy(), "document import");
     }
 }

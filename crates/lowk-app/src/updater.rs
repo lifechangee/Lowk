@@ -3,6 +3,7 @@ use lowk_types::{SessionPhase, SettingsPatch, SettingsStore, UpdateSettings};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use time::format_description::well_known::Rfc3339;
@@ -99,8 +100,8 @@ pub fn offered(version: &str, skipped: Option<&str>, manual: bool) -> bool {
     manual || skipped != Some(version)
 }
 
-pub fn may_install(phase: SessionPhase) -> bool {
-    phase == SessionPhase::Idle
+pub fn may_install(phase: SessionPhase, busy: bool) -> bool {
+    phase == SessionPhase::Idle && !busy
 }
 
 pub fn key_usable(pubkey: &str) -> bool {
@@ -338,7 +339,7 @@ pub fn apply(st: &Shared, ups: &Updates) {
         if i.phase != UpdatePhase::Ready {
             return;
         }
-        if !may_install(st.session.state().phase) {
+        if !may_install(st.session.state().phase, background_busy(st)) {
             i.restart_pending = true;
             return;
         }
@@ -365,7 +366,30 @@ pub fn apply(st: &Shared, ups: &Updates) {
 }
 
 fn recording(st: &Shared) -> bool {
-    !may_install(st.session.state().phase)
+    st.session.state().phase != SessionPhase::Idle
+}
+
+static HOLDS: AtomicUsize = AtomicUsize::new(0);
+
+pub struct Hold(());
+
+pub fn hold() -> Hold {
+    HOLDS.fetch_add(1, Ordering::SeqCst);
+    Hold(())
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HOLDS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn held() -> bool {
+    HOLDS.load(Ordering::SeqCst) > 0
+}
+
+fn background_busy(st: &Shared) -> bool {
+    held() || crate::datadir::moving() || st.m2.read().as_ref().is_some_and(|svc| svc.busy())
 }
 
 pub fn now_rfc3339() -> String {
@@ -424,7 +448,6 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use tauri::test::MockRuntime;
 
@@ -512,14 +535,18 @@ mod tests {
 
     #[test]
     fn policy_installs_only_outside_a_session() {
-        assert!(may_install(SessionPhase::Idle));
+        assert!(may_install(SessionPhase::Idle, false));
+        assert!(
+            !may_install(SessionPhase::Idle, true),
+            "background work must finish first"
+        );
         for p in [
             SessionPhase::Starting,
             SessionPhase::Recording,
             SessionPhase::Paused,
             SessionPhase::Stopping,
         ] {
-            assert!(!may_install(p), "{p:?}");
+            assert!(!may_install(p, false), "{p:?}");
         }
     }
 

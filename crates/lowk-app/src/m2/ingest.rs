@@ -35,6 +35,15 @@ impl Queue {
         }
     }
 
+    pub(super) fn busy(&self) -> bool {
+        !self.in_flight.lock().is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_for_test(&self, id: DocId) {
+        self.in_flight.lock().insert(id);
+    }
+
     fn cancel(&self, id: &DocId) -> bool {
         match self.cancels.lock().get(id) {
             Some(f) => {

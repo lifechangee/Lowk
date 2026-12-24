@@ -490,6 +490,7 @@ pub struct ImportSummary {
 
 pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportSummary> {
     let v = vault(st)?;
+    let _hold = crate::updater::hold();
     let r = if src.is_file() {
         v.import_zip(src)?
     } else {
