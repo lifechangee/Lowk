@@ -26,6 +26,12 @@ describe('J9 a call that did not start', () => {
     await vi.waitFor(() => expect(session.phase).toBe('recording'));
     expect((globalThis as { __lowkStartOpts?: { scenario?: string } }).__lowkStartOpts?.scenario).toBe('listen');
   });
+  it('takes the offer back once a later start succeeds', async () => {
+    vi.spyOn(api, 'sessionStart').mockRejectedValueOnce(refused('perm_microphone'));
+    await session.start(null, { kind: 'whole_system' }, 'System', ['en'], 'listen');
+    await session.start(null, { kind: 'whole_system' }, 'System', ['ru'], 'assist');
+    expect([ui.toast, ui.toastAction]).toEqual([null, null]);
+  });
 });
 
 describe('J2 a refused settings change', () => {

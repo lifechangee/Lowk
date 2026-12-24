@@ -214,6 +214,8 @@ class Session {
   #off: (() => void) | null = null;
   #pendingStart: { folder: FolderKey | null; target: Target | null; sourceLabel: string; languages: string[] | null; scenario: Scenario | null } | null = null;
 
+  #retry: { label: string; run: () => void } | null = null;
+
   async start(folder: FolderKey | null, target: Target | null, sourceLabel: string, languages: string[] | null = null, scenario: Scenario | null = null): Promise<void> {
     if (this.phase === 'recording') return;
     languages = languages ? [...languages] : null;
@@ -225,10 +227,12 @@ class Session {
         this.#pendingStart = { folder, target, sourceLabel, languages, scenario };
         return;
       }
-      ui.notify(errText(e), { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) }, 12000);
+      this.#retry = { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
+      ui.notify(errText(e), this.#retry, 12000);
       return;
     }
     this.#pendingStart = null;
+    if (this.#retry) ui.withdraw(this.#retry);
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
     this.#mirrorMic(st);
     this.#mirrorAudio(st);
@@ -370,6 +374,11 @@ class Ui {
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void; dismissLabel?: string } | null>(null);
   #timer: ReturnType<typeof setTimeout> | null = null;
+  withdraw(action: { label: string; run: () => void }): void {
+    if (this.toastAction?.run !== action.run) return;
+    this.toast = null;
+    this.toastAction = null;
+  }
   notify(msg: string, action: { label: string; run: () => void; dismissLabel?: string } | null = null, ms?: number): void {
     this.toast = msg;
     this.toastAction = action;
