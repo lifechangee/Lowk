@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 pub const REDACTED: &str = "[redacted]";
+const USER_WORDS: [&str; 2] = ["vocab_hints", "hallucination_phrases"];
 
 pub struct Report {
     pub version: String,
@@ -102,7 +103,7 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
             Value::Object(m) => Value::Object(
                 m.iter()
                     .map(|(k2, v2)| {
-                        if k2 == "templates" {
+                        if k2 == "templates" || USER_WORDS.contains(&k2.as_str()) {
                             let n = v2.as_array().map_or(0, Vec::len);
                             return (k2.clone(), json!({ "count": n, "content": REDACTED }));
                         }
@@ -115,6 +116,9 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
             Value::String(s) => {
                 if secret_key(k) {
                     return json!(REDACTED);
+                }
+                if k == "proxy" {
+                    return json!("[proxy]");
                 }
                 if k.ends_with("base_url") && !(s.contains("localhost") || s.contains("127.0.0.1")) {
                     return json!("[custom url]");
@@ -180,11 +184,23 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     put("hardware.json", &pretty(&hardware))?;
     put("engines.json", &pretty(&r.engines))?;
     put("settings.json", &pretty(&settings))?;
+    let user_words = USER_WORDS
+        .iter()
+        .filter_map(|k| r.settings["stt"][k].as_array())
+        .flatten()
+        .filter_map(Value::as_str);
+    let hidden: Vec<String> = r
+        .secrets
+        .iter()
+        .cloned()
+        .chain(user_words.map(str::to_string))
+        .collect();
+    let clean_log = |s: &str| redact_text(s, &r.home, &hidden);
     if let Some(l) = &r.log {
-        put("lowk.log", &clean(l))?;
+        put("lowk.log", &clean_log(l))?;
     }
     if let Some(l) = &r.prev_log {
-        put("lowk.prev.log", &clean(l))?;
+        put("lowk.prev.log", &clean_log(l))?;
     }
     z.finish().map_err(zip_err)?;
     Ok(())
@@ -333,6 +349,35 @@ mod tests {
         assert!(manifest.contains("0.0.1") && manifest.contains("abc123") && manifest.contains("26.0"));
         assert!(all.contains("acme/some-model"));
         assert!(all.contains("Apple M4 Pro"));
+    }
+
+    #[test]
+    fn export_has_no_dictionary_words_and_no_proxy_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["stt"]["vocab_hints"] = json!(["Zarubina", "Кислицын"]);
+        settings["stt"]["hallucination_phrases"] = json!(["subscribe to Vasilek"]);
+        settings["network"]["proxy"] = json!("http://bob:pw9@gate.corp.example:8080");
+        let r = Report {
+            version: "0.0.1".into(),
+            commit: "abc123".into(),
+            build_date: "2026-10-25".into(),
+            hw: hw(),
+            engines: json!([]),
+            settings,
+            log: Some("WARN keyterm=Zarubina keyterm=Кислицын rejected\n".into()),
+            prev_log: Some("WARN dropped: subscribe to Vasilek\n".into()),
+            home: String::new(),
+            secrets: vec![],
+            created: 1,
+        };
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, &r).unwrap();
+        for (name, text) in zip_text(&dest) {
+            for bad in ["Zarubina", "Кислицын", "Vasilek", "gate.corp", "pw9"] {
+                assert!(!text.contains(bad), "{name} leaks {bad:?}:\n{text}");
+            }
+        }
     }
 
     #[test]
