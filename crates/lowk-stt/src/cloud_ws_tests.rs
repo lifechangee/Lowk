@@ -100,12 +100,16 @@ struct Rig {
     tx: Option<SyncSender<Out>>,
     sink: Arc<Rec>,
     done: Receiver<()>,
+    stats: Arc<StreamStats>,
 }
 
 fn link(vendor: Vendor, url: String) -> Link {
     Link {
         url,
         keepalive: ms(100),
+        backoff: ms(20),
+        backoff_cap: ms(200),
+        healthy: ms(5000),
         ..Link::new(vendor, Stream::Me, vec![], "k".into())
     }
 }
@@ -116,18 +120,26 @@ fn start(link: Link) -> Rig {
     let (done_tx, done) = channel();
     let s: Arc<dyn SttSink> = sink.clone();
     let stats = Arc::new(StreamStats::default());
+    let st = stats.clone();
     std::thread::spawn(move || {
-        run(link, s, rx, stats);
+        run(link, s, rx, st);
         let _ = done_tx.send(());
     });
     Rig {
         tx: Some(tx),
         sink,
         done,
+        stats,
     }
 }
 
 impl Rig {
+    fn audio(&self, t_ms: u64, samples: usize) {
+        let tx = self.tx.as_ref().unwrap();
+        tx.send(Out::Audio(1_000_000_000 + t_ms * 1_000_000, vec![0.5; samples]))
+            .unwrap();
+    }
+
     fn stop(&mut self, within: Duration) -> bool {
         if let Some(tx) = self.tx.take() {
             let _ = tx.try_send(Out::Stop);
@@ -210,4 +222,112 @@ fn a_key_refused_at_the_handshake_is_fatal() {
     assert_eq!(rig.sink.recoverable(), vec![false]);
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert!(rig.stop(ms(1000)));
+}
+
+fn wait_until(what: &str, ready: impl Fn() -> bool) {
+    let t0 = Instant::now();
+    while !ready() {
+        assert!(t0.elapsed() < Duration::from_secs(8), "{what}");
+        std::thread::sleep(ms(5));
+    }
+}
+
+fn count_audio(mut ws: Peer, samples: &AtomicUsize) {
+    while let Ok(m) = ws.read() {
+        match m {
+            Message::Binary(b) => {
+                samples.fetch_add(b.len() / 2, Ordering::SeqCst);
+            }
+            Message::Text(t) if t.is_empty() => say(&mut ws, json!({"tokens": [], "finished": true})),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn reconnects_start_again_after_a_connection_has_worked() {
+    let (url, connections) = listen(|i, c| {
+        if i != 6 && i != 13 {
+            return;
+        }
+        let Ok(mut ws) = tungstenite::accept(c) else {
+            return;
+        };
+        let _ = ws.read();
+        say(&mut ws, words(if i == 6 { "first" } else { "second" }, 0, 100));
+        if i == 6 {
+            let _ = ws.close(None);
+            while ws.read().is_ok() {}
+        } else {
+            drain(ws);
+        }
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    wait_until("both texts", || rig.sink.texts() == ["first", "second"]);
+    assert_eq!(connections.load(Ordering::SeqCst), 14);
+    assert_eq!(rig.sink.recoverable(), vec![true, true]);
+    assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn audio_over_a_gap_is_kept_up_to_a_limit_and_the_rest_counted() {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let samples = Arc::new(AtomicUsize::new(0));
+    let (online, got) = (up.clone(), samples.clone());
+    let (url, connections) = listen(move |_, c| {
+        if !online.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(ws) = tungstenite::accept(c) {
+            count_audio(ws, &got);
+        }
+    });
+    let mut rig = start(Link {
+        gap_samples: 16_000,
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("a failed attempt", || connections.load(Ordering::SeqCst) > 4);
+    for i in 0..30 {
+        rig.audio(i * 100, 1600);
+    }
+    std::thread::sleep(ms(400));
+    up.store(true, Ordering::SeqCst);
+    wait_until("the kept second", || samples.load(Ordering::SeqCst) >= 16_000);
+    assert!(rig.stop(ms(3000)));
+    assert_eq!(samples.load(Ordering::SeqCst), 16_000);
+    assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), 20);
+}
+
+#[test]
+fn a_busy_server_is_retried_less_and_less_often() {
+    let times = Arc::new(Mutex::new(Vec::new()));
+    let (seen, t0) = (times.clone(), Instant::now());
+    let (url, connections) = mock(move |_, mut ws| {
+        seen.lock().unwrap().push(t0.elapsed().as_millis());
+        let _ = ws.read();
+        fail(ws, 503, "service_unavailable");
+    });
+    let mut rig = start(Link {
+        backoff: ms(100),
+        backoff_cap: ms(10_000),
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("five attempts", || connections.load(Ordering::SeqCst) >= 5);
+    let t = times.lock().unwrap().clone();
+    assert!(t[4] - t[0] >= 1500, "attempts at {t:?}");
+    assert_eq!(rig.sink.recoverable(), vec![true]);
+    assert!(rig.stop(ms(1000)));
+}
+
+#[test]
+fn stop_does_not_wait_for_the_backoff() {
+    let (url, connections) = listen(|_, _| {});
+    let mut rig = start(Link {
+        backoff: ms(30_000),
+        backoff_cap: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("a failed attempt", || connections.load(Ordering::SeqCst) == 1);
+    std::thread::sleep(ms(100));
+    assert!(rig.stop(ms(500)));
 }

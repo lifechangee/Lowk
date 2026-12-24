@@ -4,6 +4,7 @@ use crate::sidecar::pcm_i16;
 use crate::{SttConfig, SttEngine};
 use lowk_types::*;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::net::TcpStream;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
@@ -14,8 +15,12 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
 const POLL: Duration = Duration::from_millis(20);
-const MAX_RECONNECTS: u32 = 3;
 const KEEPALIVE: Duration = Duration::from_secs(4);
+const BACKOFF: Duration = Duration::from_millis(500);
+const BACKOFF_CAP: Duration = Duration::from_secs(10);
+const HEALTHY: Duration = Duration::from_secs(10);
+const GAP_SAMPLES: usize = 30 * 16_000;
+const MESSAGE_SAMPLES: usize = 16_000;
 
 struct Link {
     vendor: Vendor,
@@ -24,6 +29,10 @@ struct Link {
     key: String,
     url: String,
     keepalive: Duration,
+    backoff: Duration,
+    backoff_cap: Duration,
+    healthy: Duration,
+    gap_samples: usize,
 }
 
 impl Link {
@@ -38,6 +47,10 @@ impl Link {
             langs,
             key,
             keepalive: KEEPALIVE,
+            backoff: BACKOFF,
+            backoff_cap: BACKOFF_CAP,
+            healthy: HEALTHY,
+            gap_samples: GAP_SAMPLES,
         }
     }
 }
@@ -171,7 +184,8 @@ pub(crate) fn soniox_config(key: &str, langs: &[LangTag]) -> serde_json::Value {
 struct Conn {
     ws: Ws,
     parser: Parser,
-    sent_first: bool,
+    opened: Instant,
+    answered: bool,
     last_tx: Instant,
 }
 
@@ -183,23 +197,21 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
         ref langs,
         ..
     } = link;
-    let (mut ws, first) = match vendor {
+    let mut ws = match vendor {
         Vendor::Soniox => {
             let mut ws = connect(&link.url, None)?;
             let cfg = soniox_config(key, langs);
             ws.send(Message::text(cfg.to_string()))?;
-            (ws, false)
+            ws
         }
-        Vendor::Deepgram => (
-            connect(&link.url, Some(("Authorization", format!("Token {key}"))))?,
-            false,
-        ),
+        Vendor::Deepgram => connect(&link.url, Some(("Authorization", format!("Token {key}"))))?,
     };
     set_timeout(&mut ws, Some(POLL));
     Ok(Conn {
         ws,
         parser: Parser::new(vendor, stream, utt_base),
-        sent_first: first,
+        opened: Instant::now(),
+        answered: false,
         last_tx: Instant::now(),
     })
 }
@@ -226,6 +238,7 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mu
                     });
                     return false;
                 }
+                c.answered = true;
                 for ev in c.parser.on_message(&t, now_mono_ns()) {
                     stats.note_event(&ev);
                     sink.emit(ev);
@@ -245,6 +258,159 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mu
     }
 }
 
+#[derive(Default)]
+struct Queue {
+    frames: VecDeque<(MonoNs, Vec<f32>)>,
+    samples: usize,
+}
+
+impl Queue {
+    fn push(&mut self, t: MonoNs, pcm: Vec<f32>, cap: usize, stats: &StreamStats) {
+        self.samples += pcm.len();
+        self.frames.push_back((t, pcm));
+        while self.samples > cap {
+            let Some((_, old)) = self.frames.pop_front() else {
+                break;
+            };
+            self.samples -= old.len();
+            stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn message(&self) -> (usize, Vec<u8>) {
+        let (mut frames, mut bytes) = (0, Vec::new());
+        for (_, pcm) in &self.frames {
+            pcm_i16(pcm, &mut bytes);
+            frames += 1;
+            if bytes.len() >= MESSAGE_SAMPLES * 2 {
+                break;
+            }
+        }
+        (frames, bytes)
+    }
+
+    fn sent(&mut self, frames: usize) {
+        for (_, pcm) in self.frames.drain(..frames) {
+            self.samples -= pcm.len();
+        }
+    }
+
+    fn abandon(&self, stats: &StreamStats) {
+        stats
+            .dropped_frames
+            .fetch_add(self.frames.len() as u64, Ordering::Relaxed);
+    }
+}
+
+struct Feed {
+    rx: Receiver<Out>,
+    queue: Queue,
+    flush: bool,
+    stop: bool,
+}
+
+impl Feed {
+    fn take(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
+        if self.stop {
+            return;
+        }
+        let first = match self.rx.recv_timeout(wait) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Out::Stop),
+        };
+        for m in first.into_iter().chain(self.rx.try_iter()) {
+            match m {
+                Out::Audio(t, pcm) => self.queue.push(t, pcm, cap, stats),
+                Out::Flush => self.flush = true,
+                Out::Stop => self.stop = true,
+            }
+        }
+    }
+
+    fn hold(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
+        let until = Instant::now() + wait;
+        while !self.stop && Instant::now() < until {
+            self.take(until.saturating_duration_since(Instant::now()), cap, stats);
+        }
+        self.flush = false;
+    }
+}
+
+enum Ended {
+    Stopped,
+    Lost(Option<Failure>),
+}
+
+fn serve(
+    link: &Link,
+    conn: &mut Conn,
+    feed: &mut Feed,
+    sink: &Arc<dyn SttSink>,
+    stats: &StreamStats,
+) -> Ended {
+    let mut failure = None;
+    loop {
+        let wait = if feed.queue.frames.is_empty() {
+            POLL
+        } else {
+            Duration::ZERO
+        };
+        feed.take(wait, link.gap_samples, stats);
+        if !feed.queue.frames.is_empty() {
+            let (frames, bytes) = feed.queue.message();
+            if conn.parser.t0.is_none() {
+                conn.parser.t0 = feed.queue.frames.front().map(|f| f.0);
+            }
+            if let Err(e) = conn.ws.send(Message::binary(bytes)) {
+                return Ended::Lost(Some(e.into()));
+            }
+            feed.queue.sent(frames);
+            conn.last_tx = Instant::now();
+        } else if feed.stop {
+            finalize(link, conn, sink, stats);
+            return Ended::Stopped;
+        } else if std::mem::take(&mut feed.flush) {
+            let m = match link.vendor {
+                Vendor::Soniox => json!({"type":"finalize"}),
+                Vendor::Deepgram => json!({"type":"Finalize"}),
+            };
+            if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
+                return Ended::Lost(Some(e.into()));
+            }
+        } else if conn.last_tx.elapsed() > link.keepalive {
+            let m = match link.vendor {
+                Vendor::Soniox => json!({"type":"keepalive"}),
+                Vendor::Deepgram => json!({"type":"KeepAlive"}),
+            };
+            if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
+                return Ended::Lost(Some(e.into()));
+            }
+            conn.last_tx = Instant::now();
+        }
+        if !pump(conn, sink, stats, &mut failure) {
+            return Ended::Lost(failure);
+        }
+    }
+}
+
+fn finalize(link: &Link, conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+    let end = match link.vendor {
+        Vendor::Soniox => Message::text(""),
+        Vendor::Deepgram => Message::text(json!({"type":"CloseStream"}).to_string()),
+    };
+    if conn.ws.send(end).is_ok() {
+        let t0 = Instant::now();
+        let mut failure = None;
+        while t0.elapsed() < Duration::from_secs(6) && pump(conn, sink, stats, &mut failure) {}
+    }
+    for ev in conn.parser.flush(now_mono_ns()) {
+        stats.note_event(&ev);
+        sink.emit(ev);
+    }
+    let _ = conn.ws.close(None);
+}
+
 fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamStats>) {
     let &Link {
         vendor,
@@ -252,131 +418,60 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         ref key,
         ..
     } = &link;
-    let mut reconnects = 0u32;
+    let mut feed = Feed {
+        rx,
+        queue: Queue::default(),
+        flush: false,
+        stop: false,
+    };
+    let mut attempts = 0u32;
     let mut utt_base = 0u64;
-    'conn: loop {
-        let mut conn = match open(&link, utt_base) {
-            Ok(c) => c,
+    loop {
+        let failure = match open(&link, utt_base) {
+            Ok(mut conn) => {
+                let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
+                let Ended::Lost(failure) = ended else { return };
+                if conn.answered || conn.opened.elapsed() >= link.healthy {
+                    attempts = 0;
+                }
+                utt_base += 1_000_000;
+                for ev in conn.parser.flush(now_mono_ns()) {
+                    stats.note_event(&ev);
+                    sink.emit(ev);
+                }
+                failure.unwrap_or_else(|| "connection closed".into())
+            }
+            Err(e) if e.fatal => e,
             Err(e) => {
                 tracing::warn!(vendor = vendor.id(), error = %e.message.replace(key.as_str(), "***"), "cloud stt connect failed");
-                reconnects += 1;
-                let recoverable = !e.fatal && reconnects <= MAX_RECONNECTS;
-                sink.error(SttError {
-                    stream,
-                    message: if e.fatal {
-                        format!("{}: {}", vendor.id(), e.message.replace(key.as_str(), "***"))
-                    } else {
-                        format!("{}: connect failed", vendor.id())
-                    },
-                    recoverable,
-                    code: None,
-                });
-                if !recoverable {
-                    while let Ok(m) = rx.recv() {
-                        if matches!(m, Out::Stop) {
-                            return;
-                        }
-                    }
-                    return;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-                while let Ok(m) = rx.try_recv() {
-                    if matches!(m, Out::Stop) {
-                        return;
-                    }
-                }
-                continue;
+                "connect failed".into()
             }
         };
-        let mut buf = Vec::new();
-        let mut failure = None;
-        loop {
-            match rx.recv_timeout(POLL) {
-                Ok(Out::Audio(t, pcm)) => {
-                    if conn.parser.t0.is_none() {
-                        conn.parser.t0 = Some(t);
-                    }
-                    buf.clear();
-                    pcm_i16(&pcm, &mut buf);
-                    while let Ok(Out::Audio(_, more)) = rx.try_recv() {
-                        pcm_i16(&more, &mut buf);
-                    }
-                    conn.sent_first = true;
-                    if conn.ws.send(Message::binary(buf.clone())).is_err() {
-                        break;
-                    }
-                    conn.last_tx = Instant::now();
-                }
-                Ok(Out::Flush) => {
-                    let m = match vendor {
-                        Vendor::Soniox => json!({"type":"finalize"}),
-                        Vendor::Deepgram => json!({"type":"Finalize"}),
-                    };
-                    let _ = conn.ws.send(Message::text(m.to_string()));
-                }
-                Ok(Out::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                    let _ = match vendor {
-                        Vendor::Soniox => conn.ws.send(Message::text("")),
-                        Vendor::Deepgram => conn
-                            .ws
-                            .send(Message::text(json!({"type":"CloseStream"}).to_string())),
-                    };
-                    let t0 = Instant::now();
-                    while t0.elapsed() < Duration::from_secs(6)
-                        && pump(&mut conn, &sink, &stats, &mut failure)
-                    {}
-                    for ev in conn.parser.flush(now_mono_ns()) {
-                        stats.note_event(&ev);
-                        sink.emit(ev);
-                    }
-                    let _ = conn.ws.close(None);
-                    return;
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    if conn.last_tx.elapsed() > link.keepalive {
-                        let m = match vendor {
-                            Vendor::Soniox => json!({"type":"keepalive"}),
-                            Vendor::Deepgram => json!({"type":"KeepAlive"}),
-                        };
-                        let _ = conn.ws.send(Message::text(m.to_string()));
-                        conn.last_tx = Instant::now();
-                    }
-                }
-            }
-            if !pump(&mut conn, &sink, &stats, &mut failure) {
-                break;
-            }
+        let reason = failure.message.replace(key.as_str(), "***");
+        tracing::warn!(vendor = vendor.id(), %reason, "cloud stt connection ended");
+        if failure.fatal || attempts == 0 {
+            sink.error(SttError {
+                stream,
+                message: format!("{}: {reason}", vendor.id()),
+                recoverable: !failure.fatal,
+                code: None,
+            });
         }
-        utt_base += 1_000_000;
-        for ev in conn.parser.flush(now_mono_ns()) {
-            sink.emit(ev);
-        }
-        reconnects += 1;
-        stats.restarts.store(reconnects, Ordering::Relaxed);
-        let fatal = failure.as_ref().is_some_and(|f| f.fatal);
-        let reason = failure.map_or_else(|| "connection closed".into(), |f| f.message);
-        tracing::warn!(vendor = vendor.id(), reason = %reason.replace(key.as_str(), "***"), "cloud stt connection ended");
-        sink.error(SttError {
-            stream,
-            message: format!("{}: {reason}", vendor.id()),
-            recoverable: !fatal && reconnects <= MAX_RECONNECTS,
-            code: None,
-        });
-        if fatal || reconnects > MAX_RECONNECTS {
-            while let Ok(m) = rx.recv() {
-                if matches!(m, Out::Stop) {
-                    break;
-                }
-            }
+        if failure.fatal {
+            while !matches!(feed.rx.recv(), Ok(Out::Stop) | Err(_)) {}
             return;
         }
-        std::thread::sleep(Duration::from_millis(500));
-        while let Ok(m) = rx.try_recv() {
-            if matches!(m, Out::Stop) {
-                return;
-            }
+        let wait = link
+            .backoff
+            .saturating_mul(1 << attempts.min(16))
+            .min(link.backoff_cap);
+        attempts += 1;
+        stats.restarts.fetch_add(1, Ordering::Relaxed);
+        feed.hold(wait, link.gap_samples, &stats);
+        if feed.stop {
+            feed.queue.abandon(&stats);
+            return;
         }
-        continue 'conn;
     }
 }
 
