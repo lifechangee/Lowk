@@ -6,7 +6,7 @@
   import Menu from '../../lib/components/Menu.svelte';
   import Modal from '../../lib/components/Modal.svelte';
   import { api } from '../api';
-  import { fmtSize, fmtTokens, KIND_LABEL, splitFrontmatter, splitPages, unitCount, unitOf, warningText, saveText } from '../docs/util';
+  import { fmtSize, fmtTokens, KIND_LABEL, splitFrontmatter, splitPages, unitCount, unitOf, warningText } from '../docs/util';
   import MdEditor from '../docs/MdEditor.svelte';
   import InlineTitle from '../shell/InlineTitle.svelte';
   import { appErrorText, errText } from '../errors';
@@ -75,7 +75,9 @@
     if (!doc || saving || md === saved) return;
     saving = true;
     try {
-      saved = await saveText(md, async (t) => { doc = await api.docSaveMd(id, t); });
+      const sent = md;
+      doc = await api.docSaveMd(id, sent);
+      saved = sent;
       ui.notify(tm('docs.saved'));
     } catch (e) { ui.notify(errText(e)); }
     saving = false;
