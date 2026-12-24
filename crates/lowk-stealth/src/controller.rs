@@ -42,6 +42,7 @@ pub struct OverlayCtl {
     last_reassert: Mutex<Instant>,
     pub(crate) resample: AtomicBool,
     capture: Mutex<Option<Arc<dyn ScreenGrab>>>,
+    hidden: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn place_inside(b: &dyn WindowBackend, x: f64, y: f64) {
@@ -69,6 +70,7 @@ impl OverlayCtl {
             last_reassert: Mutex::new(Instant::now()),
             resample: AtomicBool::new(false),
             capture: Mutex::new(None),
+            hidden: Mutex::new(None),
         })
     }
 
@@ -80,6 +82,17 @@ impl OverlayCtl {
     }
     pub fn set_selftest_capture(&self, c: Arc<dyn ScreenGrab>) {
         *self.capture.lock() = Some(c);
+    }
+
+    pub fn on_hidden(&self, then: Box<dyn Fn() + Send>) {
+        *self.hidden.lock() = Some(then);
+    }
+
+    fn ended(&self) {
+        let _ = self.input(ModeInput::Hidden);
+        if let Some(then) = &*self.hidden.lock() {
+            then();
+        }
     }
 
     pub fn frame(&self) -> Rect {
@@ -256,7 +269,7 @@ impl OverlayController for OverlayCtl {
             let _ = self.input(ModeInput::MoveUp);
         }
         self.guard.hide(OVERLAY);
-        let _ = self.input(ModeInput::Hidden);
+        self.ended();
     }
 
     fn panic_hide(&self) {
@@ -267,7 +280,7 @@ impl OverlayController for OverlayCtl {
                 let _ = f.handle.join();
                 let _ = self.input(ModeInput::MoveUp);
             }
-            let _ = self.input(ModeInput::Hidden);
+            self.ended();
         }
     }
 
@@ -514,6 +527,38 @@ mod tests {
         let sink = Arc::new(CollectEventSink::default());
         ctl.set_sink(sink.clone());
         (ctl, fb, sink)
+    }
+
+    #[test]
+    fn a_placement_step_reaches_the_window_and_hiding_is_reported() {
+        let (ctl, fb, _) = setup();
+        let screen = fb.0.lock().displays[0];
+        let rect = Rect {
+            x: 420.0,
+            y: 48.0,
+            w: 600.0,
+            h: 384.0,
+        };
+        let home = crate::magnet::Home::place(rect, &[screen]);
+        let (mut p, step) = crate::placement::Placement::new(home, None, 1.0, &[screen]);
+        let run = |step: crate::placement::Step| {
+            if let Some(crate::placement::Native::Frame { panel, window, clip }) = step.native {
+                ctl.set_frame(panel, window, clip);
+            }
+        };
+        run(step);
+        let shape = {
+            let s = fb.0.lock();
+            (s.window.map(|w| w.h), s.clip)
+        };
+        assert_eq!(shape, (Some(1800.0), true));
+        run(p.apply(crate::placement::Intent::ResizeStart { height: 384.0 }, &[screen]));
+        assert!(!fb.0.lock().clip);
+        let hidden = Arc::new(AtomicBool::new(false));
+        let seen = hidden.clone();
+        ctl.on_hidden(Box::new(move || seen.store(true, Ordering::SeqCst)));
+        ctl.hide();
+        assert!(hidden.load(Ordering::SeqCst));
     }
 
     #[test]

@@ -58,7 +58,14 @@ export class OverlayStore {
   keysOverride = $state<Partial<KeyLabels> | null>(null);
   keys = $derived<KeyLabels>({ ...keyLabels(this.isMac), ...this.keysOverride });
   pillWindow = $state<boolean | null>(null);
-  layout = $state<OverlayLayout | null>(null);
+  #layout = $state<OverlayLayout | null>(null);
+  get layout(): OverlayLayout | null {
+    return this.#layout;
+  }
+  set layout(next: OverlayLayout | null) {
+    if (next && this.#layout && next.revision < this.#layout.revision) return;
+    this.#layout = next;
+  }
   typing = $state(false);
   panel = $state(0);
   menuAbove = $state(false);

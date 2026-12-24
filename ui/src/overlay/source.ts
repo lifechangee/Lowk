@@ -23,7 +23,7 @@ export interface OverlaySource {
   dragStart?(): void;
   dragTo?(dx: number, dy: number): void;
   dragEnd?(): void;
-  resizeStart?(): void;
+  resizeStart?(height: number): void;
   resizeTo?(dw: number, dh: number): void;
   resizeEnd?(): void;
   pillDragStart?(): void;

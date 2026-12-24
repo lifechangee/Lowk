@@ -6,6 +6,7 @@ pub mod magnet;
 pub mod mode;
 mod native;
 pub mod palette;
+pub mod placement;
 pub mod policy;
 #[cfg(any(test, feature = "swatches"))]
 pub mod swatches;

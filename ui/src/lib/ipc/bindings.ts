@@ -66,7 +66,7 @@ export const commands = {
 	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
 	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
 	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),
-	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
+	overlayResizeStart: (height: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_start", { height })),
 	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
 	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
 	pillDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_start")),
@@ -752,6 +752,7 @@ export type OverlayLayout = {
 	limit: number | null,
 	own: number | null,
 	inset: number | null,
+	revision: number,
 };
 
 export type OverlayMode = "passive" | "interactive" | "moving" | "hover";

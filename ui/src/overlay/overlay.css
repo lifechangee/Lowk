@@ -136,7 +136,7 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .menu {
   position: absolute; top: calc(100% + 8px); left: 0; width: max-content; min-width: 232px; max-width: 320px; padding: 4px;
   border-radius: 12px; background: rgb(var(--mrgb)); border: 1px solid var(--bd); box-shadow: var(--menu-shd);
-  z-index: 40; text-shadow: none; color: var(--tx);
+  z-index: 40; text-shadow: none; color: var(--tx); overflow-y: auto; overscroll-behavior: contain;
 }
 .menu.above { top: auto; bottom: calc(100% + 8px); }
 .menu button {

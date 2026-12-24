@@ -55,6 +55,8 @@ pub mod fake {
         pub interaction: Option<Interaction>,
         pub origin: (f64, f64),
         pub size: (f64, f64),
+        pub window: Option<Rect>,
+        pub clip: bool,
         pub displays: Vec<Rect>,
         pub refuse_flag: bool,
         pub reset_on_show: bool,
@@ -148,9 +150,10 @@ pub mod fake {
         fn set_origin(&self, x: f64, y: f64) {
             self.0.lock().origin = (x, y);
         }
-        fn set_frame(&self, r: Rect, _window: Rect, _clip: bool) {
+        fn set_frame(&self, r: Rect, window: Rect, clip: bool) {
             let mut s = self.0.lock();
             s.calls.push("set_frame".into());
+            (s.window, s.clip) = (Some(window), clip);
             s.origin = (r.x, r.y);
             s.size = (r.w, r.h);
         }

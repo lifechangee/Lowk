@@ -1,5 +1,6 @@
 use crate::state::{AppState, Shared};
 use lowk_stealth::magnet;
+use lowk_stealth::placement::{Intent, Native, Placement, Step};
 use lowk_types::*;
 use std::io::Write;
 use std::sync::Arc;
@@ -140,99 +141,67 @@ pub fn overlay_escape(st: State<'_, Shared>) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_start(st: State<'_, Shared>) -> Result<()> {
-    let f = st.stealth()?.overlay.frame();
-    *st.drag_origin.lock() = Some((f.x, f.y));
-    Ok(())
+    geometry(&st, Intent::DragStart).map(drop)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
-    if let Some((x, y)) = *st.drag_origin.lock() {
-        st.stealth()?.overlay.set_origin(x + dx, y + dy);
-    }
-    Ok(())
+    geometry(&st, Intent::DragTo { dx, dy }).map(drop)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_end(st: State<'_, Shared>) -> Result<()> {
-    if st.drag_origin.lock().take().is_some() {
-        remember_position(&st);
-    }
-    Ok(())
-}
-
-fn overlay_window(st: &AppState) -> Result<tauri::WebviewWindow> {
-    st.app
-        .get_webview_window(lowk_stealth::OVERLAY)
-        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay window missing"))
+    geometry(&st, Intent::DragEnd).map(drop)
 }
 
 fn native_scale(st: &AppState) -> f64 {
-    if cfg!(windows) {
-        overlay_window(st)
-            .and_then(|w| {
-                w.scale_factor()
-                    .map_err(|e| AppError::new(ErrorCode::Unknown).with_detail(e.to_string()))
-            })
-            .unwrap_or(1.0)
-    } else {
-        1.0
+    let window = st.app.get_webview_window(lowk_stealth::OVERLAY);
+    match window.and_then(|w| w.scale_factor().ok()) {
+        Some(k) if cfg!(windows) => k,
+        _ => 1.0,
     }
 }
 
-fn panel_of(frame: Rect, above: f64) -> Rect {
-    Rect {
-        y: frame.y + above,
-        h: frame.h - above,
-        ..frame
+fn carry_out(st: &AppState, step: Step) -> Result<()> {
+    let overlay = &st.stealth()?.overlay;
+    match step.native {
+        Some(Native::Frame { panel, window, clip }) => overlay.set_frame(panel, window, clip),
+        Some(Native::Origin { x, y }) => overlay.set_origin(x, y),
+        None => {}
     }
+    if let Some(save) = step.save {
+        let size = save.size.map(|(w, h)| serde_json::json!({ "w": w, "h": h }));
+        save_place(st, save.home, size);
+    }
+    if !matches!(step.native, Some(Native::Origin { .. })) {
+        announce_layout(st);
+    }
+    Ok(())
+}
+
+fn geometry(st: &AppState, intent: Intent) -> Result<OverlayLayout> {
+    let displays = st.stealth()?.overlay.display_frames();
+    let placed = |p: &mut Option<Placement>| {
+        p.as_mut()
+            .map(|p| (p.apply(intent, &displays), p.layout(&displays)))
+            .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))
+    };
+    let (step, layout) = placed(&mut st.placement.lock())?;
+    carry_out(st, step)?;
+    Ok(layout)
 }
 
 fn layout_of(st: &AppState) -> Result<OverlayLayout> {
-    let stealth = st.stealth()?;
-    let place = (*st.overlay_place.lock())
-        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))?;
-    let k = native_scale(st);
-    let display = place.home.display(&stealth.overlay.display_frames());
-    let (panel, window) = (panel_of(place.frame, place.above), place.window);
-    let inset = if place.home.bottom {
-        window.y + window.h - panel.y - panel.h
-    } else {
-        panel.y - window.y
-    };
-    Ok(OverlayLayout {
-        bottom: place.home.bottom,
-        height: (place.frame.h - place.above) / k,
-        above: place.above / k,
-        limit: magnet::overlay_limit(display.map_or(900.0, |d| d.h / k)),
-        own: st.settings.get().overlay.size.map(|s| s.h),
-        inset: inset / k,
-    })
-}
-
-fn put_overlay(
-    st: &AppState,
-    home: magnet::Home,
-    frame: Rect,
-    above: f64,
-    displays: &[Rect],
-    clip: bool,
-) -> Result<()> {
-    let was = (*st.overlay_place.lock()).map(|p| (panel_of(p.frame, p.above), p.window));
-    let window = home.window(panel_of(frame, above), was, displays);
-    st.stealth()?.overlay.set_frame(frame, window, clip);
-    *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-        home,
-        frame,
-        window,
-        above,
-    });
-    Ok(())
+    let displays = st.stealth()?.overlay.display_frames();
+    let placement = *st.placement.lock();
+    placement
+        .map(|p| p.layout(&displays))
+        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))
 }
 
 fn announce_layout(st: &AppState) {
@@ -242,109 +211,55 @@ fn announce_layout(st: &AppState) {
     }
 }
 
-#[tauri::command(async)]
+fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
+    let app = st.app.clone();
+    let queued = st.app.run_on_main_thread(move || {
+        if let Some(st) = app.try_state::<Shared>() {
+            job(&st);
+        }
+    });
+    if let Err(e) = queued {
+        tracing::warn!(%e, "overlay geometry job dropped");
+    }
+}
+
+fn held(st: &AppState) -> bool {
+    st.stealth()
+        .is_ok_and(|s| s.controller.mode() == OverlayMode::Moving)
+}
+
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<OverlayLayout> {
-    let stealth = st.stealth()?;
-    let place = *st.overlay_place.lock();
-    if let (false, Some(place)) = (st.overlay_held(), place) {
-        let k = native_scale(&st);
-        let displays = stealth.overlay.display_frames();
-        let panel = place.home.panel(
-            height.max(magnet::OVERLAY_MIN.1) * k,
-            magnet::OVERLAY_EDGE * k,
-            &displays,
-        );
-        let room = place.home.display(&displays).map_or(0.0, |d| panel.y - d.y);
-        let above = (above * k).max(0.0).min(room.max(0.0)).round();
-        let frame = Rect {
-            y: panel.y - above,
-            h: panel.h + above,
-            ..panel
-        };
-        put_overlay(&st, place.home, frame, above, &displays, true)?;
-    }
-    layout_of(&st)
+    let held = held(&st);
+    geometry(&st, Intent::Fit { height, above, held })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
-pub fn overlay_resize_start(st: State<'_, Shared>) -> Result<()> {
-    let above = st.overlay_place.lock().map_or(0.0, |p| p.above);
-    let panel = panel_of(st.stealth()?.overlay.frame(), above);
-    *st.resize_origin.lock() = Some(panel);
-    Ok(())
+pub fn overlay_resize_start(st: State<'_, Shared>, height: f64) -> Result<OverlayLayout> {
+    geometry(&st, Intent::ResizeStart { height })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<OverlayLayout> {
-    let start = *st.resize_origin.lock();
-    let place = *st.overlay_place.lock();
-    if let (Some(s), Some(place)) = (start, place) {
-        let stealth = st.stealth()?;
-        let k = native_scale(&st);
-        let displays = stealth.overlay.display_frames();
-        let edge = magnet::OVERLAY_EDGE * k;
-        let bottom = place.home.bottom;
-        let room = place.home.display(&displays).map_or((0.0, 0.0), |d| {
-            let tall = if bottom {
-                s.y + s.h - d.y - edge
-            } else {
-                d.y + d.h - edge - s.y
-            };
-            ((d.x + d.w - edge - s.x) / k, tall / k)
-        });
-        let dh = if bottom { -dh } else { dh };
-        let (w, h) = magnet::clamp_overlay_size((s.w / k + dw, s.h / k + dh), room);
-        let (w, h) = ((w * k).round(), (h * k).round());
-        let frame = Rect {
-            x: s.x,
-            y: if bottom { s.y + s.h - h } else { s.y },
-            w,
-            h,
-        };
-        let home = magnet::Home {
-            rect: frame,
-            bottom,
-            screen: place.home.display(&displays),
-        };
-        put_overlay(&st, home, frame, 0.0, &displays, false)?;
-    }
-    layout_of(&st)
+    geometry(&st, Intent::ResizeTo { dw, dh })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_resize_end(st: State<'_, Shared>) -> Result<()> {
-    let Some(start) = st.resize_origin.lock().take() else {
-        return Ok(());
-    };
-    let place = *st.overlay_place.lock();
-    if let Some(place) = &place {
-        let displays = st.stealth()?.overlay.display_frames();
-        put_overlay(&st, place.home, place.frame, place.above, &displays, true)?;
-    }
-    if let Some(place) = place.filter(|p| p.frame != start) {
-        let k = native_scale(&st);
-        let r = place.home.rect;
-        save_place(
-            &st,
-            place.home,
-            serde_json::json!({ "size": { "w": (r.w / k).round(), "h": (r.h / k).round() } }),
-        );
-    }
-    announce_layout(&st);
-    Ok(())
+    geometry(&st, Intent::ResizeEnd).map(drop)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_layout(st: State<'_, Shared>) -> Result<OverlayLayout> {
     layout_of(&st)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_resize_reset(st: State<'_, Shared>) -> Result<()> {
     st.settings
@@ -353,17 +268,20 @@ pub fn overlay_resize_reset(st: State<'_, Shared>) -> Result<()> {
     Ok(())
 }
 
-fn save_place(st: &AppState, home: magnet::Home, mut overlay: serde_json::Value) {
+fn save_place(st: &AppState, home: magnet::Home, size: Option<serde_json::Value>) {
     let display = st.settings.get().overlay.display;
-    overlay["positions"] = serde_json::json!({
+    let mut overlay = serde_json::json!({ "positions": {
         display: { "x": home.rect.x, "y": home.rect.y, "bottom": home.bottom, "screen": home.screen }
-    });
+    } });
+    if let Some(size) = size {
+        overlay["size"] = size;
+    }
     let _ = st
         .settings
         .patch(SettingsPatch(serde_json::json!({ "overlay": overlay })));
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn pill_drag_start(st: State<'_, Shared>) -> Result<()> {
     let f = st.stealth()?.pill.as_ref().map(|p| p.frame());
@@ -371,7 +289,7 @@ pub fn pill_drag_start(st: State<'_, Shared>) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn pill_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
     if let Some((x, y)) = *st.pill_drag_origin.lock() {
@@ -382,7 +300,7 @@ pub fn pill_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn pill_drag_end(st: State<'_, Shared>) -> Result<()> {
     if st.pill_drag_origin.lock().take().is_some() {
@@ -402,28 +320,11 @@ pub fn overlay_input_submit(st: State<'_, Shared>, text: String) -> Result<QaId>
 }
 
 pub fn remember_position(st: &Arc<AppState>) {
-    let Ok(stealth) = st.stealth() else { return };
-    let Some(place) = *st.overlay_place.lock() else {
-        return;
-    };
-    let f = stealth.overlay.frame();
-    if (f.x - place.frame.x).abs() < 1.0 && (f.y - place.frame.y).abs() < 1.0 {
-        return;
-    }
-    let displays = stealth.overlay.display_frames();
-    let home = magnet::Home::place(panel_of(f, place.above), &displays)
-        .with_height(home_height(st) * native_scale(st));
-    let _ = put_overlay(st, home, f, place.above, &displays, true);
-    save_place(st, home, serde_json::json!({}));
-    announce_layout(st);
-}
-
-fn home_height(st: &AppState) -> f64 {
-    st.settings
-        .get()
-        .overlay
-        .size
-        .map_or(magnet::OVERLAY_DEFAULT.1, |s| s.h)
+    on_main(st, |st| {
+        let Ok(stealth) = st.stealth() else { return };
+        let frame = stealth.overlay.frame();
+        let _ = geometry(st, Intent::Moved { frame });
+    });
 }
 
 pub fn remember_pill_position(st: &Arc<AppState>) {
@@ -443,6 +344,16 @@ pub fn remember_pill_position(st: &Arc<AppState>) {
 
 impl AppState {
     pub fn follow_displays(self: &Arc<Self>) {
+        if let Ok(stealth) = self.stealth() {
+            let weak = Arc::downgrade(self);
+            stealth.overlay.on_hidden(Box::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    on_main(&st, |st| {
+                        let _ = geometry(st, Intent::Hidden);
+                    });
+                }
+            }));
+        }
         let weak = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("lowk-displays".into())
@@ -455,11 +366,11 @@ impl AppState {
                     let Ok(stealth) = st.stealth() else { continue };
                     let now = stealth.overlay.display_frames();
                     let changed = !last.is_empty() && now != last;
-                    if now.is_empty() || ((changed || settle) && st.overlay_held()) {
+                    if now.is_empty() {
                         continue;
                     }
                     if changed || settle {
-                        st.refit_overlay(&now);
+                        on_main(&st, AppState::refit_overlay);
                     }
                     settle = changed;
                     last = now;
@@ -470,35 +381,21 @@ impl AppState {
         }
     }
 
-    fn overlay_held(&self) -> bool {
-        self.drag_origin.lock().is_some()
-            || self.resize_origin.lock().is_some()
-            || self
-                .stealth()
-                .is_ok_and(|s| s.controller.mode() == OverlayMode::Moving)
-    }
-
-    fn refit_overlay(&self, displays: &[Rect]) {
+    fn refit_overlay(self: &Arc<Self>) {
         let Ok(stealth) = self.stealth() else { return };
-        let Some(place) = *self.overlay_place.lock() else {
-            return;
-        };
-        let k = native_scale(self);
-        let frame = place
-            .home
-            .panel(place.frame.h - place.above, magnet::OVERLAY_EDGE * k, displays);
-        tracing::info!(
-            displays = displays.len(),
-            "displays changed, overlay placed again"
-        );
-        let _ = put_overlay(self, place.home, frame, 0.0, displays, true);
-        announce_layout(self);
+        tracing::info!("displays changed, overlay placed again");
+        let held = held(self);
+        let _ = geometry(self, Intent::Displays { held });
         if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
             crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
         }
     }
 
     pub fn place_overlay(&self) {
+        on_main(self, |st| st.place_now());
+    }
+
+    fn place_now(&self) {
         let Ok(stealth) = self.stealth() else { return };
         let ov = self.settings.get().overlay;
         let frames = stealth.overlay.display_frames();
@@ -506,8 +403,8 @@ impl AppState {
             return;
         };
         let k = native_scale(self);
-        let size = ov.size.map_or(magnet::OVERLAY_DEFAULT, |s| (s.w, s.h));
-        let (w, h) = magnet::clamp_overlay_size(size, (0.0, 0.0));
+        let own = ov.size.map(|s| (s.w, s.h));
+        let (w, h) = magnet::clamp_overlay_size(own.unwrap_or(magnet::OVERLAY_DEFAULT), (0.0, 0.0));
         let (w, h) = (w * k, h * k);
         let home = match ov.positions.get(&ov.display) {
             Some(p) => {
@@ -531,9 +428,19 @@ impl AppState {
                 screen: Some(primary),
             },
         };
-        let frame = home.panel(h, magnet::OVERLAY_EDGE * k, &frames);
-        let _ = put_overlay(self, home, frame, 0.0, &frames, true);
-        announce_layout(self);
+        let own = own.map(|_| (w / k, h / k));
+        let step = {
+            let mut placement = self.placement.lock();
+            match placement.as_mut() {
+                Some(p) => p.apply(Intent::Place { home, own, scale: k }, &frames),
+                None => {
+                    let (p, step) = Placement::new(home, own, k, &frames);
+                    *placement = Some(p);
+                    step
+                }
+            }
+        };
+        let _ = carry_out(self, step);
     }
 }
 

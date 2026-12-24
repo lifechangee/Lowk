@@ -71,6 +71,7 @@ pub struct OverlayLayout {
     pub limit: f64,
     pub own: Option<f64>,
     pub inset: f64,
+    pub revision: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
