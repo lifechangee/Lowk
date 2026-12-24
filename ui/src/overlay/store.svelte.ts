@@ -253,8 +253,11 @@ export class OverlayStore {
 
   setCodeLine(n: number | null): void {
     if (this.codeLine === null) return;
-    this.codeLine = n;
-    this.followOff = n === null;
+    if (n !== null) this.codeLine = n;
+    else {
+      this.followOff = true;
+      if (this.codeLine === 0) this.codeLine = -1;
+    }
   }
 
   #dropCode(): void {

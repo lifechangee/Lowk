@@ -22,7 +22,7 @@
   const steps = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [Math.max(...b.lines.map((l) => l.n))] : [])).filter((n) => n >= 0));
   const step = $derived.by(() => {
     const at = store.codeLine;
-    if (at === null || !ready || store.cancelled) return '';
+    if (at === null || at < 0 || !ready || store.cancelled) return '';
     const i = steps.findIndex((last) => at <= last);
     return i < 0 ? ot('overlay.code.done', lang) : ot('overlay.code.step', lang, { n: i + 1, all: steps.length });
   });

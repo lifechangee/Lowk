@@ -510,11 +510,25 @@ describe('typed code cannot be followed (B3)', () => {
     const s = answerWithCode();
     expect(s.codeLine).toBe(0);
     s.setCodeLine(null);
-    expect(s.codeLine).toBeNull();
+    const html = render(Answer, { props: { store: s, source: {} as OverlaySource } }).body;
+    expect(html).not.toMatch(/class="cl[^"]*\b(now|ok)\b/);
+    expect(html).not.toContain(ot('overlay.code.step', s.lang, { n: 1, all: 1 }));
     expect(problems(s)).toContainEqual({ id: 'follow-off', text: ot('overlay.followOff', s.lang), settings: 'permissions' });
-    s.lines = [{ stream: 'me', utt: 1, rev: 0, text: '', partial: false }];
     s.applyStt({ kind: 'final', stream: 'me', utt: 2, rev: 0, text: 'Считаю' } as Parameters<OverlayStore['applyStt']>[0]);
     expect(s.said).toBe(-1);
+  });
+  it('a click still marks the step by hand, and the notice stays', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.setCodeLine(1);
+    expect(s.codeLine).toBe(1);
+    expect(problems(s).map((p) => p.id)).toEqual(['follow-off']);
+  });
+  it('keeps the place already followed when the listener dies later', () => {
+    const s = answerWithCode();
+    s.setCodeLine(1);
+    s.setCodeLine(null);
+    expect(s.codeLine).toBe(1);
   });
   it('is forgotten with the answer', () => {
     const s = answerWithCode();

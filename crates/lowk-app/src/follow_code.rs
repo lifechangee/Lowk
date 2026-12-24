@@ -85,11 +85,13 @@ pub struct Seen {
 pub struct Typing {
     follower: Option<CodeFollower>,
     listening: bool,
+    deaf: bool,
 }
 
 impl Typing {
     pub fn answer(&mut self, lines: &[String], call: bool) {
         self.follower = (call && !lines.is_empty()).then(|| CodeFollower::new(lines));
+        self.deaf = false;
     }
 
     pub fn follower(&mut self) -> Option<&mut CodeFollower> {
@@ -101,14 +103,18 @@ impl Typing {
         seen: Seen,
         watch: impl FnOnce(Option<Sender<Typed>>) -> Result<(), HookError>,
     ) -> Result<Option<Receiver<Typed>>, HookError> {
-        let wanted =
-            self.follower.is_some() && seen.call && seen.visible && !seen.interactive && !seen.own_window;
+        let wanted = self.follower.is_some()
+            && !self.deaf
+            && seen.call
+            && seen.visible
+            && !seen.interactive
+            && !seen.own_window;
         if wanted == self.listening {
             return Ok(None);
         }
         let (tx, rx) = channel();
         if let Err(e) = watch(wanted.then_some(tx)) {
-            self.follower = None;
+            self.deaf = true;
             self.listening = false;
             return Err(e);
         }
@@ -445,18 +451,24 @@ mod tests {
     }
 
     #[test]
-    fn a_listener_that_cannot_start_drops_the_code_instead_of_retrying() {
+    fn a_listener_that_cannot_start_is_not_retried_and_clicks_still_mark() {
         let on = Seen {
             call: true,
             visible: true,
             ..Seen::default()
         };
         let mut t = Typing::default();
-        t.answer(&["a = 1".to_string()], true);
+        let code = ["a = 1".to_string(), "b = 2".to_string()];
+        t.answer(&code, true);
         let denied = HookError::Failed("denied".into());
         assert_eq!(t.reconcile(on, |_| Err(denied.clone())).err(), Some(denied));
-        assert!(t.follower().is_none());
+        assert!(t.follower().is_some(), "a click on a line needs it");
         assert!(t.reconcile(on, |_| panic!("asked again")).unwrap().is_none());
+        t.answer(&code, true);
+        assert!(
+            t.reconcile(on, |_| Ok(())).unwrap().is_some(),
+            "the next answer asks again"
+        );
     }
 
     #[test]
