@@ -139,6 +139,7 @@ macro_rules! all_commands {
             crate::commands::search::embedder_install_cancel,
             crate::commands::search::source_open,
             crate::commands::search::settings_open,
+            crate::commands::search::nav_take,
             crate::commands::ai::llm_summarize,
             crate::commands::ai::llm_tidy_instructions,
             crate::commands::ai::llm_readable_text,

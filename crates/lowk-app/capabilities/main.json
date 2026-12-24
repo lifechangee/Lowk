@@ -91,6 +91,7 @@
     "allow-search-query",
     "allow-source-open",
     "allow-settings-open",
+    "allow-nav-take",
     "dialog:allow-open",
     "dialog:allow-save",
     "allow-secret-delete",

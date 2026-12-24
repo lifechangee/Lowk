@@ -138,6 +138,7 @@ export const commands = {
 	embedderInstallCancel: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install_cancel")),
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
+	navTake: () => __TAURI_INVOKE<{ kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | null>("nav_take"),
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
 	llmTidyInstructions: (folder: Ulid, notes: string) => typedError<string, AppError>(__TAURI_INVOKE("llm_tidy_instructions", { folder, notes })),
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
@@ -692,6 +693,8 @@ export type MoveProgress = {
 };
 
 export type MyAnswerState = "before_first_ask" | "listening" | "paused" | "limit" | "closed";
+
+export type NavRoute = { kind: "source"; source: SourceRef } | { kind: "settings"; page: string };
 
 export type NetworkCheck = {
 	ok: boolean,

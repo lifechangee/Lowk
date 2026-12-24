@@ -131,6 +131,7 @@ const COMMANDS: &[&str] = &[
     "llm_provider_status",
     "llm_models",
     "llm_key_test",
+    "nav_take",
     "llm_detect_local",
     "folder_export",
     "folder_import",
