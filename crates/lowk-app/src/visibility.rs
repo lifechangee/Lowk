@@ -240,12 +240,8 @@ fn read_keys(st: Shared, keys: Receiver<lowk_input::Typed>) {
         .name("lowk-follow-code".into())
         .spawn(move || {
             for key in keys {
-                let moved = st.code.lock().follower().and_then(|f| {
-                    let was = f.line();
-                    let now = f.feed(key);
-                    (now != was).then_some(now)
-                });
-                if let Some(line) = moved {
+                let told = st.code.lock().hear(key, |tx| st.input.lock().watch_typing(tx));
+                if let Some(line) = told {
                     st.emitter
                         .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(line));
                 }

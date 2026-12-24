@@ -339,6 +339,10 @@ impl TapOs for MacOs {
         self.engine().on_raw(Raw::Reset);
     }
 
+    fn lost(&mut self) {
+        self.engine().lost();
+    }
+
     fn sample(&mut self) -> OsSample {
         let port = self.port();
         // SAFETY: `ctx` is the leaked Box that lives until the hook thread frees it after `destroy`.

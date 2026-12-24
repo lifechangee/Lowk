@@ -98,6 +98,25 @@ impl Typing {
         self.follower.as_mut()
     }
 
+    pub fn hear(
+        &mut self,
+        key: Typed,
+        watch: impl FnOnce(Option<Sender<Typed>>) -> Result<(), HookError>,
+    ) -> Option<Option<usize>> {
+        if key == Typed::Lost {
+            self.deaf = true;
+            self.listening = false;
+            if let Err(e) = watch(None) {
+                tracing::warn!(?e, "the dead keyboard listener was not released");
+            }
+            return Some(None);
+        }
+        let f = self.follower.as_mut()?;
+        let was = f.line();
+        let now = f.feed(key);
+        (now != was).then_some(Some(now))
+    }
+
     pub fn reconcile(
         &mut self,
         seen: Seen,
@@ -309,6 +328,7 @@ impl CodeFollower {
                 self.forget();
                 self.inserted = false;
             }
+            Typed::Lost => {}
             Typed::Undo => {
                 self.forget();
                 self.inserted = false;
@@ -469,6 +489,27 @@ mod tests {
             t.reconcile(on, |_| Ok(())).unwrap().is_some(),
             "the next answer asks again"
         );
+    }
+
+    #[test]
+    fn a_listener_that_dies_during_an_answer_is_reported_once() {
+        let on = Seen {
+            call: true,
+            visible: true,
+            ..Seen::default()
+        };
+        let mut t = Typing::default();
+        t.answer(&["a = 1".to_string()], true);
+        assert!(t.reconcile(on, |_| Ok(())).unwrap().is_some());
+        let mut released = false;
+        let told = t.hear(Typed::Lost, |tx| {
+            released = tx.is_none();
+            Ok(())
+        });
+        assert_eq!(told, Some(None), "the interface is told there is no line");
+        assert!(released, "the listener is no longer counted as watched");
+        assert!(t.reconcile(on, |_| panic!("asked again")).unwrap().is_none());
+        assert!(t.follower().is_some(), "a click on a line needs it");
     }
 
     #[test]

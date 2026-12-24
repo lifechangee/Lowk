@@ -112,6 +112,7 @@ impl LowLevelBackend {
                 Ok(info)
             }
             Err(e) => {
+                self.engine.lost();
                 self.last_error = Some(e.clone());
                 Err(e)
             }

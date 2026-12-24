@@ -501,7 +501,10 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
             }
             match install() {
                 Ok(h) => *hooks = Some(h),
-                Err(e) => tracing::error!(%e, "could not re-install the input hooks; will retry"),
+                Err(e) => {
+                    engine.lost();
+                    tracing::error!(%e, "could not re-install the input hooks; will retry");
+                }
             }
         };
         let health_timer = SetTimer(None, 0, HEALTH_TICK_MS, None);

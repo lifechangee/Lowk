@@ -12,6 +12,7 @@ pub enum Typed {
     Paste,
     Undo,
     Click,
+    Lost,
 }
 
 fn printable(c: char) -> bool {
