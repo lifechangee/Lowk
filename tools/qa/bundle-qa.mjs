@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { qaMarkersIn } from './qa-channel.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -74,7 +75,8 @@ const worker = join(APP, 'Contents/MacOS/lowk-stt-worker');
 check(existsSync(worker) && run('/usr/bin/codesign', ['--verify', worker]).status === 0, 'STT worker is inside the bundle and signed');
 const exe = join(APP, 'Contents/MacOS/lowk');
 const bin = readFileSync(exe);
-check(!bin.includes('X-Lowk-Qa-Token'), 'no QA control channel in the shipped binary');
+const qaFound = qaMarkersIn(bin);
+check(qaFound.length === 0, 'no QA control channel in the shipped binary', qaFound.join(', '));
 check(bin.includes('EchoCanceller3') || bin.includes('echo_canceller3'), 'S4: WebRTC AEC3 is linked into the bundle');
 
 const embedWorker = join(APP, 'Contents/MacOS/lowk-embed-worker');

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -42,3 +43,10 @@ for (const gone of Object.keys(SHIPPED)) {
     assert.equal(latest({ ...SHIPPED, [gone]: '' }).status, 3);
   });
 }
+
+test('qa channel markers exist in the qa source and are found in a binary', () => {
+  const source = readFileSync(join(root, 'crates/lowk-app/src/qa.rs'), 'utf8');
+  for (const m of QA_MARKERS) assert.ok(source.includes(m), `${m} is gone from qa.rs`);
+  assert.deepEqual(qaMarkersIn(Buffer.from(`\0\0${QA_MARKERS[0]}\0`)), [QA_MARKERS[0]]);
+  assert.deepEqual(qaMarkersIn(Buffer.from('a release binary')), []);
+});
