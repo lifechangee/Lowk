@@ -112,6 +112,11 @@ class Library {
     }
   }
 
+  async emptyTrash(): Promise<void> {
+    try { await api.trashEmpty(); } catch (e) { ui.notify(errText(e)); }
+    await this.reload();
+  }
+
   async restoreDoc(id: string): Promise<void> {
     try {
       await api.docRestore(id);
@@ -270,11 +275,14 @@ class Session {
     if (s.phase === 'recording' && this.phase === 'idle') this.#begin(s.call, SYS_UNSORTED, '');
     else if (s.phase === 'idle' && this.phase === 'recording') {
       const done = this.callId;
-      this.#off?.();
-      if (this.#tick) clearInterval(this.#tick);
-      this.phase = 'idle';
+      this.#end();
       void this.#finished(done);
     }
+  }
+  #end(): void {
+    this.#off?.();
+    if (this.#tick) clearInterval(this.#tick);
+    this.phase = 'idle';
   }
   async hydrate(): Promise<void> {
     if (this.phase !== 'idle') return;
@@ -314,14 +322,24 @@ class Session {
     this.micOn = on;
     try { this.#mirrorMic(await api.sessionSetMic(on)); } catch (e) { this.micOn = prev; throw e; }
   }
+  #stopping = false;
   async stop(): Promise<void> {
-    if (this.phase !== 'recording') return;
-    this.#off?.();
-    if (this.#tick) clearInterval(this.#tick);
-    this.phase = 'idle';
+    if (this.phase !== 'recording' || this.#stopping) return;
+    this.#stopping = true;
     const done = this.callId;
+    try {
+      await api.sessionStop();
+    } catch (e) {
+      ui.notify(errText(e));
+      const s = await api.sessionState().catch(() => null);
+      if (s) this.sync(s);
+      return;
+    } finally {
+      this.#stopping = false;
+    }
+    if (this.phase !== 'recording') return;
+    this.#end();
     this.audioLost = false;
-    await api.sessionStop();
     await this.#finished(done);
   }
 }

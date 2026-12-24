@@ -58,3 +58,28 @@ describe('J15 the session event arrives before the start response', () => {
     expect(off).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('J16 failures are shown', () => {
+  it('a failed stop keeps the call on screen and says why', async () => {
+    await session.start(null, { kind: 'whole_system' }, 'System');
+    vi.spyOn(api, 'sessionStop').mockRejectedValueOnce(refused('io'));
+    await session.stop().catch(() => undefined);
+    expect(session.phase).toBe('recording');
+    expect(ui.toast).toBe(appErrorText({ code: 'io', params: {} }));
+  });
+  it('does not claim idle before the core confirms', async () => {
+    await session.start(null, { kind: 'whole_system' }, 'System');
+    let confirm!: () => void;
+    vi.spyOn(api, 'sessionStop').mockImplementationOnce(() => new Promise<void>((r) => (confirm = r)));
+    const stopping = session.stop();
+    expect(session.phase).toBe('recording');
+    confirm();
+    await stopping;
+    expect(session.phase).toBe('idle');
+  });
+  it('a failed empty trash says why', async () => {
+    vi.spyOn(api, 'trashEmpty').mockRejectedValueOnce(refused('io'));
+    await library.emptyTrash();
+    expect(ui.toast).toBe(appErrorText({ code: 'io', params: {} }));
+  });
+});
