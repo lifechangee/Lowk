@@ -206,3 +206,9 @@ test('text typed while a document saves stays unsaved and is not reloaded over',
   await expect(editor).toContainText('omega');
   await expect(page.locator('.dirty')).toBeVisible();
 });
+test('the guide does not call the whole system the default while one app is selected', async ({ page }) => {
+  await open(page, '#/onboarding/2');
+  await expect(page.locator('.opt', { hasText: 'One app' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.lead')).not.toContainText('selected by default');
+});
+
