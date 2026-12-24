@@ -60,7 +60,21 @@ pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_forei
 
 pub fn strip_citations(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut rest = s;
+    let mut fenced = false;
+    for line in s.split_inclusive('\n') {
+        let fence = line.trim_start().starts_with("```");
+        fenced ^= fence;
+        if fence || fenced {
+            out.push_str(line);
+        } else {
+            strip_line_citations(line, &mut out);
+        }
+    }
+    out
+}
+
+fn strip_line_citations(line: &str, out: &mut String) {
+    let mut rest = line;
     while let Some(c) = rest.chars().next() {
         if c == '`' {
             let close = rest[1..]
@@ -82,7 +96,6 @@ pub fn strip_citations(s: &str) -> String {
             rest = &rest[c.len_utf8()..];
         }
     }
-    out
 }
 
 fn marker_len(s: &str) -> Option<usize> {
@@ -219,5 +232,18 @@ mod tests {
         assert_eq!(strip_citations("до квартала [1] [3] , а"), "до квартала, а");
         assert_eq!(strip_citations("квартала [1][3], а"), "квартала, а");
         assert_eq!(strip_citations("`открытый [1]"), "`открытый");
+    }
+
+    #[test]
+    fn strip_citations_leaves_fenced_code_untouched() {
+        assert_eq!(
+            strip_citations("Код [1]:\n```py\na = xs[0]  [1]\n```\nИтог [2]."),
+            "Код:\n```py\na = xs[0]  [1]\n```\nИтог."
+        );
+        assert_eq!(
+            strip_citations("1. Шаг [1]\n   ```\n   m[0][1]\n   ```"),
+            "1. Шаг\n   ```\n   m[0][1]\n   ```"
+        );
+        assert_eq!(strip_citations("```\nxs[0]\n[1]"), "```\nxs[0]\n[1]");
     }
 }
