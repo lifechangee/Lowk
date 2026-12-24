@@ -26,3 +26,15 @@ describe('J9 a call that did not start', () => {
     expect((globalThis as { __lowkStartOpts?: { scenario?: string } }).__lowkStartOpts?.scenario).toBe('listen');
   });
 });
+
+describe('J2 a refused settings change', () => {
+  it('shows what is really saved and says so', async () => {
+    await prefs.load();
+    const before = prefs.value.audio?.keep_audio ?? false;
+    vi.spyOn(api, 'settingsPatch').mockRejectedValueOnce(refused('io'));
+    const ok = await prefs.patch({ audio: { keep_audio: !before } });
+    expect(prefs.value.audio?.keep_audio ?? false).toBe(before);
+    expect(ui.toast).toBe(appErrorText({ code: 'io', params: {} }));
+    expect(ok).toBe(false);
+  });
+});

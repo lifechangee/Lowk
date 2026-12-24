@@ -141,10 +141,19 @@ class Prefs {
     this.loaded = true;
     locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
   }
-  async patch(patch: unknown): Promise<void> {
+  async patch(patch: unknown): Promise<boolean> {
+    const before = this.value;
     this.value = mergePatch(this.value, patch);
     if ((patch as Settings).ui?.language) locale.setSetting((patch as Settings).ui!.language as LangSetting);
-    try { this.value = await api.settingsPatch(patch); } catch { }
+    try {
+      this.value = await api.settingsPatch(patch);
+      return true;
+    } catch (e) {
+      this.value = await api.settingsGet().catch(() => before);
+      locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
+      ui.notify(errText(e));
+      return false;
+    }
   }
 }
 export const prefs = new Prefs();

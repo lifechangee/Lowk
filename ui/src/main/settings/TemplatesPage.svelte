@@ -58,13 +58,13 @@
     if (!base) return close();
     const next = applyDraft(isNew ? { ...base, id: d.id } : base, d);
     const out = isNew ? [...all, next] : all.map((t) => (t.id === next.id ? next : t));
-    await prefs.patch({ templates: out });
+    if (!(await prefs.patch({ templates: out }))) return;
     openId = next.id; isNew = false; draft = draftOf(next); tried = false;
   }
 
   async function dup(t: Template) {
     const id = newTemplate(all).id;
-    await prefs.patch({ templates: duplicate(all, t.id, id) });
+    if (!(await prefs.patch({ templates: duplicate(all, t.id, id) }))) return;
     const copy = (prefs.value.templates ?? []).find((x) => x.id === id);
     if (copy) open(copy);
   }
@@ -76,7 +76,7 @@
     if (def === t.id || prefs.value.llm?.default_template === t.id) patch.llm = { default_template: 'brief' };
     const bound = bindSlot(t.id, '');
     if (bindFor(prefs.value.binds, bound.action, bound.template)) patch.binds = withBind(prefs.value.binds ?? [], bound.action, null, bound.template);
-    await prefs.patch(patch);
+    if (!(await prefs.patch(patch))) return;
     if (openId === t.id) close();
   }
 
