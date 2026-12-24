@@ -17,9 +17,16 @@ use raw_window_handle::RawWindowHandle;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 const SCREEN_SAVER_LEVEL: isize = 1000;
+const EVERYWHERE: NSWindowCollectionBehavior = NSWindowCollectionBehavior(
+    NSWindowCollectionBehavior::CanJoinAllSpaces.0
+        | NSWindowCollectionBehavior::Stationary.0
+        | NSWindowCollectionBehavior::IgnoresCycle.0
+        | NSWindowCollectionBehavior::FullScreenAuxiliary.0,
+);
 
 extern "C" {
     fn object_setClass(obj: *mut c_void, cls: *const c_void) -> *const c_void;
@@ -58,6 +65,7 @@ struct Win {
     prev_front_pid: Mutex<Option<i32>>,
     spare: Arc<Mutex<Spare>>,
     aim: Mutex<Option<Retained<NSTimer>>>,
+    rejoining: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -103,6 +111,7 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
         prev_front_pid: Mutex::new(None),
         spare: Arc::default(),
         aim: Mutex::new(None),
+        rejoining: Arc::default(),
     }))
 }
 
@@ -167,19 +176,16 @@ impl Win {
 
     fn assert_stealth_attrs(&self) {
         let w = &self.win;
-        w.setLevel(SCREEN_SAVER_LEVEL);
-        w.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::Stationary
-                | NSWindowCollectionBehavior::IgnoresCycle
-                | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        );
-        w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
-        prevent_panel_activation(&**w);
         let p = self.panel();
         p.setFloatingPanel(true);
         p.setHidesOnDeactivate(false);
+        w.setLevel(SCREEN_SAVER_LEVEL);
+        if !self.rejoining.load(Ordering::SeqCst) {
+            w.setCollectionBehavior(EVERYWHERE);
+        }
+        w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
+        prevent_panel_activation(&**w);
         w.setCanHide(false);
     }
 
@@ -264,6 +270,25 @@ impl WindowBackend for Win {
 
     fn is_visible(&self) -> bool {
         self.win.isVisible()
+    }
+
+    fn rejoin_desktops(&self) -> bool {
+        let missing = self.win.isVisible() && !self.win.isOnActiveSpace();
+        if !missing || self.rejoining.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.win
+            .setCollectionBehavior(NSWindowCollectionBehavior::Default);
+        let (win, rejoining) = (self.win.clone(), self.rejoining.clone());
+        let join = RcBlock::new(move |_: NonNull<NSTimer>| {
+            win.setCollectionBehavior(EVERYWHERE);
+            rejoining.store(false, Ordering::SeqCst);
+        });
+        // SAFETY: the timer lives on the main run loop and its block only touches the window there.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.1, false, &join) };
+        // SAFETY: called on the main thread with a valid timer and mode.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        true
     }
 
     fn set_interaction(&self, i: Interaction) -> Result<()> {

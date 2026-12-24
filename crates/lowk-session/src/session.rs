@@ -920,6 +920,9 @@ impl Session {
                             let mut c = me.core();
                             c.asked = true;
                             c.presend_floor = None;
+                            if c.ask_gen == my_gen {
+                                c.transcript.mark_sent(&hint_req.delta);
+                            }
                             c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
                             c.cite_docs = out.cite_docs.clone();
                         }
@@ -1030,6 +1033,7 @@ impl Inner {
                 && c.llm_cursor == from;
             if ok {
                 c.llm_cursor = to;
+                c.transcript.mark_sent(&req.lines);
                 c.presend_floor.get_or_insert(from);
             }
             ok

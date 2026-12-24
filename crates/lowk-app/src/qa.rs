@@ -273,7 +273,15 @@ fn run(st: &Shared, line: &str) -> String {
             last
         }
         "llm-replay" => {
-            let n: u32 = rest.parse().unwrap_or(30);
+            let words: Vec<&str> = rest
+                .strip_prefix("text ")
+                .map_or(vec![], |t| t.split(' ').collect());
+            let words: Vec<String> = words.iter().map(|w| w.replace("\\n", "\n")).collect();
+            let n: u32 = if words.is_empty() {
+                rest.parse().unwrap_or(30)
+            } else {
+                words.len() as u32
+            };
             let req = lowk_types::Ulid::new();
             st.emit(lowk_types::AppEvent::Llm(lowk_types::LlmEvent::Start {
                 req_id: req,
@@ -282,7 +290,11 @@ fn run(st: &Shared, line: &str) -> String {
             for i in 0..n {
                 st.emit(lowk_types::AppEvent::Llm(lowk_types::LlmEvent::Delta {
                     req_id: req,
-                    text: format!("{}. **Пункт {}**: довольно длинное объяснение, которое занимает несколько строк в окне ответа.\n", i + 1, i + 1),
+                    text: if words.is_empty() {
+                        format!("{}. **Пункт {}**: довольно длинное объяснение, которое занимает несколько строк в окне ответа.\n", i + 1, i + 1)
+                    } else {
+                        format!("{} ", words[i as usize])
+                    },
                 }));
                 std::thread::sleep(Duration::from_millis(15));
             }

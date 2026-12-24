@@ -34,6 +34,9 @@ pub trait WindowBackend: Send + Sync {
     fn ignores_mouse(&self) -> Option<bool> {
         None
     }
+    fn rejoin_desktops(&self) -> bool {
+        false
+    }
 }
 
 pub fn unavailable(detail: impl Into<String>) -> AppError {

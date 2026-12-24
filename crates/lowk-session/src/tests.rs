@@ -2391,6 +2391,32 @@ fn transcript_is_sent_early_in_parts_only_while_recording_and_the_ask_sees_only_
 }
 
 #[test]
+fn asking_again_sends_the_corrected_wording() {
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), false);
+    r.session.start(opts(false)).unwrap();
+    let heard = ev(Stream::System, 1, 0, 2, "Что такое сиджем?");
+    r.session.inject_stt(heard.clone());
+    let ask = |n: usize| {
+        r.session.ask(brief(None)).unwrap();
+        wait_for("ask", || h.asked.lock().unwrap().len() == n);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    ask(1);
+    r.session.inject_stt(SttEvent {
+        rev: heard.rev + 1,
+        text: "Что такое CJM?".into(),
+        ..heard
+    });
+    ask(2);
+    ask(3);
+    r.session.stop().unwrap();
+    let asked = h.asked.lock().unwrap().clone();
+    let seen: Vec<_> = asked.iter().map(|(n, q)| (*n, q.as_str())).collect();
+    assert_eq!(seen, [(1, "Что такое сиджем?"), (1, "Что такое CJM?"), (0, "")]);
+}
+
+#[test]
 fn nothing_is_sent_early_when_the_setting_is_off() {
     let h = Arc::new(Presender::default());
     let r = presend_rig(h.clone(), false);

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -56,6 +57,53 @@ async function film(name, ms, act, edge) {
   if (!keep) rmSync(file);
 }
 
+const drawn = async (name, below = 0) => {
+  const f = await frame();
+  const file = join(work, 'drawn.gray');
+  const top = Math.max(screen.y, f.y - below);
+  const out = await cmd(`film ${f.x} ${top} ${f.w} ${f.y + f.h - top} 1 400 ${file}`);
+  if (out.startsWith('error')) throw new Error(out);
+  const { w, h, at } = JSON.parse(out);
+  const px = readFileSync(file).subarray((at.length - 1) * w * h);
+  rmSync(file);
+  const { ovh, bottom, texts } = await ev(`(()=>{
+    const el=document.querySelector('.ov');
+    const ov=document.querySelector('.ov').getBoundingClientRect();
+    const texts=[...document.querySelectorAll('.ov *')].flatMap((e)=>{
+      const own=[...e.childNodes].find((n)=>n.nodeType===3&&n.data.trim());
+      if(!own||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))return [];
+      const range=document.createRange();range.selectNodeContents(own);
+      const r=range.getClientRects()[0];
+      if(!r||r.width<4)return [];
+      const c=e.closest('.body,.hist,.srcs')?.getBoundingClientRect();
+      if(c&&(r.top<c.top-2||r.bottom>c.bottom+2||r.right>c.right+2))return [];
+      const over=document.querySelector('.menu')?.getBoundingClientRect();
+      if(over&&!e.closest('.menu')&&r.bottom>over.top&&r.top<over.bottom)return [];
+      return [{text:own.data.trim().slice(0,30),x:r.left-ov.left,y:r.top-ov.top,w:r.width,h:r.height}];
+    });
+    return {ovh:ov.height,bottom:el.classList.contains('bottom'),texts};
+  })()`);
+  const at0 = (bottom ? f.y + f.h - ovh : f.y) - top;
+  const missing = texts.filter((t) => {
+    let low = 255, high = 0;
+    for (let y = Math.max(0, Math.round(at0 + t.y) + 3); y < Math.min(h, at0 + t.y + t.h - 3); y++) {
+      for (let x = Math.max(0, Math.round(t.x)); x < Math.min(w, t.x + t.w); x++) {
+        const v = px[y * w + x];
+        low = Math.min(low, v);
+        high = Math.max(high, v);
+      }
+    }
+    return high - low < 30;
+  });
+  if (missing.length || !texts.length) failed++;
+  console.log(missing.length || !texts.length ? 'FAIL' : 'PASS', `${name}: every text is drawn, ${texts.length} pieces`, missing.map((m) => m.text).join(' | '));
+};
+const ANSWER = [
+  'Карта пути клиента показывает все шаги до покупки.\\n\\nЗачем она нужна:\\n- **Слабые места**: видно, где клиент ждёт.\\n- **Порядок работ**: понятно, что чинить первым.\\n1. Первый шаг, `код` в строке.\\n2. Второй шаг.\\n\\nНачните с одного пути.',
+  'Сравнение:\\n\\n| Шаг | Было | Стало |\\n|---|---|---|\\n| Вход | 40 % | 55 % |\\n| Оплата | 12 % | 18 % |\\n\\nСтало лучше.',
+  'Сравнение:\\n\\n| Шаг | Было | Стало | План | Кто |\\n|---|---|---|---|---|\\n| Вход | 40 % | 55 % | 60 % | Анна |\\n\\nПочти готово.\\n```\\nlet a = 1\\nlet b = 2\\n```',
+];
+
 let screen;
 const GREEN = 200;
 try {
@@ -76,10 +124,18 @@ try {
     await sleep(900);
     for (let i = 1; i <= 2; i++) {
       await film(`${edge} menu open ${i}`, 1300, () => click('.tpl'), edge);
+      await drawn(`${edge} menu ${i}`, 300);
       await film(`${edge} style picked ${i}`, 2000, () => click(`.menu button:nth-child(${i + 1})`), edge);
     }
-    await cmd('mode passive');
-    await sleep(500);
+    for (const mode of ['interactive', 'passive']) {
+      await cmd(`mode ${mode}`);
+      for (const [n, text] of ANSWER.entries()) {
+        await cmd(`llm-replay text ${text}`);
+        await sleep(1200);
+        await ev(`(()=>{for(const s of document.querySelectorAll('.ans .s, .ans td'))s.insertAdjacentHTML('beforeend','<button class="cite" data-blk>7</button>');return 1})()`);
+        await drawn(`${edge} ${mode} answer ${n + 1}`);
+      }
+    }
     await cmd('llm-replay 1');
     await sleep(1500);
     await film(`${edge} answer grows`, 2500, () => cmd('llm-replay 24'), edge);
@@ -101,6 +157,19 @@ try {
     const { ignores_mouse } = JSON.parse(await cmd('hover-state'));
     if (ignores_mouse !== want) failed++;
     console.log(ignores_mouse === want ? 'PASS' : 'FAIL', `panel ${name}: clicks ${want ? 'pass through the empty part' : 'are taken'}`);
+  }
+  const { chromium } = createRequire(join(root, 'ui/package.json'))('@playwright/test');
+  const other = spawn(chromium.executablePath(), ['--start-fullscreen', '--no-first-run', '--use-mock-keychain', '--mute-audio', `--user-data-dir=${join(work, 'browser')}`, 'data:text/html,<body style="background:rgb(90,200,90)">'], { stdio: 'ignore' });
+  try {
+    await cmd('mode passive');
+    await cmd('overlay-hide');
+    await sleep(4000);
+    await cmd('overlay-show');
+    await sleep(1000);
+    await drawn('over a full-screen app');
+  } finally {
+    other.kill();
+    await sleep(1500);
   }
   const misplaced = readFileSync(join(data, 'logs/lowk.log'), 'utf8').match(/not placed as asked/g)?.length ?? 0;
   if (misplaced) failed++;

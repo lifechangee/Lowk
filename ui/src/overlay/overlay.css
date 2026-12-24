@@ -168,8 +168,8 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .ans .body b { font-weight: 600; }
 .ans .empty { color: var(--tx2); }
 .ans .p.gap { margin-top: 8px; }
-.ans .li { position: relative; padding-left: 20px; margin-top: 4px; }
-.ans .li::before { content: attr(data-m); position: absolute; left: 2px; color: var(--quiet); }
+.ans .li { padding-left: 20px; margin-top: 4px; }
+.ans .li::before { content: attr(data-m); float: left; width: 18px; margin-left: -18px; white-space: nowrap; color: var(--quiet); }
 .ans .li.last:not(:last-child) { margin-bottom: 12px; }
 .ans .li.last + .p.gap { margin-top: 0; }
 .ans code { font: 400 0.93em/1 var(--mono); background: var(--chip); border-radius: 4px; padding: 1px 4px; }

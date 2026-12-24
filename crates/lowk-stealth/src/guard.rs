@@ -326,6 +326,9 @@ impl StealthGuard {
     fn reassert_core(&self, label: &str, win: &Win) {
         let policy = *win.policy.lock();
         let drift = !win.backend.verify(&policy).matches(&policy);
+        if policy.is_stealth() && win.visible.load(Ordering::SeqCst) && win.backend.rejoin_desktops() {
+            tracing::warn!(label, "window was missing on the current desktop, put back");
+        }
         let r = self.apply_core(win);
         if drift {
             tracing::warn!(label, "stealth flag drifted, re-applied");
