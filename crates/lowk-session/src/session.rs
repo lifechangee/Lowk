@@ -4,7 +4,7 @@ use crate::echo::EchoGuard;
 use crate::lazy_engine::LazyEngine;
 use crate::qa::{ClosedAnswer, QaOutput, QaTracker};
 use crate::replay::{rebase, Pacer, ReplayItem, ReplayKind, ReplaySource};
-use crate::transcript::{Applied, TranscriptBuf};
+use crate::transcript::{latest_question, Applied, TranscriptBuf};
 use lowk_audio::{AudioEvent, CaptureConfig, CaptureHandle, FrameSink};
 use lowk_stt::ring::PcmRing;
 use lowk_stt::{CorrectionJob, CorrectionSink, Corrector, SttConfig, SttEngine};
@@ -82,7 +82,7 @@ struct Core {
     llm_cursor: u64,
     ask_prev: Option<u64>,
     ask_gen: u64,
-    presend_floor: Option<u64>,
+    early_sent: Option<EarlySent>,
     ai: ai_health::AiHealth,
     range_from: MonoNs,
     last_materialize: MonoNs,
@@ -98,6 +98,11 @@ struct Core {
     stt_loading: bool,
     mic_target: Option<Target>,
     lost_since: Option<Instant>,
+}
+
+struct EarlySent {
+    from: u64,
+    fixed: Vec<u64>,
 }
 
 struct QaOutcome<'a> {
@@ -143,7 +148,7 @@ impl Core {
             llm_cursor: 0,
             ask_prev: None,
             ask_gen: 0,
-            presend_floor: None,
+            early_sent: None,
             ai: Default::default(),
             range_from: 0,
             last_materialize: 0,
@@ -691,6 +696,7 @@ impl Session {
         }
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
+        let joins = joins_conversation(&template.id);
         let (
             delta,
             prev_cursor,
@@ -721,7 +727,7 @@ impl Session {
             if let Some(f) = inner.presend_cancel.lock().unwrap().as_ref() {
                 f.store(true, Ordering::SeqCst);
             }
-            let delta = if template.id == "recap" {
+            let delta = if !joins {
                 let now_s = c
                     .clock
                     .map_or(0, |k| (k.offset_ns(now_mono_ns()) / 1_000_000_000) as u32);
@@ -731,26 +737,27 @@ impl Session {
             };
             let prev = c.llm_cursor;
             c.ask_prev = Some(prev);
-            if template.id != "recap" {
+            if joins {
                 c.llm_cursor = c.transcript.next_seq();
             }
             let typed = req.typed_text.clone().filter(|t| !t.trim().is_empty());
             let (question, origin) = match typed {
                 Some(t) => (Some(t), Some(QaOrigin::Typed)),
                 None => {
-                    let scan = match c.presend_floor {
-                        Some(f) if template.id != "recap" => c.transcript.snapshot_for_ask(f),
-                        _ => delta.clone(),
+                    let line = if joins {
+                        let (new_from, fixed) = c
+                            .early_sent
+                            .as_ref()
+                            .map_or((prev, &[][..]), |e| (e.from, e.fixed.as_slice()));
+                        c.transcript.question(new_from, fixed)
+                    } else {
+                        latest_question(delta.iter())
                     };
-                    let pick = |sys_only: bool| {
-                        scan.iter()
-                            .rev()
-                            .find(|l| !sys_only || l.stream == Stream::System)
-                            .map(|l| l.text.clone())
-                    };
-                    match pick(true) {
-                        Some(t) => (Some(t), Some(QaOrigin::System)),
-                        None => (pick(false), Some(QaOrigin::Me)),
+                    match line {
+                        Some(l) if l.stream == Stream::System => {
+                            (Some(l.text.clone()), Some(QaOrigin::System))
+                        }
+                        l => (l.map(|l| l.text.clone()), Some(QaOrigin::Me)),
                     }
                 }
             };
@@ -825,7 +832,7 @@ impl Session {
                 }
                 let t_retrieval = Instant::now();
                 let pack = match &folder {
-                    _ if template.id == "recap" => ContextPack::default(),
+                    _ if !joins => ContextPack::default(),
                     FolderRef::User(fid) => me
                         .deps
                         .retriever
@@ -916,10 +923,10 @@ impl Session {
                 };
                 match answered {
                     Ok(out) => {
-                        {
+                        if joins {
                             let mut c = me.core();
                             c.asked = true;
-                            c.presend_floor = None;
+                            c.early_sent = None;
                             if c.ask_gen == my_gen {
                                 c.transcript.mark_sent(&hint_req.delta);
                             }
@@ -1034,7 +1041,16 @@ impl Inner {
             if ok {
                 c.llm_cursor = to;
                 c.transcript.mark_sent(&req.lines);
-                c.presend_floor.get_or_insert(from);
+                let early = c.early_sent.get_or_insert(EarlySent {
+                    from,
+                    fixed: Vec::new(),
+                });
+                early.fixed.extend(
+                    req.lines
+                        .iter()
+                        .map(|l| l.seq)
+                        .filter(|&seq| seq < early.from),
+                );
             }
             ok
         };

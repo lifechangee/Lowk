@@ -298,13 +298,14 @@ impl LlmHints {
         rec.first_turn = req.first_turn;
 
         let builder = PromptBuilder::new(&route.cfg.model);
+        let joins = joins_conversation(&req.template_id);
         let mut conv = {
             let g = self.conv.lock();
             match g.as_ref() {
-                Some(c) if req.template_id != "recap" && c.call == req.call && c.model == route.cfg.model => {
+                Some(c) if joins && c.call == req.call && c.model == route.cfg.model => {
                     c.clone()
                 }
-                Some(c) if req.template_id != "recap" && req.first_turn && c.call == req.call => {
+                Some(c) if joins && req.first_turn && c.call == req.call => {
                     let mut ledger = builder.new_ledger();
                     for m in &c.ledger.messages()[1..] {
                         ledger.append(m.clone());
@@ -459,11 +460,11 @@ impl LlmHints {
         ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
-        if req.template_id != "recap" {
+        if joins {
             *self.conv.lock() = Some(conv);
-        }
-        if soft && req.template_id != "recap" {
-            self.compact_in_background(policy, summary_client(&self.env, &settings, local_only));
+            if soft {
+                self.compact_in_background(policy, summary_client(&self.env, &settings, local_only));
+            }
         }
         if !out.model.is_empty() {
             *self.last_model.lock() = out.model.clone();
