@@ -496,3 +496,31 @@ describe('AI-down notice', () => {
     expect(s.aiIssue).toBeNull();
   });
 });
+
+describe('typed code cannot be followed (B3)', () => {
+  const answerWithCode = () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    return s;
+  };
+  it('says so with the permission page and marks no step', () => {
+    const s = answerWithCode();
+    expect(s.codeLine).toBe(0);
+    s.setCodeLine(null);
+    expect(s.codeLine).toBeNull();
+    expect(problems(s)).toContainEqual({ id: 'follow-off', text: ot('overlay.followOff', s.lang), settings: 'permissions' });
+    s.lines = [{ stream: 'me', utt: 1, rev: 0, text: '', partial: false }];
+    s.applyStt({ kind: 'final', stream: 'me', utt: 2, rev: 0, text: 'Считаю' } as Parameters<OverlayStore['applyStt']>[0]);
+    expect(s.said).toBe(-1);
+  });
+  it('is forgotten with the answer', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b', seq: 0 });
+    expect(problems(s)).toEqual([]);
+  });
+});
