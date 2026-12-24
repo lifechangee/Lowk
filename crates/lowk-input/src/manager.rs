@@ -85,7 +85,13 @@ impl InputManager {
         let live: Vec<bool> = binds.iter().map(|b| live(b.action)).collect();
         let permissions = self.low.permissions();
         if let Some(a) = &self.applied {
-            if a.binds == binds && a.live == live && a.permissions == permissions {
+            let failed = a
+                .report
+                .entries
+                .iter()
+                .zip(&live)
+                .any(|(e, live)| *live && matches!(e.status, BindStatus::Failed(_)));
+            if a.binds == binds && a.live == live && a.permissions == permissions && !failed {
                 return Ok(a.report.clone());
             }
         }
@@ -316,6 +322,31 @@ mod tests {
 
         m.set_live_binds(&binds, |_| true).unwrap();
         assert_eq!(took(&log).len(), binds.len() - 1);
+    }
+
+    #[test]
+    fn saving_the_same_hotkeys_tries_a_failed_one_again() {
+        let reg = FakeRegistrar::default();
+        let log = reg.log.clone();
+        let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
+        let combo = |action, key: &str| BindSpec {
+            action,
+            trigger: Trigger::Combo {
+                mods: lowk_types::Mods::META,
+                key: lowk_types::KeyCode::new(key),
+            },
+            swallow: false,
+            template: None,
+        };
+        let binds = [
+            combo(ActionId::ToggleOverlay, "KeyO"),
+            combo(ActionId::Ask, "NoSuchKey"),
+        ];
+        let first = m.set_binds(&binds).unwrap();
+        assert!(matches!(first.entries[1].status, BindStatus::Failed(_)));
+        log.lock().unwrap().clear();
+        m.set_binds(&binds).unwrap();
+        assert_eq!(*log.lock().unwrap(), [ActionId::ToggleOverlay]);
     }
 
     #[test]
