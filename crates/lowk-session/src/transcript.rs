@@ -77,6 +77,7 @@ impl TranscriptBuf {
                 offset_s: (clock.offset_ns(ev.t_start_ns) / 1_000_000_000) as u32,
                 text: ev.text.clone(),
                 is_final,
+                correction: false,
             },
             rev: ev.rev,
             t_start_ns: ev.t_start_ns,
@@ -101,7 +102,10 @@ impl TranscriptBuf {
         self.entries
             .iter()
             .filter(|e| e.line.seq >= from_seq || e.changed_since_sent())
-            .map(|e| e.line.clone())
+            .map(|e| TranscriptLine {
+                correction: e.changed_since_sent(),
+                ..e.line.clone()
+            })
             .filter(|l| !l.text.trim().is_empty())
             .collect()
     }

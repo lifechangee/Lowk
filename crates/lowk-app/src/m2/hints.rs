@@ -1044,6 +1044,7 @@ mod tests {
                 offset_s: i as u32,
                 text: format!("реплика номер {i} {}", "слово ".repeat(40)),
                 is_final: true,
+                correction: false,
             })
             .collect()
     }
@@ -1175,5 +1176,41 @@ mod tests {
             ErrorCode::LlmCancelled
         );
         assert!(r.hints.conv.lock().is_none());
+    }
+
+    #[test]
+    fn a_line_sent_again_after_a_correction_is_marked_in_the_prompt() {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 0,
+        };
+        let heard = SttEvent {
+            stream: Stream::System,
+            utt: 1,
+            rev: 0,
+            kind: SttKind::Final,
+            text: "Что такое сиджем?".into(),
+            lang: None,
+            lang_src: None,
+            t_start_ns: 5_000_000_000,
+            t_audio_end_ns: 6_000_000_000,
+            t_emit_ns: 6_000_000_000,
+        };
+        let mut buf = lowk_session::TranscriptBuf::default();
+        let builder = PromptBuilder::new("deepseek/x");
+        buf.apply(&heard, &clock);
+        let first = buf.snapshot_for_ask(0);
+        assert!(!builder.transcript_message(&first).contains("(correction)"));
+        buf.mark_sent(&first);
+        buf.apply(
+            &SttEvent {
+                rev: 1,
+                text: "Что такое CJM?".into(),
+                ..heard
+            },
+            &clock,
+        );
+        let again = builder.transcript_message(&buf.snapshot_for_ask(buf.next_seq()));
+        assert!(again.contains("[00:00:05] Other (correction): Что такое CJM?"), "{again}");
     }
 }

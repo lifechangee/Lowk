@@ -193,6 +193,7 @@ fn hint_req(
             offset_s: 65,
             text: text.into(),
             is_final: true,
+            correction: false,
         }],
         pack,
         first_turn: first,

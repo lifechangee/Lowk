@@ -761,6 +761,7 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
                 offset_s: 3,
                 text: "Берём вариант Б".into(),
                 is_final: true,
+                correction: false,
             },
             TranscriptLine {
                 seq: 1,
@@ -768,6 +769,7 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
                 offset_s: 12,
                 text: "Согласен".into(),
                 is_final: false,
+                correction: false,
             },
         ],
     })

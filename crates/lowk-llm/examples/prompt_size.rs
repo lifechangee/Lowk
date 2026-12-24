@@ -80,6 +80,7 @@ fn transcript(rng: &mut Rng, from_min: usize, minutes: usize) -> Vec<TranscriptL
             offset_s: (from_min * 60 + i * 60 * minutes / lines.max(1)) as u32,
             text: words(rng, WORDS_PER_LINE),
             is_final: true,
+            correction: false,
         })
         .collect()
 }
