@@ -10,6 +10,8 @@ export const settings = {
   'settings.source.meet': 'Google Meet only (Chrome)',
   'settings.source.system': 'All system audio',
   'settings.stt': 'Speech recognition',
+  'settings.stt.local': 'Nemotron, local',
+  'settings.stt.localCorrected': 'Nemotron + Whisper, local',
   'settings.answers': 'Answer model',
   'settings.keepAudio': 'Keep audio',
   'settings.storage': 'Storage',

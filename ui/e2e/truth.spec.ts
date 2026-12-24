@@ -57,3 +57,9 @@ test('a style draft survives collapsing, switching rows and leaving the page', a
   await row(page, 'brief').click();
   await expect(instruction(page)).toHaveValue('second edit');
 });
+
+test('the guide summary names the model in words', async ({ page }) => {
+  await open(page, '#/onboarding/8', '&ack');
+  await expect(page.locator('.sum')).toContainText('DeepSeek V4.1 Flash');
+  await expect(page.locator('.sum')).not.toContainText('deepseek/');
+});

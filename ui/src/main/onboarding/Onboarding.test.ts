@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { capturePatch, engineName, keepsEngine, keySummary } from './Onboarding.svelte';
+import { en } from '../../lib/i18n';
+import { capturePatch, keepsEngine, keySummary, modelLabel, speechLabel } from './Onboarding.svelte';
 
 describe('onboarding summary', () => {
   it('names the key as stored only when one is present', () => {
@@ -26,7 +27,17 @@ describe('J10 the guide run again', () => {
     expect(Object.keys(capturePatch(false, was, { ...was }, true))).toEqual(['stt', 'capture', 'audio']);
     expect(keepsEngine(false, 'local', 'local')).toBe(false);
   });
-  it('names the engine that is set', () => {
-    expect(engineName([{ id: 'deepgram', name: 'Deepgram' }], 'deepgram')).toBe('Deepgram');
+  it('names the model readably', () => {
+    expect(modelLabel('deepseek/deepseek-v4.1-flash-1017')).toBe('DeepSeek V4.1 Flash');
+    expect(modelLabel('anthropic/claude-haiku-5.5')).toBe('Claude Haiku 5.5');
+    expect(modelLabel('qwen3:8b')).toBe('Qwen3 8b');
+    expect(modelLabel('')).toBe('—');
+  });
+  it('names the engine that is set, local and corrected included', () => {
+    const all = [{ id: 'nemotron-3.5-asr', name: 'NVIDIA Nemotron', kind: 'local' }, { id: 'deepgram', name: 'Deepgram', kind: 'cloud' }];
+    expect(speechLabel(all, 'nemotron-3.5-asr', true)).toBe(en['settings.stt.localCorrected']);
+    expect(speechLabel(all, 'nemotron-3.5-asr', false)).toBe(en['settings.stt.local']);
+    expect(speechLabel(all, 'deepgram', true)).toBe('Deepgram');
+    expect(speechLabel(all, '', true)).toBe('—');
   });
 });

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { tm, type MKey } from '../i18n';
   export const keySummary = (present: boolean, stored: string, missing: string): string => (present ? stored : missing);
   export type Capture = { mode: 'app' | 'system'; appId: string; langs: string[] };
   export function capturePatch(done: boolean, was: Capture, now: Capture, skipped: boolean): Record<string, unknown> {
@@ -13,7 +14,19 @@
     return patch;
   }
   export const keepsEngine = (done: boolean, was: 'local' | 'cloud', now: 'local' | 'cloud'): boolean => done && was === now;
-  export const engineName = (all: { id: string; name: string }[], id: string | undefined): string => all.find((e) => e.id === id)?.name ?? id ?? '—';
+  export const modelLabel = (id: string | undefined): string =>
+    (id ?? '')
+      .split('/').pop()!
+      .replace(/-\d{4,}$/, '')
+      .split(/[-:]/)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ')
+      .replace(/^Deepseek/, 'DeepSeek') || '—';
+  export function speechLabel(all: { id: string; name: string; kind: string }[], id: string | undefined, corrected: boolean): string {
+    const engine = all.find((e) => e.id === id);
+    if (engine?.kind === 'local' && engine.id.startsWith('nemotron')) return tm(corrected ? 'settings.stt.localCorrected' : 'settings.stt.local');
+    return engine?.name ?? (id || '—');
+  }
 </script>
 
 <script lang="ts">
@@ -26,7 +39,6 @@
   import { api } from '../api';
   import { bindFor, triggerText } from '../binds';
   import type { Key } from '../../lib/i18n';
-  import { tm, type MKey } from '../i18n';
   import { keyStoredText } from '../os';
   import { fmtGb } from '../fmt';
   import { mouseNames } from '../names';
@@ -209,7 +221,7 @@
         </div>
         {#if engineMode === 'local' && recId}<EngineCard engine={recId} />{/if}
         <p class="note">{tm('onboarding.hardware.later')}</p>
-        <p class="note">{tm('onboarding.hardware.defaultModel', { model: prefs.value.llm?.model ?? '—' })}</p>
+        <p class="note">{tm('onboarding.hardware.defaultModel', { model: modelLabel(prefs.value.llm?.model) })}</p>
 
       {:else if step === 5}
         <h1>{tm('onboarding.apiKey.title')}</h1>
@@ -244,8 +256,8 @@
           <div class="sum card">
             <div><span>{tm('settings.language')}</span><span class="lbl">{tm(lang === 'auto' ? 'settings.language.auto' : lang === 'ru' ? 'settings.language.ru' : 'settings.language.en')}</span></div>
             <div><span>{tm('m.ob.capture')}</span><span class="lbl">{skippedLabel(2) ?? (captureMode === 'app' && appId ? (sources.find(appId)?.name ?? nameFromId(appId)) : tm('m.sourceSystemShort'))}</span></div>
-            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? engineName(engines, prefs.value.stt?.engine)}</span></div>
-            <div><span>{tm('settings.answers')}</span><span class="lbl">{skippedLabel(5) ?? prefs.value.llm?.model ?? '—'}</span></div>
+            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? speechLabel(engines, prefs.value.stt?.engine, prefs.value.stt?.background_correction !== false)}</span></div>
+            <div><span>{tm('settings.answers')}</span><span class="lbl">{skippedLabel(5) ?? modelLabel(prefs.value.llm?.model)}</span></div>
             <div><span>{tm('settings.apiKey')}</span><span class="lbl">{skippedLabel(5) ?? keySummary(keyPresent, keyStoredText(), tm('settings.apiKey.missing'))}</span></div>
           </div>
         </div>
