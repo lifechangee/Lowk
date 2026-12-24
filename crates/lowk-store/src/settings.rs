@@ -12,7 +12,7 @@ pub const SETTINGS_FILE: &str = "settings.toml";
 pub struct FileSettingsStore {
     path: PathBuf,
     cur: Mutex<Settings>,
-    raw: Mutex<Value>,
+    unknown: Mutex<Option<Value>>,
     subs: Mutex<Vec<Sender<Settings>>>,
     warning: Mutex<Option<String>>,
 }
@@ -31,20 +31,37 @@ fn strip_nulls(v: &mut Value) {
     }
 }
 
-fn keep_unknown(typed: &mut Value, raw: &Value) {
-    if let (Value::Object(t), Value::Object(r)) = (typed, raw) {
-        for (k, rv) in r {
-            if k == "id" && t.get("kind").and_then(Value::as_str) == Some("whole_system") {
-                continue;
-            }
+fn unknown_keys(raw: &Value, known: &Value) -> Value {
+    match (raw, known) {
+        (Value::Object(r), Value::Object(k)) => Value::Object(
+            r.iter()
+                .filter_map(|(key, value)| match k.get(key) {
+                    None => Some((key.clone(), value.clone())),
+                    Some(known) => Some((key.clone(), unknown_keys(value, known)))
+                        .filter(|(_, v)| v.as_object().is_some_and(|o| !o.is_empty())),
+                })
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
+
+fn keep_unknown(typed: &mut Value, unknown: &Value) {
+    if let (Value::Object(t), Value::Object(u)) = (typed, unknown) {
+        for (k, uv) in u {
             match t.get_mut(k) {
-                Some(tv) => keep_unknown(tv, rv),
+                Some(tv) => keep_unknown(tv, uv),
                 None => {
-                    t.insert(k.clone(), rv.clone());
+                    t.insert(k.clone(), uv.clone());
                 }
             }
         }
     }
+}
+
+fn unknown_in(raw: &Value, typed: &Settings) -> Result<Value> {
+    let known = serde_json::to_value(typed).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
+    Ok(unknown_keys(raw, &known))
 }
 
 fn migrate_hold_delay(settings: &mut Settings) -> bool {
@@ -61,16 +78,23 @@ impl FileSettingsStore {
         fs::create_dir_all(config_dir)?;
         let path = config_dir.join(SETTINGS_FILE);
         let mut warning = None;
+        let defaults = |fresh| (Settings::default(), Value::Null, fresh, None, false);
+        let mut writable = true;
         let (settings, raw, fresh, parse_warning, visibility_migrated) = match fs::read_to_string(&path) {
             Ok(t) => match Self::parse(&t) {
                 Ok((s, raw, parse_warning, migrated)) => (s, raw, false, parse_warning, migrated),
                 Err(e) => {
-                    let _ = fs::copy(&path, config_dir.join("settings.toml.bad"));
+                    writable = fs::copy(&path, config_dir.join("settings.toml.bad")).is_ok();
                     warning = e.detail.clone();
-                    (Settings::default(), Value::Null, true, None, false)
+                    defaults(true)
                 }
             },
-            Err(_) => (Settings::default(), Value::Null, true, None, false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => defaults(true),
+            Err(e) => {
+                writable = false;
+                warning = Some(format!("settings file cannot be read: {e}"));
+                defaults(true)
+            }
         };
         if let Some(w) = parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
@@ -84,10 +108,11 @@ impl FileSettingsStore {
         if fresh {
             settings.templates = TemplateSet::defaults().into_vec();
         }
+        let unknown = writable.then(|| unknown_in(&raw, &settings)).transpose()?;
         let store = Self {
             path,
             cur: Mutex::new(settings),
-            raw: Mutex::new(raw),
+            unknown: Mutex::new(unknown),
             subs: Mutex::new(vec![]),
             warning: Mutex::new(warning),
         };
@@ -95,9 +120,10 @@ impl FileSettingsStore {
             || migrated
             || recovered_field
             || store.cur.lock().schema_version != SETTINGS_SCHEMA_VERSION;
-        if needs_write {
-            store.cur.lock().schema_version = SETTINGS_SCHEMA_VERSION;
-            store.write()?;
+        if needs_write && writable {
+            let mut cur = store.cur.lock();
+            cur.schema_version = SETTINGS_SCHEMA_VERSION;
+            store.write(&cur)?;
         }
         Ok(store)
     }
@@ -139,7 +165,15 @@ impl FileSettingsStore {
     fn render(&self, s: &Settings) -> Result<String> {
         let mut v = serde_json::to_value(s).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         strip_nulls(&mut v);
-        keep_unknown(&mut v, &self.raw.lock());
+        match self.unknown.lock().as_ref() {
+            Some(unknown) => keep_unknown(&mut v, unknown),
+            None => {
+                return Err(err(
+                    ErrorCode::SettingsInvalid,
+                    "the settings file cannot be read, so it is not overwritten",
+                ))
+            }
+        }
         let t = toml::Value::try_from(&v).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         let body = toml::to_string_pretty(&t).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         Ok(format!(
@@ -147,14 +181,8 @@ impl FileSettingsStore {
         ))
     }
 
-    fn write(&self) -> Result<()> {
-        let s = self.cur.lock().clone();
-        let text = self.render(&s)?;
-        atomic_write(&self.path, text.as_bytes())?;
-        if let Ok((_, raw, _, _)) = Self::parse(&text) {
-            *self.raw.lock() = raw;
-        }
-        Ok(())
+    fn write(&self, s: &Settings) -> Result<()> {
+        atomic_write(&self.path, self.render(s)?.as_bytes())
     }
 
     pub fn path(&self) -> &Path {
@@ -166,27 +194,24 @@ impl FileSettingsStore {
     }
 
     pub fn reload(&self) -> Result<Settings> {
+        let mut cur = self.cur.lock();
         let text = fs::read_to_string(&self.path)?;
         let (mut s, raw, parse_warning, visibility_migrated) = Self::parse(&text)?;
         if let Some(w) = &parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
             *self.warning.lock() = Some(w.clone());
         }
-        *self.raw.lock() = raw;
+        *self.unknown.lock() = Some(unknown_in(&raw, &s)?);
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
         if old_schema {
             s.schema_version = SETTINGS_SCHEMA_VERSION;
         }
-        let changed = {
-            let mut cur = self.cur.lock();
-            let changed = *cur != s;
-            *cur = s.clone();
-            changed
-        };
+        let changed = *cur != s;
+        *cur = s.clone();
         if migrated || old_schema || parse_warning.is_some() {
-            self.write()?;
+            self.write(&s)?;
         }
         if changed {
             self.notify(&s);
@@ -209,23 +234,16 @@ impl SettingsStore for FileSettingsStore {
     }
 
     fn patch(&self, p: SettingsPatch) -> Result<Settings> {
-        let next = {
-            let mut cur = self.cur.lock();
-            let next = cur.apply_patch(&p)?;
-            if next == *cur {
-                return Ok(next);
-            }
-            if next.templates != cur.templates {
-                next.validate_templates()?;
-            }
-            let old = std::mem::replace(&mut *cur, next.clone());
-            drop(cur);
-            if let Err(e) = self.write() {
-                *self.cur.lock() = old;
-                return Err(e);
-            }
-            next
-        };
+        let mut cur = self.cur.lock();
+        let next = cur.apply_patch(&p)?;
+        if next == *cur {
+            return Ok(next);
+        }
+        if next.templates != cur.templates {
+            next.validate_templates()?;
+        }
+        self.write(&next)?;
+        *cur = next.clone();
         self.notify(&next);
         Ok(next)
     }

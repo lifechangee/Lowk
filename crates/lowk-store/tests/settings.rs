@@ -532,3 +532,72 @@ fn hold_delay_migration_preserves_custom_values_and_persists() {
         );
     }
 }
+
+#[test]
+fn cleared_options_stay_cleared_and_unknown_keys_stay() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(
+        &p,
+        "future_key = 7\n[audio]\nmic_device = \"invented-mic\"\nnew_audio_key = 1\n",
+    )
+    .unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    assert_eq!(s.get().audio.mic_device.as_deref(), Some("invented-mic"));
+    s.patch(SettingsPatch(serde_json::json!({"audio": {"mic_device": null}})))
+        .unwrap();
+    let again = FileSettingsStore::open(d.path()).unwrap();
+    assert_eq!(again.get().audio.mic_device, None);
+    let t = fs::read_to_string(&p).unwrap();
+    assert!(
+        t.contains("future_key = 7") && t.contains("new_audio_key = 1"),
+        "{t}"
+    );
+}
+
+#[test]
+fn an_unreadable_file_is_never_overwritten() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let bytes: &[u8] = b"[ui]\nfont_px = 20\n# \xff\xfe\n";
+    fs::write(&p, bytes).unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    assert!(s.load_warning().is_some());
+    assert!(s
+        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .is_err());
+    assert_eq!(fs::read(&p).unwrap(), bytes);
+    fs::write(&p, "[ui]\nfont_px = 20\n").unwrap();
+    s.reload().unwrap();
+    s.patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .unwrap();
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get().ui.font_px, 18);
+}
+
+#[test]
+fn concurrent_patches_never_leave_a_stale_file() {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    for round in 0..40u32 {
+        std::thread::scope(|scope| {
+            for i in 0..4u32 {
+                let s = &s;
+                let value = 10 + (round + i) % 8;
+                scope.spawn(move || {
+                    let patch = match i {
+                        0 => serde_json::json!({"ui": {"font_px": value}}),
+                        1 => serde_json::json!({"overlay": {"opacity": 40 + value}}),
+                        2 => serde_json::json!({"hold_delay_ms": 200 + value}),
+                        _ => serde_json::json!({"audio": {"mic_device": format!("mic-{value}")}}),
+                    };
+                    s.patch(SettingsPatch(patch)).unwrap();
+                });
+            }
+        });
+        assert_eq!(
+            FileSettingsStore::open(d.path()).unwrap().get(),
+            s.get(),
+            "round {round}"
+        );
+    }
+}
