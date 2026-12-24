@@ -6,8 +6,8 @@ use serde_json::json;
 
 pub const SYSTEM_PROMPT: &str = "You are Lowk, a quiet live assistant for the user during a call or interview. \
 Lines marked Me are the user's own words; lines marked Other are the other side. \
-The text comes from live speech recognition; a line marked (correction) replaces the earlier wording of the line with the same time and speaker \
-and is not a new question by itself. \
+The text comes from live speech recognition; a line marked (correction) replaces the earlier wording of the line with the same time and speaker; \
+its corrected wording is the question only when nothing else has been said since your last answer. \
 Never call anyone \"Me\" or \"Other\" in your answer: those are internal labels; address the user as \"you\" (ты/вы in Russian). \
 Answer the question the user is facing, in the language of that question (Russian question: answer in Russian; \
 keep English terms and names as they are). NEVER ask the user a clarifying question and never answer with a question: \
@@ -33,7 +33,8 @@ do not add a list of sources at the end of the answer.";
 pub type DocKey = (RefKind, Ulid);
 
 pub const DIRECT_ANSWER_REMINDER: &str =
-    "<policy>Answer directly, never with a question. Never invent facts about the user or their own matters.</policy>\n";
+    "<policy>Answer directly, never with a question. Never invent facts about the user or their own matters. \
+If <folder> allows only the documents, answer what they do not cover with its phrase.</policy>\n";
 
 #[derive(Clone, Debug)]
 pub struct ImagePart {
@@ -584,6 +585,7 @@ mod tests {
             "study material",
             "notes",
             "same time and speaker as an earlier line replaces it",
+            "not a new question by itself",
         ] {
             assert!(!SYSTEM_PROMPT.contains(gone), "{gone}");
         }
@@ -591,13 +593,12 @@ mod tests {
             "Facts about the user and their own matters",
             "General and public knowledge",
             "a line marked (correction) replaces the earlier wording",
-            "not a new question by itself",
+            "the question only when nothing else has been said since your last answer",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "{needle}");
         }
-        for gone in ["General question", "documents", "files"] {
-            assert!(!DIRECT_ANSWER_REMINDER.contains(gone), "{gone}");
-        }
-        assert!(DIRECT_ANSWER_REMINDER.chars().count() < 160);
+        assert!(!DIRECT_ANSWER_REMINDER.contains("General question"));
+        assert!(DIRECT_ANSWER_REMINDER.contains("allows only the documents"));
+        assert!(DIRECT_ANSWER_REMINDER.chars().count() < 220);
     }
 }
