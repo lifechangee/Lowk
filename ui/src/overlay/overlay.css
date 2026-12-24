@@ -62,7 +62,8 @@
 .ov.nofade, .ov.nofade *, .ov.nofade .scrim { transition: none !important; }
 .ov :where([data-blk]) { position: relative; color: var(--tx); text-shadow: var(--ts); }
 .ov [data-grad] { -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-shadow: none; background-repeat: no-repeat; }
-.ov [data-grad] :is(.spk, .caret, .cite) { -webkit-text-fill-color: currentcolor; }
+.ov [data-grad] [data-blk] { -webkit-text-fill-color: currentcolor; }
+.ov [data-grad] :not([data-blk], :empty), .ov [data-grad] *::before, .ov [data-grad] *::after { position: static !important; opacity: 1 !important; transform: none !important; filter: none !important; will-change: auto !important; }
 
 .ov *, .ov *::before, .ov *::after {
   box-sizing: border-box;
@@ -157,6 +158,8 @@ img.thumb { object-fit: cover; display: block; background: none; }
 .sub .hist { max-height: 100%; width: 100%; min-width: 0; overflow: hidden; overscroll-behavior: contain; }
 .sub .ln { overflow-wrap: anywhere; min-width: 0; font-size: calc(var(--ov-fs, 14px) - 1px); line-height: var(--line); }
 .sub.named .ln { display: grid; grid-template-columns: 56px 1fr; color: var(--tx2); }
+.sub .ln > [data-gt] { display: block; }
+.sub.named .ln > [data-gt] { color: var(--tx2); }
 .sub .wait { color: var(--tx2); font-size: var(--ov-fs, 14px); line-height: 1.4; }
 .spk { position: sticky; top: 0; align-self: start; font-size: 12px; line-height: var(--line); color: var(--quiet); text-shadow: none; }
 .caret { display: inline-block; width: 6px; height: 12px; background: currentcolor; vertical-align: -2px; margin-left: 2px; animation: bl 1s steps(2) infinite; }
