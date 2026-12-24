@@ -589,7 +589,6 @@ impl VaultInner {
         let dir = md.parent().map(Path::to_path_buf).unwrap_or_default();
         let stem = stem_of(&file_name(&md));
         let tdir = self.trash_root().join(&d.id);
-        fs::create_dir_all(&tdir)?;
         let mut names = vec![file_name(&md), d.source.clone()];
         let mut moves = vec![
             (md.clone(), tdir.join(&names[0])),
@@ -600,11 +599,7 @@ impl VaultInner {
             moves.push((dir.join(&assets), tdir.join(&assets)));
             names.push(assets);
         }
-        for (s, t) in moves {
-            if s.exists() {
-                fs::rename(s, t)?;
-            }
-        }
+        moves.retain(|(s, _)| s.exists());
         let item = TrashItem {
             id: rec.id,
             kind: ItemKind::Doc,
@@ -614,8 +609,7 @@ impl VaultInner {
             names,
             folder: user_id(&rec.folder),
         };
-        let json = serde_json::to_vec_pretty(&item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
-        atomic_write(&self.trash_root().join(format!("{}.trash.json", rec.id)), &json)?;
+        self.record_then_move(&item, &moves)?;
         self.resync()?;
         self.sync_card_locked(&rec.folder)?;
         self.resync()
@@ -624,26 +618,51 @@ impl VaultInner {
     pub(crate) fn restore_doc_locked(&self, item: &TrashItem) -> Result<()> {
         let tdir = self.trash_root().join(item.id.to_string());
         let md_name = &item.names[0];
-        let parent = self.restore_dir(item)?;
-        let old_stem = stem_of(md_name);
         let md_in_trash = tdir.join(md_name);
+        let assets = item.names.get(2).filter(|a| tdir.join(a).is_dir());
+        if !md_in_trash.is_file() {
+            let left: Vec<_> = item.names[1..].iter().filter(|n| tdir.join(n).exists()).collect();
+            if !left.is_empty() {
+                let parent = self.restore_dir(item)?;
+                for n in left {
+                    if !parent.join(n).exists() {
+                        fs::rename(tdir.join(n), parent.join(n))?;
+                    }
+                }
+            }
+            self.forget_record(&item.id)?;
+            return self.resync();
+        }
         let text = fs::read_to_string(&md_in_trash)?;
         let (mut d, body) = doc_codec::parse(&text)
             .ok_or_else(|| err(ErrorCode::FormatInvalid, "trashed document is unreadable"))?;
+        let parent = self.restore_dir(item)?;
+        let old_stem = stem_of(md_name);
         let (orig_stem, ext) = split_stored(&d.source);
-        let stem = unique_stem(&parent, &old_stem, &ext);
-        let new_orig = if orig_stem == old_stem {
-            stored_name(&stem, &ext)
+        let original = tdir.join(&d.source);
+        let stem = if original.is_file() {
+            unique_stem(&parent, &old_stem, &ext)
         } else {
-            unique_stored(&parent, &orig_stem, &ext)
+            (1..)
+                .map(|n| match n {
+                    1 => old_stem.clone(),
+                    _ => format!("{old_stem} ({n})"),
+                })
+                .find(|s| !parent.join(format!("{s}.md")).exists())
+                .expect("unbounded range")
         };
-        if tdir.join(&d.source).exists() {
-            fs::rename(tdir.join(&d.source), parent.join(&new_orig))?;
+        if original.is_file() {
+            let new_orig = if orig_stem == old_stem {
+                stored_name(&stem, &ext)
+            } else {
+                unique_stored(&parent, &orig_stem, &ext)
+            };
+            fs::rename(original, parent.join(&new_orig))?;
+            d.source = new_orig;
         }
-        if let Some(a) = item.names.get(2) {
+        if let Some(a) = assets {
             fs::rename(tdir.join(a), parent.join(format!("{stem}.assets")))?;
         }
-        d.source = new_orig;
         let body = if stem != old_stem {
             body.replace(&format!("![[{old_stem}.assets/"), &format!("![[{stem}.assets/"))
         } else {
@@ -653,8 +672,8 @@ impl VaultInner {
             &parent.join(format!("{stem}.md")),
             doc_codec::render(&d, &body).as_bytes(),
         )?;
-        let _ = fs::remove_dir_all(&tdir);
-        fs::remove_file(self.trash_root().join(format!("{}.trash.json", item.id)))?;
+        fs::remove_file(&md_in_trash)?;
+        self.forget_record(&item.id)?;
         self.resync()?;
         if let Some(rec) = self.scan()?.files.iter().find(|f| f.id == item.id) {
             self.sync_card_locked(&rec.folder)?;

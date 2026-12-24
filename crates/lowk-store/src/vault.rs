@@ -947,10 +947,6 @@ impl VaultInner {
         } else {
             return Err(err(ErrorCode::NotFound, format!("no item {id}")));
         };
-        fs::create_dir_all(&tdir)?;
-        for (s, d) in moves {
-            fs::rename(s, d)?;
-        }
         let item = TrashItem {
             id: *id,
             kind,
@@ -960,9 +956,33 @@ impl VaultInner {
             names,
             folder,
         };
-        let json = serde_json::to_vec_pretty(&item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
-        atomic_write(&self.trash_root().join(format!("{id}.trash.json")), &json)?;
+        self.record_then_move(&item, &moves)?;
         self.resync()
+    }
+
+    fn record_path(&self, id: &Ulid) -> PathBuf {
+        self.trash_root().join(format!("{id}.trash.json"))
+    }
+
+    pub(crate) fn record_then_move(&self, item: &TrashItem, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+        let json = serde_json::to_vec_pretty(item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
+        atomic_write(&self.record_path(&item.id), &json)?;
+        fs::create_dir_all(self.trash_root().join(item.id.to_string()))?;
+        for (i, (from, to)) in moves.iter().enumerate() {
+            if let Err(e) = fs::rename(from, to) {
+                if i == 0 {
+                    fs::remove_file(self.record_path(&item.id))?;
+                }
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn forget_record(&self, id: &Ulid) -> Result<()> {
+        let _ = fs::remove_dir(self.trash_root().join(id.to_string()));
+        fs::remove_file(self.record_path(id))?;
+        Ok(())
     }
 
     pub fn folder_counts(&self, id: &Ulid) -> Result<(u32, u32)> {
@@ -1050,34 +1070,48 @@ impl VaultInner {
             return self.restore_doc_locked(&item);
         }
         let tdir = self.trash_root().join(id.to_string());
+        let name = &item.names[0];
         match item.kind {
             ItemKind::Folder => {
-                let dst = unique_path(&self.root, &item.names[0], "");
-                fs::rename(tdir.join(&item.names[0]), dst)?;
+                if tdir.join(name).is_dir() {
+                    fs::rename(tdir.join(name), unique_path(&self.root, name, ""))?;
+                }
             }
             _ => {
-                let parent = self.restore_dir(&item)?;
-                let md_name = &item.names[0];
-                let stem = md_name.strip_suffix(".md").unwrap_or(md_name);
-                let dst = unique_path(&parent, stem, "md");
-                let nstem = dst
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                fs::rename(tdir.join(md_name), &dst)?;
-                if let Some(a) = item.names.get(1) {
-                    fs::rename(tdir.join(a), parent.join(format!("{nstem}.assets")))?;
-                }
-                if nstem != stem {
-                    if let Ok(t) = fs::read_to_string(&dst) {
-                        let n = t.replace(&format!("![[{stem}.assets/"), &format!("![[{nstem}.assets/"));
-                        atomic_write(&dst, n.as_bytes())?;
+                let assets = item.names.get(1).filter(|a| tdir.join(a).is_dir());
+                if tdir.join(name).is_file() {
+                    let parent = self.restore_dir(&item)?;
+                    let stem = name.strip_suffix(".md").unwrap_or(name);
+                    let nstem = (1..)
+                        .map(|n| match n {
+                            1 => stem.to_string(),
+                            _ => format!("{stem} ({n})"),
+                        })
+                        .find(|s| {
+                            !parent.join(format!("{s}.md")).exists()
+                                && (assets.is_none() || !parent.join(format!("{s}.assets")).exists())
+                        })
+                        .expect("unbounded range");
+                    let dst = parent.join(format!("{nstem}.md"));
+                    fs::rename(tdir.join(name), &dst)?;
+                    if let Some(a) = assets {
+                        fs::rename(tdir.join(a), parent.join(format!("{nstem}.assets")))?;
+                    }
+                    if nstem != stem {
+                        if let Ok(t) = fs::read_to_string(&dst) {
+                            let n = t.replace(&format!("![[{stem}.assets/"), &format!("![[{nstem}.assets/"));
+                            atomic_write(&dst, n.as_bytes())?;
+                        }
+                    }
+                } else if let Some(a) = assets {
+                    let parent = self.restore_dir(&item)?;
+                    if !parent.join(a).exists() {
+                        fs::rename(tdir.join(a), parent.join(a))?;
                     }
                 }
             }
         }
-        let _ = fs::remove_dir_all(&tdir);
-        fs::remove_file(self.trash_root().join(format!("{id}.trash.json")))?;
+        self.forget_record(id)?;
         self.resync()
     }
 
@@ -1125,17 +1159,11 @@ impl VaultInner {
     pub fn empty_trash(&self) -> Result<usize> {
         let _g = self.op.lock();
         let items = self.trash_items()?;
-        let n = items.len();
         for it in &items {
-            self.purge_item_files(it);
+            self.purge_item(it)?;
         }
-        let t = self.trash_root();
-        if t.exists() {
-            fs::remove_dir_all(&t)?;
-        }
-        fs::create_dir_all(&t)?;
         self.resync()?;
-        Ok(n)
+        Ok(items.len())
     }
 
     pub fn delete_forever(&self, id: &Ulid) -> Result<()> {
@@ -1145,13 +1173,18 @@ impl VaultInner {
             .into_iter()
             .find(|i| i.id == *id)
             .ok_or_else(|| err(ErrorCode::NotFound, format!("{id} is not in the trash")))?;
-        self.purge_item_files(&item);
-        let _ = fs::remove_dir_all(self.trash_root().join(id.to_string()));
-        fs::remove_file(self.trash_root().join(format!("{id}.trash.json")))?;
+        self.purge_item(&item)?;
         self.resync()
     }
 
-    fn purge_item_files(&self, it: &TrashItem) {
+    fn purge_item(&self, it: &TrashItem) -> Result<()> {
+        self.purge_item_files(it)?;
+        let _ = fs::remove_dir_all(self.trash_root().join(it.id.to_string()));
+        fs::remove_file(self.record_path(&it.id))?;
+        Ok(())
+    }
+
+    fn purge_item_files(&self, it: &TrashItem) -> Result<()> {
         let svc = self.service();
         let mut ids = vec![it.id];
         fn walk(dir: &Path, ids: &mut Vec<Ulid>) {
@@ -1178,11 +1211,19 @@ impl VaultInner {
         if it.kind == ItemKind::Folder {
             walk(&self.trash_root().join(it.id.to_string()), &mut ids);
         }
-        for id in ids {
+        let live: HashSet<Ulid> = self
+            .scan()?
+            .files
+            .iter()
+            .filter(|f| !f.deleted)
+            .map(|f| f.id)
+            .collect();
+        for id in ids.into_iter().filter(|id| !live.contains(id)) {
             for d in ["audio", "revisions"] {
                 let _ = fs::remove_dir_all(svc.join(d).join(id.to_string()));
             }
         }
+        Ok(())
     }
 
     pub fn folder_docs(&self, folder: &FolderRef) -> Result<Vec<(Ulid, String, String)>> {
