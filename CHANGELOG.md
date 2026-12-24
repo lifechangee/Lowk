@@ -30,6 +30,8 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 ### Fixed
 - The home page of the main window scrolls to the end on Mac again.
 - The overlay no longer keeps resizing after the mouse button is released.
+- The overlay can no longer be dragged partly off the screen.
+- Browser shortcuts such as Ctrl+J no longer open browser windows from the overlay on Windows.
 - A call that could not start no longer leaves an empty record in the library.
 - When the system refuses to hide the overlay from screen sharing, the main window and the tray icon say that the overlay was removed and why.
 

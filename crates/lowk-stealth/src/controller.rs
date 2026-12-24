@@ -44,6 +44,13 @@ pub struct OverlayCtl {
     capture: Mutex<Option<Arc<dyn ScreenGrab>>>,
 }
 
+fn place_inside(b: &dyn WindowBackend, x: f64, y: f64) {
+    let f = b.frame();
+    let c = (x + f.w / 2.0, y + f.h / 2.0);
+    let (x, y) = crate::magnet::clamp_origin((x, y), (f.w, f.h), c, &b.display_frames());
+    b.set_origin(x, y);
+}
+
 impl OverlayCtl {
     pub(crate) fn new(
         guard: StealthGuard,
@@ -82,7 +89,7 @@ impl OverlayCtl {
 
     pub fn set_origin(&self, x: f64, y: f64) {
         let b = self.backend.clone();
-        run_main_sync(&self.main, move || b.set_origin(x, y));
+        run_main_sync(&self.main, move || place_inside(&*b, x, y));
         self.resample.store(true, Ordering::SeqCst);
     }
 
@@ -403,12 +410,7 @@ impl PillCtl {
     }
     pub fn set_origin(&self, x: f64, y: f64) {
         let b = self.backend.clone();
-        run_main_sync(&self.main, move || {
-            let f = b.frame();
-            let c = (x + f.w / 2.0, y + f.h / 2.0);
-            let (x, y) = crate::magnet::clamp_origin((x, y), (f.w, f.h), c, &b.display_frames());
-            b.set_origin(x, y);
-        });
+        run_main_sync(&self.main, move || place_inside(&*b, x, y));
     }
     fn stop_follow(&self) {
         if let Some(f) = self.follow.lock().take() {
@@ -532,6 +534,21 @@ mod tests {
             })
             .collect();
         assert_eq!(modes, vec![OverlayMode::Interactive, OverlayMode::Passive]);
+    }
+
+    #[test]
+    fn a_dragged_overlay_stays_whole_on_the_screen() {
+        let (c, fb, _) = setup();
+        let screen = |x, w, h| Rect { x, y: 0.0, w, h };
+        fb.0.lock().displays = vec![screen(0.0, 1440.0, 775.0), screen(1440.0, 1920.0, 1080.0)];
+        fb.0.lock().size = (600.0, 360.0);
+        let dragged = |x, y| {
+            c.set_origin(x, y);
+            fb.0.lock().origin
+        };
+        assert_eq!(dragged(420.0, 590.0), (420.0, 415.0));
+        assert_eq!(dragged(-50.0, -20.0), (0.0, 0.0));
+        assert_eq!(dragged(1300.0, 600.0), (1440.0, 600.0));
     }
 
     #[test]

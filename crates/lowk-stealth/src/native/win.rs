@@ -82,6 +82,18 @@ impl Win {
         }
     }
 
+    fn drop_caption(&self) {
+        // SAFETY: valid HWND.
+        let style = unsafe { GetWindowLongPtrW(self.hwnd(), GWL_STYLE) };
+        let bare = (style & !((WS_CAPTION.0 | WS_SYSMENU.0) as isize)) | WS_POPUP.0 as isize;
+        if bare != style {
+            // OS: a window with a region gets its caption painted by DefWindowProc on activation https://learn.microsoft.com/windows/win32/winmsg/wm-ncactivate
+            // SAFETY: valid HWND.
+            unsafe { SetWindowLongPtrW(self.hwnd(), GWL_STYLE, bare) };
+            self.set_ex(self.ex());
+        }
+    }
+
     fn topmost(&self) {
         // SAFETY: valid HWND.
         unsafe {
@@ -173,6 +185,7 @@ const PASSIVE_EX: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 impl WindowBackend for Win {
     fn prepare(&self, policy: &WindowPolicy) -> Result<()> {
         if policy.hidden_from_switchers {
+            self.drop_caption();
             let had_layered = self.ex() & WS_EX_LAYERED.0 as isize != 0;
             let ex = (self.ex() | STEALTH_EX | PASSIVE_EX) & !(WS_EX_APPWINDOW.0 as isize);
             self.set_ex(ex);
@@ -196,6 +209,7 @@ impl WindowBackend for Win {
         // SAFETY: valid HWND. The return value is checked (tao ignores it).
         let set = unsafe { SetWindowDisplayAffinity(self.hwnd(), want) };
         if policy.hidden_from_switchers {
+            self.drop_caption();
             let need = if self.style.lock().no_activate() {
                 STEALTH_EX
             } else {

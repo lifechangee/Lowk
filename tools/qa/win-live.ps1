@@ -61,6 +61,8 @@ public static class LowkWinLiveKeys {
     private static extern UInt32 SendInput(UInt32 nInputs, INPUT[] pInputs, Int32 cbSize);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll")] public static extern UInt32 GetWindowThreadProcessId(IntPtr window, out UInt32 processId);
     private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
@@ -374,6 +376,10 @@ try {
             $steady = @($frames | Select-Object -Unique).Count -eq 1 -and ($fitted -join ' ') -eq '300 500 200'
             Write-Check 'overlay-window-steady' $(if ($steady) { 'PASS' } else { 'FAIL' }) "the panel changes height, the window does not; panel: $($fitted -join ' ')" $frames
         } catch { Write-Check 'overlay-window-steady' 'FAIL' "$_" @() }
+        $overlayWindow = [LowkWinLiveKeys]::FindWindow([NullString]::Value, 'Lowk Overlay')
+        $style = [LowkWinLiveKeys]::GetWindowLong($overlayWindow, -16)
+        $bare = $overlayWindow -ne [IntPtr]::Zero -and ($style -band 0x00C80000) -eq 0
+        Write-Check 'overlay-no-caption' $(if ($bare) { 'PASS' } else { 'FAIL' }) ('the overlay has no system title bar; style 0x{0:x}' -f $style) @()
         try {
             $foregroundPid = [UInt32]0
             [void][LowkWinLiveKeys]::GetWindowThreadProcessId([LowkWinLiveKeys]::GetForegroundWindow(), [ref]$foregroundPid)
