@@ -160,7 +160,7 @@ ci-cross:
 hygiene:
     #!/usr/bin/env bash
     set -euo pipefail
-    node --test tools/diff-hygiene.test.mjs
+    node --test tools/diff-hygiene.test.mjs tools/checks.test.mjs
     if base=$(git merge-base origin/main HEAD 2>/dev/null); then
       node tools/diff-hygiene.mjs --base "$base"
     else
