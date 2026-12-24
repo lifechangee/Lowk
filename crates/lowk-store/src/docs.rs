@@ -38,7 +38,7 @@ fn stem_of(name: &str) -> String {
     name.strip_suffix(".md").unwrap_or(name).to_string()
 }
 
-fn stored_name(stem: &str, ext: &str) -> String {
+pub(crate) fn stored_name(stem: &str, ext: &str) -> String {
     if ext.eq_ignore_ascii_case("md") {
         format!("{stem}.md{ORIG_SUFFIX}")
     } else if ext.is_empty() {
@@ -48,7 +48,7 @@ fn stored_name(stem: &str, ext: &str) -> String {
     }
 }
 
-fn split_stored(name: &str) -> (String, String) {
+pub(crate) fn split_stored(name: &str) -> (String, String) {
     if let Some(s) = name.strip_suffix(&format!(".md{ORIG_SUFFIX}")) {
         return (s.to_string(), "md".into());
     }
@@ -750,7 +750,7 @@ impl VaultInner {
     }
 }
 
-fn unique_stored(dir: &Path, base: &str, ext: &str) -> String {
+pub(crate) fn unique_stored(dir: &Path, base: &str, ext: &str) -> String {
     (1..)
         .map(|n| {
             if n == 1 {

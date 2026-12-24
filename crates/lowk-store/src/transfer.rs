@@ -1,8 +1,9 @@
+use crate::docs::{split_stored, stored_name, unique_stored};
 use crate::fm;
 use crate::util::*;
 use crate::vault::{Vault, FOLDER_FILE, SERVICE_DIR};
 use lowk_types::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +51,103 @@ fn with_new_id(text: &str, id: &Ulid) -> String {
         }
         None => norm,
     }
+}
+
+type Renamed = HashMap<PathBuf, (PathBuf, Option<Vec<u8>>)>;
+
+fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result<Renamed> {
+    let rels: Vec<PathBuf> = files
+        .iter()
+        .filter_map(|f| f.strip_prefix(from).ok().map(Path::to_path_buf))
+        .collect();
+    let mut heads = vec![];
+    for rel in &rels {
+        let in_assets = rel
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().ends_with(".assets"));
+        if in_assets || rel.extension().is_none_or(|e| e != "md") || rel == Path::new(FOLDER_FILE) {
+            continue;
+        }
+        let text = fm::normalize_eol(&String::from_utf8_lossy(&fs::read(from.join(rel))?));
+        let source = fm::split(&text)
+            .0
+            .and_then(|f| f.get("source").map(fm::scalar))
+            .filter(|s| !s.is_empty());
+        heads.push((rel, text, source));
+    }
+    heads.sort_by_key(|(_, _, source)| source.is_none());
+
+    let differs = |r: &Path| {
+        fs::read(to.join(r)).is_ok_and(|there| {
+            fs::read(from.join(r)).is_ok_and(|here| hash_bytes(&here) != hash_bytes(&there))
+        })
+    };
+    let mut out = Renamed::new();
+    let mut claimed: HashSet<&PathBuf> = HashSet::new();
+    for (md, text, source) in heads {
+        let dir = md.parent().unwrap_or(Path::new(""));
+        let stem = md.file_stem().unwrap_or_default().to_string_lossy();
+        let assets = dir.join(format!("{stem}.assets"));
+        let members: Vec<&PathBuf> = rels
+            .iter()
+            .filter(|r| {
+                r.starts_with(&assets)
+                    || match &source {
+                        Some(s) => **r == dir.join(s),
+                        None => {
+                            r.parent() == Some(dir)
+                                && r.file_stem() == md.file_stem()
+                                && r.extension() != md.extension()
+                        }
+                    }
+            })
+            .filter(|r| !claimed.contains(*r))
+            .collect();
+        claimed.extend(members.iter().copied());
+        if !differs(md) && !members.iter().any(|r| differs(r)) {
+            continue;
+        }
+        let renamed = |new: &str, r: &Path| {
+            if let Ok(inside) = r.strip_prefix(&assets) {
+                return dir.join(format!("{new}.assets")).join(inside);
+            }
+            let name = r.file_name().unwrap_or_default().to_string_lossy();
+            let (own_stem, ext) = split_stored(&name);
+            dir.join(if own_stem == stem {
+                stored_name(new, &ext)
+            } else {
+                unique_stored(&to.join(dir), &own_stem, &ext)
+            })
+        };
+        let new = (2..)
+            .map(|n| format!("{stem} ({n})"))
+            .find(|new| {
+                let new_md = dir.join(format!("{new}.md"));
+                !to.join(&new_md).exists()
+                    && !to.join(dir).join(format!("{new}.assets")).exists()
+                    && !rels.contains(&new_md)
+                    && !out.values().any(|(p, _)| *p == new_md)
+                    && members.iter().all(|r| !to.join(renamed(new, r)).exists())
+            })
+            .expect("unbounded range");
+        let mut patched = text.replace(&format!("![[{stem}.assets/"), &format!("![[{new}.assets/"));
+        for r in &members {
+            let dst = renamed(&new, r);
+            if source.as_ref().is_some_and(|s| dir.join(s) == **r) {
+                if let (Some(mut front), body) = fm::split(&patched) {
+                    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+                    front.set_ordered("source", fm::quote(&name), &[]);
+                    patched = format!("{}{}", front.render(), body);
+                }
+            }
+            out.insert((*r).clone(), (dst, None));
+        }
+        out.insert(
+            md.clone(),
+            (dir.join(format!("{new}.md")), Some(patched.into_bytes())),
+        );
+    }
+    Ok(out)
 }
 
 impl Vault {
@@ -103,12 +201,17 @@ impl Vault {
             fs::create_dir_all(&target)?;
             let mut files = vec![];
             files_in(&top.path(), false, &mut files)?;
+            let mut renamed = rename_clashing(&top.path(), &target, &files)?;
             for f in files {
                 let rel = f.strip_prefix(top.path()).unwrap_or(&f).to_path_buf();
                 let is_card = rel == Path::new(FOLDER_FILE);
                 let is_md = f.extension().is_some_and(|e| e == "md");
-                let bytes = fs::read(&f)?;
-                let mut dst = target.join(&rel);
+                let (to, patched) = renamed.remove(&rel).unwrap_or((rel, None));
+                let bytes = match patched {
+                    Some(b) => b,
+                    None => fs::read(&f)?,
+                };
+                let mut dst = target.join(to);
                 let mut out = bytes.clone();
                 if is_card && (existing.is_some() || dst.exists()) {
                     rep.skipped += 1;
