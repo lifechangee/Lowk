@@ -98,6 +98,7 @@ const COMMANDS: &[&str] = &[
     "doc_list",
     "doc_get",
     "doc_import",
+    "file_sizes",
     "doc_find_duplicates",
     "doc_get_md",
     "doc_save_md",

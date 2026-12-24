@@ -121,6 +121,7 @@ export const commands = {
 	docList: (folder: FolderRef) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_list", { folder })),
 	docGet: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_get", { id })),
 	docImport: (files: NewDocument[]) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_import", { files })),
+	fileSizes: (paths: string[]) => __TAURI_INVOKE<number[]>("file_sizes", { paths }),
 	docFindDuplicates: (files: NewDocument[]) => typedError<DuplicateHit[], AppError>(__TAURI_INVOKE("doc_find_duplicates", { files })),
 	docGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("doc_get_md", { id })),
 	docSaveMd: (id: Ulid, md: string) => typedError<Document, AppError>(__TAURI_INVOKE("doc_save_md", { id, md })),
