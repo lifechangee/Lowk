@@ -7,7 +7,7 @@ Unit tests alone do not catch visual and overlay bugs, so Lowk has several layer
 1. Local `just ci` passes, including `just ci-cross` (clippy `-D warnings` for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`; one-time setup: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`, the recipe creates the dummy `llvm-rc` itself).
 2. The GitHub Actions run for your pushed commit is green (lint, test-macos, test-windows). Check with `gh run watch`.
 
-Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: they run only with `LOWK_REAL_HOOK_TESTS=1`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. Without the variable they return early (they do not count as a check of the hook). The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
+Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: on macOS they are marked ignored and run only with `cargo test -p lowk-input -- --ignored`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
 
 macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF issues only show up in the cross-target lint.
 

@@ -180,15 +180,12 @@ mod tests {
     use crate::combo::fake::FakeRegistrar;
     use lowk_types::{default_binds, Phase};
 
-    fn no_desktop() -> bool {
-        cfg!(target_os = "macos") && std::env::var("LOWK_REAL_HOOK_TESTS").as_deref() != Ok("1")
-    }
-
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "starts a real event tap: cargo test -- --ignored"
+    )]
     fn plain_combos_go_to_adapter_others_to_hook() {
-        if no_desktop() {
-            return;
-        }
         let reg = FakeRegistrar::default();
         let registered = reg.registered.clone();
         let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
@@ -211,10 +208,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "starts a real event tap: cargo test -- --ignored"
+    )]
     fn refused_combo_falls_back_and_duplicates_conflict() {
-        if no_desktop() {
-            return;
-        }
         let reg = FakeRegistrar::default();
         reg.refuse.lock().unwrap().push(ActionId::AskBrief);
         let mut m = InputManager::with_os(Os::Windows, Some(Box::new(reg)));
@@ -242,10 +240,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "starts a real event tap: cargo test -- --ignored"
+    )]
     fn without_adapter_everything_goes_to_hook() {
-        if no_desktop() {
-            return;
-        }
         let mut m = InputManager::with_os(Os::current(), None);
         let rep = m.set_binds(&default_binds(Os::current())).unwrap();
         assert_eq!(rep.entries.len(), 10);
