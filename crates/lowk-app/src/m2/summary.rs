@@ -33,7 +33,11 @@ fn readable_run(
     result
 }
 
-fn key_probe(current: LlmSettings, provider: LlmProvider, key: Option<String>) -> Result<lowk_llm::LlmConfig> {
+fn key_probe(
+    current: LlmSettings,
+    provider: LlmProvider,
+    key: Option<String>,
+) -> Result<lowk_llm::LlmConfig> {
     let mut s = if current.provider == provider {
         current
     } else {
@@ -458,7 +462,12 @@ mod key_tests {
                 Reply::json(401, r#"{"error":{"message":"invalid api key"}}"#)
             }
         });
-        let mut cfg = key_probe(LlmSettings::default(), LlmProvider::Openrouter, Some("or-key".into())).unwrap();
+        let mut cfg = key_probe(
+            LlmSettings::default(),
+            LlmProvider::Openrouter,
+            Some("or-key".into()),
+        )
+        .unwrap();
         cfg.base_url = server.base_url();
         assert!(CloudLlm::new(cfg.clone()).test_key().is_ok());
         assert_eq!(

@@ -780,7 +780,11 @@ mod tests {
             c.now = now() + time::Duration::seconds(secs);
             tauri::async_runtime::block_on(check(app.handle(), &ups, c, &dead))
         };
-        assert_ne!(at(0), CheckOutcome::Checked, "run_check stamps last_checked on Checked");
+        assert_ne!(
+            at(0),
+            CheckOutcome::Checked,
+            "run_check stamps last_checked on Checked"
+        );
         assert_eq!(at(45), CheckOutcome::Blocked(Block::TooSoon), "not on every tick");
         assert_ne!(at(3601), CheckOutcome::Blocked(Block::TooSoon));
     }

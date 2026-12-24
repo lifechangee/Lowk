@@ -184,7 +184,10 @@ mod tests {
         let s = r.session.clone();
         let leaving = std::thread::spawn(move || close_call(&s, Duration::from_secs(8)));
         std::thread::sleep(Duration::from_millis(100));
-        assert!(!leaving.is_finished(), "left while the call file was being written");
+        assert!(
+            !leaving.is_finished(),
+            "left while the call file was being written"
+        );
         r.release.send(()).unwrap();
         assert!(leaving.join().unwrap());
         stopping.join().unwrap().unwrap();
