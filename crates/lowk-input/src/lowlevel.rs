@@ -13,9 +13,12 @@ pub struct LowLevelBackend {
     engine: Arc<Engine>,
     hook: Option<(HookHandle, HookInfo)>,
     last_error: Option<HookError>,
+    start: Start,
     active_binds: usize,
     rx: Mutex<Option<Receiver<BindEvent>>>,
 }
+
+pub(crate) type Start = fn(Arc<Engine>, bool) -> std::result::Result<(HookHandle, HookInfo), HookError>;
 
 fn unsupported_reason(b: &BindSpec) -> Option<String> {
     match &b.trigger {
@@ -41,6 +44,7 @@ impl LowLevelBackend {
             engine: Arc::new(Engine::new(tx)),
             hook: None,
             last_error: None,
+            start: platform::start,
             active_binds: 0,
             rx: Mutex::new(None),
         }
@@ -83,9 +87,9 @@ impl LowLevelBackend {
             if !upgradable {
                 return Ok(info);
             }
-            self.hook = None;
+            self.drop_hook();
         }
-        match platform::start(self.engine.clone(), want_swallow) {
+        match (self.start)(self.engine.clone(), want_swallow) {
             Ok((h, info)) => {
                 self.hook = Some((h, info));
                 self.last_error = None;
@@ -100,7 +104,13 @@ impl LowLevelBackend {
 
     fn release_if_idle(&mut self) {
         if self.active_binds == 0 && !self.engine.is_recording() {
-            self.hook = None;
+            self.drop_hook();
+        }
+    }
+
+    fn drop_hook(&mut self) {
+        if self.hook.take().is_some() {
+            self.reset_holds();
         }
     }
 
@@ -185,5 +195,58 @@ impl InputBackend for LowLevelBackend {
 
     fn set_hold_delay(&mut self, delay: Duration) {
         LowLevelBackend::set_hold_delay(self, delay);
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod tests {
+    use super::*;
+    use crate::matcher::Raw;
+    use crate::Typed;
+    use lowk_types::{ActionId, Mods};
+
+    fn fake_hook(_: Arc<Engine>, _: bool) -> std::result::Result<(HookHandle, HookInfo), HookError> {
+        Ok((
+            HookHandle::new(Box::new(|| {})),
+            HookInfo {
+                swallow_capable: false,
+            },
+        ))
+    }
+
+    fn backend() -> LowLevelBackend {
+        let mut b = LowLevelBackend::new();
+        b.start = fake_hook;
+        b
+    }
+
+    fn modifier_bind() -> BindSpec {
+        BindSpec {
+            action: ActionId::MoveHold,
+            trigger: Trigger::ModifierOnly { mods: Mods::ALT },
+            swallow: false,
+            template: None,
+        }
+    }
+
+    #[test]
+    fn a_modifier_held_when_the_listener_stops_is_not_stuck_in_the_next_one() {
+        let mut b = backend();
+        b.apply(&[modifier_bind()]);
+        b.engine.on_raw(Raw::Mods(Mods::META));
+        b.apply(&[]);
+        assert!(b.hook_info().is_none());
+        b.apply(&[modifier_bind()]);
+        let (tx, rx) = channel();
+        b.engine.watch_typing(Some(tx));
+        b.engine.on_key(
+            Raw::Key {
+                code: "KeyA",
+                down: true,
+                repeat: false,
+            },
+            || Some('a'),
+        );
+        assert_eq!(rx.try_recv(), Ok(Typed::Char('a')));
     }
 }

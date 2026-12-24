@@ -120,7 +120,7 @@ pub fn apply(st: &AppState, phase: SessionPhase) {
         st.place_overlay();
         tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
     }
-    sync_binds(st);
+    crate::boot::apply_binds(st);
     match pill {
         Act::Hide if overlay != Act::Show => {
             if let Some(p) = &stealth.pill {
@@ -153,13 +153,13 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
 pub fn toggle(st: &AppState) -> Result<()> {
     let stealth = st.stealth()?;
     screen(st, stealth).toggle(st.session.state().phase, stealth.pill.as_ref())?;
-    sync_binds(st);
+    crate::boot::apply_binds(st);
     Ok(())
 }
 
 pub fn panic_key(st: &AppState) -> Result<()> {
     screen(st, st.stealth()?).panic_key();
-    sync_binds(st);
+    crate::boot::apply_binds(st);
     Ok(())
 }
 
@@ -172,13 +172,6 @@ pub fn works_while_hidden(a: ActionId) -> bool {
 
 pub fn released(st: &AppState) -> Option<Released> {
     screen(st, st.stealth().ok()?).released(st.session.state().phase)
-}
-
-pub fn sync_binds(st: &AppState) {
-    let hidden = released(st).is_some();
-    if st.binds_released.swap(hidden, Ordering::SeqCst) != hidden {
-        crate::boot::apply_binds(st);
-    }
 }
 
 pub fn call_started(st: &AppState) {

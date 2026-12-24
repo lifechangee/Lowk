@@ -285,20 +285,11 @@ pub fn apply_binds(st: &AppState) {
     input.set_hold_delay(std::time::Duration::from_millis(
         settings.hold_delay_ms.min(3000) as u64
     ));
-    let r = input.set_binds(&binds);
-    if st.binds_released.load(std::sync::atomic::Ordering::SeqCst) {
-        let kept: Vec<_> = binds
-            .iter()
-            .filter(|b| visibility::works_while_hidden(b.action))
-            .cloned()
-            .collect();
-        if let Err(e) = input.set_binds(&kept) {
-            tracing::error!(%e, "hotkeys were not released while the overlay is hidden");
-        }
-        tracing::info!(kept = kept.len(), "overlay hidden: other hotkeys released");
-    }
+    let released = visibility::released(st);
+    let r = input.set_live_binds(&binds, |a| released.is_none_or(|r| r.keeps(a)));
     drop(input);
     match r {
+        Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
                 match &e.status {
@@ -318,7 +309,6 @@ pub fn apply_binds(st: &AppState) {
             st.emitter
                 .broadcast("binds://report", serde_json::to_value(&rep).unwrap_or_default());
             *st.binds_report.lock() = rep;
-            *st.applied_binds.lock() = binds;
         }
         Err(e) => tracing::error!(%e, "binds not applied"),
     }
@@ -441,7 +431,7 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             ));
         }
     }
-    if new.binds != *st.applied_binds.lock() || old.hold_delay_ms != new.hold_delay_ms {
+    if old.binds != new.binds || old.hold_delay_ms != new.hold_delay_ms {
         apply_binds(st);
     }
     crate::indicator::refresh(st);
