@@ -658,7 +658,7 @@ for (const font of [12, 14, 18]) {
   for (const extra of ['answer', 'table', 'problems', 'typing', 'code'] as const) {
     test(`a 720 point screen: ${extra} at ${font}px keeps the header, the bottom line and three lines of the answer`, async ({ page }) => {
       await page.setViewportSize({ width: 560, height: 700 });
-      await open(page, `mode=${extra === 'typing' ? 'interactive' : 'hover'}&scenario=assist`, font);
+      await open(page, `mode=${extra === 'typing' ? 'interactive' : 'passive'}&scenario=assist`, font);
       await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 480, own: null, height: 480, above: 0, inset: null }));
       const para = 'Маржа выросла с 21,3% до 23,4%, в основном за счёт партнёрского канала. ';
       await writeAnswer(page, extra === 'table' ? `${TABLE}\n\n${para.repeat(12)}` : extra === 'code' ? `Скажите так.\n\n\`\`\`js\n${'const a = 1;\n'.repeat(40)}\`\`\`` : para.repeat(20));
@@ -669,6 +669,7 @@ for (const font of [12, 14, 18]) {
           s.sttError = { recoverable: false };
         });
       await page.waitForTimeout(900);
+      if (extra !== 'typing') await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).mode = 'hover'));
       const m = await page.evaluate(() => {
         const r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
         return { panel: r('.ov').height, foot: r('.foot').bottom - r('.ov').top, row: r('.ans .fo').bottom - r('.ov').top, head: r('.head').top - r('.ov').top, body: r('.ans .body').height, line: parseFloat(getComputedStyle(document.querySelector('.ans')!).lineHeight) };

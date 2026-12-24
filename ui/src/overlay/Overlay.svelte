@@ -7,7 +7,7 @@
   import type { OverlaySource } from './source';
   import { GRID_ROWS, SCRIM_TRANSITION, blockTone, cellsToStyle, registerCellProps, scrimRowStyle, textGradient, varsToStyle } from './tone';
   import { tick } from 'svelte';
-  import { SHRINK_MS, panelHeight } from './fit';
+  import { PAINT_MS, SHRINK_MS, panelHeight } from './fit';
   import Header from './Header.svelte';
   import Subtitle from './Subtitle.svelte';
   import Answer from './Answer.svelte';
@@ -139,7 +139,8 @@
     easing = target < store.panel;
     store.panel = target;
     if (target >= (got.height ?? target)) return;
-    const wait = store.mode === 'passive' && !matchMedia('(prefers-reduced-motion: reduce)').matches ? SHRINK_MS + 40 : 0;
+    const still = store.mode === 'hover' || store.mode === 'moving' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const wait = still ? PAINT_MS : SHRINK_MS + 40;
     shrinkTimer = setTimeout(() => {
       shrinkTimer = undefined;
       if (me === turn) void source.fit?.(target, above);
