@@ -73,7 +73,7 @@ describe('J16 failures are shown', () => {
     let confirm!: () => void;
     vi.spyOn(api, 'sessionStop').mockImplementationOnce(() => new Promise<void>((r) => (confirm = r)));
     const stopping = session.stop();
-    expect(session.phase).toBe('recording');
+    expect(session.phase).toBe('stopping');
     confirm();
     await stopping;
     expect(session.phase).toBe('idle');
@@ -96,5 +96,49 @@ describe('the mock core takes what the app sends', () => {
   it('saves a patch holding reactive proxies, as JSON would', async () => {
     const patch = { stt: { languages: new Proxy(['en'], {}) } };
     await expect(api.settingsPatch(patch)).resolves.toMatchObject({ stt: { languages: ['en'] } });
+  });
+});
+
+describe('stop while the core is already stopping', () => {
+  const busy = () => new CommandError({ code: 'session_busy', params: {} });
+  const start = async () => {
+    await session.start(null, { kind: 'whole_system' }, 'System');
+    return api.sessionState();
+  };
+  it('shows the call as being saved and ignores further presses', async () => {
+    const st = await start();
+    session.sync({ ...st, phase: 'stopping' });
+    expect(session.phase).toBe('stopping');
+    const stop = vi.spyOn(api, 'sessionStop');
+    await session.stop();
+    expect(stop).not.toHaveBeenCalled();
+    session.sync({ ...st, phase: 'idle', call: null });
+    expect(session.phase).toBe('idle');
+  });
+  it('does not call a busy core an error', async () => {
+    const st = await start();
+    vi.spyOn(api, 'sessionStop').mockRejectedValueOnce(busy());
+    vi.spyOn(api, 'sessionState').mockResolvedValueOnce({ ...st, phase: 'stopping' });
+    await session.stop();
+    expect(ui.toast).toBeNull();
+    expect(session.phase).toBe('stopping');
+    session.sync({ ...st, phase: 'idle', call: null });
+  });
+  it('can stop the next call when the earlier stop never returned', async () => {
+    const st = await start();
+    vi.spyOn(api, 'sessionStop').mockImplementationOnce(() => new Promise<void>(() => undefined));
+    void session.stop();
+    session.sync({ ...st, phase: 'idle', call: null });
+    await start();
+    await session.stop();
+    expect(session.phase).toBe('idle');
+  });
+  it('takes the next call when the end of the last one was never reported', async () => {
+    const st = await start();
+    session.sync({ ...st, phase: 'stopping' });
+    session.sync({ ...st, call: 'next' });
+    expect([session.phase, session.callId]).toEqual(['recording', 'next']);
+    await session.stop();
+    expect(session.phase).toBe('idle');
   });
 });

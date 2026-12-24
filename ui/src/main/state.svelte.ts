@@ -6,7 +6,7 @@ import { EVENTS, on } from '../lib/ipc';
 import type { SessionState, Scenario } from '../lib/ipc';
 import { mergePatch } from './merge';
 import { hrefs, router } from './router.svelte';
-import { errText } from './errors';
+import { errCode, errText } from './errors';
 import { installs } from './installs.svelte';
 import { tm } from './i18n';
 import { ALL_LANGS, resolve as resolveLangs, supportedBy } from './langs';
@@ -195,7 +195,7 @@ class Sources {
 export const sources = new Sources();
 
 class Session {
-  phase = $state<'idle' | 'recording'>('idle');
+  phase = $state<'idle' | 'recording' | 'stopping'>('idle');
   startedAt = $state(0);
   now = $state(Date.now());
   folder = $state<FolderKey | null>(null);
@@ -209,7 +209,7 @@ class Session {
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
-  elapsed = $derived(this.phase === 'recording' ? Math.max(0, Math.floor((this.now - this.startedAt) / 1000)) : 0);
+  elapsed = $derived(this.phase !== 'idle' ? Math.max(0, Math.floor((this.now - this.startedAt) / 1000)) : 0);
   #tick: ReturnType<typeof setInterval> | null = null;
   #off: (() => void) | null = null;
   #pendingStart: { folder: FolderKey | null; target: Target | null; sourceLabel: string; languages: string[] | null; scenario: Scenario | null } | null = null;
@@ -242,10 +242,12 @@ class Session {
   }
   discardPendingStart(): void { this.#pendingStart = null; }
   #begin(call: string | null, folder: FolderKey, sourceLabel: string): void {
-    this.callId = call;
+    const same = this.phase !== 'idle' && this.callId === call;
     this.folder = folder;
     this.sourceLabel = sourceLabel;
-    if (this.phase === 'recording') return;
+    if (same) return;
+    this.#end();
+    this.callId = call;
     this.phase = 'recording';
     this.startedAt = Date.now();
     this.now = this.startedAt;
@@ -272,12 +274,17 @@ class Session {
   sync(s: SessionState): void {
     this.#mirrorMic(s);
     this.#mirrorAudio(s);
-    if (s.phase === 'recording' && this.phase === 'idle') this.#begin(s.call, SYS_UNSORTED, '');
-    else if (s.phase === 'idle' && this.phase === 'recording') {
-      const done = this.callId;
-      this.#end();
-      void this.#finished(done);
-    }
+    if (s.phase === 'starting') return;
+    if (s.phase !== 'idle') {
+      if (this.phase === 'idle' || (s.call && s.call !== this.callId)) this.#begin(s.call, SYS_UNSORTED, '');
+      this.phase = s.phase === 'stopping' ? 'stopping' : 'recording';
+    } else void this.#close();
+  }
+  async #close(): Promise<void> {
+    if (this.phase === 'idle') return;
+    const done = this.callId;
+    this.#end();
+    await this.#finished(done);
   }
   #end(): void {
     this.#off?.();
@@ -288,7 +295,7 @@ class Session {
     if (this.phase !== 'idle') return;
     const s = await api.sessionState().catch(() => null);
     if (s) this.#mirrorAudio(s);
-    if (!s || s.phase !== 'recording' || this.phase !== 'idle') return;
+    if (!s || s.phase === 'idle' || s.phase === 'starting' || this.phase !== 'idle') return;
     this.sync(s);
     const c = s.call ? library.call(s.call) : undefined;
     if (!c) return;
@@ -322,25 +329,24 @@ class Session {
     this.micOn = on;
     try { this.#mirrorMic(await api.sessionSetMic(on)); } catch (e) { this.micOn = prev; throw e; }
   }
-  #stopping = false;
   async stop(): Promise<void> {
-    if (this.phase !== 'recording' || this.#stopping) return;
-    this.#stopping = true;
+    if (this.phase !== 'recording') return;
     const done = this.callId;
+    this.phase = 'stopping';
     try {
       await api.sessionStop();
     } catch (e) {
-      ui.notify(errText(e));
+      const code = errCode(e);
+      if (code !== 'session_busy' && code !== 'session_idle') ui.notify(errText(e));
       const s = await api.sessionState().catch(() => null);
+      if (this.callId !== done) return;
       if (s) this.sync(s);
+      else if (this.phase === 'stopping') this.phase = 'recording';
       return;
-    } finally {
-      this.#stopping = false;
     }
-    if (this.phase !== 'recording') return;
-    this.#end();
+    if (this.callId !== done) return;
     this.audioLost = false;
-    await this.#finished(done);
+    await this.#close();
   }
 }
 export const session = new Session();
