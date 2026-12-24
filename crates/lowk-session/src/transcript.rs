@@ -112,10 +112,7 @@ impl TranscriptBuf {
 
     pub fn question(&self, new_from: u64, fixed: &[u64]) -> Option<&TranscriptLine> {
         let spoken = self.entries.iter().filter(|e| !e.line.text.trim().is_empty());
-        let new = spoken
-            .clone()
-            .filter(|e| e.line.seq >= new_from)
-            .map(|e| &e.line);
+        let new = spoken.clone().filter(|e| e.line.seq >= new_from).map(|e| &e.line);
         latest_question(new).or_else(|| {
             latest_question(
                 spoken

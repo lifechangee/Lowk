@@ -252,11 +252,7 @@ fn transcript_block(lines: &[TranscriptLine]) -> String {
             Stream::System => "Other",
         };
         let mark = if l.correction { " (correction)" } else { "" };
-        text.push_str(&format!(
-            "[{}] {who}{mark}: {}\n",
-            hms(l.offset_s),
-            esc(&l.text)
-        ));
+        text.push_str(&format!("[{}] {who}{mark}: {}\n", hms(l.offset_s), esc(&l.text)));
     }
     text.push_str("</transcript>\n");
     text
@@ -582,7 +578,13 @@ mod tests {
 
     #[test]
     fn each_rule_is_said_once_in_neutral_words() {
-        for gone in ["resume", "contract", "study material", "notes", "same time and speaker as an earlier line replaces it"] {
+        for gone in [
+            "resume",
+            "contract",
+            "study material",
+            "notes",
+            "same time and speaker as an earlier line replaces it",
+        ] {
             assert!(!SYSTEM_PROMPT.contains(gone), "{gone}");
         }
         for needle in [

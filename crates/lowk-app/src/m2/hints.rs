@@ -218,7 +218,8 @@ impl LlmHints {
             ledger: builder.new_ledger(),
         });
         let message = builder.transcript_message(&req.lines);
-        if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None {
+        if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None
+        {
             return Ok(false);
         }
         conv.ledger.append(message);
@@ -311,9 +312,7 @@ impl LlmHints {
         let mut conv = {
             let g = self.conv.lock();
             match g.as_ref() {
-                Some(c) if joins && c.call == req.call && c.model == route.cfg.model => {
-                    c.clone()
-                }
+                Some(c) if joins && c.call == req.call && c.model == route.cfg.model => c.clone(),
                 Some(c) if joins && req.first_turn && c.call == req.call => {
                     let mut ledger = builder.new_ledger();
                     for m in &c.ledger.messages()[1..] {
@@ -1216,7 +1215,10 @@ mod tests {
             &clock,
         );
         let again = builder.transcript_message(&buf.snapshot_for_ask(buf.next_seq()));
-        assert!(again.contains("[00:00:05] Other (correction): Что такое CJM?"), "{again}");
+        assert!(
+            again.contains("[00:00:05] Other (correction): Что такое CJM?"),
+            "{again}"
+        );
     }
 
     #[test]
