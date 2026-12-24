@@ -35,7 +35,13 @@ impl CallRecorder for Recorder {
             Ok(k) => {
                 let k = Arc::new(k);
                 self.keeper = Some(k.clone());
-                Some(Arc::new(move |f: &Frame16k| k.write(f)))
+                let emitter = self.emitter.clone();
+                Some(Arc::new(move |f: &Frame16k| {
+                    if k.write(f).is_some() {
+                        use lowk_types::EventSink;
+                        emitter.emit(AppEvent::Notice(ErrorCode::Io));
+                    }
+                }))
             }
             Err(e) => {
                 tracing::warn!(?e, "cannot keep the call audio");
