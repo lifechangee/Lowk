@@ -211,7 +211,8 @@ class Session {
         this.#pendingStart = { folder, target, sourceLabel, languages, scenario };
         return;
       }
-      throw e;
+      ui.notify(errText(e), { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) }, 12000);
+      return;
     }
     this.#pendingStart = null;
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
