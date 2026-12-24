@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { MIN_CHANGED, changedPixels, drawnProblem, fullScreenProblem } from './film-verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const app = resolve(process.env.LOWK_QA_APP ?? join(root, 'target/debug/bundle/macos/Lowk.app'));
@@ -52,51 +53,62 @@ async function film(name, ms, act, edge) {
   const free = edge === 'top' ? 'bottom' : 'top';
   const low = Math.min(a[free], z[free]) - 3, high = Math.max(a[free], z[free]) + 3;
   const wrong = seen.filter((f) => f.top >= h || (edge && (Math.abs(f[edge] - a[edge]) > 2 || f[free] < low || f[free] > high)));
-  if (wrong.length) failed++;
-  console.log(wrong.length ? 'FAIL' : 'PASS', name, `${seen.length} frames, ${a.top}-${a.bottom} -> ${z.top}-${z.bottom}`, wrong.length ? `wrong: ${wrong.slice(0, 8).map((f) => `${f.t}ms ${f.top}-${f.bottom}`).join(', ')} (${wrong.length})` : '');
+  const changed = changedPixels(px.subarray(0, w * h), px.subarray((at.length - 1) * w * h));
+  const bad = wrong.length || changed < MIN_CHANGED;
+  if (bad) failed++;
+  console.log(bad ? 'FAIL' : 'PASS', name, `${seen.length} frames, ${a.top}-${a.bottom} -> ${z.top}-${z.bottom}, ${changed} pixels changed`, wrong.length ? `wrong: ${wrong.slice(0, 8).map((f) => `${f.t}ms ${f.top}-${f.bottom}`).join(', ')} (${wrong.length})` : '');
   if (!keep) rmSync(file);
 }
 
-const drawn = async (name, below = 0) => {
-  const f = await frame();
+async function shoot(x, y, w, h) {
   const file = join(work, 'drawn.gray');
-  const top = Math.max(screen.y, f.y - below);
-  const out = await cmd(`film ${f.x} ${top} ${f.w} ${f.y + f.h - top} 1 400 ${file}`);
+  const out = await cmd(`film ${x} ${y} ${w} ${h} 1 400 ${file}`);
   if (out.startsWith('error')) throw new Error(out);
-  const { w, h, at } = JSON.parse(out);
-  const px = readFileSync(file).subarray((at.length - 1) * w * h);
+  const size = JSON.parse(out);
+  const px = readFileSync(file).subarray((size.at.length - 1) * size.w * size.h);
   rmSync(file);
-  const { ovh, bottom, texts } = await ev(`(()=>{
-    const el=document.querySelector('.ov');
-    const ov=document.querySelector('.ov').getBoundingClientRect();
-    const texts=[...document.querySelectorAll('.ov *')].flatMap((e)=>{
-      const own=[...e.childNodes].find((n)=>n.nodeType===3&&n.data.trim());
-      if(!own||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))return [];
-      const range=document.createRange();range.selectNodeContents(own);
-      const r=range.getClientRects()[0];
-      if(!r||r.width<4)return [];
-      const c=e.closest('.body,.hist,.srcs')?.getBoundingClientRect();
-      if(c&&(r.top<c.top-2||r.bottom>c.bottom+2||r.right>c.right+2))return [];
-      const over=document.querySelector('.menu')?.getBoundingClientRect();
-      if(over&&!e.closest('.menu')&&r.bottom>over.top&&r.top<over.bottom)return [];
-      return [{text:own.data.trim().slice(0,30),x:r.left-ov.left,y:r.top-ov.top,w:r.width,h:r.height}];
-    });
-    return {ovh:ov.height,bottom:el.classList.contains('bottom'),texts};
-  })()`);
-  const at0 = (bottom ? f.y + f.h - ovh : f.y) - top;
-  const missing = texts.filter((t) => {
-    let low = 255, high = 0;
-    for (let y = Math.max(0, Math.round(at0 + t.y) + 3); y < Math.min(h, at0 + t.y + t.h - 3); y++) {
-      for (let x = Math.max(0, Math.round(t.x)); x < Math.min(w, t.x + t.w); x++) {
-        const v = px[y * w + x];
-        low = Math.min(low, v);
-        high = Math.max(high, v);
-      }
-    }
-    return high - low < 30;
+  return { px, w: size.w, h: size.h };
+}
+
+const overlayTexts = (wanted) => ev(`(()=>{
+  const el=document.querySelector('.ov');
+  const ov=el.getBoundingClientRect();
+  const texts=[...document.querySelectorAll('.ov *')].flatMap((e)=>{
+    const own=[...e.childNodes].find((n)=>n.nodeType===3&&n.data.trim());
+    if(!own||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))return [];
+    const range=document.createRange();range.selectNodeContents(own);
+    const r=range.getClientRects()[0];
+    if(!r||r.width<4)return [];
+    const c=e.closest('.body,.hist,.srcs')?.getBoundingClientRect();
+    if(c&&(r.top<c.top-2||r.bottom>c.bottom+2||r.right>c.right+2))return [];
+    const over=document.querySelector('.menu')?.getBoundingClientRect();
+    if(over&&!e.closest('.menu')&&r.bottom>over.top&&r.top<over.bottom)return [];
+    return [{text:own.data.trim().slice(0,30),x:r.left-ov.left,y:r.top-ov.top,w:r.width,h:r.height,wanted:!!e.closest(${JSON.stringify(wanted)})}];
   });
-  if (missing.length || !texts.length) failed++;
-  console.log(missing.length || !texts.length ? 'FAIL' : 'PASS', `${name}: every text is drawn, ${texts.length} pieces`, missing.map((m) => m.text).join(' | '));
+  return {ovh:ov.height,bottom:el.classList.contains('bottom'),texts};
+})()`);
+
+const report = (name, problem, count) => {
+  if (problem) failed++;
+  console.log(problem ? 'FAIL' : 'PASS', `${name}, ${count} pieces`, problem ?? '');
+};
+
+const drawn = async (name, wanted = '.ans .body', below = 0) => {
+  const f = await frame();
+  const top = Math.max(screen.y, f.y - below);
+  const shot = await shoot(f.x, top, f.w, f.y + f.h - top);
+  const { ovh, bottom, texts } = await overlayTexts(wanted);
+  report(`${name}: every text is drawn`, drawnProblem(shot, texts, 0, (bottom ? f.y + f.h - ovh : f.y) - top), texts.length);
+};
+
+const drawnOverFullScreen = async (name) => {
+  const f = await frame();
+  const { availTop, availHeight } = await ev('({availTop:window.screen.availTop,availHeight:window.screen.availHeight})');
+  const x = f.x - 100;
+  const shot = await shoot(x, availTop, f.w + 200, Math.min(f.y + f.h + 100, availTop + availHeight) - availTop);
+  const { ovh, bottom, texts } = await overlayTexts('.ans .body');
+  const inShot = { x: f.x - x, y: f.y - availTop, w: f.w, h: f.h };
+  report(name, fullScreenProblem(shot, inShot, FULL, texts, inShot.x, (bottom ? f.y + f.h - ovh : f.y) - availTop), texts.length);
 };
 const ANSWER = [
   'Карта пути клиента показывает все шаги до покупки.\\n\\nЗачем она нужна:\\n- **Слабые места**: видно, где клиент ждёт.\\n- **Порядок работ**: понятно, что чинить первым.\\n1. Первый шаг, `код` в строке.\\n2. Второй шаг.\\n\\nНачните с одного пути.',
@@ -106,6 +118,7 @@ const ANSWER = [
 
 let screen;
 const GREEN = 200;
+const FULL = 60;
 try {
   for (let i = 0; i < 100; i++) { try { await cmd('pid'); break; } catch { await sleep(100); } }
   await sleep(2500);
@@ -124,7 +137,7 @@ try {
     await sleep(900);
     for (let i = 1; i <= 2; i++) {
       await film(`${edge} menu open ${i}`, 1300, () => click('.tpl'), edge);
-      await drawn(`${edge} menu ${i}`, 300);
+      await drawn(`${edge} menu ${i}`, '.menu', 300);
       await film(`${edge} style picked ${i}`, 2000, () => click(`.menu button:nth-child(${i + 1})`), edge);
     }
     for (const mode of ['interactive', 'passive']) {
@@ -159,14 +172,14 @@ try {
     console.log(ignores_mouse === want ? 'PASS' : 'FAIL', `panel ${name}: clicks ${want ? 'pass through the empty part' : 'are taken'}`);
   }
   const { chromium } = createRequire(join(root, 'ui/package.json'))('@playwright/test');
-  const other = spawn(chromium.executablePath(), ['--start-fullscreen', '--no-first-run', '--use-mock-keychain', '--mute-audio', `--user-data-dir=${join(work, 'browser')}`, 'data:text/html,<body style="background:rgb(90,200,90)">'], { stdio: 'ignore' });
+  await cmd('mode passive');
+  await cmd(`overlay-move ${screen.x} ${screen.y + 30}`);
+  await sleep(900);
+  await drawn('before the full-screen switch');
+  const other = spawn(chromium.executablePath(), ['--start-fullscreen', '--no-first-run', '--use-mock-keychain', '--mute-audio', `--user-data-dir=${join(work, 'browser')}`, `data:text/html,<body style="background:rgb(200,${FULL},200)">`], { stdio: 'ignore' });
   try {
-    await cmd('mode passive');
-    await cmd('overlay-hide');
-    await sleep(4000);
-    await cmd('overlay-show');
-    await sleep(1000);
-    await drawn('over a full-screen app');
+    await sleep(5000);
+    await drawnOverFullScreen('the overlay shown before the switch stays over a full-screen app');
   } finally {
     other.kill();
     await sleep(1500);

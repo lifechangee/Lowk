@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { drawnProblem, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
 import { echoMeasured, exitCode } from './qa/verdict.mjs';
 
@@ -104,4 +105,28 @@ test('a skipped measurement is never a pass', () => {
   assert.equal(echoMeasured(0, 5, true), null);
   assert.equal(echoMeasured(0, 5, false), false);
   assert.equal(echoMeasured(2, 5, false), true);
+});
+
+const W = 100, H = 80, FRAME = { x: 20, y: 20, w: 60, h: 40 };
+const TEXT = [{ text: 'answer', x: 10, y: 10, w: 30, h: 12, wanted: true }];
+function image(backdrop, withText) {
+  const px = new Uint8Array(W * H).fill(backdrop);
+  if (withText) for (let y = 30; y < 42; y++) for (let x = 30; x < 60; x += 2) px[y * W + x] = 230;
+  return { px, w: W, h: H };
+}
+const over = (shot, texts = TEXT) => fullScreenProblem(shot, FRAME, 60, texts, FRAME.x, FRAME.y);
+
+test('full screen: the overlay must be seen over the full-screen app', () => {
+  assert.equal(over(image(60, true)), null);
+  assert.match(over(image(60, false)), /overlay is not on screen/);
+  assert.match(over(image(200, true)), /full-screen app is not what is on screen/);
+  assert.match(over(image(60, true), []), /overlay is not on screen/);
+});
+
+test('film: header text alone and an unchanged picture do not pass', () => {
+  const header = [{ ...TEXT[0], wanted: false }];
+  assert.match(drawnProblem(image(60, true), header, 20, 20), /expected text is not in/);
+  assert.equal(drawnProblem(image(60, true), TEXT, 20, 20), null);
+  assert.ok(changedPixels(image(60, true).px, image(60, true).px) < MIN_CHANGED);
+  assert.ok(changedPixels(image(60, false).px, image(200, false).px) >= MIN_CHANGED);
 });
