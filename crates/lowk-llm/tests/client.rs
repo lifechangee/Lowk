@@ -381,6 +381,21 @@ fn cancel_mid_stream_returns_quickly() {
 }
 
 #[test]
+fn cancel_while_the_provider_is_still_silent_returns_quickly() {
+    let s = MockServer::scripted(vec![Reply::Hang]);
+    let mut c = cfg(&s);
+    c.first_token_timeout = Duration::from_secs(30);
+    let client = OpenAiClient::new(c);
+    let t = Instant::now();
+    let r = client.stream_ex(&ledger(), &ChatOptions::default(), &mut |_| {}, &|| {
+        t.elapsed() < Duration::from_millis(300)
+    });
+    assert_eq!(r.unwrap_err().code, ErrorCode::LlmCancelled);
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert_eq!(s.chat_requests().len(), 1, "a cancelled request is not retried");
+}
+
+#[test]
 fn cancel_before_start_sends_nothing() {
     let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
     let client = OpenAiClient::new(cfg(&s));
