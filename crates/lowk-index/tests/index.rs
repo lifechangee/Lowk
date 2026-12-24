@@ -278,11 +278,7 @@ fn hybrid_uses_the_vectors_that_exist_and_says_keyword_without_any() {
     ix.set_embedder(Some(emb), SemanticState::Off).unwrap();
     assert!(matches!(ix.status().semantic, SemanticState::Building { .. }));
     let r = ix.search(&q("bill quota")).unwrap();
-    assert_eq!(
-        r.mode_used,
-        SearchMode::Keyword,
-        "no vectors yet = keyword"
-    );
+    assert_eq!(r.mode_used, SearchMode::Keyword, "no vectors yet = keyword");
     while ix.embed_pending(2).unwrap() > 0 {}
     assert_eq!(ix.status().semantic, SemanticState::Ready);
     let r = ix.search(&q("bill quota")).unwrap();
@@ -302,7 +298,11 @@ fn hybrid_uses_the_vectors_that_exist_and_says_keyword_without_any() {
         SemanticState::Building { done: 0, .. }
     ));
     let r = ix.search(&q("webhooks")).unwrap();
-    assert_eq!(r.mode_used, SearchMode::Keyword, "old model's vectors are never used");
+    assert_eq!(
+        r.mode_used,
+        SearchMode::Keyword,
+        "old model's vectors are never used"
+    );
     assert!(!r.hits.is_empty());
     ix.set_embedder(None, SemanticState::Off).unwrap();
     assert_eq!(ix.status().semantic, SemanticState::Off);
@@ -577,7 +577,10 @@ fn search_by_meaning_stays_on_while_a_call_keeps_the_index_incomplete() {
     assert_eq!(r.mode_used, SearchMode::Hybrid);
     assert_eq!(r.hits[0].source.kind, RefKind::Doc);
     let r = ix.search(&q("zeppelin hangar")).unwrap();
-    assert!(r.hits.iter().any(|h| h.source.id == uid(41)), "the new file is found by words");
+    assert!(
+        r.hits.iter().any(|h| h.source.id == uid(41)),
+        "the new file is found by words"
+    );
 }
 
 struct Flaky {
@@ -640,7 +643,11 @@ fn a_background_embedding_error_heals_without_a_restart_and_does_not_spin() {
     wait_for("failure is reported", failed);
     let tried = emb.batches.load(SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(3500));
-    assert_eq!(emb.batches.load(SeqCst), tried, "an idle failure is not retried in a loop");
+    assert_eq!(
+        emb.batches.load(SeqCst),
+        tried,
+        "an idle failure is not retried in a loop"
+    );
 
     emb.down.store(false, SeqCst);
     assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Hybrid);
