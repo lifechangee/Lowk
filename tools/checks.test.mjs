@@ -143,3 +143,18 @@ test('film: header text alone and an unchanged picture do not pass', () => {
   assert.ok(changedPixels(image(60, true).px, image(60, true).px) < MIN_CHANGED);
   assert.ok(changedPixels(image(60, false).px, image(200, false).px) >= MIN_CHANGED);
 });
+
+const PUBKEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdENjYxOTcxQjUwQ0E1QzcKUldUSHBReTFjUmxtZlZzNjVVdVFsRlFoYzM3RXlFdUpJMWZVNkZZQktNSXAzVmxNOW5nWlhWRlEK';
+const OTHER_PUBKEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY1MjNERkFBMkZEN0JCRUYKUldUdnU5Y3ZxdDhqOWQ2YlVFc2JIRjNNbXQ4Sm1SQXpmNTU1WHRFRm9kK2NMb3VQaktKM2diQXoK';
+const SIGNATURE = 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSHBReTFjUmxtZlg4SXdoeHZuQ3pqM2NER0dPQVBHWWZicXVscDQzSnRIRmtsRVF0SFllai9qN09mMFhrdlcyaGpYT1lUdjlwY1c1bXBQNGxweEthZ1U0QnlWT0xtcXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTM5OTIxCWZpbGU6YXBwLXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4zCjY4aFRPSmVtSUd3cFlINU91QUV2SlhpL2FBbEt6U2ZvY1QzSGpLNUZxc2RhbE91TmtjTWFlTmtyclBGU25iajE2OUFyeURIeiszUnhGSEprYkxWeUJnPT0K';
+const signature = (content, pubkey, version) => {
+  const dir = tree({ 'app-setup.exe': content, 'app-setup.exe.sig': SIGNATURE });
+  return spawnSync('node', [join(root, 'tools/release/check-signature.mjs'), join(dir, 'app-setup.exe'), pubkey, version], { encoding: 'utf8' }).status;
+};
+
+test('updater signature: the key, the file and the version must all match', () => {
+  assert.equal(signature('installer\n', PUBKEY, '0.1.3'), 0);
+  assert.equal(signature('installer\nx', PUBKEY, '0.1.3'), 1);
+  assert.equal(signature('installer\n', OTHER_PUBKEY, '0.1.3'), 1);
+  assert.equal(signature('installer\n', PUBKEY, '0.1.4'), 1);
+});

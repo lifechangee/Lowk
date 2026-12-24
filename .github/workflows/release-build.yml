@@ -68,7 +68,7 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - uses: taiki-e/install-action@v2
         with:
-          tool: tauri-cli@2.12.4
+          tool: tauri-cli@2.13.1
       - name: Vulkan SDK
         if: env.GPU == 'vulkan'
         uses: jakoch/install-vulkan-sdk-action@v1
@@ -111,13 +111,23 @@ jobs:
           cp target/release/bundle/nsis/*.exe dist/
           ls -l dist
       - name: Updater signature
-        if: inputs.sign_updater
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE: ${{ inputs.sign_updater }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign_updater && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign_updater && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          ver="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          ver="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr -d '\r')"
+          if [ "$RELEASE" = true ]; then
+            pubkey="$(node -p "require('./crates/lowk-app/tauri.conf.json').plugins.updater.pubkey")"
+          else
+            cargo tauri signer generate --ci -p throwaway -w "$RUNNER_TEMP/throwaway.key"
+            export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway
+            pubkey="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
+          fi
           cargo tauri signer sign --app-version "$ver" dist/*-setup.exe
+          node tools/release/check-signature.mjs dist/*-setup.exe "$pubkey" "$ver"
+          [ "$RELEASE" = true ] || rm dist/*-setup.exe.sig
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
