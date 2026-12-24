@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
+import { echoMeasured, exitCode } from './qa/verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -44,9 +45,63 @@ for (const gone of Object.keys(SHIPPED)) {
   });
 }
 
+const STT = 'workers/lowk-stt-worker/target/release/build/x/out/build/CMakeCache.txt';
+const EMBED = 'workers/lowk-embed-worker/.build/out/CMakeCache.txt';
+const isa = (files) => bash(tree(files, ['tools/check-worker-isa.sh']), ['tools/check-worker-isa.sh']);
+const OFF = 'GGML_NATIVE:BOOL=OFF\n';
+
+test('worker ISA: passes only when both workers were measured', () => {
+  assert.equal(isa({ [STT]: OFF, [EMBED]: OFF }).status, 0);
+  assert.equal(isa({ [STT]: OFF, [EMBED]: 'GGML_NATIVE:BOOL=ON\n' }).status, 1);
+  for (const files of [{}, { [STT]: OFF }, { [STT]: OFF, [EMBED]: 'CMAKE_BUILD_TYPE:STRING=Release\n' }]) {
+    const r = isa(files);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /not checked/);
+  }
+});
+
+const guardTree = (cargo) => {
+  const dir = tree({
+    justfile: '',
+    '.github/workflows/ci.yml': '',
+    'crates/lowk-app/Cargo.toml': '',
+    'crates/lowk-app/src/lib.rs': '#[cfg(all(feature = "qa", not(debug_assertions)))]\n',
+    'crates/lowk-input/src/platform/win.rs': 'kb.flags.0 & LLKHF_INJECTED\n',
+    'bin/cargo': `#!/bin/sh\n${cargo}\n`,
+  }, ['tools/qa/check-no-qa-release.sh']);
+  chmodSync(join(dir, 'bin/cargo'), 0o755);
+  return dir;
+};
+const guard = (cargo, env) => {
+  const dir = guardTree(cargo);
+  return bash(dir, ['tools/qa/check-no-qa-release.sh'], { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...env });
+};
+
+test('qa guard: ok only when the release build refuses the qa feature', () => {
+  const refused = guard('echo "error: the qa feature is for debug QA builds only" >&2; exit 101');
+  assert.equal(refused.status, 0, refused.stdout);
+  assert.match(refused.stdout, /qa guard: ok/);
+  assert.equal(guard('exit 0').status, 1);
+  assert.equal(guard('echo "error: no such directory" >&2; exit 101').status, 1);
+  const skipped = guard('exit 0', { QA_GUARD_COMPILE: '0' });
+  assert.equal(skipped.status, 0);
+  assert.match(skipped.stdout, /not checked/);
+  assert.doesNotMatch(skipped.stdout, /qa guard: ok/);
+});
+
 test('qa channel markers exist in the qa source and are found in a binary', () => {
   const source = readFileSync(join(root, 'crates/lowk-app/src/qa.rs'), 'utf8');
   for (const m of QA_MARKERS) assert.ok(source.includes(m), `${m} is gone from qa.rs`);
   assert.deepEqual(qaMarkersIn(Buffer.from(`\0\0${QA_MARKERS[0]}\0`)), [QA_MARKERS[0]]);
   assert.deepEqual(qaMarkersIn(Buffer.from('a release binary')), []);
+});
+
+test('a skipped measurement is never a pass', () => {
+  assert.equal(exitCode([true, null], false), 0);
+  assert.equal(exitCode([true, null], true), 1);
+  assert.equal(exitCode([true, false], false), 1);
+  assert.equal(exitCode([], false), 1);
+  assert.equal(echoMeasured(0, 5, true), null);
+  assert.equal(echoMeasured(0, 5, false), false);
+  assert.equal(echoMeasured(2, 5, false), true);
 });

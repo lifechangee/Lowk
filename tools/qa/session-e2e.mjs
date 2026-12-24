@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { echoMeasured, exitCode, verdictOf } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = join(root, 'docs', 'qa', 'm1');
@@ -14,7 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const arg = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
 const stages = (arg('--stage') ?? 'live,noengine,install,loading,bundle,warmup').split(',');
 const checks = [];
-const add = (c) => { checks.push(c); console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}  ${c.detail ?? ''}`); };
+const add = (c) => { checks.push(c); console.log(`${verdictOf(c.ok)}  ${c.name}  ${c.detail ?? ''}`); };
 
 mkdirSync(out, { recursive: true });
 const env0 = { ...process.env, PATH: `${process.env.HOME}/.cargo/bin:${process.env.HOME}/.local/node/current/bin:${process.env.HOME}/.local/bin:${process.env.PATH}` };
@@ -181,7 +182,7 @@ async function stageLive(o = {}) {
     add({ name: P + 'Ask sent while the System utterance was still a partial: the question is that live text (snapshot_for_ask includes the partial)', ok: !!ask1 && qa.length >= 1 && qText.length > 0 && qText.toLowerCase().startsWith(shownTxt.slice(0, 3)), detail: `ask #1 at ${ask1?.tA} ms with on screen: "${(ask1?.shown ?? '').slice(0, 80)}"; question stored: "${qText.slice(0, 120)}"; qa blocks ${qline.length}` });
 
     const hasMy = /Мой ответ|My answer|my-answer|lowk-my/i.test(md);
-    add({ name: P + 'closed «Мой ответ» is saved in the .md', ok: hasMy || !!o.noMic, detail: o.noMic ? 'SKIPPED (no mic speech: speaker output is muted, the mic hears nothing)' : hasMy ? 'present' : 'missing in md' });
+    add({ name: P + 'closed «Мой ответ» is saved in the .md', ok: o.noMic ? null : hasMy, detail: o.noMic ? 'no mic speech: speaker output is muted, the mic hears nothing' : hasMy ? 'present' : 'missing in md' });
 
     return { md, events, t0, samples, ask1, ask2, llm, timeOrigin: await a.ev('main', 'performance.timeOrigin').catch(() => null) };
   } finally {
@@ -434,7 +435,7 @@ async function stageAudibleApp() {
     let lk = 0; for (const x of sysBi) if (meBi.has(x)) lk++;
     add({ name: 'audible-app: the other process (own-voice clip) does not reach System', ok: lk <= 2, detail: `${lk} bigrams of the own-voice clip found in System text (of ${sysBi.size})` });
     add({ name: 'audible-app: real-capture latency (speech end -> text in the webview)', ok: m.endOfSpeechToAnyText.n > 3, detail: JSON.stringify({ toAnyText: m.endOfSpeechToAnyText, toFinal: m.endOfSpeechToFinal, audioToEmit: m.audioToEmit }) });
-    add({ name: 'audible-app: echo (System speech repeated as «Я») measured', ok: true, detail: `${dupLines}/${m.me.length} «Я» lines repeat System text (bigram overlap >= 40%); «Я» CER vs own-voice ref ${m.echo.meCERvsOwnVoice.toFixed(3)}, vs System ref ${m.echo.meCERvsSystemRef.toFixed(3)}` });
+    add({ name: 'audible-app: echo (System speech repeated as «Я») measured', ok: echoMeasured(m.me.length, sysBi.size, process.env.LOWK_AUDIBLE_NO_MIC === '1'), detail: `${dupLines}/${m.me.length} «Я» lines repeat System text (bigram overlap >= 40%); «Я» CER vs own-voice ref ${m.echo.meCERvsOwnVoice.toFixed(3)}, vs System ref ${m.echo.meCERvsSystemRef.toFixed(3)}` });
     delete m.me;
     writeFileSync(join(out, 'audible-app-metrics.json'), JSON.stringify(m, null, 1));
   } finally { stopPlayers(); rmSync(dir, { recursive: true, force: true }); }
@@ -491,5 +492,5 @@ try {
   add({ name: 'session-e2e harness error', ok: false, detail: String(e?.stack ?? e).slice(0, 400) });
 }
 writeFileSync(join(out, arg('--stage') ? `results-${stages.join('+')}.json` : 'results.json'), JSON.stringify(checks, null, 1));
-console.log(`session-e2e: ${checks.filter((c) => c.ok).length}/${checks.length} passed`);
-process.exit(checks.every((c) => c.ok) ? 0 : 1);
+console.log(`session-e2e: ${checks.filter((c) => c.ok).length} passed, ${checks.filter((c) => c.ok === false).length} failed, ${checks.filter((c) => c.ok === null).length} not checked`);
+process.exit(exitCode(checks.map((c) => c.ok), !!process.env.CI));

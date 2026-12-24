@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qaMarkersIn } from './qa-channel.mjs';
+import { exitCode } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -130,7 +131,7 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
   }
 }
 
-if (has('--no-run')) { summary(); restore(); process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0); }
+if (has('--no-run')) { summary(); restore(); process.exit(status()); }
 
 const work = mkdtempSync(join(tmpdir(), 'lowk-bundle-qa-'));
 const home = join(work, 'home');
@@ -252,6 +253,7 @@ if (has('--silent')) {
 
 {
   const pids = run('pgrep', ['-f', EXE_RE]).stdout.trim().split('\n').filter(Boolean);
+  check(pids.length > 0, 'the bundle is still running when the SIGTERM check starts');
   if (pids.length) {
     run('kill', ['-TERM', pids[0]]);
     await sleep(3500);
@@ -265,11 +267,16 @@ run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices
 rmSync(work, { recursive: true, force: true });
 summary();
 restore();
-process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0);
+process.exit(status());
+
+function status() {
+  const oks = results.filter((r) => r.verdict !== 'INFO').map((r) => (r.verdict === 'PASS' ? true : r.verdict === 'FAIL' ? false : null));
+  return exitCode(oks, !!process.env.CI);
+}
 
 function summary() {
   const n = (v) => results.filter((r) => r.verdict === v).length;
-  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant (not counted as passes)`);
-  const g = results.filter((r) => r.verdict === 'NEEDS-GRANT');
-  if (g.length) console.log('needs grant:\n' + g.map((r) => `  - ${r.name}`).join('\n'));
+  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant, ${n('SKIP')} skipped`);
+  const unchecked = results.filter((r) => r.verdict === 'NEEDS-GRANT' || r.verdict === 'SKIP');
+  if (unchecked.length) console.log('not checked:\n' + unchecked.map((r) => `  - ${r.name}`).join('\n'));
 }

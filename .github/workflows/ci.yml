@@ -193,6 +193,8 @@ jobs:
           ls -l "$APP"
           test -x "$APP/lowk-stt-worker" && test -x "$APP/lowk-embed-worker"
           "$APP/lowk-stt-worker" --version
+      - name: the qa feature cannot be built in release
+        run: tools/qa/check-no-qa-release.sh
 
   test-windows:
     needs: changes
