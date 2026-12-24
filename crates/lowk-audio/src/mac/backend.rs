@@ -3,10 +3,15 @@ use super::procs::{self, Group};
 use super::tap::{self, MicSession, TapSession, TapTarget};
 use crate::aec::{aec_should_run, mic_action, AecLink, MicAction};
 use crate::pipeline::{spawn_worker, Meter, WorkerHandle};
-use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
+use crate::target_watch::SystemFaults;
+use crate::{
+    start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
+    MIC_NONE,
+};
 use lowk_platform::perm;
 use lowk_types::{
-    AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, Target,
+    AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, SystemIssue,
+    Target,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
@@ -102,7 +107,7 @@ struct Supervisor {
     last_rebuild: Instant,
     last_tap_try: Instant,
     last_mic_try: Instant,
-    tap_fail_count: u32,
+    faults: SystemFaults,
     mic_default_at_start: Option<String>,
     watchdog_trips: u32,
     last_loud: u64,
@@ -154,7 +159,7 @@ impl Supervisor {
             last_rebuild: Instant::now(),
             last_tap_try: Instant::now(),
             last_mic_try: Instant::now(),
-            tap_fail_count: 0,
+            faults: SystemFaults::default(),
             mic_default_at_start: None,
             watchdog_trips: 0,
             last_loud: 0,
@@ -180,18 +185,8 @@ impl Supervisor {
             None
         };
         s.update_aec();
-        let hard_fail =
-            |r: &Option<Result<()>>| matches!(r, Some(Err(e)) if e.code != ErrorCode::AudioTargetLost);
-        let both_failed = [&mic_res, &tap_res]
-            .iter()
-            .all(|r| r.as_ref().map(|r| r.is_err()).unwrap_or(true));
-        let first_err = mic_res
-            .iter()
-            .chain(tap_res.iter())
-            .find_map(|r| r.as_ref().err().cloned());
-        let fatal = both_failed && (hard_fail(&mic_res) || hard_fail(&tap_res)) && first_err.is_some();
-        if fatal {
-            let _ = ready.send(Err(first_err.unwrap()));
+        if let Some(e) = start_failure(s.mic_switched_on(), mic_res, tap_res) {
+            let _ = ready.send(Err(e));
             return;
         }
         let _ = ready.send(Ok(()));
@@ -319,20 +314,21 @@ impl Supervisor {
                 self.tap = Some(t);
                 self.tap_objs = objs;
                 self.last_rebuild = Instant::now();
-                self.tap_fail_count = 0;
+                if let Some(e) = self.faults.working() {
+                    self.emit(e);
+                }
                 self.target_gone_since = None;
                 self.target_lost_sent = false;
                 self.out = devices::default_output();
                 Ok(())
             }
             Err(e) => {
-                self.tap_fail_count += 1;
-                tracing::warn!(?e, n = self.tap_fail_count, "tap start failed");
-                if self.tap_fail_count == 3 {
+                tracing::warn!(?e, "tap start failed");
+                if let Some(report) = self.faults.failed(SystemIssue::NoPermission) {
                     lowk_platform::perm::report_system_audio_probe(
                         lowk_platform::perm::SystemAudioProbe::Failed,
                     );
-                    self.emit(AudioEvent::Permission(PermKind::SystemAudio));
+                    self.emit(report);
                 }
                 Err(e)
             }
@@ -506,6 +502,9 @@ impl Supervisor {
         let loud = sys.loud_frames.load(Ordering::Relaxed);
         if loud > self.last_loud {
             self.last_loud = loud;
+            if self.watchdog_trips >= 3 {
+                self.emit(AudioEvent::System(None));
+            }
             self.watchdog_trips = 0;
         }
 
@@ -520,7 +519,7 @@ impl Supervisor {
             );
             self.rebuild_tap("silent tap");
             if self.watchdog_trips == 3 {
-                self.emit(AudioEvent::SilentTap);
+                self.emit(AudioEvent::System(Some(SystemIssue::Silent)));
             }
         }
     }

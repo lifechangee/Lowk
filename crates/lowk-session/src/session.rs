@@ -126,6 +126,7 @@ impl Core {
                 mic_mode: MicMode::On,
                 mic_auto_unsupported: false,
                 mic_issue: None,
+                system_issue: None,
                 audio_lost: false,
                 auto_stop: None,
             },
@@ -174,6 +175,7 @@ impl Core {
             _ => {
                 self.state.audio_lost = false;
                 self.state.mic_issue = None;
+                self.state.system_issue = None;
                 self.set_phase(SessionPhase::Stopping, out);
                 Ok(())
             }
@@ -519,6 +521,7 @@ impl Session {
             c.state.demo = o.demo;
             c.state.audio_lost = false;
             c.state.mic_issue = None;
+            c.state.system_issue = None;
             c.state.auto_stop = None;
             c.state.scenario = o.scenario;
             c.state.call = None;
@@ -1045,12 +1048,9 @@ impl Inner {
                     from,
                     fixed: Vec::new(),
                 });
-                early.fixed.extend(
-                    req.lines
-                        .iter()
-                        .map(|l| l.seq)
-                        .filter(|&seq| seq < early.from),
-                );
+                early
+                    .fixed
+                    .extend(req.lines.iter().map(|l| l.seq).filter(|&seq| seq < early.from));
             }
             ok
         };
@@ -1220,6 +1220,21 @@ impl Inner {
                 return;
             }
             c.state.mic_issue = issue;
+            out.events.push(AppEvent::Session(c.state.clone()));
+        }
+        self.flush(out);
+    }
+
+    fn set_system_issue(&self, issue: Option<SystemIssue>) {
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping)
+                || c.state.system_issue == issue
+            {
+                return;
+            }
+            c.state.system_issue = issue;
             out.events.push(AppEvent::Session(c.state.clone()));
         }
         self.flush(out);
@@ -1445,7 +1460,17 @@ impl Inner {
                     i.set_mic_issue(issue);
                 }
             }
-            other => tracing::warn!(?other, "audio event"),
+            AudioEvent::System(issue) => {
+                tracing::warn!(?issue, "system sound");
+                if let Some(i) = weak.upgrade() {
+                    i.set_system_issue(issue);
+                }
+            }
+            AudioEvent::Dropped { stream, samples } => {
+                tracing::warn!(?stream, samples, "audio dropped")
+            }
+            AudioEvent::TapRebuilt { reason } => tracing::info!(reason, "tap rebuilt"),
+            AudioEvent::DeviceChanged => tracing::info!("audio device changed"),
         });
         let handle = self.deps.audio.lock().unwrap().start(
             &CaptureConfig {

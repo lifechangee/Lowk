@@ -742,6 +742,36 @@ fn a_missing_microphone_is_told_once_and_the_call_goes_on() {
 }
 
 #[test]
+fn a_system_sound_problem_reaches_the_session_state() {
+    use lowk_audio::AudioEvent::System;
+    let r = rig(|_| {});
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let _ = rx.try_iter().count();
+    for issue in [
+        Some(SystemIssue::Silent),
+        Some(SystemIssue::Silent),
+        None,
+        Some(SystemIssue::Failed),
+    ] {
+        assert!(r.audio.push_event(System(issue)));
+    }
+    let published: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Session(s) => Some(s.system_issue),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        published,
+        [Some(SystemIssue::Silent), None, Some(SystemIssue::Failed)]
+    );
+    r.session.stop().unwrap();
+    assert_eq!(r.session.state().system_issue, None);
+}
+
+#[test]
 fn a_lecture_starts_with_the_microphone_off() {
     let r = rig(|_| {});
     let start = |scenario| {
@@ -2011,7 +2041,11 @@ fn a_recap_does_not_count_the_correction_as_sent() {
     r.session.stop().unwrap();
     let seen = hints.seen.lock().unwrap();
     let last: Vec<_> = seen[2].delta.iter().map(|l| l.text.as_str()).collect();
-    assert_eq!(last, ["Что такое CJM?"], "the recap marked the correction as sent");
+    assert_eq!(
+        last,
+        ["Что такое CJM?"],
+        "the recap marked the correction as sent"
+    );
 }
 
 #[test]
@@ -2507,7 +2541,8 @@ fn a_corrected_old_line_loses_to_newer_speech_as_the_question() {
         text: "Что такое CJM?".into(),
         ..heard
     });
-    r.session.inject_stt(ev(Stream::Me, 2, 3, 5, "Как мне это объяснить?"));
+    r.session
+        .inject_stt(ev(Stream::Me, 2, 3, 5, "Как мне это объяснить?"));
     ask_presender(&r, &h, TEMPLATE_BRIEF, 2);
     r.session.stop().unwrap();
     assert_eq!(questions(&h)[1], "Как мне это объяснить?");
@@ -2515,7 +2550,8 @@ fn a_corrected_old_line_loses_to_newer_speech_as_the_question() {
 
 #[test]
 fn a_correction_already_sent_early_is_still_the_question() {
-    for (new_speech, want) in [(None, "Что такое CJM?"), (Some("Объясни мне."), "Объясни мне.")] {
+    for (new_speech, want) in [(None, "Что такое CJM?"), (Some("Объясни мне."), "Объясни мне.")]
+    {
         let h = Arc::new(Presender::default());
         let r = presend_rig(h.clone(), true);
         r.session.start(opts(false)).unwrap();
