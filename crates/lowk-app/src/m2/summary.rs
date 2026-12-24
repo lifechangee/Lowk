@@ -3,23 +3,26 @@ use super::{folder_allows_cloud, Services};
 use lowk_llm::{CloudLlm, ProbeOptions};
 use lowk_store::call_codec::{self, Block, Speaker};
 use lowk_types::*;
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+type Runs = parking_lot::Mutex<std::collections::HashMap<CallId, Arc<AtomicBool>>>;
+
+fn claim(runs: &Runs, id: CallId, busy: &str) -> Result<Arc<AtomicBool>> {
+    match runs.lock().entry(id) {
+        Entry::Occupied(_) => Err(AppError::new(ErrorCode::SessionBusy).with_detail(busy)),
+        Entry::Vacant(free) => Ok(free.insert(Default::default()).clone()),
+    }
+}
+
 fn readable_run(
-    runs: &parking_lot::Mutex<std::collections::HashMap<CallId, Arc<AtomicBool>>>,
+    runs: &Runs,
     id: CallId,
     work: impl FnOnce(&AtomicBool) -> Result<String>,
     save: impl FnOnce(&str) -> Result<()>,
 ) -> Result<String> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut runs = runs.lock();
-        if runs.contains_key(&id) {
-            return Err(AppError::new(ErrorCode::SessionBusy).with_detail("readable text already running"));
-        }
-        runs.insert(id, cancel.clone());
-    }
+    let cancel = claim(runs, id, "readable text already running")?;
     let result = (|| {
         let text = work(&cancel)?;
         let _runs = runs.lock();
@@ -131,10 +134,7 @@ impl Services {
     pub fn summarize(self: &Arc<Self>, id: CallId) -> Result<()> {
         let (meta, input) = self.summarize_input(&id)?;
         let route = self.summary_route(&meta)?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        if self.summaries.lock().insert(id, cancel.clone()).is_some() {
-            return Err(AppError::new(ErrorCode::SessionBusy).with_detail("summary already running"));
-        }
+        let cancel = claim(&self.summaries, id, "summary already running")?;
         let svc = self.clone();
         std::thread::Builder::new()
             .name("lowk-summary".into())
@@ -323,6 +323,80 @@ mod tests {
         assert_eq!(worker.join().unwrap().unwrap_err().code, ErrorCode::LlmCancelled);
         assert!(!saved.load(Ordering::SeqCst));
         assert!(runs.lock().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod summary_run_tests {
+    use super::*;
+    use crate::m2::{Env, StaticKey};
+    use lowk_llm::mock::{MockServer, Reply};
+    use lowk_platform::download::ModelStore;
+    use lowk_store::{FileSettingsStore, Vault};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Errors(parking_lot::Mutex<mpsc::Sender<ErrorCode>>);
+    impl EventSink for Errors {
+        fn emit(&self, ev: AppEvent) {
+            if let AppEvent::Summary(SummaryEvent::Error { error, .. }) = ev {
+                let _ = self.0.lock().send(error.code);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_start_leaves_the_running_summary_cancellable() {
+        let dir = std::env::temp_dir().join(format!("lowk-summary-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let server = MockServer::scripted(vec![Reply::Hang]);
+        let settings = Arc::new(FileSettingsStore::open(&dir.join("data")).unwrap());
+        settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "base_url": server.base_url() } }),
+            ))
+            .unwrap();
+        let (tx, errors) = mpsc::channel();
+        let env = Env {
+            settings,
+            sink: Arc::new(Errors(parking_lot::Mutex::new(tx))),
+            keys: Arc::new(StaticKey(Some("sk-test".into()))),
+            models: ModelStore::new(dir.join("models")),
+            embed_worker: None,
+        };
+        let vault = Vault::open(&dir.join("vault")).unwrap();
+        let writer = vault
+            .begin_call(NewCall {
+                title: "T".into(),
+                folder: FolderRef::Unsorted,
+                started: "2026-10-24T10:00:00+03:00".into(),
+                sources: CallSources {
+                    me: None,
+                    system: None,
+                },
+                stt_engine: None,
+                languages: vec!["ru".into()],
+                speaker_me: "Я".into(),
+                speaker_system: "Система".into(),
+                clock: None,
+            })
+            .unwrap();
+        let id = writer.finish().unwrap().id;
+        let md = vault.read_call(&id).unwrap().md;
+        vault
+            .save_md(&id, &format!("{md}\n[00:00:03] **Я:** привет\n"))
+            .unwrap();
+        let svc = Services::start(env, vault).unwrap();
+
+        svc.summarize(id).unwrap();
+        assert_eq!(svc.summarize(id).unwrap_err().code, ErrorCode::SessionBusy);
+        svc.summarize_cancel(&id);
+        assert_eq!(
+            errors.recv_timeout(Duration::from_secs(5)),
+            Ok(ErrorCode::LlmCancelled)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
