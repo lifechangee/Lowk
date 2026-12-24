@@ -162,22 +162,7 @@ pub(crate) struct Cand {
 
 impl Inner {
     pub(crate) fn semantic_ready(&self) -> bool {
-        if self.embedder.read().is_none() || self.override_state.lock().is_some() {
-            return false;
-        }
-        let g = self.generation.load(std::sync::atomic::Ordering::Relaxed);
-        let mut cache = self.ready_cache.lock();
-        if let Some((cg, ready)) = *cache {
-            if cg == g {
-                return ready;
-            }
-        }
-        let ready = self
-            .counts()
-            .map(|c| c.pending_vecs == 0 && c.total_vecs_needed > 0)
-            .unwrap_or(false);
-        *cache = Some((g, ready));
-        ready
+        self.embedder.read().is_some() && !self.vecs.read().is_empty()
     }
 
     pub(crate) fn candidates(

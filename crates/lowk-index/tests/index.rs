@@ -270,7 +270,7 @@ fn reindex_all_blanks_hashes_but_keeps_serving() {
 }
 
 #[test]
-fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
+fn hybrid_uses_the_vectors_that_exist_and_says_keyword_without_any() {
     let (_d, ix, ..) = fixture();
     let emb = Arc::new(
         HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill", "счёт"], &["limit", "quota", "лимит"]]),
@@ -281,7 +281,7 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
     assert_eq!(
         r.mode_used,
         SearchMode::Keyword,
-        "no silent downgrade: partial vectors = keyword"
+        "no vectors yet = keyword"
     );
     while ix.embed_pending(2).unwrap() > 0 {}
     assert_eq!(ix.status().semantic, SemanticState::Ready);
@@ -301,7 +301,9 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
         ix.status().semantic,
         SemanticState::Building { done: 0, .. }
     ));
-    assert!(!ix.search(&q("webhooks")).unwrap().hits.is_empty());
+    let r = ix.search(&q("webhooks")).unwrap();
+    assert_eq!(r.mode_used, SearchMode::Keyword, "old model's vectors are never used");
+    assert!(!r.hits.is_empty());
     ix.set_embedder(None, SemanticState::Off).unwrap();
     assert_eq!(ix.status().semantic, SemanticState::Off);
     assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Keyword);
@@ -553,6 +555,29 @@ fn background_thread_embeds_and_emits_status() {
         seen.load(std::sync::atomic::Ordering::Relaxed) >= 1,
         "a Ready status event was emitted"
     );
+}
+
+#[test]
+fn search_by_meaning_stays_on_while_a_call_keeps_the_index_incomplete() {
+    let (_d, ix, fa, _) = fixture();
+    let emb = HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill"], &["limit", "quota"]]);
+    ix.set_embedder(Some(Arc::new(emb)), SemanticState::Off).unwrap();
+    while ix.embed_pending(8).unwrap() > 0 {}
+    ix.pause_embedding(true);
+    ix.upsert(&item(
+        41,
+        IndexItemKind::Call,
+        fa,
+        "Live call",
+        call_md(&[("System", "The zeppelin hangar opens tomorrow.")]),
+    ))
+    .unwrap();
+    assert!(ix.pending_vectors() > 0);
+    let r = ix.search(&q("bill quota")).unwrap();
+    assert_eq!(r.mode_used, SearchMode::Hybrid);
+    assert_eq!(r.hits[0].source.kind, RefKind::Doc);
+    let r = ix.search(&q("zeppelin hangar")).unwrap();
+    assert!(r.hits.iter().any(|h| h.source.id == uid(41)), "the new file is found by words");
 }
 
 struct SpyCloud {
