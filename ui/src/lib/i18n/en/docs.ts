@@ -129,7 +129,7 @@ export const docs = {
   'knowledge.tokens': 'tokens',
   'knowledge.mb': 'MB',
   'transfer.title': 'Export and import',
-  'transfer.exportVault': 'Export the whole vault',
+  'transfer.exportVault': 'Export the whole vault, without audio',
   'transfer.exportVaultHint': 'One zip archive. The vault opens in Obsidian as is.',
   'transfer.exportBtn': 'Export…',
   'transfer.importVault': 'Import a vault',

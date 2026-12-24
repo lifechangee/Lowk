@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { en, ru } from '../lib/i18n';
 import { api, CommandError } from './api';
 import { appErrorText } from './errors';
 import { library, prefs, session, ui } from './state.svelte';
@@ -81,5 +82,12 @@ describe('J16 failures are shown', () => {
     vi.spyOn(api, 'trashEmpty').mockRejectedValueOnce(refused('io'));
     await library.emptyTrash();
     expect(ui.toast).toBe(appErrorText({ code: 'io', params: {} }));
+  });
+});
+
+describe('H14 vault export', () => {
+  it('says in its label that audio is left out', () => {
+    expect(en['transfer.exportVault']).toMatch(/without audio/);
+    expect(ru['transfer.exportVault']).toMatch(/без аудио/);
   });
 });
