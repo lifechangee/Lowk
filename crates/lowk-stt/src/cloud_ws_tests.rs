@@ -331,3 +331,37 @@ fn stop_does_not_wait_for_the_backoff() {
     std::thread::sleep(ms(100));
     assert!(rig.stop(ms(500)));
 }
+
+#[test]
+fn timestamps_follow_capture_time_over_a_pause() {
+    let samples = Arc::new(AtomicUsize::new(0));
+    let got = samples.clone();
+    let (url, _) = mock(move |_, mut ws| {
+        while let Ok(m) = ws.read() {
+            let Message::Binary(b) = m else { continue };
+            if got.fetch_add(b.len() / 2, Ordering::SeqCst) + b.len() / 2 == 32_000 {
+                say(&mut ws, words("before", 500, 1000));
+                say(&mut ws, words("after", 1200, 1500));
+                say(&mut ws, json!({"tokens": [], "finished": true}));
+            }
+        }
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    rig.audio(0, 16_000);
+    rig.audio(10_000, 16_000);
+    wait_until("both texts", || rig.sink.texts().len() == 2);
+    let at: Vec<(u64, u64)> = rig
+        .sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let ms = |ns: u64| (ns - 1_000_000_000) / 1_000_000;
+            (ms(e.t_start_ns), ms(e.t_audio_end_ns))
+        })
+        .collect();
+    assert_eq!(at, vec![(500, 1000), (10_200, 10_500)]);
+    assert!(rig.stop(ms(3000)));
+    assert_eq!(samples.load(Ordering::SeqCst), 32_000);
+}

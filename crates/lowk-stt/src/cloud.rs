@@ -12,6 +12,8 @@ pub const DEEPGRAM_ID: &str = "deepgram";
 pub(crate) const SONIOX_URL: &str = "wss://stt-rt.soniox.com/transcribe-websocket";
 pub(crate) const DEEPGRAM_HOST: &str = "wss://api.deepgram.com/v1/listen";
 pub(crate) const SONIOX_MODEL: &str = "stt-rt-v5";
+const SAMPLE_NS: u64 = 62_500;
+const CLOCK_SLACK_NS: u64 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vendor {
@@ -65,7 +67,8 @@ pub fn resolve_key(v: Vendor) -> Result<String> {
 pub struct Parser {
     vendor: Vendor,
     stream: Stream,
-    pub t0: Option<MonoNs>,
+    anchors: Vec<(u64, MonoNs)>,
+    sent_ns: u64,
     utt_base: u64,
     utt: u64,
     rev: u32,
@@ -82,7 +85,8 @@ impl Parser {
         Self {
             vendor,
             stream,
-            t0: None,
+            anchors: Vec::new(),
+            sent_ns: 0,
             utt_base,
             utt: 1,
             rev: 0,
@@ -95,8 +99,28 @@ impl Parser {
         }
     }
 
-    fn at(&self, ms: f64) -> MonoNs {
-        self.t0.unwrap_or(0) + (ms.max(0.0) * 1_000_000.0) as u64
+    pub fn sent(&mut self, captured: MonoNs, samples: usize) {
+        let expected = self.anchors.last().map(|&(at, t)| t + (self.sent_ns - at));
+        if expected.is_none_or(|e| e.abs_diff(captured) > CLOCK_SLACK_NS) {
+            self.anchors.push((self.sent_ns, captured));
+        }
+        self.sent_ns += samples as u64 * SAMPLE_NS;
+    }
+
+    fn start_at(&self, ms: f64) -> MonoNs {
+        self.captured_at(ms, |anchor, ns| anchor <= ns)
+    }
+
+    fn end_at(&self, ms: f64) -> MonoNs {
+        self.captured_at(ms, |anchor, ns| anchor < ns)
+    }
+
+    fn captured_at(&self, ms: f64, covers: fn(u64, u64) -> bool) -> MonoNs {
+        let ns = (ms.max(0.0) * 1_000_000.0) as u64;
+        let anchor = self.anchors.iter().rev().find(|a| covers(a.0, ns));
+        anchor
+            .or(self.anchors.first())
+            .map_or(ns, |&(at, t)| t + ns.saturating_sub(at))
     }
 
     fn mk(&self, kind: SttKind, text: String, now: MonoNs) -> SttEvent {
@@ -162,7 +186,7 @@ impl Parser {
             let text = t["text"].as_str().unwrap_or("");
             let fin = t["is_final"] == true;
             if let Some(e) = t["end_ms"].as_f64() {
-                self.t_end = self.t_end.max(self.at(e));
+                self.t_end = self.t_end.max(self.end_at(e));
             }
             if text == "<end>" || text == "<fin>" {
                 if fin {
@@ -172,7 +196,7 @@ impl Parser {
             }
             if self.t_start.is_none() {
                 if let Some(s) = t["start_ms"].as_f64() {
-                    self.t_start = Some(self.at(s));
+                    self.t_start = Some(self.start_at(s));
                 }
             }
             if let Some(l) = t["language"].as_str() {
@@ -196,9 +220,9 @@ impl Parser {
                 let tr = alt["transcript"].as_str().unwrap_or("").trim();
                 let start = v["start"].as_f64().unwrap_or(0.0);
                 let dur = v["duration"].as_f64().unwrap_or(0.0);
-                self.t_end = self.t_end.max(self.at((start + dur) * 1000.0));
+                self.t_end = self.t_end.max(self.end_at((start + dur) * 1000.0));
                 if !tr.is_empty() && self.t_start.is_none() {
-                    self.t_start = Some(self.at(start * 1000.0));
+                    self.t_start = Some(self.start_at(start * 1000.0));
                 }
                 if let Some(l) = alt["languages"][0].as_str() {
                     self.lang = Some(l.to_owned());
@@ -302,7 +326,7 @@ mod tests {
     #[test]
     fn soniox_partials_endpoint_and_next_utterance() {
         let mut p = Parser::new(Vendor::Soniox, Stream::System, 0);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         let a = p.on_message(
             r#"{"tokens":[{"text":"Привет","start_ms":100,"end_ms":500,"is_final":true,"language":"ru"},{"text":" как","start_ms":600,"end_ms":800,"is_final":false}]}"#,
             1,
@@ -327,7 +351,7 @@ mod tests {
     #[test]
     fn soniox_finished_flag_and_flush() {
         let mut p = Parser::new(Vendor::Soniox, Stream::Me, 7_000_000);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         p.on_message(
             r#"{"tokens":[{"text":"hi","start_ms":0,"end_ms":200,"is_final":true}]}"#,
             1,
@@ -341,7 +365,7 @@ mod tests {
     #[test]
     fn deepgram_interim_final_speech_final() {
         let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         let m = |fin: bool, sf: bool, t: &str, s: f64, d: f64| {
             format!(
                 r#"{{"type":"Results","is_final":{fin},"speech_final":{sf},"start":{s},"duration":{d},"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#

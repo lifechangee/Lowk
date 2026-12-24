@@ -289,9 +289,10 @@ impl Queue {
         (frames, bytes)
     }
 
-    fn sent(&mut self, frames: usize) {
-        for (_, pcm) in self.frames.drain(..frames) {
+    fn sent(&mut self, frames: usize, parser: &mut Parser) {
+        for (t, pcm) in self.frames.drain(..frames) {
             self.samples -= pcm.len();
+            parser.sent(t, pcm.len());
         }
     }
 
@@ -359,13 +360,10 @@ fn serve(
         feed.take(wait, link.gap_samples, stats);
         if !feed.queue.frames.is_empty() {
             let (frames, bytes) = feed.queue.message();
-            if conn.parser.t0.is_none() {
-                conn.parser.t0 = feed.queue.frames.front().map(|f| f.0);
-            }
             if let Err(e) = conn.ws.send(Message::binary(bytes)) {
                 return Ended::Lost(Some(e.into()));
             }
-            feed.queue.sent(frames);
+            feed.queue.sent(frames, &mut conn.parser);
             conn.last_tx = Instant::now();
         } else if feed.stop {
             finalize(link, conn, sink, stats);
