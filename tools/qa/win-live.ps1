@@ -363,6 +363,18 @@ try {
         $script:ModeEvalTimeline = @()
         $script:MaxPollLatency = 0
         try {
+            $frames = @(); $fitted = @()
+            foreach ($height in 300, 500, 200) {
+                [void](Invoke-OverlayEval "(() => { window.__lowkFit = null; window.__TAURI_INTERNALS__.invoke('overlay_fit', { height: $height, above: 0 }).then((l) => { window.__lowkFit = l.height; }); return true; })()" -RequireTrue -Label 'fit')
+                Start-Sleep -Milliseconds 300
+                $fitted += [Math]::Round([double](Invoke-OverlayEval 'window.__lowkFit' -Label 'fitted').v)
+                $w = Invoke-Qa 'win overlay' | ConvertFrom-Json
+                $frames += ('{0},{1} {2}x{3}' -f $w.x, $w.y, $w.w, $w.h)
+            }
+            $steady = @($frames | Select-Object -Unique).Count -eq 1 -and ($fitted -join ' ') -eq '300 500 200'
+            Write-Check 'overlay-window-steady' $(if ($steady) { 'PASS' } else { 'FAIL' }) "the panel changes height, the window does not; panel: $($fitted -join ' ')" $frames
+        } catch { Write-Check 'overlay-window-steady' 'FAIL' "$_" @() }
+        try {
             $foregroundPid = [UInt32]0
             [void][LowkWinLiveKeys]::GetWindowThreadProcessId([LowkWinLiveKeys]::GetForegroundWindow(), [ref]$foregroundPid)
             if ($foregroundPid -ne $script:StartedProcess.Id) {

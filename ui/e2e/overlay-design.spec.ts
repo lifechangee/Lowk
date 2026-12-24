@@ -26,7 +26,7 @@ async function open(page: Page, q: string, px: number, lang: 'ru' | 'en' = 'ru')
   await page.evaluate((px) => {
     const s = (Reflect.get(window, '__ovStore') as OverlayStore);
     s.fontPx = px;
-    s.layout = { bottom: false, limit: window.innerHeight, own: window.innerHeight, height: window.innerHeight, above: 0 };
+    s.layout = { bottom: false, limit: window.innerHeight, own: window.innerHeight, height: window.innerHeight, above: 0, fixed_window: false };
   }, px);
 }
 
@@ -472,7 +472,7 @@ for (const [width, height] of [[560, 300], [600, 384]] as const) {
 test('the panel grows to hold a long answer, stays within the limit and comes back for a short one', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   await open(page, 'mode=passive&scenario=assist', 14);
-  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, fixed_window: false }));
   const height = () => page.locator('.ov').evaluate((e) => e.getBoundingClientRect().height);
   await answer(page, SHORT);
   await expect.poll(height).toBeLessThan(384);
@@ -493,6 +493,30 @@ test('the panel grows to hold a long answer, stays within the limit and comes ba
   await expect(page.getByTestId('ans-more')).toHaveCount(0);
 });
 
+for (const bottom of [false, true]) {
+  test(`in a window that keeps its size the panel stays at its own edge (${bottom ? 'bottom' : 'top'})`, async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 900 });
+    await open(page, 'mode=interactive&scenario=assist', 14);
+    await page.evaluate((bottom) => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom, limit: 664, own: null, height: 384, above: 0, fixed_window: true }), bottom);
+    const box = () => page.locator('.ov').evaluate((e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; });
+    const edge = async () => (bottom ? (await box()).bottom : (await box()).top);
+    const at = bottom ? 900 : 0;
+    await answer(page, `${LONG}\n\n${LONG}\n\n${LONG}`);
+    await expect.poll(async () => (await box()).height).toBe(664);
+    expect(await edge()).toBe(at);
+    const bar = (await page.getByTestId('ov-resize').boundingBox())!;
+    await page.mouse.move(bar.x + 100, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => {
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
+      s.layout = { ...s.layout!, height: 500 };
+    });
+    await expect.poll(async () => (await box()).height).toBe(500);
+    expect(await edge()).toBe(at);
+    await page.mouse.up();
+  });
+}
+
 test('«Ещё ↓» scrolls one step per click and leaves when nothing is below', async ({ page }) => {
   await open(page, 'mode=interactive&scenario=assist', 14);
   await answer(page, `${LONG}\n\n${LONG}`);
@@ -512,7 +536,7 @@ test('«Ещё ↓» scrolls one step per click and leaves when nothing is below
 test('reading aloud shrinks to a few lines; «Весь ответ» opens it and «Свернуть» closes it', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   await open(page, 'mode=interactive&scenario=assist', 14);
-  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, fixed_window: false }));
   await answer(page, `${LONG}\n\n${LONG}`);
   const height = () => page.locator('.ov').evaluate((e) => e.getBoundingClientRect().height);
   const full = await height();
@@ -532,7 +556,7 @@ test('reading aloud shrinks to a few lines; «Весь ответ» opens it and
 test('live coding: typed lines dim, the next one is marked, a click on a code line moves the mark', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   await open(page, 'mode=interactive&scenario=assist', 14);
-  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0 }));
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, fixed_window: false }));
   const code = Array.from({ length: 24 }, (_, i) => `const value${i} = ${i};`).join('\n');
   await page.evaluate((text) => {
     const s = (Reflect.get(window, '__ovStore') as OverlayStore);
@@ -635,7 +659,7 @@ for (const font of [12, 14, 18]) {
     test(`a 720 point screen: ${extra} at ${font}px keeps the header, the bottom line and three lines of the answer`, async ({ page }) => {
       await page.setViewportSize({ width: 560, height: 700 });
       await open(page, `mode=${extra === 'typing' ? 'interactive' : 'hover'}&scenario=assist`, font);
-      await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 480, own: null, height: 480, above: 0 }));
+      await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 480, own: null, height: 480, above: 0, fixed_window: false }));
       const para = 'Маржа выросла с 21,3% до 23,4%, в основном за счёт партнёрского канала. ';
       await writeAnswer(page, extra === 'table' ? `${TABLE}\n\n${para.repeat(12)}` : extra === 'code' ? `Скажите так.\n\n\`\`\`js\n${'const a = 1;\n'.repeat(40)}\`\`\`` : para.repeat(20));
       if (extra === 'problems')

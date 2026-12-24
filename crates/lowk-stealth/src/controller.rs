@@ -86,13 +86,9 @@ impl OverlayCtl {
         self.resample.store(true, Ordering::SeqCst);
     }
 
-    pub fn set_frame(&self, r: Rect) {
+    pub fn set_frame(&self, panel: Rect, window: Rect, clip: bool) {
         let b = self.backend.clone();
-        run_main_sync(&self.main, move || {
-            if b.frame() != r {
-                b.set_frame(r);
-            }
-        });
+        run_main_sync(&self.main, move || b.set_frame(panel, window, clip));
         self.resample.store(true, Ordering::SeqCst);
     }
 

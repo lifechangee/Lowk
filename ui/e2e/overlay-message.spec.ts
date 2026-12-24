@@ -15,7 +15,7 @@ async function start(page: Page, px: number, refs = sources) {
   await page.evaluate(({ px, refs, text }) => {
     const s = (window as unknown as { __ovStore: OverlayStore }).__ovStore;
     s.fontPx = px;
-    s.layout = { bottom: false, limit: window.innerHeight, own: null, height: window.innerHeight, above: 0 };
+    s.layout = { bottom: false, limit: window.innerHeight, own: null, height: window.innerHeight, above: 0, fixed_window: false };
     s.applyLlm({ type: 'start', req_id: 'b19', qa_id: 'q-b19' });
     s.applyLlm({ type: 'delta', req_id: 'b19', text, seq: 0 });
     s.applyLlm({ type: 'sources', req_id: 'b19', sources: refs, withheld: 0 });

@@ -131,6 +131,19 @@ impl Home {
         display_for((r.x + r.w / 2.0, y), displays)
     }
 
+    pub fn window(&self, panel: Rect, displays: &[Rect]) -> Rect {
+        let h = self
+            .display(displays)
+            .map_or(panel.h, |d| d.h.max(panel.h))
+            .round();
+        let y = if self.bottom {
+            panel.y + panel.h - h
+        } else {
+            panel.y
+        };
+        Rect { y, h, ..panel }
+    }
+
     pub fn panel(&self, h: f64, edge: f64, displays: &[Rect]) -> Rect {
         let Some(d) = self.display(displays) else {
             return self.with_height(h).rect;
@@ -232,6 +245,25 @@ mod tests {
         assert!(low.bottom);
         assert_eq!(low.panel(600.0, 8.0, &d), r(420.0, 264.0, 600.0, 600.0));
         assert_eq!(low.panel(172.0, 8.0, &d), r(420.0, 692.0, 600.0, 172.0));
+    }
+
+    #[test]
+    fn the_window_stays_put_while_the_panel_changes_height() {
+        let d = [r(0.0, 0.0, 1440.0, 900.0)];
+        let low = Home::place(r(420.0, 480.0, 600.0, 384.0), &d);
+        let top = Home::place(r(420.0, 48.0, 600.0, 384.0), &d);
+        for h in [172.0, 384.0, 600.0] {
+            assert_eq!(
+                low.window(low.panel(h, 8.0, &d), &d),
+                r(420.0, -36.0, 600.0, 900.0)
+            );
+            assert_eq!(
+                top.window(top.panel(h, 8.0, &d), &d),
+                r(420.0, 48.0, 600.0, 900.0)
+            );
+        }
+        let panel = low.panel(384.0, 8.0, &d);
+        assert_eq!(low.window(panel, &[]), panel);
     }
 
     #[test]

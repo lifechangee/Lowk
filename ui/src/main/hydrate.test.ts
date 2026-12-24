@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
 import { library, session } from './state.svelte';
+
+vi.stubGlobal('location', { hash: '' });
 
 afterEach(async () => { await api.sessionStop(); });
 

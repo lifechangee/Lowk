@@ -70,6 +70,7 @@ pub struct OverlayLayout {
     pub above: f64,
     pub limit: f64,
     pub own: Option<f64>,
+    pub fixed_window: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]

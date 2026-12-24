@@ -205,7 +205,20 @@ fn layout_of(st: &AppState) -> Result<OverlayLayout> {
         above: place.above / k,
         limit: magnet::overlay_limit(display.map_or(900.0, |d| d.h / k)),
         own: st.settings.get().overlay.size.map(|s| s.h),
+        fixed_window: cfg!(windows),
     })
+}
+
+fn put_overlay(
+    stealth: &lowk_stealth::Stealth,
+    home: &magnet::Home,
+    panel: Rect,
+    displays: &[Rect],
+    clip: bool,
+) {
+    stealth
+        .overlay
+        .set_frame(panel, home.window(panel, displays), clip);
 }
 
 fn announce_layout(st: &AppState) {
@@ -235,7 +248,7 @@ pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<Ove
             h: panel.h + above,
             ..panel
         };
-        stealth.overlay.set_frame(frame);
+        put_overlay(stealth, &place.home, frame, &displays, true);
         *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
             frame,
             above,
@@ -256,25 +269,23 @@ pub fn overlay_resize_start(st: State<'_, Shared>) -> Result<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> {
+pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<OverlayLayout> {
     let start = *st.resize_origin.lock();
     let place = *st.overlay_place.lock();
     if let (Some(s), Some(place)) = (start, place) {
         let stealth = st.stealth()?;
         let k = native_scale(&st);
+        let displays = stealth.overlay.display_frames();
         let edge = magnet::OVERLAY_EDGE * k;
         let bottom = place.home.bottom;
-        let room = place
-            .home
-            .display(&stealth.overlay.display_frames())
-            .map_or((0.0, 0.0), |d| {
-                let tall = if bottom {
-                    s.y + s.h - d.y - edge
-                } else {
-                    d.y + d.h - edge - s.y
-                };
-                ((d.x + d.w - edge - s.x) / k, tall / k)
-            });
+        let room = place.home.display(&displays).map_or((0.0, 0.0), |d| {
+            let tall = if bottom {
+                s.y + s.h - d.y - edge
+            } else {
+                d.y + d.h - edge - s.y
+            };
+            ((d.x + d.w - edge - s.x) / k, tall / k)
+        });
         let dh = if bottom { -dh } else { dh };
         let (w, h) = magnet::clamp_overlay_size((s.w / k + dw, s.h / k + dh), room);
         let (w, h) = ((w * k).round(), (h * k).round());
@@ -284,18 +295,19 @@ pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> 
             w,
             h,
         };
-        stealth.overlay.set_frame(frame);
+        let home = magnet::Home {
+            rect: frame,
+            bottom,
+            screen: place.home.display(&displays),
+        };
+        put_overlay(stealth, &home, frame, &displays, false);
         *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
-            home: magnet::Home {
-                rect: frame,
-                bottom,
-                screen: place.home.display(&stealth.overlay.display_frames()),
-            },
+            home,
             frame,
             above: 0.0,
         });
     }
-    Ok(())
+    layout_of(&st)
 }
 
 #[tauri::command(async)]
@@ -305,6 +317,16 @@ pub fn overlay_resize_end(st: State<'_, Shared>) -> Result<()> {
         return Ok(());
     };
     let place = *st.overlay_place.lock();
+    if let Some(place) = &place {
+        let stealth = st.stealth()?;
+        put_overlay(
+            stealth,
+            &place.home,
+            place.frame,
+            &stealth.overlay.display_frames(),
+            true,
+        );
+    }
     if let Some(place) = place.filter(|p| p.frame != start) {
         let k = native_scale(&st);
         let r = place.home.rect;
@@ -393,6 +415,7 @@ pub fn remember_position(st: &Arc<AppState>) {
     let displays = stealth.overlay.display_frames();
     let home = magnet::Home::place(panel_of(f, place.above), &displays)
         .with_height(home_height(st) * native_scale(st));
+    put_overlay(stealth, &home, f, &displays, true);
     *st.overlay_place.lock() = Some(crate::state::OverlayPlace {
         home,
         frame: f,
@@ -475,7 +498,7 @@ impl AppState {
             displays = displays.len(),
             "displays changed, overlay placed again"
         );
-        stealth.overlay.set_frame(frame);
+        put_overlay(stealth, &place.home, frame, displays, true);
         *self.overlay_place.lock() = Some(crate::state::OverlayPlace {
             frame,
             above: 0.0,
@@ -521,7 +544,7 @@ impl AppState {
             },
         };
         let frame = home.panel(h, magnet::OVERLAY_EDGE * k, &frames);
-        stealth.overlay.set_frame(frame);
+        put_overlay(stealth, &home, frame, &frames, true);
         *self.overlay_place.lock() = Some(crate::state::OverlayPlace {
             home,
             frame,

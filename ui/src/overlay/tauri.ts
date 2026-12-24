@@ -199,7 +199,7 @@ export class TauriSource implements OverlaySource {
   dragTo = (dx: number, dy: number) => this.#action(commands.overlayDragTo(dx, dy));
   dragEnd = () => this.#action(commands.overlayDragEnd());
   resizeStart = () => this.#action(commands.overlayResizeStart());
-  resizeTo = (dw: number, dh: number) => this.#action(commands.overlayResizeTo(dw, dh));
+  resizeTo = (dw: number, dh: number) => this.#layout(commands.overlayResizeTo(dw, dh));
   resizeEnd = () => this.#action(commands.overlayResizeEnd());
   pillDragStart = () => this.#action(commands.pillDragStart());
   pillDragTo = (dx: number, dy: number) => this.#action(commands.pillDragTo(dx, dy));

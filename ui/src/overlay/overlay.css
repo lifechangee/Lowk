@@ -49,6 +49,7 @@
   transition: height 0.18s ease-out, background-color 0.07s, border-color 0.07s, color 0.07s, box-shadow 0.07s, text-shadow 0.07s;
 }
 .ov.easing { transition: height 0.7s ease-in-out; }
+.ov.sizing { transition: none; }
 .ov.bottom { top: auto; bottom: 0; }
 .ov:is(.hover, .moving) { transition-property: background-color, border-color, color, box-shadow, text-shadow; }
 .ov .scrim {

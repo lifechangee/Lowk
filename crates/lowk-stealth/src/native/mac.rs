@@ -274,8 +274,11 @@ impl WindowBackend for Win {
         });
     }
 
-    fn set_frame(&self, r: Rect) {
-        let f = crate::magnet::flip_y(r, primary_height());
+    fn set_frame(&self, panel: Rect, _window: Rect, _clip: bool) {
+        if self.frame() == panel {
+            return;
+        }
+        let f = crate::magnet::flip_y(panel, primary_height());
         self.win
             .setFrame_display(NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h)), true);
     }

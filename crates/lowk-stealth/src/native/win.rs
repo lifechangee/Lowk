@@ -9,7 +9,10 @@ use std::ffi::c_void;
 use std::sync::{Arc, OnceLock};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR,
+    MONITORINFO,
+};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -19,6 +22,13 @@ struct Win {
     hwnd: isize,
     prev_fg: Mutex<isize>,
     style: Mutex<Interaction>,
+    spare: Mutex<Spare>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Spare {
+    above: i32,
+    below: i32,
 }
 
 fn h(v: isize) -> HWND {
@@ -31,6 +41,7 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
             hwnd: hh.hwnd.get(),
             prev_fg: Mutex::new(0),
             style: Mutex::new(Interaction::Passive),
+            spare: Mutex::default(),
         })),
         _ => Err(unavailable("not a Win32 window handle")),
     }
@@ -39,6 +50,15 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
 impl Win {
     fn hwnd(&self) -> HWND {
         h(self.hwnd)
+    }
+
+    fn outer(&self) -> RECT {
+        let mut r = RECT::default();
+        // SAFETY: valid HWND, valid out pointer.
+        unsafe {
+            let _ = GetWindowRect(self.hwnd(), &mut r);
+        }
+        r
     }
 
     fn ex(&self) -> isize {
@@ -255,27 +275,25 @@ impl WindowBackend for Win {
     }
 
     fn frame(&self) -> Rect {
-        let mut r = RECT::default();
-        // SAFETY: valid HWND, valid out pointer.
-        unsafe {
-            let _ = GetWindowRect(self.hwnd(), &mut r);
-        }
+        let r = self.outer();
+        let spare = *self.spare.lock();
         Rect {
             x: r.left as f64,
-            y: r.top as f64,
+            y: (r.top + spare.above) as f64,
             w: (r.right - r.left) as f64,
-            h: (r.bottom - r.top) as f64,
+            h: (r.bottom - r.top - spare.above - spare.below) as f64,
         }
     }
 
     fn set_origin(&self, x: f64, y: f64) {
+        let above = self.spare.lock().above;
         // SAFETY: valid HWND.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd(),
                 None,
                 x.round() as i32,
-                y.round() as i32,
+                y.round() as i32 - above,
                 0,
                 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
@@ -283,18 +301,38 @@ impl WindowBackend for Win {
         }
     }
 
-    fn set_frame(&self, r: Rect) {
-        // SAFETY: valid HWND.
+    fn set_frame(&self, panel: Rect, window: Rect, clip: bool) {
+        let px = |r: Rect| RECT {
+            left: r.x.round() as i32,
+            top: r.y.round() as i32,
+            right: (r.x + r.w).round() as i32,
+            bottom: (r.y + r.h).round() as i32,
+        };
+        let (panel, window) = (px(panel), px(window));
+        let (w, h) = (window.right - window.left, window.bottom - window.top);
+        let above = panel.top - window.top;
+        let below = window.bottom - panel.bottom;
+        *self.spare.lock() = Spare { above, below };
+        // SAFETY: valid HWND; the window owns the region once SetWindowRgn accepts it.
         unsafe {
-            let _ = SetWindowPos(
-                self.hwnd(),
-                None,
-                r.x.round() as i32,
-                r.y.round() as i32,
-                r.w.round() as i32,
-                r.h.round() as i32,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            if self.outer() != window {
+                let _ = SetWindowPos(
+                    self.hwnd(),
+                    None,
+                    window.left,
+                    window.top,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            let shape = clip.then(|| CreateRectRgn(0, above, w, h - below));
+            if SetWindowRgn(self.hwnd(), shape, false) == 0 {
+                tracing::warn!("overlay shape was not set");
+                if let Some(shape) = shape {
+                    let _ = DeleteObject(shape.into());
+                }
+            }
         }
     }
 
