@@ -115,7 +115,7 @@ export class OverlayStore {
   template = $derived(this.templates.find((x) => x.id === this.templateId) ?? this.templates[0]);
   recording = $derived(this.phase === 'recording');
   waiting = $derived(this.streaming && !this.fresh);
-  short = $derived<'reading' | 'code' | null>(this.full || this.streaming ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
+  short = $derived<'reading' | 'code' | null>(this.full || (this.streaming && this.fresh) ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
   #noteTimer: ReturnType<typeof setTimeout> | undefined;

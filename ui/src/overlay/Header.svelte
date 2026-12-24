@@ -56,6 +56,23 @@
     if (micMissing) store.micWarning();
     else source.setMic?.(!store.micOn);
   }
+  function choose(node: HTMLElement) {
+    node.querySelector<HTMLElement>('.sel')?.focus();
+  }
+  function arrows(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>('.tpl')?.focus();
+      store.menuOpen = false;
+      return;
+    }
+    const items = [...(e.currentTarget as HTMLElement).querySelectorAll('button')];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { Home: 0, End: items.length - 1, ArrowDown: at + 1, ArrowUp: at - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    items[(to + items.length) % items.length]?.focus();
+  }
   function outside(e: PointerEvent) {
     if (store.menuOpen && !(e.target as HTMLElement).closest('.tpl-wrap')) store.menuOpen = false;
   }
@@ -80,7 +97,7 @@
       <svg class="caret-d" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
     </button>
     {#if store.menuOpen}
-      <div class="menu" class:above={store.menuAbove} role="menu">
+      <div class="menu" class:above={store.menuAbove} role="menu" tabindex="-1" use:choose onkeydown={arrows}>
         {#each store.templates as tpl (tpl.id)}
           <button type="button" role="menuitemradio" aria-checked={tpl.id === store.templateId} class:sel={tpl.id === store.templateId} onclick={() => pick(tpl.id)}>
             <span class="ck">{tpl.id === store.templateId ? '✓' : ''}</span>

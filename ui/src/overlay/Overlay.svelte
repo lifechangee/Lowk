@@ -7,7 +7,7 @@
   import type { OverlaySource } from './source';
   import { GRID_ROWS, SCRIM_TRANSITION, blockTone, cellsToStyle, registerCellProps, scrimRowStyle, textGradient, varsToStyle } from './tone';
   import { tick, untrack } from 'svelte';
-  import { PAINT_MS, SHRINK_MS, panelHeight } from './fit';
+  import { panelHeight } from './fit';
   import Header from './Header.svelte';
   import Subtitle from './Subtitle.svelte';
   import Answer from './Answer.svelte';
@@ -76,13 +76,13 @@
     }
   }
 
-  const HOLD_GRACE_MS = 400;
   const MENU_GAP = 8;
-  let acted = 0;
+  let acted = false;
+  let menuWas = false;
   let grown = false;
   let resized = -1;
   let turn = 0;
-  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+  let shrinking = false;
   let easing = $state(false);
   let resizing = $state(false);
   let resizeFrom = 0;
@@ -104,7 +104,9 @@
     const layout = store.layout;
     if (!root || !layout || resizing) return;
     const limit = layout.limit ?? 664;
-    const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && performance.now() - acted > HOLD_GRACE_MS;
+    const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && !acted && store.menuOpen === menuWas;
+    acted = false;
+    menuWas = store.menuOpen;
     let height = store.panel;
     if (!held || !height) {
       const { rest, text } = contentHeights(root);
@@ -126,13 +128,20 @@
     }
     void apply(Math.round(Math.min(height, limit)), above);
   }
+  const frame = () => new Promise(requestAnimationFrame);
+  async function painted() {
+    await tick();
+    const easing = root?.getAnimations().find((a) => 'transitionProperty' in a && a.transitionProperty === 'height');
+    await easing?.finished.catch(() => {});
+    await frame();
+    await frame();
+  }
   async function apply(height: number, above: number) {
     const have = store.layout;
     if (!have || !source.fit) return;
-    if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinkTimer)) return;
+    if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinking)) return;
     const me = ++turn;
-    clearTimeout(shrinkTimer);
-    shrinkTimer = undefined;
+    shrinking = false;
     const tall = have.height ?? height;
     if (height > tall || above !== (have.above ?? 0)) await source.fit(Math.max(height, tall), above);
     if (me !== turn) return;
@@ -141,12 +150,11 @@
     easing = target < store.panel;
     store.panel = target;
     if (target >= (got.height ?? target)) return;
-    const still = store.mode === 'hover' || store.mode === 'moving' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const wait = still ? PAINT_MS : SHRINK_MS + 40;
-    shrinkTimer = setTimeout(() => {
-      shrinkTimer = undefined;
-      if (me === turn) void source.fit?.(target, above);
-    }, wait);
+    shrinking = true;
+    await painted();
+    if (me !== turn) return;
+    shrinking = false;
+    void source.fit(target, above);
   }
   let raf = 0;
   const later = () => {
@@ -162,11 +170,13 @@
   $effect(() => {
     void layoutKey;
     void store.typing;
+    void store.mode;
+    void store.full;
+    void store.menuOpen;
     void store.hasAnswered;
     void store.streaming;
     void store.short;
     void store.menuAbove;
-    if (store.mode === 'interactive') acted = performance.now();
     void tick().then(settle);
   });
   $effect(() => {
@@ -223,7 +233,7 @@
     nativeClick = false;
   }
   function seen() {
-    acted = performance.now();
+    acted = true;
     nativeClick = true;
   }
   function up() {
@@ -243,8 +253,7 @@
     e.preventDefault();
     e.stopPropagation();
     turn++;
-    clearTimeout(shrinkTimer);
-    shrinkTimer = undefined;
+    shrinking = false;
     resizeFrom = store.layout?.revision ?? 0;
     resizing = true;
     source.resizeStart?.(root?.offsetHeight ?? 0);
@@ -258,13 +267,15 @@
     rz = null;
     resized = store.askSeq;
     store.panel = root?.offsetHeight ?? store.panel;
-    acted = performance.now();
+    acted = true;
     resizing = false;
     source.resizeEnd?.();
   }
   const canResize = $derived((store.mode === 'interactive' || store.mode === 'hover') && !!source.resizeStart);
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && store.mode === 'interactive') source.escape?.();
+    if (e.key !== 'Escape') return;
+    if (store.menuOpen) store.menuOpen = false;
+    else if (store.mode === 'interactive') source.escape?.();
   }
 </script>
 

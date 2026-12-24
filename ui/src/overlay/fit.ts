@@ -1,7 +1,4 @@
 export const MIN_HEIGHT = 172;
-export const GROW_MS = 180;
-export const SHRINK_MS = 700;
-export const PAINT_MS = 100;
 
 export interface FitInput {
   rest: number;

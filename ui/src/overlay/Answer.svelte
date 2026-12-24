@@ -124,7 +124,7 @@
           {#if b.kind === 'code'}
             <div class="cb" class:steps={store.codeLine !== null}>
               {#each b.lines as l, k (k)}
-                <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n >= 0 && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n >= 0 && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
+                <svelte:element this={store.codeLine !== null && l.n >= 0 ? 'button' : 'div'} class="cl" type={store.codeLine !== null && l.n >= 0 ? 'button' : undefined} role={store.codeLine !== null && l.n >= 0 ? undefined : 'presentation'} class:ok={store.codeLine !== null && l.n >= 0 && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n >= 0 && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</svelte:element>
               {/each}
             </div>
           {:else if b.kind === 'table' && b.head.length > 4}
