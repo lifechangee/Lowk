@@ -66,7 +66,7 @@ pub fn overlay_code_follow(st: State<'_, Shared>, lines: Vec<String>) -> Result<
 #[tauri::command(async)]
 #[specta::specta]
 pub fn overlay_code_at(st: State<'_, Shared>, line: u32) -> Result<()> {
-    if let Some(f) = st.code.lock().as_mut() {
+    if let Some(f) = st.code.lock().follower() {
         f.jump_to(line as usize);
         st.emitter
             .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(f.line()));

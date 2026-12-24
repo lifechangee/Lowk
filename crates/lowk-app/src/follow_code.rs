@@ -1,4 +1,5 @@
-use lowk_input::Typed;
+use lowk_input::{HookError, Typed};
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 type Frag = Vec<Option<char>>;
 
@@ -69,6 +70,50 @@ fn similar(frag: &[Option<char>], line: &[char]) -> f64 {
         line.len().max(real)
     };
     align(frag, line) / size as f64
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    pub call: bool,
+    pub visible: bool,
+    pub interactive: bool,
+    pub own_window: bool,
+}
+
+#[derive(Default)]
+pub struct Typing {
+    follower: Option<CodeFollower>,
+    listening: bool,
+}
+
+impl Typing {
+    pub fn answer(&mut self, lines: &[String], call: bool) {
+        self.follower = (call && !lines.is_empty()).then(|| CodeFollower::new(lines));
+    }
+
+    pub fn follower(&mut self) -> Option<&mut CodeFollower> {
+        self.follower.as_mut()
+    }
+
+    pub fn reconcile(
+        &mut self,
+        seen: Seen,
+        watch: impl FnOnce(Option<Sender<Typed>>) -> Result<(), HookError>,
+    ) -> Result<Option<Receiver<Typed>>, HookError> {
+        let wanted =
+            self.follower.is_some() && seen.call && seen.visible && !seen.interactive && !seen.own_window;
+        if wanted == self.listening {
+            return Ok(None);
+        }
+        let (tx, rx) = channel();
+        if let Err(e) = watch(wanted.then_some(tx)) {
+            self.follower = None;
+            self.listening = false;
+            return Err(e);
+        }
+        self.listening = wanted;
+        Ok(wanted.then_some(rx))
+    }
 }
 
 impl CodeFollower {
@@ -339,5 +384,68 @@ mod tests {
             f.feed(Typed::Enter);
         }
         assert_eq!(write(&mut f, "anything at all\n"), CODE.len());
+    }
+
+    #[test]
+    fn typing_is_listened_to_only_for_code_on_a_visible_passive_overlay_in_a_call() {
+        let on = Seen {
+            call: true,
+            visible: true,
+            interactive: false,
+            own_window: false,
+        };
+        let listening = std::cell::Cell::new(false);
+        let step = |t: &mut Typing, screen| {
+            t.reconcile(screen, |tx| {
+                listening.set(tx.is_some());
+                Ok(())
+            })
+            .unwrap();
+            listening.get()
+        };
+        let code = vec!["a = 1".to_string()];
+        let mut t = Typing::default();
+        assert!(!step(&mut t, on), "no code on screen");
+        t.answer(&code, true);
+        for (what, off) in [
+            ("no call", Seen { call: false, ..on }),
+            ("hidden", Seen { visible: false, ..on }),
+            (
+                "interactive",
+                Seen {
+                    interactive: true,
+                    ..on
+                },
+            ),
+            (
+                "Lowk's own window",
+                Seen {
+                    own_window: true,
+                    ..on
+                },
+            ),
+        ] {
+            assert!(step(&mut t, on), "back on after {what}");
+            assert!(!step(&mut t, off), "{what}");
+        }
+        t.answer(&[], true);
+        assert!(!step(&mut t, on), "the answer left the screen");
+        t.answer(&code, false);
+        assert!(!step(&mut t, on), "a request that arrives after Stop is refused");
+    }
+
+    #[test]
+    fn a_listener_that_cannot_start_drops_the_code_instead_of_retrying() {
+        let on = Seen {
+            call: true,
+            visible: true,
+            ..Seen::default()
+        };
+        let mut t = Typing::default();
+        t.answer(&["a = 1".to_string()], true);
+        let denied = HookError::Failed("denied".into());
+        assert_eq!(t.reconcile(on, |_| Err(denied.clone())).err(), Some(denied));
+        assert!(t.follower().is_none());
+        assert!(t.reconcile(on, |_| panic!("asked again")).unwrap().is_none());
     }
 }

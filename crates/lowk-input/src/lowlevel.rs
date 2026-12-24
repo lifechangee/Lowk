@@ -15,6 +15,7 @@ pub struct LowLevelBackend {
     last_error: Option<HookError>,
     start: Start,
     active_binds: usize,
+    watching: bool,
     rx: Mutex<Option<Receiver<BindEvent>>>,
 }
 
@@ -46,6 +47,7 @@ impl LowLevelBackend {
             last_error: None,
             start: platform::start,
             active_binds: 0,
+            watching: false,
             rx: Mutex::new(None),
         }
     }
@@ -54,8 +56,22 @@ impl LowLevelBackend {
         self.engine.on_raw(crate::matcher::Raw::Reset);
     }
 
-    pub fn watch_typing(&self, tx: Option<Sender<crate::Typed>>) {
-        self.engine.watch_typing(tx);
+    pub fn watch_typing(&mut self, tx: Option<Sender<crate::Typed>>) -> std::result::Result<(), HookError> {
+        self.engine.watch_typing(None);
+        self.watching = false;
+        let Some(tx) = tx else {
+            self.release_if_idle();
+            return Ok(());
+        };
+        if !self.ensure_hook(false).is_ok_and(|_| self.hook_info().is_some()) {
+            return Err(self
+                .last_error
+                .clone()
+                .unwrap_or_else(|| HookError::Failed("the keyboard listener is down".into())));
+        }
+        self.engine.watch_typing(Some(tx));
+        self.watching = true;
+        Ok(())
     }
 
     pub fn set_hold_delay(&self, delay: Duration) {
@@ -103,7 +119,7 @@ impl LowLevelBackend {
     }
 
     fn release_if_idle(&mut self) {
-        if self.active_binds == 0 && !self.engine.is_recording() {
+        if self.active_binds == 0 && !self.watching && !self.engine.is_recording() {
             self.drop_hook();
         }
     }
@@ -248,5 +264,29 @@ mod tests {
             || Some('a'),
         );
         assert_eq!(rx.try_recv(), Ok(Typed::Char('a')));
+    }
+
+    #[test]
+    fn watching_typing_needs_the_listener_without_any_hotkey_on_it() {
+        let mut b = backend();
+        let (tx, _rx) = channel();
+        b.watch_typing(Some(tx)).unwrap();
+        assert!(b.hook_info().is_some(), "watching starts the listener");
+        b.apply(&[]);
+        assert!(b.hook_info().is_some(), "no hotkeys left, still watching");
+        b.watch_typing(None).unwrap();
+        assert!(b.hook_info().is_none());
+    }
+
+    #[test]
+    fn watching_without_input_monitoring_is_an_error() {
+        let mut b = backend();
+        b.start = |_, _| Err(HookError::Permission(PermKind::InputMonitoring));
+        let (tx, rx) = channel();
+        assert_eq!(
+            b.watch_typing(Some(tx)),
+            Err(HookError::Permission(PermKind::InputMonitoring))
+        );
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
 }

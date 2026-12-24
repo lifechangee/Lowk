@@ -191,11 +191,7 @@ impl StealthGuard {
                 }
             }
         };
-        if self.inner.main.is_main() {
-            job();
-        } else {
-            self.inner.main.run(Box::new(job));
-        }
+        run_main_sync(&self.inner.main, job);
     }
 
     pub fn on_policy_change(&self) {

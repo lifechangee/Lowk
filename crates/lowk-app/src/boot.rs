@@ -73,6 +73,20 @@ impl EventSink for PhaseWatcher {
     }
 }
 
+struct StealthWatcher(Weak<AppState>, Arc<UiEmitter>);
+impl EventSink for StealthWatcher {
+    fn emit(&self, ev: AppEvent) {
+        let changes_screen = matches!(
+            ev,
+            AppEvent::Overlay(OverlayEvent::Mode(_)) | AppEvent::Stealth(_)
+        );
+        self.1.emit(ev);
+        if let Some(st) = self.0.upgrade().filter(|_| changes_screen) {
+            visibility::sync_follow(&st);
+        }
+    }
+}
+
 pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     let handle = app.handle().clone();
     let main_thread: Arc<dyn MainThread> = Arc::new(TauriMainThread::new(handle.clone()));
@@ -204,7 +218,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         Box::new(move |t| tone_emitter.emit(AppEvent::Overlay(OverlayEvent::Tone(t)))),
     ) {
         Ok(stealth) => {
-            stealth.set_event_sink(emitter.clone());
+            stealth.set_event_sink(Arc::new(StealthWatcher(Arc::downgrade(&state), emitter.clone())));
             stealth.set_tone_mode(s.overlay.effective_tone_mode());
             if let Some(g) = capture::screen_grab() {
                 stealth.overlay.set_selftest_capture(g);

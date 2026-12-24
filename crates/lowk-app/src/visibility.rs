@@ -1,7 +1,9 @@
+use crate::follow_code::Seen;
 use crate::state::{AppState, Shared};
 use lowk_stealth::{PillCtl, StealthGuard};
 use lowk_types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use tauri::Manager;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +123,7 @@ pub fn apply(st: &AppState, phase: SessionPhase) {
         tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
     }
     crate::boot::apply_binds(st);
+    sync_follow(st);
     match pill {
         Act::Hide if overlay != Act::Show => {
             if let Some(p) = &stealth.pill {
@@ -154,12 +157,14 @@ pub fn toggle(st: &AppState) -> Result<()> {
     let stealth = st.stealth()?;
     screen(st, stealth).toggle(st.session.state().phase, stealth.pill.as_ref())?;
     crate::boot::apply_binds(st);
+    sync_follow(st);
     Ok(())
 }
 
 pub fn panic_key(st: &AppState) -> Result<()> {
     screen(st, st.stealth()?).panic_key();
     crate::boot::apply_binds(st);
+    sync_follow(st);
     Ok(())
 }
 
@@ -190,27 +195,52 @@ pub fn show_to_others(st: &AppState, on: bool, source: &str) -> Result<()> {
     })
 }
 
-pub fn follow_code(st: &Shared, lines: &[String]) {
-    if lines.is_empty() {
-        st.input.lock().watch_typing(None);
-        *st.code.lock() = None;
-        return;
+pub fn follow_code(st: &AppState, lines: &[String]) {
+    st.code
+        .lock()
+        .answer(lines, toggle_allowed(st.session.state().phase));
+    sync_follow(st);
+}
+
+pub fn sync_follow(st: &AppState) {
+    let app = st.app.clone();
+    st.driver.run(move || reconcile_follow(&app.state::<Shared>()));
+}
+
+fn reconcile_follow(st: &Shared) {
+    let seen = st.stealth().map_or_else(
+        |_| Seen::default(),
+        |s| Seen {
+            call: toggle_allowed(st.session.state().phase),
+            visible: s.guard.is_visible(lowk_stealth::OVERLAY),
+            interactive: s.controller.mode() == OverlayMode::Interactive,
+            own_window: st
+                .app
+                .get_webview_window(lowk_stealth::MAIN)
+                .is_some_and(|w| w.is_focused().unwrap_or(false)),
+        },
+    );
+    let changed = st
+        .code
+        .lock()
+        .reconcile(seen, |tx| st.input.lock().watch_typing(tx));
+    match changed {
+        Ok(Some(keys)) => read_keys(st.clone(), keys),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!(?e, "typed code is not followed");
+            st.emitter
+                .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::Value::Null);
+        }
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    *st.code.lock() = Some(crate::follow_code::CodeFollower::new(lines));
-    st.input.lock().watch_typing(Some(tx));
-    let st = st.clone();
+}
+
+fn read_keys(st: Shared, keys: Receiver<lowk_input::Typed>) {
     let spawned = std::thread::Builder::new()
         .name("lowk-follow-code".into())
         .spawn(move || {
-            for key in rx {
-                let Ok(stealth) = st.stealth() else { continue };
-                if !stealth.guard.is_visible(lowk_stealth::OVERLAY)
-                    || stealth.controller.mode() == OverlayMode::Interactive
-                {
-                    continue;
-                }
-                let moved = st.code.lock().as_mut().and_then(|f| {
+            for key in keys {
+                let moved = st.code.lock().follower().and_then(|f| {
                     let was = f.line();
                     let now = f.feed(key);
                     (now != was).then_some(now)
