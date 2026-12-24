@@ -6,6 +6,11 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3.8);
 }
 
+export async function saveText(text: string, write: (text: string) => Promise<unknown>): Promise<string> {
+  await write(text);
+  return text;
+}
+
 export const KIND_LABEL: Record<DocKind, string> = { pdf: 'PDF', docx: 'DOCX', pptx: 'PPTX', keynote: 'KEY', xlsx: 'XLSX', csv: 'CSV', txt: 'TXT', md: 'MD', image: 'IMG' };
 
 export function unitOf(kind: DocKind): 'page' | 'slide' | 'sheet' {

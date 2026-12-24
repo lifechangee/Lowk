@@ -4,7 +4,7 @@
   import { api } from '../api';
   import { errText } from '../errors';
   import { tm } from '../i18n';
-  import { estimateTokens } from './util';
+  import { estimateTokens, saveText } from './util';
 
   let { folder }: { folder: string } = $props();
 
@@ -30,12 +30,14 @@
   async function save() {
     clearTimeout(timer);
     if (text === saved) return;
+    const k = folder;
     phase = 'saving';
     try {
-      await api.folderUpdate(folder, { instructions: text });
-      saved = text;
-      phase = 'saved';
-    } catch (e) { phase = 'error'; error = errText(e); }
+      const sent = await saveText(text, (t) => api.folderUpdate(k, { instructions: t }));
+      if (k !== folder) return;
+      saved = sent;
+      phase = text === sent ? 'saved' : 'idle';
+    } catch (e) { if (k === folder) { phase = 'error'; error = errText(e); } }
   }
   const soon = () => { clearTimeout(timer); phase = 'idle'; timer = setTimeout(() => void save(), 900); };
   async function tidy() {
