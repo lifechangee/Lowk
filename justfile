@@ -98,7 +98,6 @@ qa-report:
 qa-bundle *args:
     node tools/qa/bundle-qa.mjs {{args}}
 
-# Manual live check on the `just build-qa` bundle: films the overlay (menu, answers, drops) and fails on any frame where the panel jumps, is cut or vanishes.
 qa-film *args:
     node tools/qa/overlay-film.mjs {{args}}
 
