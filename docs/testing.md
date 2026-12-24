@@ -84,6 +84,8 @@ Not part of `just ci`. Silent and headless: loops the Russian clips from `fixtur
 
 ## Bundle QA (`just qa-bundle`)
 
+Exit codes of `qa-bundle`, `qa-film` and `session-e2e.mjs`: 0 everything was checked and passed, 1 something failed, 3 nothing failed but something was not checked (listed in the last lines).
+
 Dev builds (`just dev`, the `qa` build) run under the terminal and **inherit its Microphone, Screen Recording, Input Monitoring and Accessibility grants**, and they are never signed. Permission, signing, Info.plist and "works in the real app" bugs are invisible to them, so `just qa-bundle` checks the bundle itself.
 
 * **Signing.** `just build` signs the bundle (`tools/sign-bundle.sh`). `LOWK_SIGN_IDENTITY="Lowk Dev"` (a self-signed Code Signing certificate: [setup/macos-signing.md](setup/macos-signing.md)) is passed to Tauri and used for the final signature. Unset: ad-hoc signature with `--identifier dev.lowk.app` and a designated requirement pinned to that identifier (the default, a cdhash, changes every build and orphans all TCC grants).

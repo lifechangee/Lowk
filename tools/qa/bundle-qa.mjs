@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qaMarkersIn } from './qa-channel.mjs';
-import { exitCode } from './verdict.mjs';
+import { exitCode, notCheckedList } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -271,12 +271,13 @@ process.exit(status());
 
 function status() {
   const oks = results.filter((r) => r.verdict !== 'INFO').map((r) => (r.verdict === 'PASS' ? true : r.verdict === 'FAIL' ? false : null));
-  return exitCode(oks, !!process.env.CI);
+  return exitCode(oks);
 }
 
 function summary() {
   const n = (v) => results.filter((r) => r.verdict === v).length;
   console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant, ${n('SKIP')} skipped`);
   const unchecked = results.filter((r) => r.verdict === 'NEEDS-GRANT' || r.verdict === 'SKIP');
-  if (unchecked.length) console.log('not checked:\n' + unchecked.map((r) => `  - ${r.name}`).join('\n'));
+  const list = notCheckedList(unchecked.map((r) => r.name), results.length);
+  if (list) console.log(list);
 }

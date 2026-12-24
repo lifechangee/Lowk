@@ -1,4 +1,20 @@
 export const MIN_CHANGED = 200;
+export const BROWSER_BARS = 200;
+const MARGIN = 60;
+
+export function pageRegion(window, frame) {
+  const top = window.y + BROWSER_BARS, right = window.x + window.w, bottom = window.y + window.h;
+  if (frame.x < window.x || frame.y < top || frame.x + frame.w > right || frame.y + frame.h > bottom) return null;
+  const x = Math.max(window.x, frame.x - MARGIN), y = Math.max(top, frame.y - MARGIN);
+  return { x, y, w: Math.min(right, frame.x + frame.w + MARGIN) - x, h: Math.min(bottom, frame.y + frame.h + MARGIN) - y };
+}
+
+export function fullScreenPlace(space, frame) {
+  if (!space) return { unchecked: 'the system did not report the browser window on screen' };
+  if (!space.fullscreen) return { unchecked: 'the browser window is not in a full-screen Space of its own' };
+  const region = pageRegion(space, frame);
+  return region ? { region } : { unchecked: 'the overlay is not inside the page area of the full-screen window' };
+}
 
 export const changedPixels = (a, b) => a.reduce((n, v, i) => n + (Math.abs(v - b[i]) > 30), 0);
 

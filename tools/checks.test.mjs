@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { drawnProblem, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
+import { drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
-import { echoMeasured, exitCode } from './qa/verdict.mjs';
+import { echoMeasured, exitCode, notCheckedList, NOT_CHECKED } from './qa/verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -98,10 +98,13 @@ test('qa channel markers exist in the qa source and are found in a binary', () =
 });
 
 test('a skipped measurement is never a pass', () => {
-  assert.equal(exitCode([true, null], false), 0);
-  assert.equal(exitCode([true, null], true), 1);
-  assert.equal(exitCode([true, false], false), 1);
-  assert.equal(exitCode([], false), 1);
+  assert.equal(exitCode([true, true]), 0);
+  assert.equal(exitCode([true, null]), NOT_CHECKED);
+  assert.equal(exitCode([null, false]), 1);
+  assert.equal(exitCode([]), NOT_CHECKED);
+  assert.equal(notCheckedList([], 2), '');
+  assert.match(notCheckedList(['echo'], 2), /^not checked:\n  - echo$/);
+  assert.match(notCheckedList([], 0), /nothing was checked/);
   assert.equal(echoMeasured(0, 5, true), null);
   assert.equal(echoMeasured(0, 5, false), false);
   assert.equal(echoMeasured(2, 5, false), true);
@@ -121,6 +124,16 @@ test('full screen: the overlay must be seen over the full-screen app', () => {
   assert.match(over(image(60, false)), /overlay is not on screen/);
   assert.match(over(image(200, true)), /full-screen app is not what is on screen/);
   assert.match(over(image(60, true), []), /overlay is not on screen/);
+});
+
+test('full screen: judged only when the system reports it, and only on page content', () => {
+  const space = { fullscreen: true, x: 0, y: 0, w: 1500, h: 1000 };
+  const frame = { x: 200, y: 600, w: 600, h: 300 };
+  assert.deepEqual(fullScreenPlace(space, frame), { region: { x: 140, y: 540, w: 720, h: 420 } });
+  assert.match(fullScreenPlace(null, frame).unchecked, /did not report/);
+  assert.match(fullScreenPlace({ ...space, fullscreen: false }, frame).unchecked, /not in a full-screen Space/);
+  assert.match(fullScreenPlace(space, { ...frame, y: 40 }).unchecked, /page area/);
+  assert.match(fullScreenPlace({ ...space, x: 1920 }, frame).unchecked, /page area/);
 });
 
 test('film: header text alone and an unchanged picture do not pass', () => {

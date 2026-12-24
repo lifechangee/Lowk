@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { echoMeasured, exitCode, verdictOf } from './verdict.mjs';
+import { echoMeasured, exitCode, notCheckedList, verdictOf } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = join(root, 'docs', 'qa', 'm1');
@@ -493,4 +493,6 @@ try {
 }
 writeFileSync(join(out, arg('--stage') ? `results-${stages.join('+')}.json` : 'results.json'), JSON.stringify(checks, null, 1));
 console.log(`session-e2e: ${checks.filter((c) => c.ok).length} passed, ${checks.filter((c) => c.ok === false).length} failed, ${checks.filter((c) => c.ok === null).length} not checked`);
-process.exit(exitCode(checks.map((c) => c.ok), !!process.env.CI));
+const unchecked = notCheckedList(checks.filter((c) => c.ok === null).map((c) => c.name), checks.length);
+if (unchecked) console.log(unchecked);
+process.exit(exitCode(checks.map((c) => c.ok)));

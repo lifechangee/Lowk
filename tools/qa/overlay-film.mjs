@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { MIN_CHANGED, changedPixels, drawnProblem, fullScreenProblem } from './film-verdict.mjs';
+import { MIN_CHANGED, changedPixels, drawnProblem, fullScreenPlace, fullScreenProblem } from './film-verdict.mjs';
+import { exitCode, notCheckedList } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const app = resolve(process.env.LOWK_QA_APP ?? join(root, 'target/debug/bundle/macos/Lowk.app'));
@@ -31,6 +32,7 @@ const frame = async () => JSON.parse(await cmd('overlay-frame')).frame;
 
 const W = 600, COLUMN = 6;
 let failed = 0;
+const unchecked = [];
 
 async function film(name, ms, act, edge) {
   const file = join(work, `${name.replaceAll(/\W+/g, '-')}.gray`);
@@ -101,14 +103,26 @@ const drawn = async (name, wanted = '.ans .body', below = 0) => {
   report(`${name}: every text is drawn`, drawnProblem(shot, texts, 0, (bottom ? f.y + f.h - ovh : f.y) - top), texts.length);
 };
 
-const drawnOverFullScreen = async (name) => {
+const spaceOf = (pid) => {
+  const helper = join(work, 'space');
+  if (!existsSync(helper) && spawnSync('swiftc', ['-O', '-o', helper, join(root, 'tools/qa/space.swift')]).status !== 0) return null;
+  const out = spawnSync(helper, [String(pid)], { encoding: 'utf8' });
+  return out.status === 0 ? JSON.parse(out.stdout) : null;
+};
+
+const drawnOverFullScreen = async (name, pid) => {
   const f = await frame();
-  const { availTop, availHeight } = await ev('({availTop:window.screen.availTop,availHeight:window.screen.availHeight})');
-  const x = f.x - 100;
-  const shot = await shoot(x, availTop, f.w + 200, Math.min(f.y + f.h + 100, availTop + availHeight) - availTop);
+  const place = fullScreenPlace(spaceOf(pid), f);
+  if (place.unchecked) {
+    unchecked.push(`${name}: ${place.unchecked}`);
+    console.log('NOT CHECKED', name);
+    return;
+  }
+  const { x, y, w, h } = place.region;
+  const shot = await shoot(x, y, w, h);
   const { ovh, bottom, texts } = await overlayTexts('.ans .body');
-  const inShot = { x: f.x - x, y: f.y - availTop, w: f.w, h: f.h };
-  report(name, fullScreenProblem(shot, inShot, FULL, texts, inShot.x, (bottom ? f.y + f.h - ovh : f.y) - availTop), texts.length);
+  const inShot = { x: f.x - x, y: f.y - y, w: f.w, h: f.h };
+  report(name, fullScreenProblem(shot, inShot, FULL, texts, inShot.x, (bottom ? f.y + f.h - ovh : f.y) - y), texts.length);
 };
 const ANSWER = [
   'Карта пути клиента показывает все шаги до покупки.\\n\\nЗачем она нужна:\\n- **Слабые места**: видно, где клиент ждёт.\\n- **Порядок работ**: понятно, что чинить первым.\\n1. Первый шаг, `код` в строке.\\n2. Второй шаг.\\n\\nНачните с одного пути.',
@@ -173,13 +187,13 @@ try {
   }
   const { chromium } = createRequire(join(root, 'ui/package.json'))('@playwright/test');
   await cmd('mode passive');
-  await cmd(`overlay-move ${screen.x} ${screen.y + 30}`);
+  await cmd(`overlay-move ${screen.x} ${screen.y + screen.h - 290}`);
   await sleep(900);
   await drawn('before the full-screen switch');
-  const other = spawn(chromium.executablePath(), ['--start-fullscreen', '--no-first-run', '--use-mock-keychain', '--mute-audio', `--user-data-dir=${join(work, 'browser')}`, `data:text/html,<body style="background:rgb(200,${FULL},200)">`], { stdio: 'ignore' });
+  const other = spawn(chromium.executablePath(), ['--start-fullscreen', `--window-position=${screen.x},${screen.y}`, '--no-first-run', '--use-mock-keychain', '--mute-audio', `--user-data-dir=${join(work, 'browser')}`, `--app=data:text/html,<body style="background:rgb(200,${FULL},200)">`], { stdio: 'ignore' });
   try {
     await sleep(5000);
-    await drawnOverFullScreen('the overlay shown before the switch stays over a full-screen app');
+    await drawnOverFullScreen('the overlay shown before the switch stays over a full-screen app', other.pid);
   } finally {
     other.kill();
     await sleep(1500);
@@ -196,5 +210,6 @@ try {
   await sleep(1000);
   if (keep) console.log(work); else rmSync(work, { recursive: true, force: true });
 }
-console.log(failed ? `${failed} FAILED` : 'ALL PASS');
-process.exit(failed ? 1 : 0);
+console.log(failed ? `${failed} FAILED` : unchecked.length ? 'no failures' : 'ALL PASS');
+if (unchecked.length) console.log(notCheckedList(unchecked, true));
+process.exit(exitCode([!failed, ...unchecked.map(() => null)]));
