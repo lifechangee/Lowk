@@ -40,10 +40,28 @@ pub fn llm_provider_status(st: State<'_, Shared>) -> Result<LlmProviderStatus> {
     Ok(st.svc()?.provider_status())
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyCheck {
+    Works,
+    Saved,
+}
+
 #[tauri::command(async)]
 #[specta::specta]
-pub fn llm_key_test(st: State<'_, Shared>) -> Result<()> {
-    st.svc()?.key_test()
+pub fn llm_key_test(st: State<'_, Shared>, provider_id: String) -> Result<KeyCheck> {
+    let provider = match provider_id.as_str() {
+        "openrouter" => LlmProvider::Openrouter,
+        "deepseek" => LlmProvider::Deepseek,
+        _ => {
+            return match crate::commands::settings::secret_status(provider_id)? {
+                true => Ok(KeyCheck::Saved),
+                false => Err(AppError::new(ErrorCode::ApiKeyMissing)),
+            }
+        }
+    };
+    st.svc()?.key_test(provider)?;
+    Ok(KeyCheck::Works)
 }
 
 #[tauri::command(async)]

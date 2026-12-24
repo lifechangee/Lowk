@@ -33,6 +33,27 @@ fn readable_run(
     result
 }
 
+fn key_probe(current: LlmSettings, provider: LlmProvider, key: Option<String>) -> Result<lowk_llm::LlmConfig> {
+    let mut s = if current.provider == provider {
+        current
+    } else {
+        LlmSettings {
+            provider,
+            data_collection_deny: current.data_collection_deny,
+            ..LlmSettings::default()
+        }
+    };
+    if provider == LlmProvider::Deepseek {
+        if s.model.contains('/') {
+            s.model = "deepseek-chat".into();
+        }
+        s.summary_model = s.model.clone();
+    }
+    let mut cfg = route::resolve(&s, false, key, &Purpose::Summary)?.cfg;
+    cfg.fallback_model = None;
+    Ok(cfg)
+}
+
 pub(crate) fn transcript_and_qa(doc: &call_codec::CallDoc) -> (String, Vec<QaDigest>, Vec<PinDigest>) {
     let name = |s: &Speaker| match s {
         Speaker::Me => doc.fm.speaker_me.clone(),
@@ -249,10 +270,9 @@ impl Services {
         }
     }
 
-    pub fn key_test(&self) -> Result<()> {
-        let s = self.settings().llm;
-        let route = route::resolve(&s, false, self.env.llm_key(s.provider), &Purpose::Summary)?;
-        CloudLlm::new(route.cfg).test_key()
+    pub fn key_test(&self, provider: LlmProvider) -> Result<()> {
+        let cfg = key_probe(self.settings().llm, provider, self.env.llm_key(provider))?;
+        CloudLlm::new(cfg).test_key()
     }
 
     pub fn spawn_provider_probe(self: &Arc<Self>) {
@@ -374,5 +394,80 @@ mod qa_tests {
         assert_eq!(pins[0].at, "00:01:10");
         assert_eq!(pins[1].text, "[00:02:00] Я: Я пришлю смету.");
         assert!(!transcript.contains("Зафиксировано"));
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    use lowk_llm::mock::{MockServer, Reply};
+    use lowk_types::test_support::CollectEventSink;
+
+    fn custom(url: &str) -> LlmSettings {
+        LlmSettings {
+            provider: LlmProvider::Custom,
+            base_url: url.into(),
+            model: "local-model".into(),
+            ..LlmSettings::default()
+        }
+    }
+
+    #[test]
+    fn checking_the_openrouter_key_never_passes_on_another_providers_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = MockServer::start(|_, _| Reply::answer(&["ok"]));
+        let settings = Arc::new(lowk_store::FileSettingsStore::open(dir.path()).unwrap());
+        settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "provider": "custom", "base_url": other.base_url() } }),
+            ))
+            .unwrap();
+        let env = crate::m2::Env {
+            settings,
+            sink: Arc::new(CollectEventSink::default()),
+            keys: Arc::new(crate::m2::StaticKey(None)),
+            models: lowk_platform::download::ModelStore::new(dir.path().join("models")),
+            embed_worker: None,
+        };
+        let vault = lowk_store::Vault::open(&dir.path().join("vault")).unwrap();
+        let svc = Services::start(env, vault).unwrap();
+        let checked = svc.key_test(LlmProvider::Openrouter);
+        assert_eq!(checked.unwrap_err().code, ErrorCode::ApiKeyMissing);
+        assert!(other.requests().is_empty());
+    }
+
+    #[test]
+    fn the_probe_is_built_for_the_provider_asked_about() {
+        let current = custom("http://127.0.0.1:1/v1");
+        let or = key_probe(current.clone(), LlmProvider::Openrouter, Some("or-key".into())).unwrap();
+        assert_eq!(or.base_url, lowk_types::DEFAULT_OPENROUTER_URL);
+        assert_eq!(or.api_key.as_deref(), Some("or-key"));
+        assert_eq!(or.fallback_model, None);
+        let ds = key_probe(current, LlmProvider::Deepseek, Some("ds-key".into())).unwrap();
+        assert_eq!(ds.base_url, lowk_types::DEFAULT_DEEPSEEK_URL);
+        assert_eq!(ds.api_key.as_deref(), Some("ds-key"));
+        assert_eq!(ds.model, "deepseek-chat");
+    }
+
+    #[test]
+    fn the_probe_is_one_tiny_request_with_that_key_and_reports_a_refusal() {
+        let server = MockServer::start(|_, n| {
+            if n == 0 {
+                Reply::answer(&["ok"])
+            } else {
+                Reply::json(401, r#"{"error":{"message":"invalid api key"}}"#)
+            }
+        });
+        let mut cfg = key_probe(LlmSettings::default(), LlmProvider::Openrouter, Some("or-key".into())).unwrap();
+        cfg.base_url = server.base_url();
+        assert!(CloudLlm::new(cfg.clone()).test_key().is_ok());
+        assert_eq!(
+            CloudLlm::new(cfg).test_key().unwrap_err().code,
+            ErrorCode::ApiKeyMissing
+        );
+        let sent = server.chat_requests();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].header("authorization"), Some("Bearer or-key"));
+        assert_eq!(sent[0].json()["max_tokens"], 4);
     }
 }

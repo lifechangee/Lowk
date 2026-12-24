@@ -144,7 +144,7 @@ export const commands = {
 	llmReadableTextCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_readable_text_cancel", { call })),
 	llmSummarizeCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize_cancel", { call })),
 	llmProviderStatus: () => typedError<LlmProviderStatus, AppError>(__TAURI_INVOKE("llm_provider_status")),
-	llmKeyTest: () => typedError<null, AppError>(__TAURI_INVOKE("llm_key_test")),
+	llmKeyTest: (providerId: string) => typedError<KeyCheck, AppError>(__TAURI_INVOKE("llm_key_test", { providerId })),
 	llmModels: () => typedError<string[], AppError>(__TAURI_INVOKE("llm_models")),
 	llmDetectLocal: () => typedError<LocalServer[], AppError>(__TAURI_INVOKE("llm_detect_local")),
 	retxStatus: (call: Ulid) => typedError<RetxStatus, AppError>(__TAURI_INVOKE("retx_status", { call })),
@@ -613,6 +613,8 @@ export type IngestWarning = {
 export type IngestWarningCode = "ocr_used" | "ocr_low_confidence" | "pages_skipped" | "tables_flattened" | "slide_images_ignored" | "sheet_truncated" | "encrypted_partial" | "large_file";
 
 export type InstallPhase = "downloading" | "retrying" | "verifying" | "repairing" | "ready" | "failed";
+
+export type KeyCheck = "works" | "saved";
 
 export type KeyCode = string;
 
