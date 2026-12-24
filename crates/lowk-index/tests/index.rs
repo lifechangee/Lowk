@@ -580,6 +580,85 @@ fn search_by_meaning_stays_on_while_a_call_keeps_the_index_incomplete() {
     assert!(r.hits.iter().any(|h| h.source.id == uid(41)), "the new file is found by words");
 }
 
+struct Flaky {
+    inner: HashEmbedder,
+    down: std::sync::atomic::AtomicBool,
+    batches: std::sync::atomic::AtomicU32,
+}
+impl lowk_index::Embedder for Flaky {
+    fn id(&self) -> &str {
+        "flaky"
+    }
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+    fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.batches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::new(ErrorCode::EmbedFailed));
+        }
+        self.inner.embed_docs(texts)
+    }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        self.inner.embed_query(text)
+    }
+}
+
+fn wait_for(what: &str, ok: impl Fn() -> bool) {
+    let t = std::time::Instant::now();
+    while !ok() {
+        assert!(t.elapsed().as_secs() < 10, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_background_embedding_error_heals_without_a_restart_and_does_not_spin() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_d, ix, ..) = fixture();
+    let emb = Arc::new(Flaky {
+        inner: HashEmbedder::new(64),
+        down: Default::default(),
+        batches: Default::default(),
+    });
+    ix.start_background();
+    ix.set_embedder(Some(emb.clone()), SemanticState::Off).unwrap();
+    wait_for("first build", || ix.status().semantic == SemanticState::Ready);
+    let late = |n: u64| {
+        item(
+            n,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            "Late",
+            format!("# L\n\nlate arrival {n}"),
+        )
+    };
+    let failed = || matches!(ix.status().semantic, SemanticState::Failed { .. });
+
+    emb.down.store(true, SeqCst);
+    ix.upsert(&late(50)).unwrap();
+    wait_for("failure is reported", failed);
+    let tried = emb.batches.load(SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(3500));
+    assert_eq!(emb.batches.load(SeqCst), tried, "an idle failure is not retried in a loop");
+
+    emb.down.store(false, SeqCst);
+    assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Hybrid);
+    wait_for("a working query heals it", || {
+        ix.status().semantic == SemanticState::Ready
+    });
+    assert!(ix.status().last_error.is_none());
+
+    emb.down.store(true, SeqCst);
+    ix.upsert(&late(51)).unwrap();
+    wait_for("failure is reported", failed);
+    emb.down.store(false, SeqCst);
+    ix.upsert(&late(52)).unwrap();
+    wait_for("the next change heals it", || {
+        ix.status().semantic == SemanticState::Ready
+    });
+}
+
 struct SpyCloud {
     inner: HashEmbedder,
     docs: std::sync::Mutex<Vec<String>>,

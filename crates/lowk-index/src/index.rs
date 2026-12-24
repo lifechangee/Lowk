@@ -118,8 +118,7 @@ impl Index {
     }
 
     fn notify(&self) {
-        *self.inner.wake.0.lock() = true;
-        self.inner.wake.1.notify_all();
+        self.inner.notify();
     }
 
     pub fn start_background(&self) {
@@ -156,16 +155,21 @@ fn background(weak: Weak<Inner>) {
     let mut cursor = 0i64;
     loop {
         let Some(inner) = weak.upgrade() else { return };
-        let idle = inner.paused.load(Ordering::Relaxed) || inner.embedder.read().is_none();
+        let woken = std::mem::take(&mut *inner.wake.0.lock());
+        let idle = inner.paused.load(Ordering::Relaxed)
+            || inner.embedder.read().is_none()
+            || inner.failed() && !woken;
         let mut n = 0;
         if !idle {
             match inner.embed_batch(16, &mut cursor) {
-                Ok(k) => n = k,
+                Ok(k) => {
+                    n = k;
+                    inner.recovered();
+                }
                 Err(e) => {
                     tracing::warn!(code = ?e.code, "background embedding failed");
                     *inner.last_error.lock() = Some(e.clone());
                     *inner.override_state.lock() = Some(SemanticState::Failed { error: e });
-                    inner.paused.store(true, Ordering::Relaxed);
                 }
             }
             if n == 0 {
@@ -183,7 +187,6 @@ fn background(weak: Weak<Inner>) {
             if !*g {
                 inner.wake.1.wait_for(&mut g, Duration::from_millis(1500));
             }
-            *g = false;
         }
         drop(inner);
     }
@@ -198,6 +201,23 @@ pub(crate) struct Counts {
 }
 
 impl Inner {
+    pub(crate) fn notify(&self) {
+        *self.wake.0.lock() = true;
+        self.wake.1.notify_all();
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        matches!(*self.override_state.lock(), Some(SemanticState::Failed { .. }))
+    }
+
+    fn recovered(&self) {
+        if !self.failed() {
+            return;
+        }
+        *self.override_state.lock() = None;
+        *self.last_error.lock() = None;
+    }
+
     pub(crate) fn counts(&self) -> Result<Counts> {
         let r = self.r.lock();
         let q = |sql: &str| -> Result<u32> {

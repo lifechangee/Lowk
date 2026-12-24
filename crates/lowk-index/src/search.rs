@@ -186,6 +186,9 @@ impl Inner {
             match self.embedder.read().clone() {
                 Some(emb) => match emb.embed_query(&emb.format_query(text)) {
                     Ok(mut q) => {
+                        if self.failed() {
+                            self.notify();
+                        }
                         normalize(&mut q);
                         Some(q)
                     }
