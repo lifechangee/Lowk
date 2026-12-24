@@ -1,4 +1,11 @@
+<script module lang="ts">
+  import type { Draft } from '../templates';
+
+  let kept = $state<Record<string, Draft>>({});
+</script>
+
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import type { Template } from '../../lib/ipc';
   import Badge from '../../lib/components/Badge.svelte';
   import Button from '../../lib/components/Button.svelte';
@@ -16,7 +23,7 @@
   import { tm } from '../i18n';
   import { mouseNames } from '../names';
   import { prefs } from '../state.svelte';
-  import { applyDraft, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Draft, type Lang } from '../templates';
+  import { applyDraft, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Lang } from '../templates';
   import BindEditor from './BindEditor.svelte';
 
   const os = api.platform();
@@ -41,7 +48,6 @@
     { value: 'off', label: tm('m.tpl.reasoning.off') },
   ]);
 
-  let kept = $state<Record<string, Draft>>({});
   const NEW = '';
   function stash() {
     if (!draft) return;
@@ -53,6 +59,7 @@
     stash();
     openId = t.id; isNew = fresh; draft = kept[fresh ? NEW : t.id] ?? draftOf(t); tried = false;
   }
+  onDestroy(stash);
   function clearEditor() { openId = null; isNew = false; draft = null; tried = false; }
   function close() { stash(); clearEditor(); }
   function cancel() { forget(isNew ? NEW : openId!); clearEditor(); }
@@ -139,6 +146,11 @@
       {/if}
     </li>
   {/each}
+  {#if !isNew && kept[NEW]}
+    <li class="tp" data-tpl="new">
+      <div class="head"><span></span><button class="main" onclick={create}><span class="nm"><span class="n">{(lang === 'ru' ? kept[NEW].ru || kept[NEW].en : kept[NEW].en || kept[NEW].ru) || tm('m.tpl.newTitle')}</span><Badge text={tm('docs.unsaved')} /></span></button></div>
+    </li>
+  {/if}
   {#if isNew && draft}
     <li class="tp open" data-tpl="new">
       <div class="head"><span class="main static"><span class="nm"><span class="n">{tm('m.tpl.newTitle')}</span></span></span></div>
