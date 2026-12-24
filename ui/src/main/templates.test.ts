@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en, ru } from '../lib/i18n';
-import { BUILTIN_TEMPLATES, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
+import { BUILTIN_TEMPLATES, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
 
 const base = () => [...BUILTIN_TEMPLATES, { id: 'obj', names: { ru: 'Возражение', en: 'Objection' }, instruction: 'Ответь', vision: false, reasoning: null }];
 const ids = (l: { id: string }[]) => l.map((t) => t.id);
@@ -62,5 +62,15 @@ describe('J12 built-in templates', () => {
   });
   it('matches the texts of the core, so reset brings back the original', () => {
     for (const t of BUILTIN_TEMPLATES) for (const s of [t.names.ru, t.names.en, t.instruction]) expect(core, t.id).toContain(`"${s}"`);
+  });
+});
+
+describe('J17 a draft left for another row', () => {
+  const saved = draftOf(BUILTIN_TEMPLATES[0]!);
+  it('is kept while it differs from the saved text and dropped when it does not', () => {
+    const edited = { ...saved, instruction: 'half typed' };
+    expect(keepDraft({}, 'brief', edited, saved)).toEqual({ brief: edited });
+    expect(keepDraft({ brief: edited }, 'brief', saved, saved)).toEqual({});
+    expect(keepDraft({ brief: edited }, 'say', null, saved)).toEqual({ brief: edited });
   });
 });

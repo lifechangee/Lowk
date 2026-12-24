@@ -33,6 +33,12 @@ export type Draft = { id: string; ru: string; en: string; instruction: string; v
 export const draftOf = (t: Template): Draft => ({ id: t.id, ru: t.names.ru, en: t.names.en, instruction: t.instruction, vision: !!t.vision, reasoning: t.reasoning ?? null });
 export const applyDraft = (t: Template, d: Draft): Template => ({ ...t, names: { ru: d.ru.trim(), en: d.en.trim() }, instruction: d.instruction.trim(), vision: d.vision, reasoning: d.reasoning });
 
+export function keepDraft(kept: Record<string, Draft>, key: string, draft: Draft | null, saved: Draft): Record<string, Draft> {
+  if (!draft) return kept;
+  const { [key]: _, ...rest } = kept;
+  return JSON.stringify(draft) === JSON.stringify(saved) ? rest : { ...rest, [key]: draft };
+}
+
 export function fillNames(d: Draft, lang: Lang): Draft {
   const a = (lang === 'ru' ? d.ru : d.en).trim();
   const other = (lang === 'ru' ? d.en : d.ru).trim();
