@@ -9,8 +9,8 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSRect, NSSize,
-    NSString,
+    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 use parking_lot::Mutex;
 use raw_window_handle::RawWindowHandle;
@@ -34,7 +34,7 @@ define_class!(
     #[name = "LowkPanel"]
     struct LowkPanel;
 
-    // SAFETY: LowkPanel only overrides the two window-key predicates and adds no state.
+    // SAFETY: LowkPanel only overrides the two window-key predicates and the screen constraint and adds no state.
     unsafe impl NSObjectProtocol for LowkPanel {}
 
     impl LowkPanel {
@@ -46,12 +46,38 @@ define_class!(
         fn can_become_main_window(&self) -> bool {
             false
         }
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
+            frame
+        }
     }
 );
 
 struct Win {
     win: Retained<NSWindow>,
     prev_front_pid: Mutex<Option<i32>>,
+    spare: Arc<Mutex<Spare>>,
+    aim: Mutex<Option<Retained<NSTimer>>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Spare {
+    above: f64,
+    below: f64,
+}
+
+fn catch_only_the_panel(win: &NSWindow, spare: Spare) {
+    if NSEvent::pressedMouseButtons() != 0 {
+        return;
+    }
+    let (p, f) = (NSEvent::mouseLocation(), win.frame());
+    let inside = p.x >= f.origin.x
+        && p.x < f.origin.x + f.size.width
+        && p.y >= f.origin.y + spare.below
+        && p.y < f.origin.y + f.size.height - spare.above;
+    if win.ignoresMouseEvents() == inside {
+        win.setIgnoresMouseEvents(!inside);
+    }
 }
 // SAFETY: only touched on the main thread (guaranteed by the guard / controller).
 unsafe impl Send for Win {}
@@ -75,6 +101,8 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
     Ok(Arc::new(Win {
         win,
         prev_front_pid: Mutex::new(None),
+        spare: Arc::default(),
+        aim: Mutex::new(None),
     }))
 }
 
@@ -101,6 +129,24 @@ impl Win {
     fn panel(&self) -> &NSPanel {
         // SAFETY: only called after `prepare` swapped the class (stealth roles).
         unsafe { &*(Retained::as_ptr(&self.win) as *const NSPanel) }
+    }
+
+    fn aim(&self, on: bool) {
+        if let Some(t) = self.aim.lock().take() {
+            t.invalidate();
+        }
+        self.win.setIgnoresMouseEvents(!on);
+        if !on {
+            return;
+        }
+        catch_only_the_panel(&self.win, *self.spare.lock());
+        let (win, spare) = (self.win.clone(), self.spare.clone());
+        let tick = RcBlock::new(move |_: NonNull<NSTimer>| catch_only_the_panel(&win, *spare.lock()));
+        // SAFETY: the timer lives on the main run loop and its block only touches the window there.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.008, true, &tick) };
+        // SAFETY: called on the main thread with a valid timer and mode.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        *self.aim.lock() = Some(timer);
     }
 
     fn sharing_state(&self) -> Option<bool> {
@@ -164,7 +210,7 @@ impl WindowBackend for Win {
                 let cls = mtm().alloc::<LowkPanel>();
                 let _ = cls;
                 let target = LowkPanel::class();
-                // SAFETY: LowkPanel only overrides two methods and adds no ivars,
+                // SAFETY: LowkPanel only overrides three methods and adds no ivars,
                 // so the instance layout is identical (spike-proven).
                 unsafe {
                     object_setClass(
@@ -228,21 +274,21 @@ impl WindowBackend for Win {
                 *self.prev_front_pid.lock() = NSWorkspace::sharedWorkspace()
                     .frontmostApplication()
                     .map(|a| a.processIdentifier());
-                self.win.setIgnoresMouseEvents(false);
+                self.aim(true);
                 self.win.makeKeyAndOrderFront(None);
                 if !self.win.isKeyWindow() {
                     CAN_KEY.lock().remove(&key);
-                    self.win.setIgnoresMouseEvents(true);
+                    self.aim(false);
                     return Err(unavailable("overlay could not become key window"));
                 }
             }
             Interaction::Hover => {
                 CAN_KEY.lock().remove(&key);
-                self.win.setIgnoresMouseEvents(false);
+                self.aim(true);
             }
             Interaction::Passive => {
                 CAN_KEY.lock().remove(&key);
-                self.win.setIgnoresMouseEvents(true);
+                self.aim(false);
                 if self.win.isKeyWindow() {
                     let _ = self.win.makeFirstResponder(None);
                     self.win.orderBack(None);
@@ -256,12 +302,13 @@ impl WindowBackend for Win {
 
     fn frame(&self) -> Rect {
         let f = self.win.frame();
+        let spare = *self.spare.lock();
         crate::magnet::flip_y(
             Rect {
                 x: f.origin.x,
-                y: f.origin.y,
+                y: f.origin.y + spare.below,
                 w: f.size.width,
-                h: f.size.height,
+                h: f.size.height - spare.above - spare.below,
             },
             primary_height(),
         )
@@ -270,17 +317,24 @@ impl WindowBackend for Win {
     fn set_origin(&self, x: f64, y: f64) {
         self.win.setFrameTopLeftPoint(NSPoint {
             x,
-            y: primary_height() - y,
+            y: primary_height() - y + self.spare.lock().above,
         });
     }
 
-    fn set_frame(&self, panel: Rect, _window: Rect, _clip: bool) {
-        if self.frame() == panel {
-            return;
+    fn set_frame(&self, panel: Rect, window: Rect, _clip: bool) {
+        *self.spare.lock() = Spare {
+            above: panel.y - window.y,
+            below: window.y + window.h - panel.y - panel.h,
+        };
+        let f = crate::magnet::flip_y(window, primary_height());
+        let f = NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h));
+        if self.win.frame() != f {
+            self.win.setFrame_display(f, true);
+            let got = self.win.frame();
+            if got != f {
+                tracing::warn!(?got, want = ?f, "overlay window was not placed as asked");
+            }
         }
-        let f = crate::magnet::flip_y(panel, primary_height());
-        self.win
-            .setFrame_display(NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h)), true);
     }
 
     fn display_frames(&self) -> Vec<Rect> {

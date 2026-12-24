@@ -86,8 +86,7 @@
   let resizing = $state(false);
   const height = $derived.by(() => {
     const l = store.layout;
-    if (resizing || !store.panel) return l?.inset == null ? null : l.height;
-    return l && store.panel;
+    return resizing || !store.panel ? l?.height : l && store.panel;
   });
 
   function contentHeights(el: HTMLElement): { rest: number; text: number } {

@@ -98,6 +98,10 @@ qa-report:
 qa-bundle *args:
     node tools/qa/bundle-qa.mjs {{args}}
 
+# Manual live check on the `just build-qa` bundle: films the overlay (menu, answers, drops) and fails on any frame where the panel jumps, is cut or vanishes.
+qa-film *args:
+    node tools/qa/overlay-film.mjs {{args}}
+
 # Manual live check: needs a local macOS GUI session and grants. The qa-feature bundle (debug profile, qa control channel) at
 # target/debug/bundle/macos/Lowk.app, signed with the SAME identity ("Lowk Dev" by default) and bundle id as `just build`,
 # so the existing Screen Recording / Input grants apply and no new prompt appears. Never hand this build to anyone.

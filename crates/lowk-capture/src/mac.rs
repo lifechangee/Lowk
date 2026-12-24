@@ -434,6 +434,76 @@ pub fn grab_scaled(rect: Rect, scale: f64) -> Result<(Vec<u8>, u32, u32)> {
     grab(rect, Some((w, h)), false)
 }
 
+pub struct Film {
+    pub width: usize,
+    pub height: usize,
+    pub at_ms: Vec<u128>,
+    pub gray: Vec<u8>,
+}
+
+pub fn film(rect: Rect, scale: f64, length: Duration) -> Result<Film> {
+    let content = SCShareableContent::get().map_err(|e| fail("shareable content", e))?;
+    let displays = content.displays();
+    let i = crate::geometry::pick_display(&rect, &display_frames(&content))
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail("no display"))?;
+    let filter = SCContentFilter::create()
+        .with_display(&displays[i])
+        .with_excluding_windows(&[])
+        .build()
+        .map_err(|e| fail("filter", e))?;
+    let at = displays[i].frame().origin;
+    let (width, height) = ((rect.w * scale) as usize, (rect.h * scale) as usize);
+    let cfg = SCStreamConfiguration::new()
+        .with_pixel_format(PixelFormat::BGRA)
+        .with_width(width as u32)
+        .with_height(height as u32)
+        .with_source_rect(CGRect::new(rect.x - at.x, rect.y - at.y, rect.w, rect.h))
+        .with_scales_to_fit(true)
+        .with_shows_cursor(false)
+        .with_queue_depth(8)
+        .with_minimum_frame_interval(&CMTime::new(1, 120));
+    let film = Arc::new(Mutex::new(Film {
+        width,
+        height,
+        at_ms: vec![],
+        gray: vec![],
+    }));
+    let (sink, start) = (film.clone(), Instant::now());
+    let mut stream = SCStream::new(&filter, &cfg).map_err(|e| fail("film stream", e))?;
+    stream
+        .add_output_handler(
+            move |sb: CMSampleBuffer, _: SCStreamOutputType| {
+                let Some(pb) = sb.pixel_buffer() else { return };
+                let Ok(guard) = pb.lock_read_only() else { return };
+                let stride = guard.bytes_per_row();
+                let base = guard.base_address();
+                if base.is_null() || guard.width() < width || guard.height() < height {
+                    return;
+                }
+                // SAFETY: the buffer is locked for reading for the lifetime of `guard`; it holds `height` rows of `stride` bytes.
+                let bytes = unsafe { std::slice::from_raw_parts(base, stride * height) };
+                let mut f = sink.lock().unwrap_or_else(|e| e.into_inner());
+                f.at_ms.push(start.elapsed().as_millis());
+                for row in bytes.chunks(stride) {
+                    f.gray.extend(row[..width * 4].chunks(4).map(|p| p[1]));
+                }
+            },
+            SCStreamOutputType::Screen,
+        )
+        .map_err(|e| fail("film output", e))?;
+    stream.start_capture().map_err(|e| fail("film start", e))?;
+    std::thread::sleep(length);
+    stream.stop_capture().map_err(|e| fail("film stop", e))?;
+    drop(stream);
+    let mut f = film.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(Film {
+        width,
+        height,
+        at_ms: std::mem::take(&mut f.at_ms),
+        gray: std::mem::take(&mut f.gray),
+    })
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct SckGrab;
 

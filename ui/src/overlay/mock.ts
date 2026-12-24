@@ -64,7 +64,7 @@ export class MockSource implements OverlaySource {
   start(store: OverlayStore): void {
     this.#store = store;
     store.phase = 'recording';
-    store.layout ??= { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: null };
+    store.layout ??= { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0 };
     store.elapsedMs = SEED_ELAPSED_MS;
     this.#tick = setInterval(() => {
       if (this.#store.phase === 'recording') this.#store.elapsedMs += 1000;
@@ -194,7 +194,7 @@ export class MockSource implements OverlaySource {
 
   fit(height: number, above: number): void {
     const l = this.#store.layout;
-    this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, inset: l?.inset ?? null, height, above };
+    this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, inset: l?.inset ?? 0, height, above };
   }
   showToOthers(on: boolean): void {
     const s = this.#store;

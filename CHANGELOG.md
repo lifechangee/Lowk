@@ -7,7 +7,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 ## [0.1.3]
 
 ### Added
-- A new overlay: the window is as tall as its content, grows down at the top of the screen and up at the bottom, and shrinks smoothly when it is no longer needed.
+- A new overlay: it is as tall as its content, grows down at the top of the screen and up at the bottom, and shrinks smoothly when it is no longer needed.
 - Reading aloud: the sentences you have said dim, the next one is marked, and a long answer shrinks to the part you are reading.
 - Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent. Any keyboard layout works.
 - The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.

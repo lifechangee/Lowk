@@ -211,7 +211,7 @@ fn layout_of(st: &AppState) -> Result<OverlayLayout> {
         above: place.above / k,
         limit: magnet::overlay_limit(display.map_or(900.0, |d| d.h / k)),
         own: st.settings.get().overlay.size.map(|s| s.h),
-        inset: cfg!(windows).then_some(inset / k),
+        inset: inset / k,
     })
 }
 

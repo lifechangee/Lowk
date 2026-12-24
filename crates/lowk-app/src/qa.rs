@@ -172,13 +172,22 @@ fn run(st: &Shared, line: &str) -> String {
         }
         "hover-state" => match st.stealth() {
             Ok(s) => format!(
-                "{{\"mode\":\"{}\",\"ignores_mouse\":{}}}",
+                "{{\"mode\":\"{}\",\"ignores_mouse\":{},\"cursor\":{}}}",
                 serde_json::to_string(&s.controller.mode())
                     .unwrap_or_default()
                     .trim_matches('"'),
                 s.overlay
                     .ignores_mouse()
-                    .map_or("null".to_string(), |b| b.to_string())
+                    .map_or("null".to_string(), |b| b.to_string()),
+                st.app
+                    .cursor_position()
+                    .ok()
+                    .zip(st.app.primary_monitor().ok().flatten())
+                    .map_or("null".to_string(), |(p, m)| format!(
+                        "[{},{}]",
+                        p.x / m.scale_factor(),
+                        p.y / m.scale_factor()
+                    ))
             ),
             Err(e) => e.to_string(),
         },
@@ -304,6 +313,34 @@ fn run(st: &Shared, line: &str) -> String {
                     Ok(png) => {
                         std::fs::write(path, png).map_or_else(|e| format!("error: {e}"), |_| "ok".into())
                     }
+                    Err(e) => format!("error: {e}"),
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (r, path);
+                "error: macOS only".into()
+            }
+        }
+        "film" => {
+            let v: Vec<&str> = rest.split_whitespace().collect();
+            let n = |i: usize| v.get(i).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let Some(path) = v.get(6) else {
+                return "usage: film X Y W H SCALE MS PATH".into();
+            };
+            let r = lowk_types::Rect {
+                x: n(0),
+                y: n(1),
+                w: n(2),
+                h: n(3),
+            };
+            #[cfg(target_os = "macos")]
+            {
+                match lowk_capture::film(r, n(4), Duration::from_millis(n(5) as u64)) {
+                    Ok(f) => std::fs::write(path, &f.gray).map_or_else(
+                        |e| format!("error: {e}"),
+                        |_| serde_json::json!({ "w": f.width, "h": f.height, "at": f.at_ms }).to_string(),
+                    ),
                     Err(e) => format!("error: {e}"),
                 }
             }
