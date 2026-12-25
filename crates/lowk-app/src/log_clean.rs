@@ -47,7 +47,7 @@ fn shapes() -> &'static Shapes {
             quoted: re(r#"^"(?:[^"\\]|\\.)*""#),
             token: re(r"^[A-Za-z0-9_.:+,µ/-]{0,100}$"),
             fault: re(
-                r"\bos error \d{1,5}\b|\bcode: \d{1,5}\b|\b(?:HTTP|status code:?|status (?:client|server) error \()[ =]?[1-5]\d\d\b|\bexit (?:status|code): -?\d{1,10}\b|\b(?:Unknown|InvalidArgument|NotFound|AlreadyExists|Unsupported|NotImplemented|Io|PermissionDenied|PermMicrophone|PermSystemAudio|PermScreenRecording|PermInputMonitoring|PermAccessibility|VaultNotOpen|VaultInvalid|FormatInvalid|SettingsInvalid|SecretStore|AudioDevice|NoAudioSource|AudioTargetLost|SttEngine|SttBacklog|EngineNotReady|DownloadFailed|Network|LlmProvider|LlmCancelled|ApiKeyMissing|NoVision|StealthUnavailable|SessionBusy|SessionIdle|MyAnswerEmpty|BindConflict|IngestFailed|Index|DocUnsupported|DocEncrypted|DocDuplicate|DocTooLarge|DocEmpty|OcrFailed|IngestCancelled|EmbedderMissing)\b",
+                r"\bos error \d{1,5}\b|\bcode: \d{1,5}\b|\b(?:HTTP|status code:?|status (?:client|server) error \()[ =]?[1-5]\d\d\b|\bexit (?:status|code): -?\d{1,10}\b|\b(?:Unknown|InvalidArgument|NotFound|AlreadyExists|Unsupported|NotImplemented|Io|PermissionDenied|PermMicrophone|PermSystemAudio|PermScreenRecording|PermInputMonitoring|PermAccessibility|VaultNotOpen|VaultInvalid|FormatInvalid|SettingsInvalid|SecretStore|AudioDevice|NoAudioSource|AudioTargetLost|SttEngine|SttBacklog|EngineNotReady|DownloadFailed|Network|LlmProvider|LlmCancelled|ApiKeyMissing|NoVision|StealthUnavailable|SessionBusy|SessionIdle|MyAnswerEmpty|BindConflict|IngestFailed|Index|DocUnsupported|DocEncrypted|DocDuplicate|DocTooLarge|DocEmpty|OcrFailed|IngestCancelled|EmbedderMissing|EmbedFailed|LlmBadResponse|ArchiveInvalid|LocalOnlyBlocked|ImageLocalOnly|ImageTooLarge|ProviderBlocked|CpuUnsupported|EngineLoadTimeout)\b",
             ),
             panic: re(r"^PANIC in thread '([^']*)' at (.*?\.rs:\d+:\d+):"),
             frame: re(
@@ -451,7 +451,12 @@ mod tests {
              {STAMP}whisper worker failed or timed out; restarting it attempt=2\n\
              {STAMP}llm attempt failed attempt=1 model=anthropic/claude-haiku-5.5 code=LlmProvider status=Some(\"529\") elapsed_ms=812\n\
              {STAMP}llm attempt failed attempt=1 model=petrov-finetune code=Network status=None elapsed_ms=3\n\
-             {STAMP}ask timing qa=01J template=petrov-notes outcome=\"ok\" provider=Google AI Studio model=deepseek-chat attempts=1\n"
+             {STAMP}ask timing qa=01J template=petrov-notes outcome=\"ok\" provider=Google AI Studio model=deepseek-chat attempts=1\n\
+             {STAMP}bind not fully active action=ToggleOverlay kind=\"conflict\" detail=Conflict(\"Petrov\")\n\
+             {STAMP}stt worker failed stream=System cause=Some(EngineCrashed) exit_code=Some(3) exit=Some(\"exit status: 3\") stderr_tail=Petrov\n\
+             {STAMP}data root decided outcome=KeptInPlace root=/Users/petrov/data\n\
+             {STAMP}startup: permissions microphone=Granted system_audio=Unknown screen_recording=Denied input_monitoring=NotDetermined accessibility=NotApplicable\n\
+             {STAMP}embedder warm-up failed e=Petrov said EngineLoadTimeout then LlmBadResponse\n"
         ));
         for good in [
             "download interrupted; resuming file=ggml-small.bin fails=2 why=[hidden] [HTTP 503]",
@@ -461,6 +466,11 @@ mod tests {
             "model=anthropic/claude-haiku-5.5 code=LlmProvider status=Some(\"529\") elapsed_ms=812",
             "model=[hidden] code=Network status=None elapsed_ms=3",
             "template=[hidden] outcome=\"ok\" provider=[hidden] model=deepseek-chat attempts=1",
+            "bind not fully active action=ToggleOverlay kind=\"conflict\" detail=[hidden]\n",
+            "stream=System cause=Some(EngineCrashed) exit_code=Some(3) exit=[hidden] [exit status: 3]",
+            "data root decided outcome=KeptInPlace root=[hidden]\n",
+            "microphone=Granted system_audio=Unknown screen_recording=Denied input_monitoring=NotDetermined accessibility=NotApplicable",
+            "e=[hidden] [EngineLoadTimeout] [LlmBadResponse]",
         ] {
             assert!(out.contains(good), "{good:?} is missing:\n{out}");
         }
