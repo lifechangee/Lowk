@@ -2,7 +2,7 @@ use crate::ledger::ChatLedger;
 use lowk_types::{
     ContextChunk, ContextPack, LlmEvent, RefKind, ReqId, SourceRef, Stream, TranscriptLine, Ulid,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 pub const SYSTEM_PROMPT: &str = "You are Lowk, a quiet live assistant for the user during a call or interview. \
 Lines marked Me are the user's own words; lines marked Other are the other side. \
@@ -48,7 +48,7 @@ pub struct BuildInput<'a> {
     pub typed_text: Option<&'a str>,
     pub my_answer: Option<&'a str>,
     pub pack: Option<&'a ContextPack>,
-    pub include_folder_context: bool,
+    pub history: &'a [String],
     pub extra_chunks: &'a [ContextChunk],
     pub sent_chunk_ids: &'a [String],
     pub cite_docs: &'a [DocKey],
@@ -139,18 +139,6 @@ impl PromptBuilder {
         json!({"role":"user","content":transcript_block(lines)}).to_string()
     }
 
-    pub fn folder_context(&self, pack: &ContextPack, cite_docs: &[DocKey]) -> String {
-        let mut text = String::new();
-        let mut cites = cite_docs.to_vec();
-        let (mut sources, mut chunk_ids) = (Vec::new(), Vec::new());
-        if let Some(ins) = &pack.instructions {
-            push_folder(&mut text, ins, &mut cites, &mut sources, &mut chunk_ids);
-        }
-        let pinned: Vec<&ContextChunk> = pack.pinned.iter().collect();
-        push_pinned(&mut text, &pinned, &mut cites, &mut sources, &mut chunk_ids);
-        text
-    }
-
     pub fn build(&self, input: &BuildInput) -> BuiltTurn {
         let mut sources: Vec<SourceRef> = Vec::new();
         let mut chunk_ids: Vec<String> = Vec::new();
@@ -167,18 +155,40 @@ impl PromptBuilder {
         let mut cites: Vec<DocKey> = input.cite_docs.to_vec();
         let already = |id: &str| input.sent_chunk_ids.iter().any(|s| s == id);
 
+        let held = |message: &str, block: &str| {
+            let escaped = Value::from(block).to_string();
+            message.contains(&escaped[1..escaped.len() - 1])
+        };
+
         if let Some(pack) = input.pack {
             withheld = pack.withheld;
             pinned_dropped = pack.pinned_dropped;
-            if input.include_folder_context {
-                if let Some(ins) = pack.instructions.as_ref().filter(|c| !already(&c.id)) {
-                    push_folder(&mut text, ins, &mut cites, &mut sources, &mut chunk_ids);
+            if let Some(ins) = &pack.instructions {
+                let body = format!(">\n{}\n</folder>\n", esc(&ins.text));
+                let earlier = input.history.iter().rfind(|m| m.contains("<folder n="));
+                if !earlier.is_some_and(|m| held(m, &body)) {
+                    let n = cite_number(&mut cites, &ins.source_ref);
+                    let replaces = earlier.map_or("", |_| " replaces_earlier=\"yes\"");
+                    text.push_str(&format!("<folder n=\"{n}\"{replaces}{body}"));
+                    push_source(&mut sources, &ins.source_ref, n);
+                    chunk_ids.push(ins.id.clone());
                 }
-                sizes.folder = take(&text, &mut mark);
-                let pinned: Vec<&ContextChunk> = pack.pinned.iter().filter(|c| !already(&c.id)).collect();
-                push_pinned(&mut text, &pinned, &mut cites, &mut sources, &mut chunk_ids);
-                sizes.pinned = take(&text, &mut mark);
             }
+            sizes.folder = take(&text, &mut mark);
+            let mut pinned = String::new();
+            for c in &pack.pinned {
+                let n = cite_number(&mut cites, &c.source_ref);
+                let xml = chunk_xml(c, n);
+                if !input.history.iter().any(|m| held(m, &xml)) {
+                    pinned.push_str(&xml);
+                    push_source(&mut sources, &c.source_ref, n);
+                    chunk_ids.push(c.id.clone());
+                }
+            }
+            if !pinned.is_empty() {
+                text.push_str(&format!("<pinned>\n{pinned}</pinned>\n"));
+            }
+            sizes.pinned = take(&text, &mut mark);
         }
 
         text.push_str(&format!("<template>\n{}\n</template>\n", esc(input.instruction)));
@@ -240,39 +250,6 @@ impl PromptBuilder {
             sizes,
         }
     }
-}
-
-fn push_folder(
-    text: &mut String,
-    ins: &ContextChunk,
-    cites: &mut Vec<DocKey>,
-    sources: &mut Vec<SourceRef>,
-    chunk_ids: &mut Vec<String>,
-) {
-    let n = cite_number(cites, &ins.source_ref);
-    text.push_str(&format!("<folder n=\"{n}\">\n{}\n</folder>\n", esc(&ins.text)));
-    push_source(sources, &ins.source_ref, n);
-    chunk_ids.push(ins.id.clone());
-}
-
-fn push_pinned(
-    text: &mut String,
-    pinned: &[&ContextChunk],
-    cites: &mut Vec<DocKey>,
-    sources: &mut Vec<SourceRef>,
-    chunk_ids: &mut Vec<String>,
-) {
-    if pinned.is_empty() {
-        return;
-    }
-    text.push_str("<pinned>\n");
-    for c in pinned {
-        let n = cite_number(cites, &c.source_ref);
-        text.push_str(&chunk_xml(c, n));
-        push_source(sources, &c.source_ref, n);
-        chunk_ids.push(c.id.clone());
-    }
-    text.push_str("</pinned>\n");
 }
 
 fn transcript_block(lines: &[TranscriptLine]) -> String {
@@ -391,7 +368,6 @@ mod tests {
         let t = b.build(&BuildInput {
             instruction: "Кратко ответь",
             pack: Some(&pack),
-            include_folder_context: true,
             ..Default::default()
         });
         assert_eq!(t.sources.len(), 3, "instructions, pinned, one relevant");
@@ -405,8 +381,9 @@ mod tests {
         let t2 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack),
-            include_folder_context: false,
+            history: std::slice::from_ref(&t.message),
             sent_chunk_ids: &t.chunk_ids,
+            cite_docs: &t.cite_docs,
             ..Default::default()
         });
         assert!(t2.sources.is_empty());
@@ -505,7 +482,6 @@ mod tests {
         let t1 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack1),
-            include_folder_context: true,
             ..Default::default()
         });
         let c1 = content(&t1);

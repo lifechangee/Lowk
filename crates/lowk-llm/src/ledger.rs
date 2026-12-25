@@ -23,10 +23,6 @@ impl ChatLedger {
         self.messages.push(serialized);
     }
 
-    pub fn insert(&mut self, at: usize, serialized: String) {
-        self.messages.insert(at, serialized);
-    }
-
     pub fn append_system(&mut self, text: &str) {
         self.append(json!({ "role": "system", "content": text }).to_string());
     }

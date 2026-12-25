@@ -850,7 +850,7 @@ impl Session {
                             exclude: sent.clone(),
                             cloud_provider: cloud,
                             pinned_budget_tokens: settings.docs.pinned_budget_tokens,
-                            include_folder_context: first_turn,
+                            include_folder_context: true,
                             include_previous_calls: true,
                         })
                         .unwrap_or_else(|e| {

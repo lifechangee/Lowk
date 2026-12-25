@@ -53,17 +53,6 @@ struct CallConv {
     call: Option<CallId>,
     model: String,
     ledger: ChatLedger,
-    folder_context: Option<String>,
-}
-
-fn keep_folder_context(ledger: &mut ChatLedger, context: Option<&str>, incoming: &str) {
-    let Some(context) = context else { return };
-    let message = serde_json::json!({ "role": "user", "content": context }).to_string();
-    let escaped = serde_json::Value::from(context).to_string();
-    let escaped = &escaped[1..escaped.len() - 1];
-    if !incoming.contains(escaped) && !ledger.messages().iter().any(|m| m.contains(escaped)) {
-        ledger.insert(1, message);
-    }
 }
 
 fn summary_client(env: &Env, settings: &Settings, local_only: bool) -> Option<OpenAiClient> {
@@ -169,7 +158,6 @@ impl LlmHints {
                         && plan.still_applies(&snapshot.ledger, &cur.ledger)
                     {
                         cur.ledger = plan.apply(&cur.ledger, summary.as_deref());
-                        keep_folder_context(&mut cur.ledger, cur.folder_context.as_deref(), "");
                         tracing::info!(summarized = summary.is_some(), "ask conversation compacted");
                     }
                 }
@@ -232,7 +220,6 @@ impl LlmHints {
             call: Some(req.call),
             model: route.cfg.model.clone(),
             ledger: builder.new_ledger(),
-            folder_context: None,
         });
         let message = builder.transcript_message(&req.lines);
         if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None
@@ -339,23 +326,20 @@ impl LlmHints {
                         call: req.call,
                         model: route.cfg.model.clone(),
                         ledger,
-                        folder_context: c.folder_context.clone(),
                     }
                 }
                 _ => CallConv {
                     call: req.call,
                     model: route.cfg.model.clone(),
                     ledger: builder.new_ledger(),
-                    folder_context: None,
                 },
             }
         };
         let edges = [prep::SEND_EDGE, prep::RETRY_EDGES[0], prep::RETRY_EDGES[1]];
         let restarted = std::cell::Cell::new(false);
-        let fresh_ctx = std::cell::Cell::new(req.first_turn || conv.ledger.len() <= 1);
         let image_ms = std::cell::Cell::new(0u64);
         let build_ms = std::cell::Cell::new(0u64);
-        let build = |edge: u32| -> Result<(lowk_llm::BuiltTurn, Vec<SentImage>)> {
+        let build = |history: &[String], edge: u32| -> Result<(lowk_llm::BuiltTurn, Vec<SentImage>)> {
             let t_img = Instant::now();
             let mut parts = Vec::new();
             let mut sent = Vec::new();
@@ -393,7 +377,7 @@ impl LlmHints {
                 typed_text: req.typed_text.as_deref(),
                 my_answer: req.my_answer.as_deref(),
                 pack: Some(&req.pack),
-                include_folder_context: fresh_ctx.get(),
+                history,
                 extra_chunks: &[],
                 sent_chunk_ids: if restarted.get() { &[] } else { &req.sent_chunk_ids },
                 cite_docs: &req.cite_docs,
@@ -403,9 +387,7 @@ impl LlmHints {
             build_ms.set(build_ms.get() + t_build.elapsed().as_millis() as u64);
             Ok((built, sent))
         };
-        let (mut built, mut sent_images) = build(edges[0])?;
-        rec.sizes = Some(built.sizes.clone());
-        on_sources(built.sources.clone(), built.withheld);
+        let (mut built, mut sent_images) = build(conv.ledger.messages(), edges[0])?;
 
         let client = self.client_for(&route.cfg);
         let policy = policy_for(&settings.llm, &route, answer_tokens(&req.template_id));
@@ -429,15 +411,15 @@ impl LlmHints {
                     "ask conversation compacted inline"
                 );
                 conv.ledger = l;
+                (built, sent_images) = build(conv.ledger.messages(), edges[0])?;
             }
             if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard && conv.ledger.len() > 2 {
                 conv.ledger = builder.new_ledger();
                 restarted.set(true);
-                fresh_ctx.set(true);
-                (built, sent_images) = build(edges[0])?;
+                (built, sent_images) = build(conv.ledger.messages(), edges[0])?;
             }
         }
-        keep_folder_context(&mut conv.ledger, conv.folder_context.as_deref(), &built.message);
+        on_sources(built.sources.clone(), built.withheld);
         rec.compact_ms = t_compact.elapsed().as_millis() as u64;
         rec.image_encode_ms = image_ms.get();
         rec.prompt_build_ms = build_ms.get();
@@ -474,7 +456,7 @@ impl LlmHints {
                             AppError::new(ErrorCode::ImageTooLarge).with_detail(e.detail.unwrap_or_default())
                         );
                     }
-                    (built, sent_images) = build(edges[attempt])?;
+                    (built, sent_images) = build(conv.ledger.messages(), edges[attempt])?;
                 }
                 r => break (r?, ledger),
             }
@@ -485,9 +467,6 @@ impl LlmHints {
         ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
-        if fresh_ctx.get() && (req.pack.instructions.is_some() || !req.pack.pinned.is_empty()) {
-            conv.folder_context = Some(builder.folder_context(&req.pack, &built.cite_docs));
-        }
         if joins {
             *self.conv.lock() = Some(conv);
             if soft {
@@ -1303,66 +1282,238 @@ mod tests {
         }
     }
 
-    fn last_request_text(srv: &MockServer) -> String {
-        let asked = early_requests(srv);
-        asked
-            .iter()
-            .rev()
-            .find(|r| r["max_tokens"] == 1024)
-            .map(|r| r["messages"].to_string())
-            .unwrap()
+    const PRICE: &str = "СЕКРЕТНЫЙ-ПРАЙС";
+
+    struct Live {
+        srv: MockServer,
+        r: Rig,
+        ask: HintRequest,
+        sources: Vec<SourceRef>,
     }
 
-    #[test]
-    fn the_folder_limit_survives_compaction_after_an_early_first_send() {
-        let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
-        let r = rig("head-presend", srv.base_url());
-        r.settings
-            .patch(SettingsPatch(
-                serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
-            ))
-            .unwrap();
-        let call = Ulid::new();
-        assert!(r
-            .hints
-            .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
-            .unwrap());
-        let mut ask = request(FolderRef::Unsorted, vec![]);
-        ask.call = Some(call);
-        ask.pack = folder_pack();
-        run(&r, &ask).unwrap();
-        ask.pack = ContextPack::default();
-        ask.first_turn = false;
-        ask.typed_text = Some("а".repeat(6_000));
-        for _ in 0..10 {
-            run(&r, &ask).unwrap();
-            r.hints.wait_compaction();
+    impl Live {
+        fn new(name: &str) -> Self {
+            let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+            let r = rig(name, srv.base_url());
+            r.settings
+                .patch(SettingsPatch(
+                    serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
+                ))
+                .unwrap();
+            let mut ask = request(FolderRef::Unsorted, vec![]);
+            ask.pack = folder_pack();
+            let mut price = ask.pack.instructions.clone().unwrap();
+            price.id = "price".into();
+            price.text = PRICE.into();
+            price.source = "Price.md".into();
+            price.source_ref.kind = RefKind::Doc;
+            price.source_ref.id = Ulid::new();
+            ask.pack.pinned = vec![price];
+            Self {
+                srv,
+                r,
+                ask,
+                sources: vec![],
+            }
         }
-        assert!(!r.hints.compactions().is_empty(), "nothing was compacted");
-        let text = last_request_text(&srv);
-        assert_eq!(text.matches(LIMIT).count(), 1, "the folder limit is gone");
+
+        fn model(&self, model: &str) {
+            self.r
+                .settings
+                .patch(SettingsPatch(serde_json::json!({ "llm": { "model": model } })))
+                .unwrap();
+        }
+
+        fn early(&self) {
+            let call = self.ask.call.unwrap();
+            assert!(self
+                .r
+                .hints
+                .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
+                .unwrap());
+        }
+
+        fn ask(&mut self, typed: String) {
+            self.ask.typed_text = Some(typed);
+            let mut req = self.ask.clone();
+            req.folder_allows_cloud &= self.r.hints.folder_allows_cloud(&req.folder);
+            let sources = &mut self.sources;
+            let out = self
+                .r
+                .hints
+                .generate_ex(&req, &mut |s, _| *sources = s, &mut |_| {})
+                .unwrap();
+            self.r.hints.wait_compaction();
+            self.ask.first_turn = false;
+            self.ask.images = vec![];
+            self.ask.sent_chunk_ids.extend(out.sent_chunk_ids);
+            self.ask.cite_docs = out.cite_docs;
+        }
+
+        fn long(&mut self, chars: usize) {
+            self.ask("а".repeat(chars));
+        }
+
+        fn withdraw(&mut self) {
+            self.ask.pack.pinned.clear();
+        }
+
+        fn last(&self) -> serde_json::Value {
+            early_requests(&self.srv)
+                .into_iter()
+                .rev()
+                .find(|r| r["max_tokens"] == 1024)
+                .unwrap()
+        }
+
+        fn check(&self, case: &str, price: usize) {
+            let j = self.last();
+            let messages = j["messages"].as_array().unwrap();
+            let text = j["messages"].to_string();
+            assert_eq!(text.matches(LIMIT).count(), 1, "{case}: the folder limit");
+            assert_eq!(text.matches(PRICE).count(), price, "{case}: the pinned file");
+            let size: usize = messages
+                .iter()
+                .map(|m| lowk_llm::estimate_message_tokens(&m.to_string()))
+                .sum();
+            assert!(size <= 12_576, "{case}: {size} tokens do not fit");
+        }
+
+        fn compacted(&self) -> bool {
+            !self.r.hints.compactions().is_empty()
+        }
+    }
+
+    type Case = (&'static str, fn(&mut Live) -> usize);
+
+    #[test]
+    fn every_request_holds_the_folder_context_of_now_exactly_once() {
+        let cases: [Case; 11] = [
+            ("early send", |l| {
+                l.early();
+                l.ask("q".into());
+                l.ask("q".into());
+                1
+            }),
+            ("background compaction", |l| {
+                l.early();
+                l.ask("q".into());
+                l.withdraw();
+                (0..10).for_each(|_| l.long(6_000));
+                assert!(l.compacted());
+                0
+            }),
+            ("inline compaction", |l| {
+                l.early();
+                (0..5).for_each(|_| l.long(5_000));
+                l.withdraw();
+                assert!(!l.compacted());
+                l.long(17_000);
+                assert!(l.compacted());
+                0
+            }),
+            ("restart", |l| {
+                l.long(20_000);
+                l.withdraw();
+                l.long(25_000);
+                assert_eq!(l.last()["messages"].as_array().unwrap().len(), 2, "restarted");
+                assert!(l.sources.iter().any(|s| s.kind == RefKind::Instructions));
+                0
+            }),
+            ("large instructions after compaction", |l| {
+                l.ask.pack.instructions.as_mut().unwrap().text = format!("{LIMIT}{}", "я".repeat(14_000));
+                l.early();
+                (0..4).for_each(|_| l.long(1_000));
+                l.withdraw();
+                l.long(24_000);
+                0
+            }),
+            ("model change", |l| {
+                l.ask("q".into());
+                l.withdraw();
+                l.model("google/gemini-2.5-flash");
+                l.ask("q".into());
+                0
+            }),
+            ("model change with an early send", |l| {
+                l.early();
+                l.ask("q".into());
+                l.withdraw();
+                l.model("google/gemini-2.5-flash");
+                l.ask("q".into());
+                0
+            }),
+            ("screenshot to a model that reads images", |l| {
+                l.ask("q".into());
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], lowk_types::LlmSettings::default().model);
+                assert_eq!(l.last()["messages"].as_array().unwrap().len(), 4);
+                1
+            }),
+            ("screenshot sent to another model", |l| {
+                l.model("deepseek/deepseek-v4-pro");
+                l.ask("q".into());
+                l.withdraw();
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], lowk_types::DEFAULT_VISION_MODEL);
+                l.check("screenshot", 0);
+                0
+            }),
+            ("text after a screenshot sent to another model", |l| {
+                l.model("deepseek/deepseek-v4-pro");
+                l.ask("q".into());
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                l.withdraw();
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], "deepseek/deepseek-v4-pro");
+                0
+            }),
+            ("folder switched to local-only", |l| {
+                l.r.settings
+                    .patch(SettingsPatch(serde_json::json!({
+                        "llm": { "local_base_url": l.srv.base_url(), "local_model": "qwen3" }
+                    })))
+                    .unwrap();
+                l.ask("q".into());
+                l.ask.folder_allows_cloud = false;
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], "qwen3");
+                1
+            }),
+        ];
+        for (i, (name, steps)) in cases.into_iter().enumerate() {
+            let mut live = Live::new(&format!("folder-{i}"));
+            let price = steps(&mut live);
+            live.check(name, price);
+        }
     }
 
     #[test]
-    fn the_folder_limit_survives_a_conversation_restarted_to_fit() {
-        let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
-        let r = rig("head-reset", srv.base_url());
-        r.settings
-            .patch(SettingsPatch(
-                serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
-            ))
-            .unwrap();
-        let mut ask = request(FolderRef::Unsorted, vec![]);
-        ask.pack = folder_pack();
-        ask.typed_text = Some("а".repeat(20_000));
-        run(&r, &ask).unwrap();
-        ask.pack = ContextPack::default();
-        ask.first_turn = false;
-        ask.typed_text = Some("б".repeat(25_000));
-        run(&r, &ask).unwrap();
-        let text = last_request_text(&srv);
-        assert!(!text.contains("аааа"), "the conversation was not restarted");
-        assert_eq!(text.matches(LIMIT).count(), 1, "the folder limit is gone");
+    fn edited_folder_instructions_are_sent_and_marked_as_replacing_the_old_ones() {
+        let mut l = Live::new("folder-edit");
+        let old = l.ask.pack.instructions.as_ref().unwrap().text.clone();
+        l.ask("q".into());
+        assert!(!l.last()["messages"].to_string().contains("replaces_earlier"));
+        for text in ["Отвечай <кратко> \"и\" по делу.\nБез вступлений.", old.as_str()]
+        {
+            l.ask.pack.instructions.as_mut().unwrap().text = text.into();
+            l.ask("q".into());
+            l.ask("q".into());
+            let j = l.last();
+            let users: Vec<&str> = j["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|m| m["content"].as_str().filter(|_| m["role"] == "user"))
+                .collect();
+            let latest = users.iter().rfind(|m| m.contains("<folder n=")).unwrap();
+            assert!(latest.contains(text), "{latest}");
+            assert!(latest.contains("replaces_earlier=\"yes\""), "{latest}");
+            assert!(!users.last().unwrap().contains("<folder n="), "sent once");
+        }
     }
 
     #[test]

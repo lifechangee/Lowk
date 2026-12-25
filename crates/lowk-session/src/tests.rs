@@ -1050,7 +1050,7 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     r.session.ask(brief(Some("А ARR?"))).unwrap();
     wait_llm_end(&rx);
     let q2 = spy.queries.lock().unwrap()[1].clone();
-    assert!(!q2.include_folder_context);
+    assert!(q2.include_folder_context, "the folder is asked for every time");
     assert_eq!(q2.exclude.len(), 3);
     assert!(!hints.seen.lock().unwrap()[1].first_turn);
     r.session.stop().unwrap();
