@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { commands, EVENTS, on } from '../../lib/ipc';
 import type { AboutInfo, KeyCheck, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
-import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
+import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type NavRoute, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
 
 export { CommandError };
 
@@ -27,6 +27,7 @@ export class TauriBackend implements Backend {
 
   async localeGet(): Promise<string> { return commands.localeGet(); }
   async settingsGet(): Promise<Settings> { return commands.settingsGet(); }
+  async navTake(): Promise<NavRoute | null> { return commands.navTake(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }
   async settingsPatch(patch: unknown): Promise<Settings> { return ok(await commands.settingsPatch(patch)); }
 

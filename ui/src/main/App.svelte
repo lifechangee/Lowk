@@ -9,6 +9,7 @@
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
+  import { followNav } from './nav';
   import { dnd } from './dnd.svelte';
   import NewFolderDialog from './shell/NewFolderDialog.svelte';
   import DeleteFolderDialog from './shell/DeleteFolderDialog.svelte';
@@ -30,15 +31,7 @@
 
   onMount(() => {
     attachEvents();
-    if (!api.isMock) {
-      void import('@tauri-apps/api/event').then(({ listen }) => {
-        void listen<{ kind: string; id: string; page: number | null; at_s: number | null }>('nav://source', (e) => {
-          const s = e.payload;
-          router.go(s.kind === 'doc' ? hrefs.doc(s.id, s.page) : s.kind === 'instructions' ? hrefs.folder(s.id, 'instructions') : hrefs.call(s.id, s.at_s));
-        });
-        void listen<{ page: string }>('nav://settings', (e) => router.go(hrefs.settings((e.payload.page as never) ?? 'providers')));
-      });
-    }
+    const listening = api.isMock ? Promise.resolve() : import('@tauri-apps/api/event').then(({ listen }) => Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => void followNav()))));
     void (async () => {
       locale.init(await api.localeGet().catch(() => 'en'));
       await Promise.all([prefs.load(), library.reload()]);
@@ -51,6 +44,7 @@
       void index.refresh();
       if (!prefs.value.onboarding?.done && router.route.name !== 'onboarding') router.go(hrefs.onboarding(prefs.value.onboarding?.step ?? 0));
       ready = true;
+      void listening.then(followNav);
     })();
     const stopUpdates = updates.start();
     const stopIndex = api.onIndexStatus((s) => { index.status = s; });

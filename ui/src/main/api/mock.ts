@@ -2,7 +2,7 @@ import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, Chun
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
-import { CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
+import { type NavRoute, CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
 const qp = (name: string): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
@@ -80,6 +80,12 @@ export class MockBackend implements Backend {
     for (const f of this.#folders) this.#instructions.set(folderKey(f.id), makeFolderDetail(f).instructions);
   }
 
+  #nav = qp('nav');
+  async navTake(): Promise<NavRoute | null> {
+    const page = this.#nav?.split(':')[1];
+    this.#nav = null;
+    return page ? { kind: 'settings', page } : null;
+  }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : null;

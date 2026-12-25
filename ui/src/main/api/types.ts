@@ -111,6 +111,7 @@ export type FolderDetail = { meta: FolderMeta; instructions: string };
 
 export type LibrarySnapshot = { folders: FolderMeta[]; calls: CallMeta[]; summarized: string[] };
 
+export type NavRoute = { kind: 'source'; source: SourceRef } | { kind: 'settings'; page: string };
 export type PickedFile = { name: string; path: string; size_bytes: number };
 
 export class CommandError extends Error {
@@ -187,6 +188,7 @@ export interface Backend {
   llmDetectLocal(): Promise<LocalServer[]>;
   llmKeyTest(providerId: string): Promise<KeyCheck>;
   llmModels(): Promise<string[]>;
+  navTake(): Promise<NavRoute | null>;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;
