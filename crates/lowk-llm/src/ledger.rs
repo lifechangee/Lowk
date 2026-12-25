@@ -1,5 +1,24 @@
 use serde_json::json;
 
+const ANSWER_REMOVED: &str = "[earlier answer removed: it may quote a document that was withdrawn]";
+
+fn cut(value: &mut serde_json::Value, openings: &[String]) {
+    let serde_json::Value::String(text) = value else {
+        return;
+    };
+    for open in openings {
+        let close = if open.starts_with("<folder") {
+            "</folder>\n"
+        } else {
+            "</chunk>\n"
+        };
+        while let Some(a) = text.find(open.as_str()) {
+            let Some(len) = text[a..].find(close) else { break };
+            text.replace_range(a..a + len + close.len(), "");
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionEvent {
     pub replaced: usize,
@@ -47,6 +66,24 @@ impl ChatLedger {
         Self {
             messages,
             compactions,
+        }
+    }
+
+    pub fn withdraw(&mut self, openings: &[String]) {
+        for m in self.messages.iter_mut().skip(1) {
+            let Ok(mut v) = serde_json::from_str::<serde_json::Value>(m) else {
+                continue;
+            };
+            if v["role"] == "assistant" {
+                v["content"] = ANSWER_REMOVED.into();
+            } else if let Some(parts) = v["content"].as_array_mut() {
+                for p in parts {
+                    cut(&mut p["text"], openings);
+                }
+            } else {
+                cut(&mut v["content"], openings);
+            }
+            *m = v.to_string();
         }
     }
 

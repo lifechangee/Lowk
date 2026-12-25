@@ -53,6 +53,28 @@ struct CallConv {
     call: Option<CallId>,
     model: String,
     ledger: ChatLedger,
+    sent: Vec<SourceRef>,
+}
+
+fn still_shared(vault: &Vault, s: &SourceRef, folder: &FolderRef, cloud: bool) -> bool {
+    let at = match s.kind {
+        RefKind::Instructions => vault
+            .folder_doc(&s.id)
+            .ok()
+            .filter(|d| !d.instructions().trim().is_empty())
+            .map(|_| FolderRef::User(s.id)),
+        RefKind::Doc | RefKind::Image => vault
+            .get_doc(&s.id)
+            .ok()
+            .filter(|d| !d.deleted && (!s.pinned || (d.pinned && d.folder == *folder)))
+            .map(|d| d.folder),
+        RefKind::Call => vault
+            .read_call(&s.id)
+            .ok()
+            .filter(|c| !c.meta.deleted)
+            .map(|c| c.meta.folder),
+    };
+    at.is_some_and(|at| !cloud || folder_allows_cloud(vault, &at))
 }
 
 fn summary_client(env: &Env, settings: &Settings, local_only: bool) -> Option<OpenAiClient> {
@@ -138,6 +160,34 @@ impl LlmHints {
 }
 
 impl LlmHints {
+    fn forget_withdrawn(&self, conv: &mut CallConv, folder: &FolderRef, cloud: bool) {
+        let vault = self.vault.read();
+        let Some(vault) = vault.as_ref() else { return };
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut conv.sent)
+            .into_iter()
+            .partition(|s| still_shared(vault, s, folder, cloud));
+        conv.sent = kept;
+        if gone.is_empty() {
+            return;
+        }
+        let openings: Vec<String> = gone
+            .iter()
+            .filter_map(|s| {
+                let n = s.cite?;
+                Some(if s.kind == RefKind::Instructions {
+                    format!("<folder n=\"{n}\"")
+                } else {
+                    format!("<chunk n=\"{n}\" ")
+                })
+            })
+            .collect();
+        conv.ledger.withdraw(&openings);
+        tracing::info!(
+            items = openings.len(),
+            "withdrawn material removed from the ask conversation"
+        );
+    }
+
     fn compact_in_background(&self, policy: CompactPolicy, client: Option<OpenAiClient>) {
         if self.compacting.swap(true, Ordering::SeqCst) {
             return;
@@ -222,7 +272,9 @@ impl LlmHints {
             call: Some(req.call),
             model: route.cfg.model.clone(),
             ledger: builder.new_ledger(),
+            sent: vec![],
         });
+        self.forget_withdrawn(&mut conv, &req.folder, true);
         let message = builder.transcript_message(&req.lines);
         if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None
         {
@@ -328,15 +380,18 @@ impl LlmHints {
                         call: req.call,
                         model: route.cfg.model.clone(),
                         ledger,
+                        sent: c.sent.clone(),
                     }
                 }
                 _ => CallConv {
                     call: req.call,
                     model: route.cfg.model.clone(),
                     ledger: builder.new_ledger(),
+                    sent: vec![],
                 },
             }
         };
+        self.forget_withdrawn(&mut conv, &req.folder, route.cloud);
         let edges = [prep::SEND_EDGE, prep::RETRY_EDGES[0], prep::RETRY_EDGES[1]];
         let restarted = std::cell::Cell::new(false);
         let image_ms = std::cell::Cell::new(0u64);
@@ -470,6 +525,7 @@ impl LlmHints {
         ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
+        conv.sent.extend(built.sources.iter().cloned());
         if joins {
             *self.conv.lock() = Some(conv);
             if soft {
@@ -1364,15 +1420,12 @@ mod tests {
                     serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
                 ))
                 .unwrap();
-            let mut ask = request(FolderRef::Unsorted, vec![]);
+            let (at, id) = client_folder(&r);
+            let price = add_doc(&r, &at, "price", PRICE, true);
+            let mut ask = request(at, vec![]);
             ask.pack = folder_pack();
-            let mut price = ask.pack.instructions.clone().unwrap();
-            price.id = "price".into();
-            price.text = PRICE.into();
-            price.source = "Price.md".into();
-            price.source_ref.kind = RefKind::Doc;
-            price.source_ref.id = Ulid::new();
-            ask.pack.pinned = vec![price];
+            ask.pack.instructions.as_mut().unwrap().source_ref.id = id;
+            ask.pack.pinned = vec![piece(RefKind::Doc, price, PRICE, true)];
             Self {
                 srv,
                 r,
@@ -1393,7 +1446,7 @@ mod tests {
             assert!(self
                 .r
                 .hints
-                .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
+                .presend(&early(call, self.ask.folder.clone(), lines(0, 6)), &|| true)
                 .unwrap());
         }
 
@@ -1419,6 +1472,8 @@ mod tests {
         }
 
         fn withdraw(&mut self) {
+            let pinned = self.ask.pack.pinned[0].source_ref.id;
+            self.r.vault.delete_doc(&pinned).unwrap();
             self.ask.pack.pinned.clear();
         }
 
@@ -1472,7 +1527,7 @@ mod tests {
                 (0..5).for_each(|_| l.long(5_000));
                 l.withdraw();
                 assert!(!l.compacted());
-                l.long(17_000);
+                l.long(16_000);
                 assert!(l.compacted());
                 0
             }),
@@ -1578,6 +1633,231 @@ mod tests {
             assert!(latest.contains("replaces_earlier=\"yes\""), "{latest}");
             assert!(!users.last().unwrap().contains("<folder n="), "sent once");
         }
+    }
+
+    const FOUND: &str = "НАЙДЕННЫЙ-ОТРЫВОК";
+
+    struct Filed {
+        srv: MockServer,
+        r: Rig,
+        ask: HintRequest,
+        folder: Ulid,
+        pinned: Ulid,
+        found: Ulid,
+    }
+
+    fn add_doc(r: &Rig, folder: &FolderRef, name: &str, text: &str, pin: bool) -> Ulid {
+        let src = r.dir.join(format!("{name}.txt"));
+        std::fs::write(&src, name).unwrap();
+        let id = r
+            .vault
+            .add_doc(&NewDocument {
+                folder: folder.clone(),
+                source_path: src.display().to_string(),
+                title: None,
+                pin,
+                on_duplicate: DupAction::Reject,
+            })
+            .unwrap()
+            .id;
+        r.vault.save_doc_md(&id, text).unwrap();
+        id
+    }
+
+    fn client_folder(r: &Rig) -> (FolderRef, Ulid) {
+        let at = r
+            .vault
+            .create_folder(NewFolder {
+                title: "Client".into(),
+                allow_cloud: true,
+                instructions: LIMIT.into(),
+            })
+            .unwrap()
+            .id;
+        let FolderRef::User(id) = at else {
+            panic!("a user folder")
+        };
+        (at, id)
+    }
+
+    fn piece(kind: RefKind, id: Ulid, text: &str, pinned: bool) -> ContextChunk {
+        ContextChunk {
+            id: format!("{id}:{text}"),
+            kind: ChunkKind::Doc,
+            text: text.into(),
+            source: "Source".into(),
+            heading_path: vec![],
+            page: None,
+            score: 1.0,
+            source_ref: SourceRef {
+                kind,
+                id,
+                folder: FolderRef::Unsorted,
+                title: "Source".into(),
+                at_s: None,
+                page: None,
+                heading_path: vec![],
+                chunk_id: None,
+                pinned,
+                cite: None,
+            },
+            pinned,
+            tokens: 10,
+        }
+    }
+
+    impl Filed {
+        fn new(name: &str) -> Self {
+            let srv = MockServer::start(|_, _| Reply::answer(&[PRICE, " ", FOUND, " ", LIMIT]));
+            let r = rig(name, srv.base_url());
+            let (at, folder) = client_folder(&r);
+            let pinned = add_doc(&r, &at, "price", PRICE, true);
+            let found = add_doc(&r, &at, "terms", FOUND, false);
+            let mut ask = request(at, vec![]);
+            ask.delta = lines(0, 1);
+            ask.pack = ContextPack {
+                instructions: Some(piece(RefKind::Instructions, folder, LIMIT, false)),
+                pinned: vec![piece(RefKind::Doc, pinned, PRICE, true)],
+                relevant: vec![piece(RefKind::Doc, found, FOUND, false)],
+                ..Default::default()
+            };
+            Self {
+                srv,
+                r,
+                ask,
+                folder,
+                pinned,
+                found,
+            }
+        }
+
+        fn ask(&mut self) {
+            let out = run(&self.r, &self.ask).unwrap();
+            self.ask.first_turn = false;
+            self.ask.delta = vec![];
+            self.ask.sent_chunk_ids.extend(out.sent_chunk_ids);
+            self.ask.cite_docs = out.cite_docs;
+        }
+
+        fn sent(&self) -> String {
+            early_requests(&self.srv).pop().unwrap()["messages"].to_string()
+        }
+
+        fn local_folder(&self) -> FolderRef {
+            self.r
+                .vault
+                .create_folder(NewFolder {
+                    title: "Private".into(),
+                    allow_cloud: false,
+                    instructions: String::new(),
+                })
+                .unwrap()
+                .id
+        }
+
+        fn move_to(&self, doc: Ulid, to: FolderRef) {
+            let patch = DocPatch {
+                folder: Some(to),
+                ..Default::default()
+            };
+            self.r.vault.patch_doc(&doc, &patch).unwrap();
+        }
+    }
+
+    type Withdrawal = (&'static str, &'static str, fn(&mut Filed));
+
+    fn withdrawals() -> [Withdrawal; 6] {
+        [
+            ("pinned file unpinned", PRICE, |f| {
+                let patch = DocPatch {
+                    pinned: Some(false),
+                    ..Default::default()
+                };
+                f.r.vault.patch_doc(&f.pinned, &patch).unwrap();
+                f.ask.pack.pinned.clear();
+            }),
+            ("pinned file deleted", PRICE, |f| {
+                f.r.vault.delete_doc(&f.pinned).unwrap();
+                f.ask.pack.pinned.clear();
+            }),
+            ("pinned file moved to a local-only folder", PRICE, |f| {
+                let to = f.local_folder();
+                f.move_to(f.pinned, to);
+                f.ask.pack.pinned.clear();
+            }),
+            ("found file deleted", FOUND, |f| {
+                f.r.vault.delete_doc(&f.found).unwrap();
+                f.ask.pack.relevant.clear();
+            }),
+            ("found file moved to a local-only folder", FOUND, |f| {
+                let to = f.local_folder();
+                f.move_to(f.found, to);
+                f.ask.pack.relevant.clear();
+            }),
+            ("instructions cleared", LIMIT, |f| {
+                let patch = lowk_store::FolderPatch {
+                    instructions: Some(String::new()),
+                    ..Default::default()
+                };
+                f.r.vault.update_folder(&f.folder, patch).unwrap();
+                f.ask.pack.instructions = None;
+            }),
+        ]
+    }
+
+    #[test]
+    fn what_was_withdrawn_during_the_call_is_not_sent_again() {
+        for (i, (name, gone, withdraw)) in withdrawals().into_iter().enumerate() {
+            let mut f = Filed::new(&format!("gone-{i}"));
+            f.ask();
+            f.ask();
+            assert!(f.sent().contains(gone), "{name}: was sent");
+            withdraw(&mut f);
+            f.ask();
+            let sent = f.sent();
+            assert!(!sent.contains(gone), "{name}: still sent");
+            assert!(sent.contains("реплика номер 0"), "{name}: the call is forgotten");
+            for kept in [PRICE, FOUND, LIMIT].into_iter().filter(|k| *k != gone) {
+                assert!(sent.contains(kept), "{name}: {kept} is lost");
+            }
+        }
+    }
+
+    #[test]
+    fn an_early_send_does_not_carry_what_was_withdrawn() {
+        for (i, (name, gone, withdraw)) in withdrawals().into_iter().enumerate() {
+            let mut f = Filed::new(&format!("early-gone-{i}"));
+            f.ask();
+            withdraw(&mut f);
+            let call = f.ask.call.unwrap();
+            assert!(f
+                .r
+                .hints
+                .presend(&early(call, f.ask.folder.clone(), lines(10, 6)), &|| true)
+                .unwrap());
+            assert!(!f.sent().contains(gone), "{name}: still sent");
+        }
+    }
+
+    #[test]
+    fn a_compaction_summary_does_not_keep_what_was_withdrawn() {
+        let mut f = Filed::new("gone-summary");
+        f.r.settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
+            ))
+            .unwrap();
+        for _ in 0..10 {
+            f.ask.typed_text = Some("а".repeat(6_000));
+            f.ask();
+            f.r.hints.wait_compaction();
+        }
+        assert!(!f.r.hints.compactions().is_empty(), "nothing was compacted");
+        f.r.vault.delete_doc(&f.pinned).unwrap();
+        f.ask.pack.pinned.clear();
+        f.ask.typed_text = Some("q".into());
+        f.ask();
+        assert!(!f.sent().contains(PRICE), "{}", f.sent());
     }
 
     #[test]
