@@ -164,16 +164,20 @@ export class TauriBackend implements Backend {
   }
   async docList(folder: FolderKey): Promise<Document[]> { return ok(await commands.docList(folderRef(folder))); }
   async docGet(id: string): Promise<Document | null> { try { return ok(await commands.docGet(id)); } catch { return null; } }
+  async #sized(paths: string[]): Promise<PickedFile[]> {
+    const sizes = await commands.fileSizes(paths).catch((): number[] => []);
+    return paths.map((path, i) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: sizes[i] ?? 0 }));
+  }
   async pickDocuments(): Promise<PickedFile[] | null> {
     const r = await invoke<string[] | string | null>('plugin:dialog|open', { options: { multiple: true, directory: false, filters: [{ name: 'Documents', extensions: ['pdf', 'docx', 'pptx', 'key', 'xlsx', 'csv', 'tsv', 'txt', 'md', 'png', 'jpg', 'jpeg', 'heic', 'webp', 'tif', 'tiff'] }] } });
     if (!r) return null;
-    return (Array.isArray(r) ? r : [r]).map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: 0 }));
+    return this.#sized(Array.isArray(r) ? r : [r]);
   }
   onFileDrop(cb: (files: PickedFile[]) => void): () => void {
     let off: (() => void) | undefined;
     let dead = false;
     void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === 'drop') cb(e.payload.paths.map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: 0 })));
+      if (e.payload.type === 'drop') void this.#sized(e.payload.paths).then(cb);
     })).then((u) => (dead ? u() : (off = u))).catch(() => undefined);
     return () => { dead = true; off?.(); };
   }

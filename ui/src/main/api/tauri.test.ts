@@ -18,3 +18,10 @@ describe('the key check', () => {
     expect(invoke).toHaveBeenCalledWith('llm_key_test', { providerId: 'deepseek' });
   });
 });
+
+describe('picked files', () => {
+  it('carry their real size, so a large one can be warned about', async () => {
+    answer({ 'plugin:dialog|open': () => ['/x/big.pdf'], file_sizes: () => [70_000_000] });
+    expect(await new TauriBackend().pickDocuments()).toEqual([{ path: '/x/big.pdf', name: 'big.pdf', size_bytes: 70_000_000 }]);
+  });
+});
