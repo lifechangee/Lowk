@@ -37,6 +37,7 @@ pub fn binds_set(st: State<'_, Shared>, binds: Vec<BindSpec>) -> Result<BindsSta
         .map_err(|e| AppError::new(ErrorCode::SettingsInvalid).with_detail(e.to_string()))?;
     st.settings
         .patch(SettingsPatch(serde_json::json!({ "binds": v })))?;
+    st.input.lock().retry_failed();
     crate::boot::apply_binds(&st);
     Ok(state(&st))
 }

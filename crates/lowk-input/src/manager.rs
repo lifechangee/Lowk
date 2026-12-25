@@ -35,6 +35,7 @@ struct Applied {
     live: Vec<bool>,
     permissions: PermSnapshot,
     report: BindReport,
+    retry: bool,
 }
 
 impl InputManager {
@@ -77,6 +78,16 @@ impl InputManager {
         st
     }
 
+    pub fn retry_failed(&mut self) {
+        if let Some(a) = &mut self.applied {
+            a.retry = a
+                .report
+                .entries
+                .iter()
+                .any(|e| matches!(e.status, BindStatus::Failed(_)));
+        }
+    }
+
     pub fn set_live_binds(
         &mut self,
         binds: &[BindSpec],
@@ -85,13 +96,7 @@ impl InputManager {
         let live: Vec<bool> = binds.iter().map(|b| live(b.action)).collect();
         let permissions = self.low.permissions();
         if let Some(a) = &self.applied {
-            let failed = a
-                .report
-                .entries
-                .iter()
-                .zip(&live)
-                .any(|(e, live)| *live && matches!(e.status, BindStatus::Failed(_)));
-            if a.binds == binds && a.live == live && a.permissions == permissions && !failed {
+            if a.binds == binds && a.live == live && a.permissions == permissions && !a.retry {
                 return Ok(a.report.clone());
             }
         }
@@ -101,6 +106,7 @@ impl InputManager {
             live,
             permissions,
             report: report.clone(),
+            retry: false,
         });
         Ok(report)
     }
@@ -325,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_the_same_hotkeys_tries_a_failed_one_again() {
+    fn a_failed_hotkey_is_tried_again_only_when_saved() {
         let reg = FakeRegistrar::default();
         let log = reg.log.clone();
         let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
@@ -346,7 +352,13 @@ mod tests {
         assert!(matches!(first.entries[1].status, BindStatus::Failed(_)));
         log.lock().unwrap().clear();
         m.set_binds(&binds).unwrap();
+        assert_eq!(*log.lock().unwrap(), [], "a phase change releases no held key");
+        m.retry_failed();
+        m.set_binds(&binds).unwrap();
         assert_eq!(*log.lock().unwrap(), [ActionId::ToggleOverlay]);
+        log.lock().unwrap().clear();
+        m.set_binds(&binds).unwrap();
+        assert_eq!(*log.lock().unwrap(), [], "one retry per save");
     }
 
     #[test]
