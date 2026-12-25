@@ -496,3 +496,60 @@ describe('AI-down notice', () => {
     expect(s.aiIssue).toBeNull();
   });
 });
+
+describe('typed code cannot be followed (B3)', () => {
+  const answerWithCode = () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    return s;
+  };
+  it('says so with the permission page and marks no step', () => {
+    const s = answerWithCode();
+    expect(s.codeLine).toBe(0);
+    s.setCodeLine(null);
+    const html = render(Answer, { props: { store: s, source: {} as OverlaySource } }).body;
+    expect(html).not.toMatch(/class="cl[^"]*\b(now|ok)\b/);
+    expect(html).not.toContain(ot('overlay.code.step', s.lang, { n: 1, all: 1 }));
+    expect(problems(s)).toContainEqual({ id: 'follow-off', text: ot('overlay.followOff', s.lang), settings: 'permissions' });
+    s.applyStt({ kind: 'final', stream: 'me', utt: 2, rev: 0, text: 'Считаю' } as Parameters<OverlayStore['applyStt']>[0]);
+    expect(s.said).toBe(-1);
+  });
+  it('marks no blank line as the current step', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n\nb = 2\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    const marked = () => render(Answer, { props: { store: s, source: {} as OverlaySource } }).body.match(/class="cl[^"]*\b(now|ok)\b[^"]*"/g) ?? [];
+    s.setCodeLine(null);
+    expect(marked()).toEqual([]);
+    s.setCodeLine(1);
+    expect(marked()).toHaveLength(2);
+    const html = render(Answer, { props: { store: s, source: {} as OverlaySource } }).body;
+    expect(html.match(/<button[^>]*class="cl\b/g)).toHaveLength(2);
+    expect(html.match(/<div[^>]*class="cl\b[^>]*role="presentation"|<div[^>]*role="presentation"[^>]*class="cl\b/g)).toHaveLength(1);
+  });
+  it('a click still marks the step by hand, and the notice stays', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.setCodeLine(1);
+    expect(s.codeLine).toBe(1);
+    expect(problems(s).map((p) => p.id)).toEqual(['follow-off']);
+  });
+  it('keeps the place already followed when the listener dies later', () => {
+    const s = answerWithCode();
+    s.setCodeLine(1);
+    s.setCodeLine(null);
+    expect(s.codeLine).toBe(1);
+  });
+  it('is forgotten with the answer', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b', seq: 0 });
+    expect(problems(s)).toEqual([]);
+  });
+});

@@ -134,6 +134,9 @@ if __name__=="__main__":
     tmp=tempfile.mkdtemp(); fails=0; wavs=[]
     files=sorted(glob.glob(ROOT+"/fixtures/stt/0*.m4a"))
     if quick: files=[f for f in files if os.path.basename(f)[:-4] in ("02_them_q","04_me_q","01_me_n")]
+    if not files:
+        print("not checked: no recordings in fixtures/stt", file=sys.stderr)
+        sys.exit(2)
     for f in files:
         n=os.path.basename(f)[:-4]; wav=tmp+"/"+n+".wav"
         subprocess.run(["afconvert","-f","WAVE","-d","LEI16@16000","-c","1",f,wav],check=True)

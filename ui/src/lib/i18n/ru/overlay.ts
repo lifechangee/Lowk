@@ -63,6 +63,7 @@ export const overlay = {
   'overlay.mic.live': 'Микрофон включён',
   'overlay.state.paused': 'Пауза',
   'overlay.hint.degraded': '{key} не работает: нужен доступ «Мониторинг ввода»',
+  'overlay.followOff': 'Шаги не отмечаются: не видно, что вы печатаете. Проверьте разрешения',
   'overlay.more.all': 'Весь ответ',
   'overlay.more.code': 'Весь код',
   'overlay.more.less': 'Свернуть',

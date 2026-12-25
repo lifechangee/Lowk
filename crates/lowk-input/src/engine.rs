@@ -131,6 +131,18 @@ impl Engine {
         self.lock().typist = tx;
     }
 
+    pub fn click(&self) {
+        if let Some(tx) = &self.lock().typist {
+            let _ = tx.send(Typed::Click);
+        }
+    }
+
+    pub fn lost(&self) {
+        if let Some(tx) = self.lock().typist.take() {
+            let _ = tx.send(Typed::Lost);
+        }
+    }
+
     pub fn held(&self) -> (Vec<&'static str>, u32) {
         let g = self.lock();
         (g.matcher.held_keys(), g.matcher.mouse_held())
@@ -384,13 +396,14 @@ mod tests {
             swallow: false,
             template: None,
         }]);
-        let press = |code| {
+        let press = |code: &'static str| {
             for down in [true, false] {
-                e.on_raw(Raw::Key {
+                let key = Raw::Key {
                     code,
                     down,
                     repeat: false,
-                });
+                };
+                e.on_key(key, || code.chars().last().map(|c| c.to_ascii_lowercase()));
             }
         };
         press("KeyA");
@@ -401,6 +414,17 @@ mod tests {
         e.watch_typing(None);
         press("KeyC");
         assert_eq!(typed.iter().collect::<Vec<_>>(), [Typed::Char('b')]);
+    }
+
+    #[test]
+    fn a_dead_listener_ends_the_typing_channel_with_a_notice() {
+        let (e, _rx) = engine();
+        let (tx, typed) = channel();
+        e.watch_typing(Some(tx));
+        e.lost();
+        e.lost();
+        assert_eq!(typed.try_recv(), Ok(Typed::Lost));
+        assert_eq!(typed.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
 
     #[test]

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
+import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
+import { echoMeasured, exitCode, notCheckedList, NOT_CHECKED } from './qa/verdict.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const temps = [];
+after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+function tree(files, scripts = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'lowk-checks-'));
+  temps.push(dir);
+  const put = (path) => mkdirSync(dirname(join(dir, path)), { recursive: true });
+  for (const [path, text] of Object.entries(files)) { put(path); writeFileSync(join(dir, path), text); }
+  for (const path of scripts) { put(path); copyFileSync(join(root, path), join(dir, path)); }
+  return dir;
+}
+const bash = (dir, args, env = {}) => spawnSync('bash', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: '', ...env } });
+
+const MAC = 'Lowk-1.0.0-macos-arm64.app.tar.gz';
+const WIN = 'Lowk_1.0.0_x64-setup.exe';
+const SHIPPED = { [MAC]: 'm', [`${MAC}.sig`]: 'ms', [WIN]: 'w', [`${WIN}.sig`]: 'ws' };
+const latest = (files) => {
+  const dir = tree(files);
+  return { dir, ...bash(dir, [join(root, 'tools/release/make-latest-json.sh'), dir, '1.0.0', 'v1.0.0', 'o/r']) };
+};
+
+test('latest.json lists both shipped platforms', () => {
+  const r = latest(SHIPPED);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(r.dir, 'latest.json'))).platforms), ['darwin-aarch64', 'windows-x86_64']);
+});
+
+for (const gone of Object.keys(SHIPPED)) {
+  test(`latest.json is refused without ${gone}`, () => {
+    const files = { ...SHIPPED };
+    delete files[gone];
+    assert.equal(latest(files).status, 3);
+    assert.equal(latest({ ...SHIPPED, [gone]: '' }).status, 3);
+  });
+}
+
+const STT = 'workers/lowk-stt-worker/target/release/build/x/out/build/CMakeCache.txt';
+const EMBED = 'workers/lowk-embed-worker/.build/out/CMakeCache.txt';
+const isa = (files) => bash(tree(files, ['tools/check-worker-isa.sh']), ['tools/check-worker-isa.sh']);
+const OFF = 'GGML_NATIVE:BOOL=OFF\n';
+
+test('worker ISA: passes only when both workers were measured', () => {
+  assert.equal(isa({ [STT]: OFF, [EMBED]: OFF }).status, 0);
+  assert.equal(isa({ [STT]: OFF, [EMBED]: 'GGML_NATIVE:BOOL=ON\n' }).status, 1);
+  for (const files of [{}, { [STT]: OFF }, { [STT]: OFF, [EMBED]: 'CMAKE_BUILD_TYPE:STRING=Release\n' }]) {
+    const r = isa(files);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /not checked/);
+  }
+});
+
+const guardTree = (cargo) => {
+  const dir = tree({
+    justfile: '',
+    '.github/workflows/ci.yml': '',
+    'crates/lowk-app/Cargo.toml': '',
+    'crates/lowk-app/src/lib.rs': '#[cfg(all(feature = "qa", not(debug_assertions)))]\n',
+    'crates/lowk-input/src/platform/win.rs': 'kb.flags.0 & LLKHF_INJECTED\n',
+    'bin/cargo': `#!/bin/sh\n${cargo}\n`,
+  }, ['tools/qa/check-no-qa-release.sh']);
+  chmodSync(join(dir, 'bin/cargo'), 0o755);
+  return dir;
+};
+const guard = (cargo, env) => {
+  const dir = guardTree(cargo);
+  return bash(dir, ['tools/qa/check-no-qa-release.sh'], { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...env });
+};
+
+test('qa guard: ok only when the release build refuses the qa feature', () => {
+  const refused = guard('echo "error: the qa feature is for debug QA builds only" >&2; exit 101');
+  assert.equal(refused.status, 0, refused.stdout);
+  assert.match(refused.stdout, /qa guard: ok/);
+  assert.equal(guard('exit 0').status, 1);
+  assert.equal(guard('echo "error: no such directory" >&2; exit 101').status, 1);
+  const skipped = guard('exit 0', { QA_GUARD_COMPILE: '0' });
+  assert.equal(skipped.status, 0);
+  assert.match(skipped.stdout, /not checked/);
+  assert.doesNotMatch(skipped.stdout, /qa guard: ok/);
+});
+
+test('qa channel markers exist in the qa source and are found in a binary', () => {
+  const source = readFileSync(join(root, 'crates/lowk-app/src/qa.rs'), 'utf8');
+  for (const m of QA_MARKERS) assert.ok(source.includes(m), `${m} is gone from qa.rs`);
+  assert.deepEqual(qaMarkersIn(Buffer.from(`\0\0${QA_MARKERS[0]}\0`)), [QA_MARKERS[0]]);
+  assert.deepEqual(qaMarkersIn(Buffer.from('a release binary')), []);
+});
+
+test('a skipped measurement is never a pass', () => {
+  assert.equal(exitCode([true, true]), 0);
+  assert.equal(exitCode([true, null]), NOT_CHECKED);
+  assert.equal(exitCode([null, false]), 1);
+  assert.equal(exitCode([]), NOT_CHECKED);
+  assert.equal(notCheckedList([], 2), '');
+  assert.match(notCheckedList(['echo'], 2), /^not checked:\n  - echo$/);
+  assert.match(notCheckedList([], 0), /nothing was checked/);
+  assert.equal(echoMeasured(0, 5, true), null);
+  assert.equal(echoMeasured(0, 5, false), false);
+  assert.equal(echoMeasured(2, 5, false), true);
+});
+
+const W = 100, H = 80, FRAME = { x: 20, y: 20, w: 60, h: 40 };
+const TEXT = [{ text: 'answer', x: 10, y: 10, w: 30, h: 12, wanted: true }];
+function image(backdrop, withText) {
+  const px = new Uint8Array(W * H).fill(backdrop);
+  if (withText) for (let y = 30; y < 42; y++) for (let x = 30; x < 60; x += 2) px[y * W + x] = 230;
+  return { px, w: W, h: H };
+}
+const over = (shot, texts = TEXT) => fullScreenProblem(shot, FRAME, 60, texts, FRAME.x, FRAME.y);
+
+test('full screen: the overlay must be seen over the full-screen app', () => {
+  assert.equal(over(image(60, true)), null);
+  assert.match(over(image(60, false)), /overlay is not on screen/);
+  assert.match(over(image(200, true)), /full-screen app is not what is on screen/);
+  assert.match(over(image(60, true), []), /overlay is not on screen/);
+});
+
+test('full screen: judged only when the system reports it, and only on page content', () => {
+  const space = { fullscreen: true, x: 0, y: 0, w: 1500, h: 1000 };
+  const frame = { x: 200, y: 600, w: 600, h: 300 };
+  assert.deepEqual(fullScreenPlace(space, frame), { region: { x: 140, y: 540, w: 720, h: 420 } });
+  assert.match(fullScreenPlace(null, frame).unchecked, /did not report/);
+  assert.match(fullScreenPlace({ ...space, fullscreen: false }, frame).unchecked, /not in a full-screen Space/);
+  assert.match(fullScreenPlace(space, { ...frame, y: 40 }).unchecked, /page area/);
+  assert.match(fullScreenPlace({ ...space, x: 1920 }, frame).unchecked, /page area/);
+});
+
+test('film: header text alone and an unchanged picture do not pass', () => {
+  const header = [{ ...TEXT[0], wanted: false }];
+  assert.match(drawnProblem(image(60, true), header, 20, 20), /expected text is not in/);
+  assert.equal(drawnProblem(image(60, true), TEXT, 20, 20), null);
+  assert.ok(changedPixels(image(60, true).px, image(60, true).px) < MIN_CHANGED);
+  assert.ok(changedPixels(image(60, false).px, image(200, false).px) >= MIN_CHANGED);
+});
+
+const PUBKEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdENjYxOTcxQjUwQ0E1QzcKUldUSHBReTFjUmxtZlZzNjVVdVFsRlFoYzM3RXlFdUpJMWZVNkZZQktNSXAzVmxNOW5nWlhWRlEK';
+const OTHER_PUBKEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY1MjNERkFBMkZEN0JCRUYKUldUdnU5Y3ZxdDhqOWQ2YlVFc2JIRjNNbXQ4Sm1SQXpmNTU1WHRFRm9kK2NMb3VQaktKM2diQXoK';
+const SIGNATURE = 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSHBReTFjUmxtZlg4SXdoeHZuQ3pqM2NER0dPQVBHWWZicXVscDQzSnRIRmtsRVF0SFllai9qN09mMFhrdlcyaGpYT1lUdjlwY1c1bXBQNGxweEthZ1U0QnlWT0xtcXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTM5OTIxCWZpbGU6YXBwLXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4zCjY4aFRPSmVtSUd3cFlINU91QUV2SlhpL2FBbEt6U2ZvY1QzSGpLNUZxc2RhbE91TmtjTWFlTmtyclBGU25iajE2OUFyeURIeiszUnhGSEprYkxWeUJnPT0K';
+const signature = (content, pubkey, version) => {
+  const dir = tree({ 'app-setup.exe': content, 'app-setup.exe.sig': SIGNATURE });
+  return spawnSync('node', [join(root, 'tools/release/check-signature.mjs'), join(dir, 'app-setup.exe'), pubkey, version], { encoding: 'utf8' }).status;
+};
+
+test('updater signature: the key, the file and the version must all match', () => {
+  assert.equal(signature('installer\n', PUBKEY, '0.1.3'), 0);
+  assert.equal(signature('installer\nx', PUBKEY, '0.1.3'), 1);
+  assert.equal(signature('installer\n', OTHER_PUBKEY, '0.1.3'), 1);
+  assert.equal(signature('installer\n', PUBKEY, '0.1.4'), 1);
+});

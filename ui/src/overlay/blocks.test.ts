@@ -25,7 +25,7 @@ describe('blocks', () => {
   it('keeps indents, numbers only lines with text and survives an unfinished fence', () => {
     const b = answerBlocks('Скажу так.\n```py\ndef f():\n\n    return 1\n```\nДальше\n```\nx = 2', all, true);
     expect(b.map((x) => x.kind)).toEqual(['text', 'code', 'text', 'code']);
-    expect(b[1]).toEqual({ kind: 'code', lines: [{ n: 0, text: 'def f():' }, { n: -1, text: '' }, { n: 1, text: '    return 1' }] });
+    expect(b[1]).toEqual({ kind: 'code', lines: [{ n: 0, text: 'def f():' }, { text: '' }, { n: 1, text: '    return 1' }] });
     expect(b[3]).toEqual({ kind: 'code', lines: [{ n: 2, text: 'x = 2' }] });
   });
   it('shows headings as bold and finds inline code', () => {

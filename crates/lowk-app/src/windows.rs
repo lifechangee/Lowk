@@ -176,6 +176,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 if let Ok(s) = st.stealth() {
                     s.controller.hide();
                 }
+                crate::visibility::sync_follow(&st);
             }
         }
         WindowEvent::CloseRequested { api, .. } if label == AREA => {
@@ -211,6 +212,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             }
         }
         _ => {}
+    }
+    if label == MAIN && matches!(event, WindowEvent::Focused(_) | WindowEvent::Destroyed) {
+        if let Some(st) = app.try_state::<Shared>() {
+            crate::visibility::sync_follow(&st);
+        }
     }
     forward_to_stealth(app, label, event);
 }
