@@ -406,11 +406,17 @@ impl PillCtl {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || {
             let f = b.frame();
-            if let Some(d) = b.display_frames().first().copied() {
-                let (x, y) = match lookup(&d) {
-                    Some(p) => crate::magnet::clamp_origin(p, (f.w, f.h), (p.0, p.1), &[d]),
-                    None => pill_origin(edge, (f.w, f.h), d),
-                };
+            let displays = b.display_frames();
+            let here = crate::magnet::display_for((f.x + f.w / 2.0, f.y + f.h / 2.0), &displays);
+            let saved = here
+                .iter()
+                .chain(&displays)
+                .find_map(|d| lookup(d).map(|p| (p, *d)));
+            let at = match saved {
+                Some((p, d)) => Some(crate::magnet::clamp_origin(p, (f.w, f.h), p, &[d])),
+                None => here.map(|d| pill_origin(edge, (f.w, f.h), d)),
+            };
+            if let Some((x, y)) = at {
                 b.set_origin(x, y);
             }
         });
@@ -873,6 +879,24 @@ mod tests {
         p.move_hold(Phase::Up, Arc::new(FixedCursor(0.0, 0.0)));
         assert_eq!(fb.0.lock().origin, (493.0, 390.0));
         assert!(fb.0.lock().excluded && fb.0.lock().visible);
+    }
+
+    #[test]
+    fn the_pill_comes_back_on_the_display_it_was_on() {
+        let (p, fb) = pill_setup();
+        let screen = |x| Rect {
+            x,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        fb.0.lock().displays = vec![screen(0.0), screen(1000.0)];
+        let second = |d: &Rect| (d.x > 0.0).then_some((1300.0, 200.0));
+        p.show_with(PillEdge::Right, second).unwrap();
+        assert_eq!(fb.0.lock().origin, (1300.0, 200.0), "saved on the second display");
+        p.hide();
+        p.show(PillEdge::Right).unwrap();
+        assert_eq!(fb.0.lock().origin, (1978.0, 356.0), "nothing saved: it stays");
     }
 
     #[test]

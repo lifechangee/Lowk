@@ -331,9 +331,22 @@ pub fn remember_pill_position(st: &Arc<AppState>) {
         return;
     };
     let key = magnet::display_key(&d);
-    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
-        "overlay": { "pill_positions": { key: { "x": f.x, "y": f.y } } }
-    })));
+    let saved = st.settings.get().overlay.pill_positions;
+    let _ = st
+        .settings
+        .patch(only_pill_position(saved.keys(), key, (f.x, f.y)));
+}
+
+fn only_pill_position<'a>(
+    others: impl Iterator<Item = &'a String>,
+    key: String,
+    (x, y): (f64, f64),
+) -> SettingsPatch {
+    let mut positions: serde_json::Map<_, _> = others
+        .map(|other| (other.clone(), serde_json::Value::Null))
+        .collect();
+    positions.insert(key, serde_json::json!({ "x": x, "y": y }));
+    SettingsPatch(serde_json::json!({ "overlay": { "pill_positions": positions } }))
 }
 
 impl AppState {
@@ -435,4 +448,19 @@ impl AppState {
 #[specta::specta]
 pub fn overlay_tone(st: State<'_, Shared>) -> Result<Tone> {
     Ok(st.stealth()?.current_tone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_pill_position_is_remembered() {
+        let mut s = Settings::default();
+        for (key, at) in [("first", (1.0, 2.0)), ("second", (3.0, 4.0))] {
+            let patch = only_pill_position(s.overlay.pill_positions.keys(), key.into(), at);
+            s = s.apply_patch(&patch).unwrap();
+            assert_eq!(s.overlay.pill_positions.keys().collect::<Vec<_>>(), [key]);
+        }
+    }
 }

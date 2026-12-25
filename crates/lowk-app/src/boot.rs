@@ -467,7 +467,7 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
     crate::indicator::refresh(st);
     if old.overlay.pill_edge != new.overlay.pill_edge && !new.overlay.pill_positions.is_empty() {
         let _ = st.settings.patch(SettingsPatch(
-            serde_json::json!({ "overlay": { "pill_positions": {} } }),
+            serde_json::json!({ "overlay": { "pill_positions": null } }),
         ));
     }
     if old.overlay.visibility != new.overlay.visibility || old.overlay.pill_edge != new.overlay.pill_edge {
