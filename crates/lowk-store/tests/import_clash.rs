@@ -97,3 +97,59 @@ fn importing_the_same_vault_again_adds_nothing() {
     target.import_vault(source.root()).unwrap();
     assert_eq!(target.import_vault(source.root()).unwrap().files_copied, 0);
 }
+
+fn put(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_clashing_import_changes_nothing_but_what_must_point_elsewhere() {
+    let id = "01J00000000000000000000001";
+    let call = |who: &str| {
+        [
+            format!("---\r\ntype: call\r\nid: {id}\r\n---\r\n{who} ").into_bytes(),
+            b"\xff\xfe\r\nplain\r\n".to_vec(),
+        ]
+        .concat()
+    };
+    let doc = |who: &str| {
+        format!("---\r\ntype: doc\r\nid: 01J00000000000000000000002\r\nsource: n.txt\r\n---\r\n{who}\r\n![[n.assets/p.png]]\r\n")
+    };
+    let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (root, who) in [(&source, "theirs"), (&target, "mine")] {
+        put(&root.path().join("Unsorted/Calls/c.md"), &call(who));
+        put(&root.path().join("Unsorted/Docs/n.md"), doc(who).as_bytes());
+        put(&root.path().join("Unsorted/Docs/n.txt"), who.as_bytes());
+        put(&root.path().join("Unsorted/Docs/n.assets/p.png"), who.as_bytes());
+    }
+    let v = Vault::open(target.path()).unwrap();
+    v.import_vault(source.path()).unwrap();
+
+    let copy = fs::read(target.path().join("Unsorted/Calls/c (2).md")).unwrap();
+    let new_id = v
+        .calls_in(&FolderRef::Unsorted)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id.to_string())
+        .find(|c| c != id);
+    let marker = format!("id: {}", new_id.as_deref().unwrap_or(id));
+    let at = copy
+        .windows(marker.len())
+        .position(|w| w == marker.as_bytes())
+        .expect("new id line");
+    let mut expected = call("theirs");
+    expected[at..at + marker.len()].copy_from_slice(marker.as_bytes());
+    assert_eq!(copy, expected);
+    assert_ne!(marker, format!("id: {id}"));
+
+    let text = fs::read_to_string(target.path().join("Unsorted/Docs/n (2).md")).unwrap();
+    let new_doc_id = text.split("id: ").nth(1).unwrap().split("\r\n").next().unwrap();
+    assert_eq!(
+        text,
+        doc("theirs")
+            .replace("01J00000000000000000000002", new_doc_id)
+            .replace("source: n.txt", "source: n (2).txt")
+            .replace("![[n.assets/", "![[n (2).assets/")
+    );
+}

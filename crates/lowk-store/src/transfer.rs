@@ -41,16 +41,22 @@ fn md_id(text: &str) -> Option<Ulid> {
     f?.get("id").map(fm::scalar)?.parse().ok()
 }
 
-fn with_new_id(text: &str, id: &Ulid) -> String {
-    let norm = fm::normalize_eol(text);
-    let (f, body) = fm::split(&norm);
-    match f {
-        Some(mut f) => {
-            f.set_ordered("id", id.to_string(), &["lowk", "type", "id"]);
-            format!("{}{}", f.render(), body)
+fn set_line(bytes: &[u8], key: &str, value: &str) -> Vec<u8> {
+    let prefix = format!("{key}:");
+    let mut out = Vec::with_capacity(bytes.len() + value.len());
+    let mut done = false;
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        if done || !line.starts_with(prefix.as_bytes()) {
+            out.extend_from_slice(line);
+            continue;
         }
-        None => norm,
+        done = true;
+        let text = line.strip_suffix(b"\n").unwrap_or(line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        out.extend_from_slice(format!("{prefix} {value}").as_bytes());
+        out.extend_from_slice(&line[text.len()..]);
     }
+    out
 }
 
 type Renamed = HashMap<PathBuf, (PathBuf, Option<Vec<u8>>)>;
@@ -68,12 +74,13 @@ fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result
         if in_assets || rel.extension().is_none_or(|e| e != "md") || rel == Path::new(FOLDER_FILE) {
             continue;
         }
-        let text = fm::normalize_eol(&String::from_utf8_lossy(&fs::read(from.join(rel))?));
+        let bytes = fs::read(from.join(rel))?;
+        let text = fm::normalize_eol(&String::from_utf8_lossy(&bytes));
         let source = fm::split(&text)
             .0
             .and_then(|f| f.get("source").map(fm::scalar))
             .filter(|s| !s.is_empty());
-        heads.push((rel, text, source));
+        heads.push((rel, bytes, source));
     }
     heads.sort_by_key(|(_, _, source)| source.is_none());
 
@@ -84,7 +91,7 @@ fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result
     };
     let mut out = Renamed::new();
     let mut claimed: HashSet<&PathBuf> = HashSet::new();
-    for (md, text, source) in heads {
+    for (md, bytes, source) in heads {
         let dir = md.parent().unwrap_or(Path::new(""));
         let stem = md.file_stem().unwrap_or_default().to_string_lossy();
         let assets = dir.join(format!("{stem}.assets"));
@@ -130,22 +137,22 @@ fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result
                     && members.iter().all(|r| !to.join(renamed(new, r)).exists())
             })
             .expect("unbounded range");
-        let mut patched = text.replace(&format!("![[{stem}.assets/"), &format!("![[{new}.assets/"));
+        let link = format!("![[{stem}.assets/");
+        let mut patched = match std::str::from_utf8(&bytes) {
+            Ok(text) if text.contains(&link) => {
+                text.replace(&link, &format!("![[{new}.assets/")).into_bytes()
+            }
+            _ => bytes,
+        };
         for r in &members {
             let dst = renamed(&new, r);
             if source.as_ref().is_some_and(|s| dir.join(s) == **r) {
-                if let (Some(mut front), body) = fm::split(&patched) {
-                    let name = dst.file_name().unwrap_or_default().to_string_lossy();
-                    front.set_ordered("source", fm::quote(&name), &[]);
-                    patched = format!("{}{}", front.render(), body);
-                }
+                let name = dst.file_name().unwrap_or_default().to_string_lossy();
+                patched = set_line(&patched, "source", &fm::quote(&name));
             }
             out.insert((*r).clone(), (dst, None));
         }
-        out.insert(
-            md.clone(),
-            (dir.join(format!("{new}.md")), Some(patched.into_bytes())),
-        );
+        out.insert(md.clone(), (dir.join(format!("{new}.md")), Some(patched)));
     }
     Ok(out)
 }
@@ -228,7 +235,7 @@ impl Vault {
                         }
                         if ids.contains(&id) {
                             let nid = Ulid::new();
-                            out = with_new_id(&text, &nid).into_bytes();
+                            out = set_line(&bytes, "id", &nid.to_string());
                             ids.insert(nid);
                             rep.ids_reassigned += 1;
                         } else {
