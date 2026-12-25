@@ -654,3 +654,20 @@ fn the_whole_stop_has_one_deadline() {
     assert!(rig.stop(ms(4500)), "stop has more than one wait");
     assert!(rig.stats.dropped_frames.load(Ordering::Relaxed) > 0);
 }
+
+#[test]
+fn a_bare_close_in_mid_call_does_not_confirm_the_audio() {
+    let (url, samples, _) = lossy(|ws| {
+        read_audio(ws, 16_000);
+        let _ = ws.close(None);
+        while ws.read().is_ok() {}
+    });
+    let mut rig = start(link(Vendor::Deepgram, url));
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the audio on a new connection", || {
+        samples.load(Ordering::SeqCst) >= 16_000
+    });
+    assert!(rig.stop(ms(10_000)));
+}

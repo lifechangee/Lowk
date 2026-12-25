@@ -655,7 +655,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                     stats.note_event(&ev);
                     sink.emit(ev);
                 }
-                if conn.complete() {
+                if conn.parser.finished {
                     feed.queue.unconfirmed.clear();
                 }
                 feed.queue.requeue(link.gap_samples, &stats);
