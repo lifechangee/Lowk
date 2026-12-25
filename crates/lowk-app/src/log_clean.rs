@@ -235,6 +235,8 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
+    type Message = (String, Vec<String>);
+
     fn literal(chars: &[char], mut i: usize) -> (String, usize) {
         let mut text = String::new();
         i += 1;
@@ -254,7 +256,7 @@ mod tests {
         (text, i + 1)
     }
 
-    fn message_of(chars: &[char], mut i: usize) -> Option<(String, Vec<String>)> {
+    fn message_of(chars: &[char], mut i: usize) -> Option<Message> {
         let mut depth = 1;
         let mut at_start = true;
         let mut start = i;
@@ -301,7 +303,7 @@ mod tests {
         name.trim().trim_start_matches(['?', '%']).to_string()
     }
 
-    fn calls(source: &str) -> Vec<(usize, Option<(String, Vec<String>)>)> {
+    fn calls(source: &str) -> Vec<(usize, Option<Message>)> {
         let open = Regex::new(r"\b(?:tracing|log)::(?:trace|debug|info|warn|error|event)!\s*[(\[{]").unwrap();
         open.find_iter(source)
             .map(|m| {
