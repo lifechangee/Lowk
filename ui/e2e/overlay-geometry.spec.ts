@@ -89,3 +89,35 @@ test('a header drag ends when the button is no longer held, even if its release 
   expect(calls.filter((c) => c === 'end')).toHaveLength(1);
   expect(calls.at(-1)).toBe('end');
 });
+
+test('pressing the resize edge does not jump to a height from before the press', async ({ page }) => {
+  await open(page, 'scenario=assist');
+  await layout(page, { height: 500, revision: 100 });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    s.panel = 300;
+  });
+  await page.waitForTimeout(400);
+  const shown = await page.locator('.ov').evaluate((e: HTMLElement) => e.offsetHeight);
+  const rz = (await page.getByTestId('ov-resize').boundingBox())!;
+  await page.mouse.move(rz.x + rz.width / 2, rz.y + rz.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  expect(await page.locator('.ov').evaluate((e: HTMLElement) => e.offsetHeight)).toBe(shown);
+  await page.mouse.up();
+});
+
+test('a dragged pill gets its last position once, and stops following after the release', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 700 });
+  await page.goto('/overlay.html?view=pill&still=1&bare=1&bg=dark&lang=ru');
+  const b = (await page.locator('.pill').boundingBox())!;
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y);
+  await page.mouse.up();
+  await page.mouse.move(x + 5, y);
+  await page.mouse.move(x + 25, y);
+  expect(await page.evaluate(() => Reflect.get(window, '__ovDrag'))).toEqual(['start', 'to', 'to', 'end']);
+});

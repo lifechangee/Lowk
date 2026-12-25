@@ -67,3 +67,17 @@ for (const [name, dark, painted] of [
     expect(graded > 0).toBe(painted);
   });
 }
+
+test('gradient text is taken off when the backdrop becomes one tone', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 384 });
+  const cells = Array.from({ length: 96 }, (_, i) => (i % 12 < 6 ? DARK : LIGHT));
+  await page.addInitScript((sw) => Object.assign(window, { __swatch: sw }), { tone: { ...LIGHT, grid: { cols: 12, rows: 8, cells } }, color: '#888' });
+  await page.goto('/overlay.html?still=1&expose=1&bg=swatch&t=60&lang=ru&bare=1');
+  const graded = page.locator('.ov [data-grad]');
+  await expect.poll(() => graded.count()).toBeGreaterThan(0);
+  await page.evaluate((light) => {
+    const s = Reflect.get(window, '__ovStore') as { applyTone: (t: object) => void };
+    s.applyTone({ ...light, grid: { cols: 12, rows: 8, cells: Array.from({ length: 96 }, () => light) } });
+  }, LIGHT);
+  await expect(graded).toHaveCount(0);
+});

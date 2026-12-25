@@ -228,6 +228,15 @@ export class MockSource implements OverlaySource {
   dragEnd(): void {
     this.#drag('end');
   }
+  pillDragStart(): void {
+    this.#drag('start');
+  }
+  pillDragTo(): void {
+    this.#drag('to');
+  }
+  pillDragEnd(): void {
+    this.#drag('end');
+  }
   #drag(call: string) {
     ((window as Window & { __ovDrag?: string[] }).__ovDrag ??= []).push(call);
   }
