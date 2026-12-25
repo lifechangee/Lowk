@@ -66,7 +66,7 @@ pub fn overlay_code_follow(st: State<'_, Shared>, lines: Vec<String>) -> Result<
 #[tauri::command(async)]
 #[specta::specta]
 pub fn overlay_code_at(st: State<'_, Shared>, line: u32) -> Result<()> {
-    if let Some(f) = st.code.lock().as_mut() {
+    if let Some(f) = st.code.lock().follower() {
         f.jump_to(line as usize);
         st.emitter
             .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(f.line()));
@@ -107,30 +107,6 @@ async fn tokio_sleep(ms: u64) {
 #[specta::specta]
 pub fn overlay_set_mode(st: State<'_, Shared>, mode: OverlayMode) -> Result<()> {
     st.stealth()?.controller.set_mode(mode)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_show(st: State<'_, Shared>) -> Result<()> {
-    if !crate::visibility::toggle_allowed(st.session.state().phase) {
-        tracing::debug!("overlay_show ignored outside a call");
-        return Ok(());
-    }
-    st.overlay_user_hidden
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    st.stealth()?.controller.show()?;
-    crate::visibility::sync_binds(&st);
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_hide(st: State<'_, Shared>) -> Result<()> {
-    st.overlay_user_hidden
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    st.stealth()?.controller.hide();
-    crate::visibility::sync_binds(&st);
-    Ok(())
 }
 
 #[tauri::command(async)]

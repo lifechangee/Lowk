@@ -394,6 +394,15 @@ fn retrieve_pack_instructions_pinned_docs_previous_calls() {
         .iter()
         .all(|c| c.id != prev.id));
     assert!(ix.retrieve(&q1).unwrap().iter().any(|c| c.id == prev.id));
+    let mut q4 = q1.clone();
+    q4.exclude = vec![p.pinned[0].id.clone()];
+    let again = ix.retrieve_pack(&q4).unwrap();
+    assert_eq!(
+        again.pinned.len(),
+        1,
+        "a pinned chunk sent before is still asked for"
+    );
+    assert!(again.relevant.iter().all(|c| c.id != p.pinned[0].id));
 }
 
 #[test]

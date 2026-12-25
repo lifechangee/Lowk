@@ -8,6 +8,12 @@ pub fn settings_get(st: State<'_, Shared>) -> Settings {
     st.settings.get()
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn template_defaults() -> Vec<Template> {
+    default_templates()
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn settings_patch(st: State<'_, Shared>, patch: SettingsPatch) -> Result<Settings> {

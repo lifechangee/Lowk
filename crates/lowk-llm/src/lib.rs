@@ -12,7 +12,9 @@ mod summary;
 mod timing;
 
 pub use client::{ChatClient, FakeLlm, OpenAiClient, StreamOutcome};
-pub use compact::{compact_ledger, estimate_tokens, CompactNeed, CompactPlan, CompactPolicy};
+pub use compact::{
+    compact_ledger, estimate_message_tokens, estimate_tokens, CompactNeed, CompactPlan, CompactPolicy,
+};
 pub use config::{ChatOptions, LlmConfig, ProviderKind, FALLBACK_MODEL};
 pub use ledger::{ChatLedger, CompactionEvent};
 pub use local::{

@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { qaMarkersIn } from './qa-channel.mjs';
+import { exitCode, notCheckedList } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -74,7 +76,8 @@ const worker = join(APP, 'Contents/MacOS/lowk-stt-worker');
 check(existsSync(worker) && run('/usr/bin/codesign', ['--verify', worker]).status === 0, 'STT worker is inside the bundle and signed');
 const exe = join(APP, 'Contents/MacOS/lowk');
 const bin = readFileSync(exe);
-check(!bin.includes('X-Lowk-Qa-Token'), 'no QA control channel in the shipped binary');
+const qaFound = qaMarkersIn(bin);
+check(qaFound.length === 0, 'no QA control channel in the shipped binary', qaFound.join(', '));
 check(bin.includes('EchoCanceller3') || bin.includes('echo_canceller3'), 'S4: WebRTC AEC3 is linked into the bundle');
 
 const embedWorker = join(APP, 'Contents/MacOS/lowk-embed-worker');
@@ -128,7 +131,7 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
   }
 }
 
-if (has('--no-run')) { summary(); restore(); process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0); }
+if (has('--no-run')) { summary(); restore(); process.exit(status()); }
 
 const work = mkdtempSync(join(tmpdir(), 'lowk-bundle-qa-'));
 const home = join(work, 'home');
@@ -250,6 +253,7 @@ if (has('--silent')) {
 
 {
   const pids = run('pgrep', ['-f', EXE_RE]).stdout.trim().split('\n').filter(Boolean);
+  check(pids.length > 0, 'the bundle is still running when the SIGTERM check starts');
   if (pids.length) {
     run('kill', ['-TERM', pids[0]]);
     await sleep(3500);
@@ -263,11 +267,17 @@ run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices
 rmSync(work, { recursive: true, force: true });
 summary();
 restore();
-process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0);
+process.exit(status());
+
+function status() {
+  const oks = results.filter((r) => r.verdict !== 'INFO').map((r) => (r.verdict === 'PASS' ? true : r.verdict === 'FAIL' ? false : null));
+  return exitCode(oks);
+}
 
 function summary() {
   const n = (v) => results.filter((r) => r.verdict === v).length;
-  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant (not counted as passes)`);
-  const g = results.filter((r) => r.verdict === 'NEEDS-GRANT');
-  if (g.length) console.log('needs grant:\n' + g.map((r) => `  - ${r.name}`).join('\n'));
+  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant, ${n('SKIP')} skipped`);
+  const unchecked = results.filter((r) => r.verdict === 'NEEDS-GRANT' || r.verdict === 'SKIP');
+  const list = notCheckedList(unchecked.map((r) => r.name), results.length);
+  if (list) console.log(list);
 }

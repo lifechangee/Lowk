@@ -7,6 +7,7 @@
   import { appErrorText, errText } from '../errors';
   import { tm } from '../i18n';
   import { keyStorageHint, keyStoredText } from '../os';
+  import { ui } from '../state.svelte';
 
   let { provider, title, placeholder, note }: { provider: SecretProvider; title: string; placeholder: string; note?: string } = $props();
 
@@ -33,7 +34,9 @@
     busy = false;
     msg = r.ok ? { ok: true, text: r.balance ? tm('m.keyWorksBalance', { amount: r.balance }) : tm('onboarding.apiKey.ok') } : { ok: false, text: r.error ? appErrorText(r.error) : tm('m.keyNotWorking') };
   }
-  async function remove() { await api.secretDelete(provider); present = false; msg = null; }
+  async function remove() {
+    try { await api.secretDelete(provider); present = false; msg = null; } catch (e) { ui.notify(errText(e)); }
+  }
 </script>
 
 <div class="card">

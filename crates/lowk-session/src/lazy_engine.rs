@@ -8,6 +8,7 @@ enum State {
     Idle,
     Armed(SttConfig, Arc<dyn SttSink>),
     Open(Box<dyn SttEngine>),
+    Stopped(Box<dyn SttEngine>),
     Failed,
 }
 
@@ -72,7 +73,15 @@ impl SttEngine for LazyEngine {
     }
     fn stop(&mut self) -> Result<()> {
         match std::mem::replace(&mut self.state, State::Idle) {
-            State::Open(mut e) => e.stop(),
+            State::Open(mut e) => {
+                let stopped = e.stop();
+                self.state = State::Stopped(e);
+                stopped
+            }
+            State::Stopped(e) => {
+                self.state = State::Stopped(e);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -96,8 +105,100 @@ impl SttEngine for LazyEngine {
 impl LazyEngine {
     fn open_engine(&self) -> Option<&dyn SttEngine> {
         match &self.state {
-            State::Open(e) => Some(e.as_ref()),
+            State::Open(e) | State::Stopped(e) => Some(e.as_ref()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Calls {
+        pushes: AtomicUsize,
+        stops: AtomicUsize,
+    }
+
+    struct Fake(Arc<Calls>);
+
+    impl SttEngine for Fake {
+        fn descriptor(&self) -> &EngineDescriptor {
+            unreachable!()
+        }
+        fn start(&mut self, _: &SttConfig, _: Arc<dyn SttSink>) -> Result<()> {
+            Ok(())
+        }
+        fn push(&mut self, _: &Frame16k) -> Result<()> {
+            self.0.pushes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<()> {
+            self.0.stops.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn backlog_ms(&self) -> u32 {
+            0
+        }
+        fn stats(&self) -> Option<StreamDiag> {
+            Some(StreamDiag {
+                stream: Stream::Me,
+                emit_lag: Percentiles::default(),
+                final_lag: Percentiles::default(),
+                backlog_ms: 0,
+                restarts: 0,
+                dropped_frames: 7,
+            })
+        }
+    }
+
+    struct Quiet;
+
+    impl SttSink for Quiet {
+        fn emit(&self, _: SttEvent) {}
+        fn error(&self, _: SttError) {}
+    }
+
+    #[test]
+    fn a_stopped_engine_keeps_its_stats_and_takes_nothing_more() {
+        let calls = Arc::new(Calls::default());
+        let made = calls.clone();
+        let desc = EngineDescriptor {
+            id: "fake".into(),
+            name: "fake".into(),
+            kind: EngineKind::Cloud,
+            languages: vec![],
+            streaming: StreamingMode::Native,
+            size_mb: 0,
+            license: String::new(),
+        };
+        let mut lazy = LazyEngine::new(
+            desc,
+            Stream::Me,
+            Box::new(move || Ok(Box::new(Fake(made.clone())) as Box<dyn SttEngine>)),
+        );
+        let config = SttConfig {
+            stream: Stream::Me,
+            langs: vec![],
+            vocab_hints: vec![],
+        };
+        lazy.start(&config, Arc::new(Quiet)).unwrap();
+        let frame = Frame16k {
+            stream: Stream::Me,
+            t_mono_ns: 0,
+            pcm: vec![0.0; 160],
+        };
+        lazy.push(&frame).unwrap();
+        lazy.stop().unwrap();
+        lazy.stop().unwrap();
+        lazy.push(&frame).unwrap();
+        assert_eq!(lazy.stats().map(|s| s.dropped_frames), Some(7));
+        assert_eq!(calls.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.pushes.load(Ordering::SeqCst), 1);
     }
 }

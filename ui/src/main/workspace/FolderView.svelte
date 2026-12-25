@@ -38,7 +38,7 @@
   });
 
   async function restore(id: string) { try { await api.callRestore(id); await library.reload(); ui.notify(tm('m.restored')); } catch (e) { ui.notify(errText(e)); } }
-  async function emptyTrash() { await api.trashEmpty(); await library.reload(); confirmEmpty = false; }
+  async function emptyTrash() { await library.emptyTrash(); confirmEmpty = false; }
   const micOptions: Array<{ value: MicPreset; label: string }> = $derived([
     { value: 'inherit', label: tm('m.folderMic.inherit') },
     { value: 'on', label: tm('m.folderMic.on') },

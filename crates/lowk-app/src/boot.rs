@@ -45,6 +45,7 @@ impl EventSink for PhaseWatcher {
                 }
             }
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
+            let started = prev == SessionPhase::Idle && s.phase != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
                 if s.phase == SessionPhase::Stopping {
@@ -52,6 +53,9 @@ impl EventSink for PhaseWatcher {
                         waited_ms = queued.elapsed().as_millis() as u64,
                         "call stop: UI driver picked up Stopping"
                     );
+                }
+                if started {
+                    visibility::call_started(&st2);
                 }
                 visibility::apply(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
@@ -65,6 +69,20 @@ impl EventSink for PhaseWatcher {
                     visibility::session_ended(&st2);
                 }
             });
+        }
+    }
+}
+
+struct StealthWatcher(Weak<AppState>, Arc<UiEmitter>);
+impl EventSink for StealthWatcher {
+    fn emit(&self, ev: AppEvent) {
+        let changes_screen = matches!(
+            ev,
+            AppEvent::Overlay(OverlayEvent::Mode(_)) | AppEvent::Stealth(_)
+        );
+        self.1.emit(ev);
+        if let Some(st) = self.0.upgrade().filter(|_| changes_screen) {
+            visibility::sync_follow(&st);
         }
     }
 }
@@ -200,7 +218,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         Box::new(move |t| tone_emitter.emit(AppEvent::Overlay(OverlayEvent::Tone(t)))),
     ) {
         Ok(stealth) => {
-            stealth.set_event_sink(emitter.clone());
+            stealth.set_event_sink(Arc::new(StealthWatcher(Arc::downgrade(&state), emitter.clone())));
             stealth.set_tone_mode(s.overlay.effective_tone_mode());
             if let Some(g) = capture::screen_grab() {
                 stealth.overlay.set_selftest_capture(g);
@@ -285,20 +303,11 @@ pub fn apply_binds(st: &AppState) {
     input.set_hold_delay(std::time::Duration::from_millis(
         settings.hold_delay_ms.min(3000) as u64
     ));
-    let r = input.set_binds(&binds);
-    if st.binds_released.load(std::sync::atomic::Ordering::SeqCst) {
-        let kept: Vec<_> = binds
-            .iter()
-            .filter(|b| visibility::works_while_hidden(b.action))
-            .cloned()
-            .collect();
-        if let Err(e) = input.set_binds(&kept) {
-            tracing::error!(%e, "hotkeys were not released while the overlay is hidden");
-        }
-        tracing::info!(kept = kept.len(), "overlay hidden: other hotkeys released");
-    }
+    let released = visibility::released(st);
+    let r = input.set_live_binds(&binds, |a| released.is_none_or(|r| r.keeps(a)));
     drop(input);
     match r {
+        Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
                 let kind = match e.status {
@@ -324,7 +333,6 @@ pub fn apply_binds(st: &AppState) {
             st.emitter
                 .broadcast("binds://report", serde_json::to_value(&rep).unwrap_or_default());
             *st.binds_report.lock() = rep;
-            *st.applied_binds.lock() = binds;
         }
         Err(e) => tracing::error!(%e, "binds not applied"),
     }
@@ -447,7 +455,7 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             ));
         }
     }
-    if new.binds != *st.applied_binds.lock() || old.hold_delay_ms != new.hold_delay_ms {
+    if old.binds != new.binds || old.hold_delay_ms != new.hold_delay_ms {
         apply_binds(st);
     }
     crate::indicator::refresh(st);

@@ -12,6 +12,8 @@ pub const DEEPGRAM_ID: &str = "deepgram";
 pub(crate) const SONIOX_URL: &str = "wss://stt-rt.soniox.com/transcribe-websocket";
 pub(crate) const DEEPGRAM_HOST: &str = "wss://api.deepgram.com/v1/listen";
 pub(crate) const SONIOX_MODEL: &str = "stt-rt-v5";
+const SAMPLE_NS: u64 = 62_500;
+const CLOCK_SLACK_NS: u64 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vendor {
@@ -65,7 +67,10 @@ pub fn resolve_key(v: Vendor) -> Result<String> {
 pub struct Parser {
     vendor: Vendor,
     stream: Stream,
-    pub t0: Option<MonoNs>,
+    anchors: Vec<(u64, MonoNs)>,
+    sent_ns: u64,
+    heard_final: MonoNs,
+    heard_interim: MonoNs,
     utt_base: u64,
     utt: u64,
     rev: u32,
@@ -82,7 +87,10 @@ impl Parser {
         Self {
             vendor,
             stream,
-            t0: None,
+            anchors: Vec::new(),
+            sent_ns: 0,
+            heard_final: 0,
+            heard_interim: 0,
             utt_base,
             utt: 1,
             rev: 0,
@@ -95,8 +103,41 @@ impl Parser {
         }
     }
 
-    fn at(&self, ms: f64) -> MonoNs {
-        self.t0.unwrap_or(0) + (ms.max(0.0) * 1_000_000.0) as u64
+    pub fn sent(&mut self, captured: MonoNs, samples: usize) {
+        let expected = self.anchors.last().map(|&(at, t)| t + (self.sent_ns - at));
+        if expected.is_none_or(|e| e.abs_diff(captured) > CLOCK_SLACK_NS) {
+            self.anchors.push((self.sent_ns, captured));
+        }
+        self.sent_ns += samples as u64 * SAMPLE_NS;
+    }
+
+    pub fn heard(&self) -> MonoNs {
+        self.heard_final.max(self.heard_interim)
+    }
+
+    fn hear(&mut self, end: MonoNs, is_final: bool) {
+        let mark = if is_final {
+            &mut self.heard_final
+        } else {
+            &mut self.heard_interim
+        };
+        *mark = end.max(*mark);
+    }
+
+    fn start_at(&self, ms: f64) -> MonoNs {
+        self.captured_at(ms, |anchor, ns| anchor <= ns)
+    }
+
+    fn end_at(&self, ms: f64) -> MonoNs {
+        self.captured_at(ms, |anchor, ns| anchor < ns)
+    }
+
+    fn captured_at(&self, ms: f64, covers: fn(u64, u64) -> bool) -> MonoNs {
+        let ns = (ms.max(0.0) * 1_000_000.0) as u64;
+        let anchor = self.anchors.iter().rev().find(|a| covers(a.0, ns));
+        anchor
+            .or(self.anchors.first())
+            .map_or(ns, |&(at, t)| t + ns.saturating_sub(at))
     }
 
     fn mk(&self, kind: SttKind, text: String, now: MonoNs) -> SttEvent {
@@ -129,7 +170,9 @@ impl Parser {
     fn partial(&mut self, interim: &str, out: &mut Vec<SttEvent>, now: MonoNs) {
         let full = format!("{}{}", self.text, interim);
         let full = full.trim().to_owned();
-        if !full.is_empty() && full != self.last_partial {
+        if full.is_empty() {
+            self.last_partial.clear();
+        } else if full != self.last_partial {
             self.last_partial = full.clone();
             out.push(self.mk(SttKind::Partial, full, now));
             self.rev += 1;
@@ -138,6 +181,9 @@ impl Parser {
 
     pub fn flush(&mut self, now: MonoNs) -> Vec<SttEvent> {
         let mut out = vec![];
+        if !self.last_partial.is_empty() {
+            self.text = std::mem::take(&mut self.last_partial);
+        }
         self.close_utt(&mut out, now);
         out
     }
@@ -158,11 +204,12 @@ impl Parser {
             self.finished = true;
         }
         let mut interim = String::new();
+        self.heard_interim = 0;
         for t in v["tokens"].as_array().into_iter().flatten() {
             let text = t["text"].as_str().unwrap_or("");
             let fin = t["is_final"] == true;
             if let Some(e) = t["end_ms"].as_f64() {
-                self.t_end = self.t_end.max(self.at(e));
+                self.t_end = self.t_end.max(self.end_at(e));
             }
             if text == "<end>" || text == "<fin>" {
                 if fin {
@@ -172,11 +219,14 @@ impl Parser {
             }
             if self.t_start.is_none() {
                 if let Some(s) = t["start_ms"].as_f64() {
-                    self.t_start = Some(self.at(s));
+                    self.t_start = Some(self.start_at(s));
                 }
             }
             if let Some(l) = t["language"].as_str() {
                 self.lang = Some(l.to_owned());
+            }
+            if let Some(e) = t["end_ms"].as_f64().filter(|_| !text.is_empty()) {
+                self.hear(self.end_at(e), fin);
             }
             if fin {
                 self.text.push_str(text);
@@ -196,12 +246,21 @@ impl Parser {
                 let tr = alt["transcript"].as_str().unwrap_or("").trim();
                 let start = v["start"].as_f64().unwrap_or(0.0);
                 let dur = v["duration"].as_f64().unwrap_or(0.0);
-                self.t_end = self.t_end.max(self.at((start + dur) * 1000.0));
+                self.t_end = self.t_end.max(self.end_at((start + dur) * 1000.0));
                 if !tr.is_empty() && self.t_start.is_none() {
-                    self.t_start = Some(self.at(start * 1000.0));
+                    self.t_start = Some(self.start_at(start * 1000.0));
                 }
                 if let Some(l) = alt["languages"][0].as_str() {
                     self.lang = Some(l.to_owned());
+                }
+                self.heard_interim = 0;
+                if !tr.is_empty() {
+                    let spoken = alt["words"]
+                        .as_array()
+                        .and_then(|w| w.last())
+                        .and_then(|w| w["end"].as_f64())
+                        .unwrap_or(start + dur);
+                    self.hear(self.end_at(spoken * 1000.0), v["is_final"] == true);
                 }
                 if v["is_final"] == true {
                     if !tr.is_empty() {
@@ -214,8 +273,12 @@ impl Parser {
                     if v["speech_final"] == true {
                         self.close_utt(&mut out, now);
                     }
-                } else if !tr.is_empty() {
-                    let sep = if self.text.is_empty() { "" } else { " " };
+                } else {
+                    let sep = if self.text.is_empty() || tr.is_empty() {
+                        ""
+                    } else {
+                        " "
+                    };
                     self.partial(&format!("{sep}{tr}"), &mut out, now);
                 }
             }
@@ -302,7 +365,7 @@ mod tests {
     #[test]
     fn soniox_partials_endpoint_and_next_utterance() {
         let mut p = Parser::new(Vendor::Soniox, Stream::System, 0);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         let a = p.on_message(
             r#"{"tokens":[{"text":"Привет","start_ms":100,"end_ms":500,"is_final":true,"language":"ru"},{"text":" как","start_ms":600,"end_ms":800,"is_final":false}]}"#,
             1,
@@ -327,7 +390,7 @@ mod tests {
     #[test]
     fn soniox_finished_flag_and_flush() {
         let mut p = Parser::new(Vendor::Soniox, Stream::Me, 7_000_000);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         p.on_message(
             r#"{"tokens":[{"text":"hi","start_ms":0,"end_ms":200,"is_final":true}]}"#,
             1,
@@ -341,7 +404,7 @@ mod tests {
     #[test]
     fn deepgram_interim_final_speech_final() {
         let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
-        p.t0 = Some(T0);
+        p.sent(T0, 0);
         let m = |fin: bool, sf: bool, t: &str, s: f64, d: f64| {
             format!(
                 r#"{{"type":"Results","is_final":{fin},"speech_final":{sf},"start":{s},"duration":{d},"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#
@@ -364,6 +427,24 @@ mod tests {
         assert_eq!(d[1].t_audio_end_ns, T0 + 2_300_000_000);
         let e = p.on_message(&m(false, false, "ok", 3.0, 0.2), 5);
         assert_eq!(texts(&e), vec![(SttKind::Partial, 2, 0, "ok")]);
+    }
+
+    #[test]
+    fn a_retracted_interim_is_not_saved() {
+        let mut p = Parser::new(Vendor::Soniox, Stream::Me, 0);
+        p.on_message(r#"{"tokens":[{"text":"um","is_final":false}]}"#, 1);
+        p.on_message(r#"{"tokens":[]}"#, 2);
+        assert_eq!(texts(&p.flush(3)), vec![]);
+
+        let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+        let interim = |t: &str| {
+            format!(
+                r#"{{"type":"Results","is_final":false,"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#
+            )
+        };
+        p.on_message(&interim("um"), 1);
+        p.on_message(&interim(""), 2);
+        assert_eq!(texts(&p.flush(3)), vec![]);
     }
 
     #[test]

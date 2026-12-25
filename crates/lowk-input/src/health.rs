@@ -95,6 +95,7 @@ pub(crate) trait TapOs {
     fn destroy(&mut self);
     fn enable(&mut self);
     fn reset_held(&mut self);
+    fn lost(&mut self);
     fn sample(&mut self) -> OsSample;
     fn release_stale(&mut self, immediate: bool);
 }
@@ -173,6 +174,7 @@ impl<O: TapOs> Supervisor<O> {
         self.os.destroy();
         self.up = false;
         if !self.os.permitted() {
+            self.os.lost();
             self.failures += 1;
             let wait = backoff(self.failures);
             self.retry_at = now + wait;
@@ -189,6 +191,7 @@ impl<O: TapOs> Supervisor<O> {
             tracing::info!(reason = reason.as_str(), "input: event tap re-created");
             Tick::Recreated(reason)
         } else {
+            self.os.lost();
             self.failures += 1;
             let wait = backoff(self.failures);
             self.retry_at = now + wait;
@@ -352,6 +355,9 @@ mod tests {
         fn reset_held(&mut self) {
             self.calls.push("reset");
         }
+        fn lost(&mut self) {
+            self.calls.push("lost");
+        }
         fn sample(&mut self) -> OsSample {
             self.sample.unwrap_or_else(ok_sample)
         }
@@ -416,6 +422,20 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_reports_a_tap_it_cannot_bring_back() {
+        for (permitted, create_ok) in [(false, true), (true, false)] {
+            let mut s = sup();
+            s.os.permitted = permitted;
+            s.os.create_ok = create_ok;
+            s.tick(S(1), S(0), true);
+            assert!(s.os.calls.contains(&"lost"), "{:?}", s.os.calls);
+        }
+        let mut s = sup();
+        s.tick(S(1), S(0), true);
+        assert!(!s.os.calls.contains(&"lost"), "re-created at once");
+    }
+
+    #[test]
     fn supervisor_re_enables_without_losing_state() {
         let mut s = sup();
         s.os.sample = Some(OsSample {
@@ -477,6 +497,7 @@ mod tests {
                 mods_actual: pack(*self.os_mods.lock().unwrap()),
             }
         }
+        fn lost(&mut self) {}
         fn release_stale(&mut self, _immediate: bool) {}
     }
 

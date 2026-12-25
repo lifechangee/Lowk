@@ -18,6 +18,7 @@ macro_rules! all_commands {
         tauri_specta::collect_commands![
             crate::commands::settings::settings_get,
             crate::commands::settings::settings_patch,
+            crate::commands::settings::template_defaults,
             crate::commands::settings::network_status,
             crate::commands::settings::network_check,
             crate::commands::settings::locale_get,
@@ -63,8 +64,6 @@ macro_rules! all_commands {
             crate::commands::stealth::stealth_status,
             crate::commands::stealth::stealth_selftest,
             crate::commands::stealth::overlay_set_mode,
-            crate::commands::stealth::overlay_show,
-            crate::commands::stealth::overlay_hide,
             crate::commands::stealth::overlay_escape,
             crate::commands::stealth::overlay_drag_start,
             crate::commands::stealth::overlay_drag_to,

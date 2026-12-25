@@ -22,6 +22,10 @@ pub const TEMPLATE_SAY: &str = "say";
 pub const TEMPLATE_RECAP: &str = "recap";
 pub const TEMPLATE_LIVE_CODE: &str = "livecode";
 
+pub fn joins_conversation(template_id: &str) -> bool {
+    template_id != TEMPLATE_RECAP
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default)]
 pub struct Settings {
@@ -83,10 +87,12 @@ impl Settings {
                 }
             }
         }
-        for builtin in default_templates() {
+        for mut builtin in default_templates() {
             if [TEMPLATE_SAY, TEMPLATE_RECAP, "explain", TEMPLATE_LIVE_CODE].contains(&builtin.id.as_str())
                 && !self.templates.iter().any(|t| t.id == builtin.id)
             {
+                builtin.names.ru = self.free_name(builtin.names.ru, |n| &n.ru);
+                builtin.names.en = self.free_name(builtin.names.en, |n| &n.en);
                 if builtin.id == TEMPLATE_LIVE_CODE {
                     let after = self.templates.iter().position(|t| t.id == TEMPLATE_BRIEF);
                     self.templates.insert(after.map_or(0, |i| i + 1), builtin);
@@ -97,6 +103,21 @@ impl Settings {
             }
         }
         changed
+    }
+
+    fn free_name(&self, wanted: String, of: fn(&LocalizedName) -> &String) -> String {
+        let taken = |name: &str| {
+            self.templates.iter().any(|t| {
+                t.id != TEMPLATE_SUMMARY && of(&t.names).trim().to_lowercase() == name.to_lowercase()
+            })
+        };
+        let mut name = wanted.clone();
+        let mut n = 1;
+        while taken(&name) {
+            n += 1;
+            name = format!("{wanted} {n}");
+        }
+        name
     }
 
     pub fn validate_templates(&self) -> crate::Result<()> {
@@ -130,6 +151,7 @@ impl Settings {
             TEMPLATE_SAY,
             TEMPLATE_RECAP,
             "explain",
+            TEMPLATE_LIVE_CODE,
         ] {
             if !ids.contains(id) {
                 return Err(bad(format!("built-in template {id:?} cannot be deleted")));
@@ -842,5 +864,38 @@ mod tests {
         assert!(settings.templates.iter().any(|t| t.id == TEMPLATE_SAY));
         assert!(settings.templates.iter().any(|t| t.id == TEMPLATE_RECAP));
         settings.validate_templates().unwrap();
+    }
+
+    #[test]
+    fn a_users_style_with_a_builtin_name_does_not_block_later_edits() {
+        let mut settings = Settings::defaults_for(Os::Macos);
+        settings.templates.retain(|t| t.id != TEMPLATE_LIVE_CODE);
+        for (id, ru, en) in [
+            ("mine", "лайвкодинг", "My style"),
+            ("other", "Мой", "Live coding 2"),
+        ] {
+            settings.templates.push(Template {
+                id: id.into(),
+                names: LocalizedName {
+                    ru: ru.into(),
+                    en: en.into(),
+                },
+                instruction: "Keep".into(),
+                needs_my_answer: false,
+                vision: false,
+                reasoning: None,
+            });
+        }
+        assert!(settings.migrate_templates());
+        settings.validate_templates().unwrap();
+        let added = settings
+            .templates
+            .iter()
+            .find(|t| t.id == TEMPLATE_LIVE_CODE)
+            .unwrap();
+        assert_eq!(
+            (added.names.ru.as_str(), added.names.en.as_str()),
+            ("Лайвкодинг 2", "Live coding")
+        );
     }
 }
