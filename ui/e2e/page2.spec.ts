@@ -89,3 +89,13 @@ test('a folder whose card cannot be read says why it is local only', async ({ pa
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByTestId('folder-card-unreadable')).toHaveCount(0);
 });
+
+test('a failing sound device says what to do and keeps Retry', async ({ page }) => {
+  await open(page, '#/');
+  await patchApi(page, "api.sessionStart = () => Promise.reject(new CommandError({ code: 'audio_device', params: {} }));");
+  await page.locator('.side .nc button.btn.primary').click();
+  await page.getByTestId('start-listen').click();
+  await page.locator('.np button.btn.primary').click();
+  await expect(page.locator('.toast')).toContainText('check that it is connected');
+  await expect(page.locator('.toast').getByRole('button', { name: 'Retry' })).toBeVisible();
+});

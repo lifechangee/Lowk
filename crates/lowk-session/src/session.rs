@@ -1485,14 +1485,7 @@ impl Inner {
             frame_sink,
             ev_sink,
         );
-        let handle = handle.map_err(|e| match e.code {
-            ErrorCode::AudioDevice => AppError {
-                code: ErrorCode::NoAudioSource,
-                ..e
-            },
-            _ => e,
-        })?;
-        self.core().capture = Some(handle);
+        self.core().capture = Some(handle?);
         Ok(id)
     }
 

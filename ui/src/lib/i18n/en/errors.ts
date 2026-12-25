@@ -19,7 +19,7 @@ export const errors = {
   'error.trash_files_missing': 'The deleted files are not where Lowk left them, so the item stays in the Trash. Look for them in the hidden folder {path}',
   'error.secret_store': 'Could not reach the system keychain',
   'error.no_audio_source': 'No sound source: choose what to record in “New call”',
-  'error.audio_device': 'Audio device error',
+  'error.audio_device': 'The audio device failed: check that it is connected, then try again',
   'error.audio_target_lost': 'The selected app stopped playing audio',
   'error.stt_engine': 'Speech recognition engine error',
   'error.stt_backlog': 'Recognition cannot keep up with speech',
