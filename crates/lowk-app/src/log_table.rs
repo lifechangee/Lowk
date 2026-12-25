@@ -171,6 +171,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("overlay capture visibility changed", "old new source"),
     ("overlay capture visibility not applied; saving it as hidden", ""),
     ("overlay extended styles", "i ok before after transparent layered noactivate foreground_is_overlay"),
+    ("overlay geometry job dropped", ""),
     ("overlay hidden", "phase ms"),
     ("overlay hidden: other hotkeys released", "kept"),
     ("overlay hover hold", "phase overlay_visible"),

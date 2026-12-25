@@ -440,7 +440,7 @@ pub fn install_observers(
         // SAFETY: called on the thread that owns this permanent window; the procedure is a plain extern fn.
         let watched = unsafe { SetWindowSubclass(h(hh.hwnd.get()), Some(watch_displays), 1, 0) };
         if !watched.as_bool() {
-            tracing::error!("display changes are not followed");
+            tracing::error!("displays are not followed");
         }
     }
     // SAFETY: out-of-context hook; callback is a plain extern fn.
