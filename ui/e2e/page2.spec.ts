@@ -44,6 +44,10 @@ test('settings that cannot be saved stay announced until a save works', async ({
   await page.waitForTimeout(4000);
   await expect(bar).toBeVisible();
   await expect(page.locator('.toast')).toHaveCount(0);
+  await patchApi(page, 'api.settingsPatch = () => api.settingsGet();');
+  await flip();
+  await page.waitForTimeout(500);
+  await expect(bar).toBeVisible();
   await patchApi(page, 'api.settingsPatch = api.realPatch;');
   await flip();
   await expect(bar).toHaveCount(0);

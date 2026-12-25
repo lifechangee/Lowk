@@ -159,7 +159,7 @@ class Prefs {
     if ((patch as Settings).ui?.language) locale.setSetting((patch as Settings).ui!.language as LangSetting);
     try {
       this.value = await api.settingsPatch(patch);
-      this.unsaved = false;
+      if (JSON.stringify(this.value) !== JSON.stringify(before)) this.unsaved = false;
       return true;
     } catch (e) {
       this.value = await api.settingsGet().catch(() => before);
