@@ -1,5 +1,6 @@
 use crate::fm::{self, Frontmatter};
 use lowk_types::fmt_offset;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Speaker {
@@ -156,17 +157,13 @@ impl CallDoc {
         }
     }
 
-    pub fn summary(&self) -> &str {
-        self.parts
-            .iter()
-            .find_map(|p| {
-                if let Part::Summary(_, b) = p {
-                    Some(b.as_str())
-                } else {
-                    None
-                }
-            })
-            .unwrap_or("")
+    pub fn summary(&self) -> Cow<'_, str> {
+        let mut after = self.parts.iter().skip_while(|p| !matches!(p, Part::Summary(..)));
+        match after.next() {
+            Some(Part::Summary(_, b)) if !b.is_empty() => Cow::Borrowed(b),
+            Some(_) => Cow::Owned(orphaned_summary(after)),
+            None => Cow::Borrowed(""),
+        }
     }
 
     pub fn readable_text(&self) -> &str {
@@ -216,6 +213,61 @@ impl CallDoc {
             Part::Summary("Summary".into(), text.trim_matches('\n').to_string()),
         );
     }
+}
+
+fn orphaned_summary<'a>(parts: impl Iterator<Item = &'a Part>) -> String {
+    let mut seen = vec![];
+    let mut out = vec![];
+    for p in parts {
+        let Part::Other(h, b) = p else { break };
+        let generated = !b.is_empty() && b.lines().all(|l| l.is_empty() || is_bullet(l));
+        if h == "Readable text" || !generated || seen.contains(&h) {
+            break;
+        }
+        seen.push(h);
+        out.push(format!("## {h}\n{}", b.trim_start_matches('\n')));
+    }
+    out.join("\n\n")
+}
+
+fn is_bullet(line: &str) -> bool {
+    let t = line.trim_start();
+    let numbered = t.trim_start_matches(|c: char| c.is_ascii_digit());
+    t.starts_with("- ")
+        || t.starts_with("* ")
+        || (numbered.len() < t.len() && (numbered.starts_with(". ") || numbered.starts_with(") ")))
+}
+
+fn shift_headings(body: &str, shift: impl Fn(&str, usize) -> String) -> String {
+    let mut fence = false;
+    body.split('\n')
+        .map(|line| {
+            if line.trim_start().starts_with("```") {
+                fence = !fence;
+            }
+            let level = line.len() - line.trim_start_matches('#').len();
+            if fence || !line[level..].starts_with(' ') {
+                line.to_string()
+            } else {
+                shift(line, level)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn lower_headings(body: &str) -> String {
+    shift_headings(body, |line, level| match level {
+        0 | 1 => line.to_string(),
+        _ => format!("#{line}"),
+    })
+}
+
+fn raise_headings(body: &str) -> String {
+    shift_headings(body, |line, level| match level {
+        0..=2 => line.to_string(),
+        _ => line[1..].to_string(),
+    })
 }
 
 pub fn parse_ts(s: &str) -> Option<u32> {
@@ -306,7 +358,7 @@ pub fn parse(md: &str) -> CallDoc {
         let text = join(&lines);
         if !seen_sum && matches!(lower.as_str(), "summary" | "саммари" | "резюме") {
             seen_sum = true;
-            parts.push(Part::Summary(h, text));
+            parts.push(Part::Summary(h, raise_headings(&text)));
         } else if !seen_tr && matches!(lower.as_str(), "transcript" | "транскрипт") {
             seen_tr = true;
             parts.push(Part::Transcript(h, parse_blocks(&text)));
@@ -730,7 +782,8 @@ pub fn render(doc: &CallDoc) -> String {
     }
     for p in &parts {
         let (head, body) = match p {
-            Part::Summary(h, b) | Part::Other(h, b) => (h, b.clone()),
+            Part::Summary(h, b) => (h, lower_headings(b)),
+            Part::Other(h, b) => (h, b.clone()),
             Part::Transcript(h, blocks) => (
                 h,
                 blocks

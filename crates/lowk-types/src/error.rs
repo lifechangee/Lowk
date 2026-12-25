@@ -117,6 +117,8 @@ pub enum ErrorCode {
     CpuUnsupported,
     #[error("the speech engine did not become ready in time")]
     EngineLoadTimeout,
+    #[error("the deleted files are not where the trash record says")]
+    TrashFilesMissing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

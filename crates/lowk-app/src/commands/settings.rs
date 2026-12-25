@@ -116,6 +116,19 @@ pub fn app_relaunch(st: State<'_, Shared>) {
     relaunch(&st.app);
 }
 
+#[cfg(target_os = "macos")]
+fn wait_then(pid: u32, program: &str, target: &std::path::Path) -> std::process::Command {
+    let mut shell = lowk_platform::process::command("/bin/sh");
+    shell
+        .arg("-c")
+        .arg(format!(
+            "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {program} \"$1\""
+        ))
+        .arg("sh")
+        .arg(target);
+    shell
+}
+
 pub fn relaunch(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(exe) = std::env::current_exe() {
@@ -124,18 +137,12 @@ pub fn relaunch(app: &tauri::AppHandle) {
             .nth(3)
             .filter(|p| p.extension().is_some_and(|e| e == "app"))
         {
-            let _ = lowk_platform::process::command("/bin/sh")
-                .arg("-c")
-                .arg(format!(
-                    "sleep 1; /usr/bin/open -n '{}'",
-                    bundle.display().to_string().replace('\'', "")
-                ))
-                .spawn();
+            let _ = wait_then(std::process::id(), "/usr/bin/open -n", bundle).spawn();
             app.exit(0);
             return;
         }
     }
-    app.restart();
+    app.request_restart();
 }
 
 #[cfg(any(windows, test))]
@@ -258,7 +265,10 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
     let settings = st.settings.get();
     let engines = st.engines.infos(&report, &settings.stt.cloud_vendor);
     let logs = lowk_platform::dirs::logs().unwrap_or_default();
-    let read = |n: &str| std::fs::read_to_string(logs.join(n)).ok();
+    let read = |n: &str| match std::fs::read(logs.join(n)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        read => Some(read),
+    };
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_default();
@@ -329,5 +339,28 @@ mod tests {
     #[test]
     fn reveal_of_a_missing_path_is_an_error() {
         assert!(reveal(std::path::Path::new("/definitely/not/here/lowk")).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod relaunch_tests {
+    #[test]
+    fn the_new_copy_starts_only_after_the_old_process_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("O'Brien started");
+        let mut old = lowk_platform::process::command("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut waiter = super::wait_then(old.id(), "/usr/bin/touch", &marker)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let early = marker.exists();
+        old.kill().unwrap();
+        old.wait().unwrap();
+        waiter.wait().unwrap();
+        assert!(!early, "started beside the old process");
+        assert!(marker.exists(), "never started");
     }
 }

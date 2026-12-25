@@ -278,7 +278,7 @@ impl Supervisor {
         };
         match res {
             Ok(m) => {
-                tracing::info!(name = %m.name, rate = m.rate, "mic started");
+                tracing::info!(rate = m.rate, name = %m.name, "mic started");
                 self.mic = Some(m);
                 self.mic_zero_checked = false;
                 Ok(())

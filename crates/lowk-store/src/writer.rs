@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -368,6 +368,16 @@ pub struct CallWriter {
     done: bool,
 }
 
+fn keep_local(v: &VaultInner, call: &Path) -> Result<()> {
+    if !v.root.is_dir() {
+        return Err(err(ErrorCode::VaultInvalid, "the vault folder is gone"));
+    }
+    match call.parent().and_then(Path::parent) {
+        Some(dir) if !dir.exists() && !dir.ends_with(UNSORTED_DIR) => v.create_local_only(dir),
+        _ => Ok(()),
+    }
+}
+
 impl CallWriter {
     pub(crate) fn create(
         v: &Vault,
@@ -457,6 +467,7 @@ impl CallWriter {
             .ok_or_else(|| err(ErrorCode::InvalidArgument, "call path"))?
             .to_string();
         let dir = self.path.with_file_name(format!("{stem}.assets"));
+        keep_local(&self.v, &self.path)?;
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(&clean), bytes)?;
         Ok(format!("{stem}.assets/{clean}"))
@@ -516,6 +527,7 @@ impl CallWriter {
             self.m.doc.heading = t;
         }
         let text = call_codec::render(&self.m.doc);
+        keep_local(&self.v, &self.path)?;
         atomic_write(&self.path, text.as_bytes())?;
         self.written_hash = Some(hash_bytes(text.as_bytes()));
         self.last_mat = Instant::now();
@@ -546,12 +558,15 @@ impl CallWriter {
         self.materialize()?;
         self.append(&Line::End { ended })?;
         self.done = true;
-        let _ = fs::remove_file(&self.journal_path);
         self.v.live.lock().remove(&self.id);
         self.v.resync()?;
+        let mut name_is_right = true;
         if self.v.pending_titles.lock().contains_key(&self.id) {
-            self.v.rename_finished(&self.id)?;
+            name_is_right = self.v.rename_finished(&self.id)?;
             self.v.resync()?;
+        }
+        if name_is_right {
+            let _ = fs::remove_file(&self.journal_path);
         }
         self.meta_now()
     }
@@ -576,6 +591,15 @@ pub struct Recoverable {
 }
 
 type JournalRead = (Line, Vec<CallEntry>, Option<String>, Option<u32>);
+
+impl VaultInner {
+    pub(crate) fn forget_finished_journal(&self, id: &Ulid) {
+        let journal = self.live_dir().join(format!("{id}.jsonl"));
+        if matches!(read_journal(&journal), Some((_, _, Some(_), _))) {
+            let _ = fs::remove_file(journal);
+        }
+    }
+}
 
 fn read_journal(path: &std::path::Path) -> Option<JournalRead> {
     let f = File::open(path).ok()?;
@@ -627,6 +651,23 @@ impl Vault {
         Ok(out)
     }
 
+    pub(crate) fn rename_deferred(&self) {
+        let Ok(rd) = fs::read_dir(self.live_dir()) else {
+            return;
+        };
+        for p in rd.flatten().map(|e| e.path()) {
+            if let Some((Line::Begin { id, rel, .. }, _, Some(_), _)) = read_journal(&p) {
+                if self.live.lock().contains(&id) {
+                    continue;
+                }
+                let moved = self.find(&id).is_ok_and(|call| call.rel != rel);
+                if moved || self.rename_finished_locked(&id).is_ok() {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+
     pub fn recover_call(&self, id: &Ulid) -> Result<CallMeta> {
         let _g = self.op_lock();
         if self.live.lock().contains(id) {
@@ -672,6 +713,7 @@ impl Vault {
         } else if let Some(found) = self.scan_find_path(&jid) {
             path = found;
         }
+        keep_local(self, &path)?;
         atomic_write(&path, call_codec::render(&m.doc).as_bytes())?;
         fs::remove_file(&jp)?;
         self.resync()?;
@@ -953,5 +995,136 @@ mod segment_tests {
         assert!(turn_texts(&m).len() >= 2);
         m.apply(&final_event(1, 2, "Short.", 0, 40)).unwrap();
         assert_eq!(turn_texts(&m), vec!["Short."]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn renamed_during_a_call(v: &Vault) -> CallWriter {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 0,
+        };
+        let new = NewCall {
+            title: "Before".into(),
+            folder: FolderRef::Unsorted,
+            started: "2026-10-19T10:30:12+03:00".into(),
+            sources: CallSources {
+                me: None,
+                system: None,
+            },
+            stt_engine: None,
+            languages: vec![],
+            speaker_me: "Me".into(),
+            speaker_system: "Them".into(),
+            clock: Some(clock),
+        };
+        let w = v.begin_call_with_clock(new, clock).unwrap();
+        v.rename_call(&w.id(), "After").unwrap();
+        w
+    }
+
+    fn finish_while_an_export_runs(v: &Vault, w: CallWriter) {
+        let shared = v.arc();
+        let _export_running = shared.op_lock();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(w.finish().map(|m| m.title)));
+        let title = finished
+            .recv_timeout(Duration::from_secs(8))
+            .expect("finish waited for the export");
+        assert_eq!(title.unwrap(), "After");
+    }
+
+    #[test]
+    fn finishing_a_renamed_call_does_not_wait_for_an_export() {
+        for ending in ["export", "failed export", "restart"] {
+            let d = tempfile::tempdir().unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let v = Vault::open(d.path()).unwrap();
+            let w = renamed_during_a_call(&v);
+            let id = w.id();
+            finish_while_an_export_runs(&v, w);
+            let v = match ending {
+                "export" => {
+                    v.export_vault_zip(&out.path().join("v.zip"), false).unwrap();
+                    v
+                }
+                "failed export" => {
+                    let file = out.path().join("file");
+                    fs::write(&file, b"x").unwrap();
+                    assert!(v.export_vault_zip(&file.join("inside"), false).is_err());
+                    v
+                }
+                _ => {
+                    drop(v);
+                    Vault::open(d.path()).unwrap()
+                }
+            };
+            let path = v.read_call(&id).unwrap().meta.path;
+            assert!(path.ends_with("After.md"), "{ending}: {path}");
+        }
+    }
+
+    #[test]
+    fn an_owed_rename_leaves_a_name_given_by_hand() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let w = renamed_during_a_call(&v);
+        let id = w.id();
+        finish_while_an_export_runs(&v, w);
+        let calls = d.path().join("Unsorted/Calls");
+        let old = d.path().join(v.read_call(&id).unwrap().meta.path);
+        fs::rename(old, calls.join("Mine.md")).unwrap();
+        drop(v);
+        let v = Vault::open(d.path()).unwrap();
+        let path = v.read_call(&id).unwrap().meta.path;
+        assert!(path.ends_with("Mine.md"), "{path}");
+    }
+
+    #[test]
+    fn a_vault_that_is_gone_during_a_call_is_not_rebuilt() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("disk");
+        let v = Vault::open(&root).unwrap();
+        let w = renamed_during_a_call(&v);
+        fs::rename(&root, d.path().join("unplugged")).unwrap();
+        assert!(w.finish().is_err());
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn deleting_forever_removes_the_owed_journal_of_that_call_only() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let journal = |id: Ulid| d.path().join(format!(".lowk/state/live/{id}.jsonl"));
+        let gone = renamed_during_a_call(&v);
+        let kept = renamed_during_a_call(&v);
+        let unfinished = renamed_during_a_call(&v);
+        let (gone_id, kept_id, unfinished_id) = (gone.id(), kept.id(), unfinished.id());
+        finish_while_an_export_runs(&v, gone);
+        finish_while_an_export_runs(&v, kept);
+        drop(unfinished);
+        for id in [gone_id, unfinished_id] {
+            v.delete(&id).unwrap();
+            v.delete_forever(&id).unwrap();
+        }
+        assert!(!journal(gone_id).exists());
+        assert!(journal(kept_id).exists());
+        assert!(journal(unfinished_id).exists());
+    }
+
+    #[test]
+    fn an_owed_rename_never_touches_a_deleted_call() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let w = renamed_during_a_call(&v);
+        let id = w.id();
+        finish_while_an_export_runs(&v, w);
+        v.delete(&id).unwrap();
+        let before = v.read_call(&id).unwrap().meta.path;
+        v.arc().rename_finished_locked(&id).unwrap();
+        assert_eq!(v.read_call(&id).unwrap().meta.path, before);
     }
 }

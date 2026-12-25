@@ -232,7 +232,7 @@ impl Services {
             for c in self.vault.calls_in(&f.id)? {
                 match call_item(&self.vault, &c.id) {
                     Ok(item) => feed_item(item, self)?,
-                    Err(e) => tracing::warn!(?e, id = %c.id, "call not indexed"),
+                    Err(e) => tracing::warn!(id = %c.id, ?e, "call not indexed"),
                 }
             }
             for d in self.vault.list_docs(&f.id)? {

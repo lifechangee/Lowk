@@ -31,6 +31,15 @@ pub fn doc_import(st: State<'_, Shared>, files: Vec<NewDocument>) -> Result<Vec<
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn file_sizes(paths: Vec<String>) -> Vec<u64> {
+    paths
+        .iter()
+        .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+        .collect()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn doc_find_duplicates(st: State<'_, Shared>, files: Vec<NewDocument>) -> Result<Vec<DuplicateHit>> {
     st.svc()?.vault.find_duplicates(&files)
 }
@@ -101,4 +110,17 @@ pub fn doc_cancel(st: State<'_, Shared>, id: DocId) -> Result<()> {
 pub fn docs_pinned_usage(st: State<'_, Shared>, folder: FolderRef) -> Result<PinnedUsage> {
     let budget = st.settings.get().docs.pinned_budget_tokens;
     st.svc()?.vault.pinned_usage(&folder, budget)
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn a_picked_file_reports_its_size_and_a_missing_one_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("deck.pdf");
+        std::fs::write(&file, vec![0u8; 4321]).unwrap();
+        let paths = [file, dir.path().join("gone.pdf")];
+        let sizes = super::file_sizes(paths.iter().map(|p| p.display().to_string()).collect());
+        assert_eq!(sizes, [4321, 0]);
+    }
 }

@@ -16,6 +16,7 @@ export const errors = {
   'error.vault_invalid': 'The vault folder is damaged or is not a Lowk vault',
   'error.format_invalid': 'The file is in an unexpected format',
   'error.settings_invalid': 'Invalid settings',
+  'error.trash_files_missing': 'The deleted files are not where Lowk left them, so the item stays in the Trash. Look for them in the hidden folder {path}',
   'error.secret_store': 'Could not reach the system keychain',
   'error.no_audio_source': 'No sound: neither the call nor a microphone was found',
   'error.audio_device': 'Audio device error',
