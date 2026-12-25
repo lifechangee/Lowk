@@ -43,6 +43,7 @@ pub struct OverlayCtl {
     pub(crate) resample: AtomicBool,
     capture: Mutex<Option<Arc<dyn ScreenGrab>>>,
     hidden: Mutex<Option<Box<dyn Fn() + Send>>>,
+    displays: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn place_inside(b: &dyn WindowBackend, x: f64, y: f64) {
@@ -71,6 +72,7 @@ impl OverlayCtl {
             resample: AtomicBool::new(false),
             capture: Mutex::new(None),
             hidden: Mutex::new(None),
+            displays: Mutex::new(None),
         })
     }
 
@@ -86,6 +88,16 @@ impl OverlayCtl {
 
     pub fn on_hidden(&self, then: Box<dyn Fn() + Send>) {
         *self.hidden.lock() = Some(then);
+    }
+
+    pub fn on_displays_changed(&self, then: Box<dyn Fn() + Send>) {
+        *self.displays.lock() = Some(then);
+    }
+
+    pub(crate) fn displays_changed(&self) {
+        if let Some(then) = &*self.displays.lock() {
+            then();
+        }
     }
 
     fn ended(&self) {
@@ -552,6 +564,12 @@ mod tests {
             (s.window.map(|w| w.h), s.clip)
         };
         assert_eq!(shape, (Some(1800.0), true));
+        run(p.apply(crate::placement::Intent::Scale(1.5), &[screen]));
+        let scaled = {
+            let s = fb.0.lock();
+            (s.size, s.window.map(|w| (w.w, w.h)), s.clip)
+        };
+        assert_eq!(scaled, ((900.0, 576.0), Some((900.0, 1800.0)), true));
         run(p.apply(crate::placement::Intent::ResizeStart { height: 384.0 }, &[screen]));
         assert!(!fb.0.lock().clip);
         let hidden = Arc::new(AtomicBool::new(false));

@@ -8,7 +8,7 @@ use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use std::sync::{Arc, OnceLock};
 use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, SetWindowRgn, HDC, HMONITOR,
     MONITORINFO,
@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 struct Win {
@@ -406,9 +407,41 @@ unsafe extern "system" fn win_event(
     }
 }
 
-pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
+static ON_DISPLAYS: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+unsafe extern "system" fn watch_displays(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let work_area = msg == WM_SETTINGCHANGE && wparam.0 == SPI_SETWORKAREA.0 as usize;
+    if msg == WM_DISPLAYCHANGE || work_area {
+        if let Some(f) = ON_DISPLAYS.get() {
+            f();
+        }
+    }
+    // SAFETY: forwards the message unchanged to the next procedure of this window.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+pub fn install_observers(
+    overlay: &RawWindow,
+    on_change: Arc<dyn Fn() + Send + Sync>,
+    on_displays: Arc<dyn Fn() + Send + Sync>,
+) {
     if ON_CHANGE.set(on_change).is_err() {
         return;
+    }
+    let _ = ON_DISPLAYS.set(on_displays);
+    if let RawWindowHandle::Win32(hh) = overlay.handle() {
+        // SAFETY: called on the thread that owns this permanent window; the procedure is a plain extern fn.
+        let watched = unsafe { SetWindowSubclass(h(hh.hwnd.get()), Some(watch_displays), 1, 0) };
+        if !watched.as_bool() {
+            tracing::error!("display changes are not followed");
+        }
     }
     // SAFETY: out-of-context hook; callback is a plain extern fn.
     unsafe {

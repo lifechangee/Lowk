@@ -354,31 +354,25 @@ impl AppState {
                 }
             }));
         }
-        let weak = Arc::downgrade(self);
-        let spawned = std::thread::Builder::new()
-            .name("lowk-displays".into())
-            .spawn(move || {
-                let mut last = Vec::new();
-                let mut settle = false;
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    let Some(st) = weak.upgrade() else { return };
-                    let Ok(stealth) = st.stealth() else { continue };
-                    let now = stealth.overlay.display_frames();
-                    let changed = !last.is_empty() && now != last;
-                    if now.is_empty() {
-                        continue;
-                    }
-                    if changed || settle {
-                        on_main(&st, AppState::refit_overlay);
-                    }
-                    settle = changed;
-                    last = now;
+        if let Ok(stealth) = self.stealth() {
+            let weak = Arc::downgrade(self);
+            stealth.overlay.on_displays_changed(Box::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    st.after_this_event(AppState::refit_overlay);
                 }
-            });
-        if let Err(e) = spawned {
-            tracing::error!(%e, "displays are not followed");
+            }));
         }
+    }
+
+    pub fn rescale(self: &Arc<Self>, scale: f64) {
+        self.after_this_event(move |st| {
+            let _ = geometry(st, Intent::Scale(scale));
+        });
+    }
+
+    fn after_this_event(self: &Arc<Self>, job: impl FnOnce(&Shared) + Send + 'static) {
+        let st = self.clone();
+        self.driver.run(move || on_main(&st, job));
     }
 
     fn refit_overlay(self: &Arc<Self>) {

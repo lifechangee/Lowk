@@ -55,6 +55,10 @@ pub struct Step {
     pub save: Option<Save>,
 }
 
+fn within(r: Rect, d: Rect) -> bool {
+    r.x >= d.x && r.y >= d.y && r.x + r.w <= d.x + d.w && r.y + r.h <= d.y + d.h
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     Drag { start: Rect },
@@ -237,7 +241,14 @@ impl Placement {
 
     fn refit(&mut self, displays: &[Rect]) -> Step {
         self.stale = false;
-        let frame = self.home.panel(self.panel().h, self.edge(), displays);
+        let mut frame = self.panel();
+        let display = self.home.display(displays);
+        if let Some(d) = display.filter(|d| within(self.home.rect, *d)) {
+            self.home.screen = Some(d);
+        }
+        if !display.is_some_and(|d| within(frame, d)) {
+            frame = self.home.panel(frame.h, self.edge(), displays);
+        }
         self.set(frame, 0.0, true, displays)
     }
 
@@ -510,6 +521,47 @@ mod tests {
         assert_eq!((l.height, l.limit), (884.0, 884.0));
         let p = at(r(420.0, 48.0, 600.0, 300.0), Some((600.0, 300.0)), SCREEN);
         assert_eq!(p.layout(&[SCREEN]).limit, magnet::overlay_limit(900.0));
+    }
+
+    #[test]
+    fn a_dock_or_taskbar_change_does_not_move_a_panel_that_still_fits() {
+        let work = r(0.0, 25.0, 1440.0, 875.0);
+        let mut p = at(r(400.0, 300.0, 600.0, 384.0), None, work);
+        let before = p.panel();
+        let docked = r(0.0, 25.0, 1440.0, 800.0);
+        p.apply(Intent::Displays { held: false }, &[docked]);
+        assert_eq!(p.panel(), before);
+        p.apply(fit(384.0), &[docked]);
+        assert_eq!(p.panel(), before);
+        let tall_dock = r(0.0, 25.0, 1440.0, 600.0);
+        p.apply(Intent::Displays { held: false }, &[tall_dock]);
+        assert!(inside(&p, tall_dock), "{:?}", p.panel());
+    }
+
+    #[test]
+    fn a_panel_returns_when_its_display_returns() {
+        let (main, second) = (SCREEN, r(1440.0, 0.0, 1920.0, 1080.0));
+        let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
+        let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
+        let before = p.panel();
+        p.apply(Intent::Displays { held: false }, &[main]);
+        assert!(inside(&p, main), "{:?}", p.panel());
+        p.apply(Intent::Displays { held: false }, &[main, second]);
+        assert_eq!(p.panel(), before);
+    }
+
+    #[test]
+    fn a_new_scale_recomputes_size_window_and_layout() {
+        let screen = r(0.0, 0.0, 2160.0, 1350.0);
+        let mut p = at(r(630.0, 72.0, 600.0, 384.0), None, screen);
+        let step = p.apply(Intent::Scale(1.5), &[screen]);
+        let Some(Native::Frame { panel, window, clip }) = step.native else {
+            panic!("{step:?}")
+        };
+        assert_eq!((panel, clip), (r(630.0, 72.0, 900.0, 576.0), true));
+        assert_eq!((window.w, window.h), (900.0, 2700.0));
+        let l = p.layout(&[screen]);
+        assert_eq!((l.height, l.limit), (384.0, 600.0));
     }
 
     #[test]
