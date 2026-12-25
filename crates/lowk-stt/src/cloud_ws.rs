@@ -21,7 +21,7 @@ const BACKOFF: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(10);
 const HEALTHY: Duration = Duration::from_secs(10);
 const GAP_SAMPLES: usize = 30 * 16_000;
-const DRAIN: Duration = Duration::from_secs(6);
+const STOP_BUDGET: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
@@ -40,7 +40,7 @@ struct Link {
     backoff_cap: Duration,
     healthy: Duration,
     gap_samples: usize,
-    drain: Duration,
+    stop_budget: Duration,
     write: Duration,
     ping: Duration,
     pong_wait: Duration,
@@ -63,7 +63,7 @@ impl Link {
             backoff_cap: BACKOFF_CAP,
             healthy: HEALTHY,
             gap_samples: GAP_SAMPLES,
-            drain: DRAIN,
+            stop_budget: STOP_BUDGET,
             write: WRITE,
             ping: PING,
             pong_wait: PONG_WAIT,
@@ -481,7 +481,7 @@ fn serve(
             conn.due.saturating_duration_since(Instant::now()).min(POLL)
         };
         feed.take(wait, link.gap_samples, stats);
-        if feed.stop && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + link.drain) {
+        if feed.stop && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + link.stop_budget) {
             feed.queue.abandon(stats);
         }
         if !feed.queue.frames.is_empty() {
@@ -549,7 +549,7 @@ fn finalize(link: &Link, conn: &mut Conn, queue: &mut Queue, sink: &Arc<dyn SttS
     if conn.ws.send(end).is_ok() {
         let t0 = Instant::now();
         let mut failure = None;
-        while t0.elapsed() < link.drain && pump(conn, queue, sink, stats, &mut failure) {}
+        while t0.elapsed() < link.stop_budget && pump(conn, queue, sink, stats, &mut failure) {}
     }
     for ev in conn.parser.flush(now_mono_ns()) {
         stats.note_event(&ev);
@@ -577,6 +577,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
     };
     let mut attempts = 0u32;
     let mut utt_base = 0u64;
+    let mut last_try = false;
     loop {
         let failure = match open(&link, utt_base) {
             Ok(mut conn) => {
@@ -623,7 +624,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         attempts += 1;
         stats.restarts.fetch_add(1, Ordering::Relaxed);
         feed.hold(wait, link.gap_samples, &stats);
-        if feed.stop {
+        if feed.stop && (feed.queue.frames.is_empty() || std::mem::replace(&mut last_try, true)) {
             feed.queue.abandon(&stats);
             return;
         }

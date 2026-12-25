@@ -423,7 +423,7 @@ fn stop_does_not_send_a_long_backlog_to_a_slow_peer_to_the_end() {
     });
     let mut rig = start(Link {
         gap_samples: usize::MAX,
-        drain: ms(500),
+        stop_budget: ms(500),
         ..link(Vendor::Soniox, url)
     });
     wait_until("the text", || !rig.sink.texts().is_empty());
@@ -585,4 +585,37 @@ fn a_backlog_is_sent_no_faster_than_the_vendors_accept() {
     assert!(took >= audio.mul_f64(0.78), "{took:?} for {audio:?} of audio");
     assert!(took < audio.mul_f64(1.3), "{took:?} for {audio:?} of audio");
     assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn stop_during_an_outage_tries_once_more_and_counts_what_is_lost() {
+    for comes_back in [true, false] {
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let samples = Arc::new(AtomicUsize::new(0));
+        let (online, got) = (up.clone(), samples.clone());
+        let (url, connections) = listen(move |_, c| {
+            if !online.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Ok(ws) = tungstenite::accept(c) {
+                count_audio(ws, &got);
+            }
+        });
+        let mut rig = start(Link {
+            backoff: ms(30_000),
+            backoff_cap: ms(30_000),
+            ..link(Vendor::Soniox, url)
+        });
+        wait_until("a failed attempt", || connections.load(Ordering::SeqCst) == 1);
+        for i in 0..10 {
+            rig.audio(i * 100, 1600);
+        }
+        std::thread::sleep(ms(200));
+        up.store(comes_back, Ordering::SeqCst);
+        assert!(rig.stop(ms(4000)));
+        assert_eq!(connections.load(Ordering::SeqCst), 2, "{comes_back}");
+        let (sent, lost) = if comes_back { (16_000, 0) } else { (0, 10) };
+        wait_until("the audio", || samples.load(Ordering::SeqCst) == sent);
+        assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), lost);
+    }
 }
