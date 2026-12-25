@@ -194,7 +194,6 @@ impl Index {
                 _ => by_doc.push((r.fid, vec![r])),
             }
         }
-        let exclude: HashSet<&str> = q.exclude.iter().map(String::as_str).collect();
         let mut used = 0u32;
         let mut out = vec![];
         let mut dropped = 0u32;
@@ -205,12 +204,7 @@ impl Index {
                 continue;
             }
             used += tk;
-            out.extend(
-                chunks
-                    .iter()
-                    .filter(|c| !exclude.contains(c.cid.as_str()))
-                    .map(|c| to_chunk(c, 1.0, true)),
-            );
+            out.extend(chunks.iter().map(|c| to_chunk(c, 1.0, true)));
         }
         Ok((out, dropped, 0))
     }

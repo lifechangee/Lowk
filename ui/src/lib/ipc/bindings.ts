@@ -6,6 +6,7 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
+	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),
@@ -53,8 +54,6 @@ export const commands = {
 	stealthStatus: () => __TAURI_INVOKE<StealthStatus>("stealth_status"),
 	stealthSelftest: () => typedError<SelfTestReport, AppError>(__TAURI_INVOKE("stealth_selftest")),
 	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
-	overlayShow: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_show")),
-	overlayHide: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_hide")),
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
@@ -1011,6 +1010,7 @@ export type SessionState = {
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
 	mic_issue?: MicIssue | null,
+	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
 	auto_stop?: AutoStop | null,
 };
@@ -1219,6 +1219,8 @@ export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
+
+export type SystemIssue = "no_permission" | "silent" | "failed";
 
 export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 

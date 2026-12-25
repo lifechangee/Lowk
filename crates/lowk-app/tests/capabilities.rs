@@ -34,10 +34,9 @@ fn every_command_is_allowed_by_some_capability() {
         .chain(perms("area.json").iter())
         .cloned()
         .collect();
-    const BACKEND_ONLY: &[&str] = &["overlay_show", "overlay_hide"];
     let missing: Vec<String> = commands()
         .into_iter()
-        .filter(|c| !BACKEND_ONLY.contains(&c.as_str()) && !all.contains(&allow(c)))
+        .filter(|c| !all.contains(&allow(c)))
         .collect();
     assert!(missing.is_empty(), "commands without a capability: {missing:?}");
 }

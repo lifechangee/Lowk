@@ -1,11 +1,37 @@
 <script module lang="ts">
+  import { tm, type MKey } from '../i18n';
   export const keySummary = (present: boolean, stored: string, missing: string): string => (present ? stored : missing);
-  export const localEngineLabel = (corrected: boolean): 'settings.stt.localCorrected' | 'settings.stt.local' => (corrected ? 'settings.stt.localCorrected' : 'settings.stt.local');
+  export type Capture = { mode: 'app' | 'system'; appId: string; langs: string[] };
+  export function capturePatch(done: boolean, was: Capture, now: Capture, skipped: boolean): Record<string, unknown> {
+    if (done && skipped) return {};
+    const app = (c: Capture) => (c.mode === 'app' ? c.appId : '');
+    const patch: Record<string, unknown> = {};
+    if (!done || now.langs.join() !== was.langs.join()) patch.stt = { languages: now.langs, last_languages: [] };
+    if (!done || app(now) !== app(was)) {
+      patch.capture = { default_source: app(now) ? 'one_app' : 'whole_system' };
+      patch.audio = { default_source: app(now) ? { kind: 'app', id: app(now) } : { kind: 'whole_system' } };
+    }
+    return patch;
+  }
+  export const keepsEngine = (done: boolean, was: 'local' | 'cloud', now: 'local' | 'cloud'): boolean => done && was === now;
+  export const modelLabel = (id: string | undefined): string =>
+    (id ?? '')
+      .split('/').pop()!
+      .replace(/-\d{4,}$/, '')
+      .split(/[-:]/)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ')
+      .replace(/^Deepseek/, 'DeepSeek') || '—';
+  export function speechLabel(all: { id: string; name: string; kind: string }[], id: string | undefined, corrected: boolean): string {
+    const engine = all.find((e) => e.id === id);
+    if (engine?.kind === 'local' && engine.id.startsWith('nemotron')) return tm(corrected ? 'settings.stt.localCorrected' : 'settings.stt.local');
+    return engine?.name ?? (id || '—');
+  }
 </script>
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { HwInfo, UiLanguage } from '../../lib/ipc';
+  import type { EngineDescriptor, HwInfo, UiLanguage } from '../../lib/ipc';
   import Mark from '../../lib/components/Mark.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon, { type IconName } from '../../lib/components/Icon.svelte';
@@ -13,7 +39,6 @@
   import { api } from '../api';
   import { bindFor, triggerText } from '../binds';
   import type { Key } from '../../lib/i18n';
-  import { tm, type MKey } from '../i18n';
   import { keyStoredText } from '../os';
   import { fmtGb } from '../fmt';
   import { mouseNames } from '../names';
@@ -43,6 +68,10 @@
   let appId = $state('');
   let engineMode = $state<'local' | 'cloud'>('local');
   let callLangsChoice = $state<string[]>(['ru', 'en']);
+  let wasCapture = $state<Capture>({ mode: 'system', appId: '', langs: ['ru', 'en'] });
+  let wasEngine = $state<'local' | 'cloud'>('local');
+  let engines = $state<EngineDescriptor[]>([]);
+  const done = $derived(prefs.value.onboarding?.done ?? false);
   let localTotalMb = $state(1400);
   let recId = $state('');
   let cloudName = $state('Soniox');
@@ -53,7 +82,10 @@
     perms.refresh();
     await callLangs.load();
     const sys = systemDefault(await api.localeGet().catch(() => 'en'), callLangs.supported);
-    callLangsChoice = prefs.value.onboarding?.done ? callLangs.default : resolveLangs(sys, ['en'], callLangs.supported);
+    callLangsChoice = done ? callLangs.default : resolveLangs(sys, ['en'], callLangs.supported);
+    const source = prefs.value.audio?.default_source;
+    if (source?.kind === 'app') { captureMode = 'app'; appId = source.id; }
+    wasCapture = { mode: captureMode, appId, langs: callLangsChoice };
     try {
       const l = (await api.engineStatus()).find((i) => i.recommended && i.descriptor.kind === 'local');
       if (l) recId = l.descriptor.id;
@@ -61,7 +93,9 @@
     } catch { }
     try {
       const v = prefs.value.stt?.cloud_vendor;
-      const cs = (await api.engines()).filter((e) => e.kind === 'cloud');
+      engines = await api.engines();
+      if (done) engineMode = wasEngine = engines.find((e) => e.id === prefs.value.stt?.engine)?.kind === 'cloud' ? 'cloud' : 'local';
+      const cs = engines.filter((e) => e.kind === 'cloud');
       cloudName = (cs.find((e) => e.id === v) ?? cs[0])?.name ?? cloudName;
     } catch { }
   });
@@ -87,11 +121,11 @@
     await prefs.patch({ onboarding: { step: n } });
   }
   async function next() {
-    if (step === 2) await persistCapture();
-    if (step === 4) await prefs.patch({ stt: await chosenEngine() });
+    if (step === 2 && !(await persistCapture(false))) return;
+    if (step === 4 && !keepsEngine(done, wasEngine, engineMode) && !(await prefs.patch({ stt: await chosenEngine() }))) return;
     if (step < TOTAL - 1) await go(step + 1);
   }
-  const persistCapture = () => prefs.patch({ stt: { languages: callLangsChoice, last_languages: [] }, capture: { default_source: captureMode === 'app' && appId ? 'one_app' : 'whole_system' }, audio: { default_source: captureMode === 'app' && appId ? { kind: 'app', id: appId } : { kind: 'whole_system' } } });
+  const persistCapture = (skipping: boolean) => prefs.patch(capturePatch(done, wasCapture, { mode: captureMode, appId, langs: callLangsChoice }, skipping));
   async function chosenEngine(): Promise<{ engine: string; cloud_vendor?: string }> {
     const all = await api.engines();
     if (engineMode === 'cloud') {
@@ -102,12 +136,12 @@
     return { engine: rec?.descriptor.id ?? all.find((e) => e.kind === 'local')?.id ?? '' };
   }
   async function skip() {
-    if (step === 2) await persistCapture();
+    if (step === 2 && !(await persistCapture(true))) return;
     skipped = new Set([...skipped, step]);
     await go(step + 1);
   }
   async function finish() {
-    await prefs.patch({ onboarding: { done: true, step: TOTAL } });
+    if (!(await prefs.patch({ onboarding: { done: true, step: TOTAL } }))) return;
     router.go(hrefs.home);
     if (!prefs.value.onboarding?.tour_done) tour.offer = true;
   }
@@ -187,7 +221,7 @@
         </div>
         {#if engineMode === 'local' && recId}<EngineCard engine={recId} />{/if}
         <p class="note">{tm('onboarding.hardware.later')}</p>
-        <p class="note">{tm('onboarding.hardware.defaultModel', { model: 'DeepSeek V4.1 Flash' })}</p>
+        <p class="note">{tm('onboarding.hardware.defaultModel', { model: modelLabel(prefs.value.llm?.model) })}</p>
 
       {:else if step === 5}
         <h1>{tm('onboarding.apiKey.title')}</h1>
@@ -222,8 +256,8 @@
           <div class="sum card">
             <div><span>{tm('settings.language')}</span><span class="lbl">{tm(lang === 'auto' ? 'settings.language.auto' : lang === 'ru' ? 'settings.language.ru' : 'settings.language.en')}</span></div>
             <div><span>{tm('m.ob.capture')}</span><span class="lbl">{skippedLabel(2) ?? (captureMode === 'app' && appId ? (sources.find(appId)?.name ?? nameFromId(appId)) : tm('m.sourceSystemShort'))}</span></div>
-            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? (engineMode === 'local' ? tm(localEngineLabel(prefs.value.stt?.background_correction !== false)) : 'Soniox')}</span></div>
-            <div><span>{tm('settings.answers')}</span><span class="lbl">{skippedLabel(5) ?? 'DeepSeek V4.1 Flash'}</span></div>
+            <div><span>{tm('settings.stt')}</span><span class="lbl">{skippedLabel(4) ?? speechLabel(engines, prefs.value.stt?.engine, prefs.value.stt?.background_correction !== false)}</span></div>
+            <div><span>{tm('settings.answers')}</span><span class="lbl">{skippedLabel(5) ?? modelLabel(prefs.value.llm?.model)}</span></div>
             <div><span>{tm('settings.apiKey')}</span><span class="lbl">{skippedLabel(5) ?? keySummary(keyPresent, keyStoredText(), tm('settings.apiKey.missing'))}</span></div>
           </div>
         </div>

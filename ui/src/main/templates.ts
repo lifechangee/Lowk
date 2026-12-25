@@ -2,16 +2,7 @@ import type { Template } from '../lib/ipc';
 import { HIDDEN_TEMPLATES, TEMPLATE_ACTIONS, type Slot } from './binds';
 
 export type Lang = 'ru' | 'en';
-export const BUILTIN_IDS = ['brief', 'complement', 'summary', 'say', 'recap'] as const;
-export const isBuiltin = (id: string): boolean => (BUILTIN_IDS as readonly string[]).includes(id);
-
-export const BUILTIN_TEMPLATES: Template[] = [
-  { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
-  { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-];
+export const isBuiltin = (id: string, builtins: Template[]): boolean => builtins.some((t) => t.id === id);
 
 export const visible = (all: Template[]): Template[] => all.filter((t) => !HIDDEN_TEMPLATES.has(t.id));
 
@@ -31,6 +22,12 @@ export function bindSlot(id: string, def: string): Slot {
 export type Draft = { id: string; ru: string; en: string; instruction: string; vision: boolean; reasoning: boolean | null };
 export const draftOf = (t: Template): Draft => ({ id: t.id, ru: t.names.ru, en: t.names.en, instruction: t.instruction, vision: !!t.vision, reasoning: t.reasoning ?? null });
 export const applyDraft = (t: Template, d: Draft): Template => ({ ...t, names: { ru: d.ru.trim(), en: d.en.trim() }, instruction: d.instruction.trim(), vision: d.vision, reasoning: d.reasoning });
+
+export function keepDraft(kept: Record<string, Draft>, key: string, draft: Draft | null, saved: Draft): Record<string, Draft> {
+  if (!draft) return kept;
+  const { [key]: _, ...rest } = kept;
+  return JSON.stringify(draft) === JSON.stringify(saved) ? rest : { ...rest, [key]: draft };
+}
 
 export function fillNames(d: Draft, lang: Lang): Draft {
   const a = (lang === 'ru' ? d.ru : d.en).trim();
@@ -75,8 +72,14 @@ export function move(all: Template[], id: string, dir: -1 | 1): Template[] {
   return out;
 }
 
-export function restoreBuiltins(all: Template[]): Template[] {
-  const out = all.map((t) => BUILTIN_TEMPLATES.find((b) => b.id === t.id) ?? t);
-  for (const b of BUILTIN_TEMPLATES) if (!out.some((t) => t.id === b.id)) out.push(b);
+export function restoreBuiltins(all: Template[], builtins: Template[]): Template[] {
+  const own = all.filter((t) => !isBuiltin(t.id, builtins));
+  const taken = (b: Template) => own.some((t) => t.names.ru.trim().toLowerCase() === b.names.ru.toLowerCase() || t.names.en.trim().toLowerCase() === b.names.en.toLowerCase());
+  const out = all.map((t) => {
+    const b = builtins.find((x) => x.id === t.id);
+    if (!b) return t;
+    return taken(b) ? { ...b, names: t.names } : b;
+  });
+  for (const b of builtins) if (!out.some((t) => t.id === b.id)) out.push(b);
   return out;
 }

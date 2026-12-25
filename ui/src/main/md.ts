@@ -70,10 +70,9 @@ export function blocks(md: string): Block[] {
       out.push({ k: 'quote', text: inline(body.join(' ')) });
       continue;
     }
-    const para: string[] = [];
+    const para = [lines[i++]!.trim()];
     while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|```|\s*[-*]\s|\s*\d+[.)]\s|>|\|)/.test(lines[i]!) && !/^<!--.*-->\s*$/.test(lines[i]!)) para.push(lines[i++]!.trim());
-    if (para.length) out.push({ k: 'p', text: inline(para.join(' ')) });
-    else i++;
+    out.push({ k: 'p', text: inline(para.join(' ')) });
   }
   return out;
 }

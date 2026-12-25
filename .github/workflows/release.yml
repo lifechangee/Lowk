@@ -61,6 +61,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.prepare.outputs.version }}
       RC: ${{ needs.prepare.outputs.rc }}
+      SIGN: ${{ needs.prepare.outputs.sign }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -71,7 +72,7 @@ jobs:
           mkdir -p dist
           find artifacts -type f -exec cp {} dist/ \;
           tools/release/changelog-section.sh "$VERSION" > notes.md
-          if ls dist/*.sig >/dev/null 2>&1; then
+          if [ "$SIGN" = true ]; then
             tools/release/make-latest-json.sh dist "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" notes.md
           else
             echo "::warning::no updater signatures: latest.json not generated"

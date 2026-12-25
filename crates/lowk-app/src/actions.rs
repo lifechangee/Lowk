@@ -141,12 +141,7 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                     crate::visibility::show_to_others(st, !st.stealth()?.capture.applied(), "bind")?;
                 }
             }
-            ActionId::PanicHide => {
-                st.stealth()?.controller.panic_hide();
-                st.overlay_user_hidden
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                crate::visibility::sync_binds(st);
-            }
+            ActionId::PanicHide => crate::visibility::panic_key(st)?,
             ActionId::ToggleMain => crate::windows::open_main(&st.app),
             ActionId::Screenshot => {
                 let shots = crate::commands::capture::capture_into_queue(st)?;

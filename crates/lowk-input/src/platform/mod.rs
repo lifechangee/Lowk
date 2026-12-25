@@ -41,7 +41,7 @@ pub struct LiveInfo {
     swallow: std::sync::atomic::AtomicBool,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 impl LiveInfo {
     pub(crate) fn new(running: bool, swallow: bool) -> Self {
         use std::sync::atomic::AtomicBool;
@@ -80,7 +80,7 @@ impl HookHandle {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn with_live(mut self, live: std::sync::Arc<LiveInfo>) -> Self {
         self.live = Some(live);
         self
@@ -134,6 +134,19 @@ pub(crate) fn reconcile_mods(tracked: &mut [bool; 8], actual: [bool; 8], skip: O
 #[cfg(any(windows, test))]
 pub(crate) fn hook_dropped(tracked: &[bool; 8], actual: &[bool; 8]) -> bool {
     tracked != actual
+}
+
+#[cfg(any(windows, all(test, target_os = "macos")))]
+pub(crate) fn installed<T>(result: Result<T, String>, live: &LiveInfo, engine: &Engine) -> Option<T> {
+    live.publish(result.is_ok(), result.is_ok());
+    match result {
+        Ok(hooks) => Some(hooks),
+        Err(e) => {
+            engine.lost();
+            tracing::error!(%e, "could not re-install the input hooks; will retry");
+            None
+        }
+    }
 }
 
 #[cfg(any(windows, target_os = "macos", test))]

@@ -7,7 +7,7 @@ Unit tests alone do not catch visual and overlay bugs, so Lowk has several layer
 1. Local `just ci` passes, including `just ci-cross` (clippy `-D warnings` for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`; one-time setup: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`, the recipe creates the dummy `llvm-rc` itself).
 2. The GitHub Actions run for your pushed commit is green (lint, test-macos, test-windows). Check with `gh run watch`.
 
-Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: they run only with `LOWK_REAL_HOOK_TESTS=1`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. Without the variable they return early (they do not count as a check of the hook). The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
+Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: on macOS they are marked ignored and run only with `cargo test -p lowk-input -- --ignored`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
 
 macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF issues only show up in the cross-target lint.
 
@@ -83,6 +83,8 @@ Needs `just build-qa` first. Lowk draws known backdrops in its own window and th
 Not part of `just ci`. Silent and headless: loops the Russian clips from `fixtures/stt` as the System stream through ring, session, local STT worker (with the Whisper correction pass), vault `.md` and search index, and records RSS, word-to-screen latency over time, drops, worker restarts, transcript completeness, `.md` size and index update time. `just soak 0.25 8` is a 15-minute smoke run at 8x; the default is 2 h in real time. Needs the engine models and a built `lowk-stt-worker`.
 
 ## Bundle QA (`just qa-bundle`)
+
+Exit codes of `qa-bundle`, `qa-film` and `session-e2e.mjs`: 0 everything was checked and passed, 1 something failed, 3 nothing failed but something was not checked (listed in the last lines).
 
 Dev builds (`just dev`, the `qa` build) run under the terminal and **inherit its Microphone, Screen Recording, Input Monitoring and Accessibility grants**, and they are never signed. Permission, signing, Info.plist and "works in the real app" bugs are invisible to them, so `just qa-bundle` checks the bundle itself.
 

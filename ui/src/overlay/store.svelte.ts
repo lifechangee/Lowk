@@ -96,6 +96,7 @@ export class OverlayStore {
   said = $state(-1);
   full = $state(false);
   codeLine = $state<number | null>(null);
+  followOff = $state(false);
   onCode: (lines: string[]) => void = () => {};
   onHeard: (phrase: string, sentences: string[], from: number, to: number) => void = () => {};
   #heardTo = -1;
@@ -157,7 +158,7 @@ export class OverlayStore {
   }
 
   #follow(): boolean {
-    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.scenario === 'listen') return false;
+    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.followOff || this.scenario === 'listen') return false;
     const heard = this.lines.filter((l) => l.stream === 'me').map((l) => l.text.slice(this.#before.get(l.utt) ?? 0)).join(' ');
     this.#reading = readOn(this.#reading, this.#sentences, words(heard));
     this.said = this.#reading.said;
@@ -186,7 +187,7 @@ export class OverlayStore {
     clearInterval(this.#slowTimer);
     if (!this.fresh) return;
     this.#sentences = answerBlocks(this.answer, () => true).flatMap((b) => blockSentences(b).map((x) => x.text));
-    const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n >= 0).map((l) => l.text) : []));
+    const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n !== undefined).map((l) => l.text) : []));
     if (this.#template === LIVE_CODE && code.length) {
       this.codeLine = 0;
       this.onCode(code);
@@ -250,13 +251,19 @@ export class OverlayStore {
     }
   }
 
-  setCodeLine(n: number): void {
-    if (this.codeLine !== null) this.codeLine = n;
+  setCodeLine(n: number | null): void {
+    if (this.codeLine === null) return;
+    if (n !== null) this.codeLine = n;
+    else {
+      this.followOff = true;
+      if (this.codeLine === 0) this.codeLine = -1;
+    }
   }
 
   #dropCode(): void {
     if (this.codeLine !== null) this.onCode([]);
     this.codeLine = null;
+    this.followOff = false;
   }
 
   backdateAsk(ms: number): void {

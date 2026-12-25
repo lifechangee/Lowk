@@ -182,7 +182,7 @@ jobs:
       # inside the .app next to the executable, where `find_worker` looks first.
       - uses: taiki-e/install-action@v2
         with:
-          tool: tauri-cli@2
+          tool: tauri-cli@2.12.4
       - name: app bundle with the STT worker
         run: |
           tools/build-worker.sh
@@ -193,6 +193,8 @@ jobs:
           ls -l "$APP"
           test -x "$APP/lowk-stt-worker" && test -x "$APP/lowk-embed-worker"
           "$APP/lowk-stt-worker" --version
+      - name: the qa feature cannot be built in release
+        run: tools/qa/check-no-qa-release.sh
 
   test-windows:
     needs: changes

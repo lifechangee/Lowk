@@ -30,12 +30,14 @@
   async function save() {
     clearTimeout(timer);
     if (text === saved) return;
+    const [k, sent] = [folder, text];
     phase = 'saving';
     try {
-      await api.folderUpdate(folder, { instructions: text });
-      saved = text;
-      phase = 'saved';
-    } catch (e) { phase = 'error'; error = errText(e); }
+      await api.folderUpdate(k, { instructions: sent });
+      if (k !== folder) return;
+      saved = sent;
+      phase = text === sent ? 'saved' : 'idle';
+    } catch (e) { if (k === folder) { phase = 'error'; error = errText(e); } }
   }
   const soon = () => { clearTimeout(timer); phase = 'idle'; timer = setTimeout(() => void save(), 900); };
   async function tidy() {

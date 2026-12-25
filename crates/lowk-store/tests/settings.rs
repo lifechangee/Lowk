@@ -575,3 +575,20 @@ fn reloading_a_direct_deepseek_file_replaces_a_name_deepseek_would_reject() {
     let kept = std::fs::read_to_string(store.path()).unwrap();
     assert!(!kept.contains("llama3:8b"), "the file is rewritten too");
 }
+
+#[test]
+fn a_user_with_an_own_live_coding_style_can_still_save_styles() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        let mut old = s.get();
+        old.templates.retain(|t| t.id != "livecode");
+        old.templates.push(mine("own", "Лайвкодинг", "Live coding"));
+        fs::write(s.path(), toml::to_string(&old).unwrap()).unwrap();
+    }
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let mut t = TemplateSet::from_settings(&s.get());
+    t.upsert(mine("new", "Новый", "New")).unwrap();
+    s.set_templates(&t).unwrap();
+    assert!(s.get().templates.iter().any(|t| t.id == "livecode"));
+}
