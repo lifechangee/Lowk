@@ -128,3 +128,64 @@ fn a_document_delete_that_stops_halfway_restores_with_its_original() {
     assert_eq!(back.original_path, doc.original_path);
     assert!(v.root().join(&back.original_path).is_file());
 }
+
+fn refused(v: &Vault, id: Ulid, hidden: &std::path::Path) {
+    assert!(v.restore(&id).is_err(), "{}", hidden.display());
+    assert_eq!(v.trash_items().unwrap().len(), 1, "{}", hidden.display());
+    assert!(hidden.exists());
+}
+
+fn rename_in_trash(v: &Vault, id: Ulid, name: &std::ffi::OsStr) -> PathBuf {
+    let tdir = v.root().join(format!(".lowk/trash/{id}"));
+    let moved = tdir.join(format!("conflict {}", name.to_string_lossy()));
+    fs::rename(tdir.join(name), &moved).unwrap();
+    moved
+}
+
+#[test]
+fn a_call_that_is_not_where_the_record_says_stays_in_the_trash() {
+    for part in ["md", "assets"] {
+        let (_d, v) = open();
+        let (id, md, _) = call(&v);
+        v.delete(&id).unwrap();
+        let hidden = rename_in_trash(&v, id, md.with_extension(part).file_name().unwrap());
+        refused(&v, id, &hidden);
+    }
+}
+
+#[test]
+fn a_folder_that_is_not_where_the_record_says_stays_in_the_trash() {
+    let (_d, v) = open();
+    let folder = v
+        .create_folder(NewFolder {
+            title: "Invented".into(),
+            allow_cloud: true,
+            instructions: String::new(),
+        })
+        .unwrap();
+    let FolderRef::User(id) = folder.id else { panic!() };
+    v.delete(&id).unwrap();
+    let hidden = rename_in_trash(&v, id, "Invented".as_ref());
+    refused(&v, id, &hidden);
+}
+
+#[test]
+fn a_document_that_is_not_where_the_record_says_stays_in_the_trash() {
+    for part in ["notes.md", "notes.txt"] {
+        let (_d, v) = open();
+        let src = tempfile::tempdir().unwrap();
+        fs::write(src.path().join("notes.txt"), "invented").unwrap();
+        let doc = v
+            .add_doc(&NewDocument {
+                source_path: src.path().join("notes.txt").to_string_lossy().into_owned(),
+                folder: FolderRef::Unsorted,
+                title: None,
+                pin: false,
+                on_duplicate: DupAction::Reject,
+            })
+            .unwrap();
+        v.delete(&doc.id).unwrap();
+        let hidden = rename_in_trash(&v, doc.id, part.as_ref());
+        refused(&v, doc.id, &hidden);
+    }
+}

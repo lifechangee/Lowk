@@ -616,6 +616,7 @@ impl VaultInner {
     }
 
     pub(crate) fn restore_doc_locked(&self, item: &TrashItem) -> Result<()> {
+        self.ensure_findable(item)?;
         let tdir = self.trash_root().join(item.id.to_string());
         let md_name = &item.names[0];
         let md_in_trash = tdir.join(md_name);

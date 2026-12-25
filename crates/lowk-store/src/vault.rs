@@ -1069,6 +1069,7 @@ impl VaultInner {
         if item.kind == ItemKind::Doc {
             return self.restore_doc_locked(&item);
         }
+        self.ensure_findable(&item)?;
         let tdir = self.trash_root().join(id.to_string());
         let name = &item.names[0];
         match item.kind {
@@ -1113,6 +1114,34 @@ impl VaultInner {
         }
         self.forget_record(id)?;
         self.resync()
+    }
+
+    pub(crate) fn ensure_findable(&self, item: &TrashItem) -> Result<()> {
+        let tdir = self.trash_root().join(item.id.to_string());
+        let first = &item.names[0];
+        let sc = self.scan()?;
+        let found = if item.kind == ItemKind::Folder {
+            tdir.join(first).is_dir() || sc.folders.iter().any(|f| f.fref == FolderRef::User(item.id))
+        } else {
+            let original = self.root.join(&item.orig_path);
+            let home = original.parent().unwrap_or(&self.root);
+            let missing = item.names[1..]
+                .iter()
+                .any(|n| !tdir.join(n).exists() && !home.join(n).exists());
+            let stray = fs::read_dir(&tdir).into_iter().flatten().flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                !is_hidden(&name) && !item.names.contains(&name)
+            });
+            (tdir.join(first).is_file() || sc.files.iter().any(|f| f.id == item.id && !f.deleted))
+                && !(missing && stray)
+        };
+        if found {
+            return Ok(());
+        }
+        Err(err(
+            ErrorCode::NotFound,
+            "the deleted files are not where the trash record says, so the item stays in the trash",
+        ))
     }
 
     pub(crate) fn restore_dir(&self, item: &TrashItem) -> Result<PathBuf> {
