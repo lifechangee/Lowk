@@ -43,23 +43,26 @@ export function splitSentences(line: string): string[] {
   return out;
 }
 
-const pipes = (line: string) => line.trim().replace(/`[^`]*`|\\\||^\||\|$/g, '').split('|').length - 1;
+function cellsOf(line: string, columns: number, outer: boolean): string[] {
+  const text = line.trim();
+  const cells = text
+    .replace(/(`[^`]*`)|\\\||\|/g, (m, code?: string) => (code ? code.replace(/\\?\|/g, '\u0001') : m === '|' ? '\u0002' : '\u0001'))
+    .split('\u0002')
+    .map((c) => c.replaceAll('\u0001', '|').trim());
+  if (text.startsWith('|') && (outer || cells.length > columns)) cells.shift();
+  if (text.endsWith('|') && !text.endsWith('\\|') && (outer || cells.length > columns)) cells.pop();
+  return cells;
+}
 
 const stars = (line: string) => line.replace(/`[^`\n]*`/g, '').split('**').length - 1;
 
-function table(lines: string[], known: (n: number) => boolean): Block {
-  const cells = lines
-    .map((l) =>
-      l
-        .trim()
-        .replace(/\\\|/g, '\u0001')
-        .replace(/^\||\|$/g, '')
-        .split('|')
-        .map((c): Cell => {
-          const parts = answerParts(c.replace(/\u0001/g, '|').trim(), known);
-          return { text: parts.map((p) => p.text).join('').trim(), parts };
-        }),
-    );
+function table(lines: string[], columns: number, outer: boolean, known: (n: number) => boolean): Block {
+  const cells = lines.map((l) =>
+    cellsOf(l, columns, outer).map((c): Cell => {
+      const parts = answerParts(c, known);
+      return { text: parts.map((p) => p.text).join('').trim(), parts };
+    }),
+  );
   const head = cells[0]!;
   const rows = cells.slice(1).map((r) => head.map((_, i) => r[i] ?? { text: '', parts: [] }));
   const right = head.map((_, i) => i > 0 && rows.some((r) => NUMBER.test(r[i]!.text)) && rows.every((r) => NUMBER.test(r[i]!.text) || NONE.test(r[i]!.text)));
@@ -122,11 +125,16 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
     const next = lines[k + 1];
     if (line.includes('|') && RULE.test(next ?? '')) {
       let end = k + 2;
-      const columns = pipes(line);
-      const row = (l: string, k: number) => (outer ? ROW.test(l) : pipes(l) === columns || (streaming && k === lines.length - 1 && pipes(l) > 0 && pipes(l) < columns));
+      const piped = ROW.test(next!);
+      const columns = cellsOf(line, cellsOf(next!, 0, true).length, piped).length;
+      const row = (l: string, k: number) => {
+        if (piped) return ROW.test(l);
+        const n = l.includes('|') ? cellsOf(l, columns, false).length : 0;
+        return n === columns || (streaming && k === lines.length - 1 && n > 0 && n < columns);
+      };
       while (end < lines.length && row(lines[end]!, end)) end++;
       const written = streaming && end === lines.length ? end - 1 : end;
-      out.push(table([line, ...lines.slice(k + 2, Math.max(k + 2, written))], known));
+      out.push(table([line, ...lines.slice(k + 2, Math.max(k + 2, written))], columns, piped, known));
       k = end - 1;
       blank = false;
       continue;

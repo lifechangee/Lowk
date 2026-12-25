@@ -114,6 +114,18 @@ describe('tables need their rule row', () => {
     expect(answerBlocks(text, all, streaming)).toHaveLength(20002);
     expect(performance.now() - started).toBeLessThan(2000);
   });
+  const grid = (text: string) => {
+    const b = answerBlocks(text, all);
+    return b.map((x) => (x.kind === 'table' ? [x.head, ...x.rows].map((r) => r.map((c) => c.text)) : x.kind));
+  };
+  it('keeps rows with an empty first or last cell in a table without outer pipes', () => {
+    expect(grid('A | B | C\n--|--|--\n1 | 2 |\n | 2 | 3\n4 | 5 | 6')).toEqual([[['A', 'B', 'C'], ['1', '2', ''], ['', '2', '3'], ['4', '5', '6']]]);
+    expect(grid(' | Price | Seats\n--|--|--\nPro | 10 | 5')).toEqual([[['', 'Price', 'Seats'], ['Pro', '10', '5']]]);
+  });
+  it('does not cut a cell at a pipe inside inline code', () => {
+    expect(grid('| Команда | Что |\n|---|---|\n| `a|b` | x \\| y |')).toEqual([[['Команда', 'Что'], ['`a|b`', 'x | y']]]);
+    expect(grid('Команда | Что\n--|--\n`a \\| b` | c')).toEqual([[['Команда', 'Что'], ['`a | b`', 'c']]]);
+  });
   it('leaves piped lines without a rule row as text', () => {
     expect(kinds('| a | b |\n| c | d |')).toEqual(['text', 'text']);
     expect(kinds('a | b\nc | d')).toEqual(['text', 'text']);
