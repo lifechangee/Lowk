@@ -218,3 +218,22 @@ test('the guide does not call the whole system the default while one app is sele
   await expect(page.locator('.lead')).not.toContainText('selected by default');
 });
 
+
+test('the live page shows a call being saved, not one being recorded', async ({ page }) => {
+  await open(page, '#/');
+  await page.locator('.side .nc button.btn.primary').click();
+  await page.getByTestId('start-listen').click();
+  await page.locator('.np button.btn.primary').click();
+  await page.locator('.recpill').getByRole('button', { name: 'Open' }).click();
+  const bar = page.locator('.livebar');
+  await expect(bar.locator('.rdot')).toHaveClass(/pulse/);
+  await patchApi(page, 'api.sessionStop = () => new Promise(() => {});');
+  await bar.locator('button.stop').click();
+  await expect(bar.locator('button.stop')).toBeDisabled();
+  await expect(bar.locator('button.stop')).toContainText('Saving');
+  await expect(page.getByTestId('mic-auto')).toBeDisabled();
+  await expect(page.getByTestId('mic-toggle')).toBeDisabled();
+  await expect(bar.locator('.rdot')).not.toHaveClass(/pulse/);
+  await expect(bar).not.toContainText('Recording');
+});
+
