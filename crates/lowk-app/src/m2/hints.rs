@@ -931,6 +931,24 @@ mod tests {
     }
 
     #[test]
+    fn a_detected_model_picked_on_the_first_visit_answers_asks_and_summaries() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["an answer"]));
+        let r = rig_with_key("detect", "https://openrouter.ai/api/v1".into(), None);
+        for patch in [
+            serde_json::json!({ "llm": { "provider": "lmstudio" } }),
+            serde_json::json!({ "llm": { "local_base_url": srv.base_url(), "local_model": "qwen3" } }),
+        ] {
+            r.settings.patch(SettingsPatch(patch)).unwrap();
+        }
+        run(&r, &request(FolderRef::Unsorted, vec![])).unwrap();
+        let summary = route::resolve(&r.settings.get().llm, false, None, &Purpose::Summary).unwrap();
+        lowk_llm::CloudLlm::new(summary.cfg).test_key().unwrap();
+        let sent = srv.chat_requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|q| q.json()["model"] == "qwen3"));
+    }
+
+    #[test]
     fn a_failed_summary_falls_back_to_truncation_and_the_ask_still_works() {
         let srv = mock_with_summary(true);
         let r = rig("cmp-fail", srv.base_url());

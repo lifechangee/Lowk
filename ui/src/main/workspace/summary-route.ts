@@ -23,12 +23,13 @@ function ollamaCloud(model: string): boolean {
 
 export function summaryRoute(llm: Settings['llm'] | undefined, allowCloud: boolean, pinnedProvider?: string | null): SummaryRoute {
   const provider = llm?.provider ?? 'openrouter';
-  const model = llm?.model ?? '';
+  const picked = llm?.model ?? '';
   const baseUrl = llm?.base_url ?? '';
   const localModel = (llm?.local_model ?? '').trim();
   const localBase = llm?.local_base_url ?? '';
   const program = provider === 'ollama' || provider === 'lmstudio' || provider === 'llama_server';
   const ownAddress = localBase.trim();
+  const model = program && !picked.trim() ? localModel : picked;
   const providerLocal = program
     ? ownAddress === '' || localUrl(ownAddress)
     : provider === 'custom' && localUrl(baseUrl);

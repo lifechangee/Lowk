@@ -277,7 +277,8 @@ impl OpenAiClient {
         if self.cfg.needs_key() && self.cfg.api_key.is_none() {
             return Err(AppError::new(ErrorCode::ApiKeyMissing));
         }
-        if self.cfg.model.trim().is_empty() {
+        if self.cfg.model.trim().is_empty() && (self.cfg.needs_key() || self.cfg.kind == ProviderKind::Ollama)
+        {
             return Err(AppError::new(ErrorCode::LlmModelMissing));
         }
         if ledger.is_empty() {

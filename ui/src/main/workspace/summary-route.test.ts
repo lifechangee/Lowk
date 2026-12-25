@@ -30,6 +30,10 @@ describe('summaryRoute', () => {
     expect(summaryRoute({ ...cloud, provider: 'ollama', model: 'llama' }, true)).toEqual({ kind: 'local', model: 'llama' });
   });
 
+  it('names the local model when the provider field is empty', () => {
+    expect(summaryRoute({ ...cloud, provider: 'ollama', model: '', local_model: 'qwen' }, true)).toEqual({ kind: 'local', model: 'qwen' });
+  });
+
   it('agrees with the program on every shared case', () => {
     for (const c of cases) {
       expect(summaryRoute(c.llm as Parameters<typeof summaryRoute>[0], c.allow_cloud).kind, JSON.stringify(c)).toBe(c.expect);

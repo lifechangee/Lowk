@@ -27,6 +27,14 @@ fn is_local_program(s: &LlmSettings) -> bool {
     )
 }
 
+fn chosen_model(s: &LlmSettings) -> String {
+    if is_local_program(s) && s.model.trim().is_empty() {
+        s.local_model.trim().into()
+    } else {
+        s.model.clone()
+    }
+}
+
 pub fn apply_template_reasoning(cfg: &mut LlmConfig, t: &Template) {
     if let Some(r) = t.reasoning {
         cfg.set_reasoning(r);
@@ -61,9 +69,7 @@ fn pick(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpos
         let mut cfg = base(s, None, purpose);
         cfg.fallback_model = None;
         cfg.local_only = local_only;
-        if matches!(purpose, Purpose::Summary) {
-            cfg.model = s.model.clone();
-        }
+        cfg.model = chosen_model(s);
         return Ok(Route { cfg, cloud: false });
     }
     if local_only {
@@ -95,8 +101,8 @@ fn pick(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpos
         return Err(AppError::new(ErrorCode::ApiKeyMissing));
     }
     let mut cfg = base(s, key.filter(|_| !is_local_program(s)), purpose);
-    if is_local_program(s) && matches!(purpose, Purpose::Summary) {
-        cfg.model = s.model.clone();
+    if is_local_program(s) {
+        cfg.model = chosen_model(s);
     }
     Ok(Route { cfg, cloud: true })
 }
@@ -160,8 +166,8 @@ fn pick_vision(
     if provider_is_local(s) || (!local_only && is_local_program(s)) {
         let model = if !s.local_vision_model.trim().is_empty() {
             s.local_vision_model.trim().to_string()
-        } else if model_has_vision(&s.model) {
-            s.model.clone()
+        } else if model_has_vision(&chosen_model(s)) {
+            chosen_model(s)
         } else {
             return Err(AppError::new(ErrorCode::NoVision).with_detail("local model has no vision"));
         };

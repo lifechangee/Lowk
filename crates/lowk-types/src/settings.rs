@@ -453,10 +453,9 @@ impl LlmSettings {
         let arriving = self.saved_models.get(&to).cloned().unwrap_or_else(|| match to {
             LlmProvider::Openrouter => ModelNames::openrouter(),
             LlmProvider::Deepseek => ModelNames::deepseek(),
-            LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer => {
-                ModelNames::both(self.local_model.trim())
+            LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer | LlmProvider::Custom => {
+                ModelNames::both("")
             }
-            LlmProvider::Custom => ModelNames::both(""),
         });
         self.saved_models.insert(from, leaving);
         self.model = arriving.model;
@@ -912,7 +911,7 @@ mod tests {
             assert_eq!(names(to(&start, local)), both("", ""));
         }
         start.llm.local_model = "qwen3".into();
-        assert_eq!(names(to(&start, "ollama")), both("qwen3", "qwen3"));
+        assert_eq!(names(to(&start, "ollama")), both("", ""));
 
         start.llm.provider = LlmProvider::Ollama;
         start.llm.model = "llama3:8b".into();

@@ -399,12 +399,29 @@ fn cancel_while_the_provider_is_still_silent_returns_quickly() {
 }
 
 #[test]
-fn an_empty_model_name_is_named_as_the_problem_before_anything_is_sent() {
-    let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
-    let client = OpenAiClient::new(LlmConfig::new(ProviderKind::Custom, s.base_url(), " "));
-    let (r, _) = run(&client, &ledger());
-    assert_eq!(r.unwrap_err().code, ErrorCode::LlmModelMissing);
-    assert!(s.requests().is_empty());
+fn an_empty_model_name_is_refused_only_where_the_server_needs_one() {
+    for kind in [
+        ProviderKind::OpenRouter,
+        ProviderKind::Deepseek,
+        ProviderKind::Ollama,
+    ] {
+        let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
+        let cfg = LlmConfig::new(kind, s.base_url(), " ").with_key(Some(KEY.into()));
+        let client = OpenAiClient::new(cfg);
+        let (r, _) = run(&client, &ledger());
+        assert_eq!(r.unwrap_err().code, ErrorCode::LlmModelMissing, "{kind:?}");
+        assert!(s.requests().is_empty());
+    }
+    for kind in [
+        ProviderKind::LmStudio,
+        ProviderKind::LlamaServer,
+        ProviderKind::Custom,
+    ] {
+        let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
+        let client = OpenAiClient::new(LlmConfig::new(kind, s.base_url(), ""));
+        run(&client, &ledger()).0.unwrap();
+        assert_eq!(s.chat_requests()[0].json()["model"], "", "{kind:?}");
+    }
 }
 
 #[test]
