@@ -160,24 +160,39 @@ fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result
 impl Vault {
     pub fn export_vault(&self, dest: &Path, include_service: bool) -> Result<usize> {
         let _g = self.op_lock();
+        let dest = &fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
         if dest.exists() && fs::read_dir(dest)?.next().is_some() {
             return Err(err(ErrorCode::AlreadyExists, "destination is not empty"));
         }
         if dest.starts_with(&self.root) {
             return Err(err(ErrorCode::InvalidArgument, "destination is inside the vault"));
         }
+        let name = dest
+            .file_name()
+            .ok_or_else(|| err(ErrorCode::InvalidArgument, "destination has no folder name"))?;
+        let partial = dest.with_file_name(format!(".{}.lowk-unfinished", name.to_string_lossy()));
+        let _ = fs::remove_dir_all(&partial);
         let mut files = vec![];
         files_in(&self.root, !include_service, &mut files)?;
-        for f in &files {
-            let rel = f.strip_prefix(&self.root).unwrap_or(f);
-            let to = dest.join(rel);
-            if let Some(p) = to.parent() {
-                fs::create_dir_all(p)?;
+        let copied = (|| -> Result<()> {
+            fs::create_dir_all(&partial)?;
+            for f in &files {
+                let to = partial.join(f.strip_prefix(&self.root).unwrap_or(f));
+                if let Some(p) = to.parent() {
+                    fs::create_dir_all(p)?;
+                }
+                fs::copy(f, &to)?;
             }
-            fs::copy(f, &to)?;
+            if dest.exists() {
+                fs::remove_dir(dest)?;
+            }
+            Ok(fs::rename(&partial, dest)?)
+        })();
+        if copied.is_err() {
+            let _ = fs::remove_dir_all(&partial);
         }
         self.rename_deferred();
-        Ok(files.len())
+        copied.map(|()| files.len())
     }
 
     pub fn import_vault(&self, src: &Path) -> Result<ImportReport> {

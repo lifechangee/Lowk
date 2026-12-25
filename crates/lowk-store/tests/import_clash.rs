@@ -175,3 +175,42 @@ fn an_import_that_fails_halfway_leaves_no_folder_open_to_the_cloud() {
         assert!(got.is_none_or(|f| !f.allow_cloud), "{broken}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unfinished_folder_export_never_looks_finished_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    for existing_empty in [false, true] {
+        let (source, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let v = Vault::open(source.path()).unwrap();
+        put(&source.path().join("Unsorted/Calls/a.md"), b"a");
+        put(&source.path().join("Unsorted/Calls/z.md"), b"z");
+        let dest = out.path().join("copy");
+        if existing_empty {
+            fs::create_dir(&dest).unwrap();
+        }
+        let locked = source.path().join("Unsorted/Calls/z.md");
+        let mode = |m| fs::set_permissions(&locked, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        assert!(v.export_vault(&dest, false).is_err());
+        let left: Vec<_> = fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), usize::from(existing_empty), "{left:?}");
+        assert!(!existing_empty || fs::read_dir(&dest).unwrap().next().is_none());
+        mode(0o644);
+        put(
+            &out.path().join(".copy.lowk-unfinished/old.md"),
+            b"from a killed export",
+        );
+        v.export_vault(&dest, false).unwrap();
+        assert_eq!(fs::read(dest.join("Unsorted/Calls/z.md")).unwrap(), b"z");
+        assert!(!dest.join("old.md").exists());
+        assert_eq!(fs::read_dir(out.path()).unwrap().count(), 1);
+        assert!(
+            v.export_vault(&dest, false).is_err(),
+            "a finished copy is not overwritten"
+        );
+    }
+}
