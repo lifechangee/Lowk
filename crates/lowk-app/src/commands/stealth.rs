@@ -212,16 +212,10 @@ fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
     }
 }
 
-fn held(st: &AppState) -> bool {
-    st.stealth()
-        .is_ok_and(|s| s.controller.mode() == OverlayMode::Moving)
-}
-
 #[tauri::command]
 #[specta::specta]
 pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<OverlayLayout> {
-    let held = held(&st);
-    geometry(&st, Intent::Fit { height, above, held })
+    geometry(&st, Intent::Fit { height, above })
 }
 
 #[tauri::command]
@@ -307,6 +301,12 @@ pub fn overlay_input_submit(st: State<'_, Shared>, text: String) -> Result<QaId>
     })
 }
 
+pub fn hold_started(st: &Arc<AppState>) {
+    on_main(st, |st| {
+        let _ = geometry(st, Intent::HoldStart);
+    });
+}
+
 pub fn remember_position(st: &Arc<AppState>) {
     on_main(st, |st| {
         let Ok(stealth) = st.stealth() else { return };
@@ -354,8 +354,10 @@ impl AppState {
 
     pub fn rescale(self: &Arc<Self>, scale: f64) {
         self.after_this_event(move |st| {
-            let held = held(st);
-            let _ = geometry(st, Intent::Scale { scale, held });
+            let Ok(stealth) = st.stealth() else { return };
+            let frame = stealth.overlay.frame();
+            let at = (frame.x, frame.y);
+            let _ = geometry(st, Intent::Scale { scale, at });
         });
     }
 
@@ -367,8 +369,7 @@ impl AppState {
     fn refit_overlay(self: &Arc<Self>) {
         let Ok(stealth) = self.stealth() else { return };
         tracing::info!("displays changed, overlay placed again");
-        let held = held(self);
-        let _ = geometry(self, Intent::Displays { held });
+        let _ = geometry(self, Intent::Displays);
         if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
             crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
         }

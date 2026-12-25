@@ -582,7 +582,7 @@ mod tests {
         run(p.apply(
             crate::placement::Intent::Scale {
                 scale: 1.5,
-                held: false,
+                at: (0.0, 0.0),
             },
             &[screen],
         ));

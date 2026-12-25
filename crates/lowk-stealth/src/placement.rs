@@ -11,7 +11,6 @@ pub enum Intent {
     Fit {
         height: f64,
         above: f64,
-        held: bool,
     },
     DragStart {
         cursor: (f64, f64),
@@ -32,12 +31,11 @@ pub enum Intent {
         frame: Rect,
     },
     Hidden,
-    Displays {
-        held: bool,
-    },
+    Displays,
+    HoldStart,
     Scale {
         scale: f64,
-        held: bool,
+        at: (f64, f64),
     },
 }
 
@@ -86,6 +84,7 @@ pub struct Placement {
     gesture: Option<Gesture>,
     pending: Option<(f64, f64)>,
     stale: bool,
+    holding: bool,
     revision: u32,
 }
 
@@ -101,6 +100,7 @@ impl Placement {
             gesture: None,
             pending: None,
             stale: false,
+            holding: false,
             revision: 0,
         };
         let step = p.apply(Intent::Place { home, own, scale }, displays);
@@ -112,12 +112,13 @@ impl Placement {
         match intent {
             Intent::Place { home, own, scale } => {
                 (self.home, self.own, self.scale) = (home, own, scale);
-                (self.gesture, self.pending, self.stale) = (None, None, false);
+                (self.gesture, self.pending) = (None, None);
+                (self.stale, self.holding) = (false, false);
                 let frame = home.panel(home.rect.h, self.edge(), displays);
                 self.set(frame, 0.0, true, displays)
             }
-            Intent::Fit { height, above, held } => {
-                if held || self.gesture.is_some() {
+            Intent::Fit { height, above } => {
+                if self.holding || self.gesture.is_some() {
                     self.pending = Some((height, above));
                     return Step::default();
                 }
@@ -156,24 +157,29 @@ impl Placement {
                     y: frame.y,
                     ..self.frame
                 };
-                if (frame.x - self.frame.x).abs() < 1.0 && (frame.y - self.frame.y).abs() < 1.0 {
-                    return self.catch_up(Step::default(), displays);
+                let held = std::mem::take(&mut self.holding);
+                if !held && (frame.x - self.frame.x).abs() < 1.0 && (frame.y - self.frame.y).abs() < 1.0 {
+                    return Step::default();
                 }
                 let step = self.moved(frame, displays);
                 self.catch_up(step, displays)
             }
             Intent::Hidden => {
-                self.pending = None;
+                (self.pending, self.holding) = (None, false);
                 self.finish(displays)
             }
-            Intent::Displays { held } => {
-                if held || self.gesture.is_some() {
+            Intent::HoldStart => {
+                self.holding = true;
+                Step::default()
+            }
+            Intent::Displays => {
+                if self.holding || self.gesture.is_some() {
                     self.stale = true;
                     return Step::default();
                 }
                 self.refit(displays)
             }
-            Intent::Scale { scale, held } => {
+            Intent::Scale { scale, at } => {
                 let ratio = scale / self.scale;
                 self.scale = scale;
                 self.home.rect.w = (self.home.rect.w * ratio).round();
@@ -185,10 +191,13 @@ impl Placement {
                     *grab = (grab.0 * ratio, grab.1 * ratio);
                     let at = *at;
                     self.drag_to(at, displays);
-                    self.window = None;
                     return self.set(self.frame, self.above, true, displays);
                 }
-                if held || self.gesture.is_some() {
+                if self.holding {
+                    (self.frame.x, self.frame.y) = at;
+                    return self.set(self.frame, self.above, true, displays);
+                }
+                if self.gesture.is_some() {
                     self.stale = true;
                     return Step::default();
                 }
@@ -413,11 +422,7 @@ mod tests {
     }
 
     fn fit(height: f64) -> Intent {
-        Intent::Fit {
-            height,
-            above: 0.0,
-            held: false,
-        }
+        Intent::Fit { height, above: 0.0 }
     }
 
     #[test]
@@ -432,7 +437,7 @@ mod tests {
             Intent::ResizeStart { height: 300.0 },
             Intent::ResizeTo { dw: 90.0, dh: 2000.0 },
             Intent::Hidden,
-            Intent::Displays { held: false },
+            Intent::Displays,
         ];
         let mut order: Vec<usize> = (0..intents.len()).collect();
         for round in 0..5000u64 {
@@ -465,12 +470,8 @@ mod tests {
     #[test]
     fn a_fit_waits_for_the_hold_move_and_the_gesture_to_end() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        let held = Intent::Fit {
-            height: 600.0,
-            above: 0.0,
-            held: true,
-        };
-        assert_eq!(p.apply(held, &[SCREEN]), Step::default());
+        p.apply(Intent::HoldStart, &[SCREEN]);
+        assert_eq!(p.apply(fit(600.0), &[SCREEN]), Step::default());
         assert_eq!(p.panel().h, 384.0);
         p.apply(
             Intent::Moved {
@@ -516,7 +517,6 @@ mod tests {
                 Intent::Fit {
                     height: 480.0,
                     above: 500.0,
-                    held: false,
                 },
                 &[screen],
             );
@@ -564,17 +564,17 @@ mod tests {
         let mut p = at(r(400.0, 300.0, 600.0, 384.0), None, work);
         let before = p.panel();
         let docked = r(0.0, 25.0, 1440.0, 800.0);
-        p.apply(Intent::Displays { held: false }, &[docked]);
+        p.apply(Intent::Displays, &[docked]);
         assert_eq!(p.panel(), before);
         p.apply(fit(384.0), &[docked]);
         assert_eq!(p.panel(), before);
         let tall_dock = r(0.0, 25.0, 1440.0, 600.0);
-        p.apply(Intent::Displays { held: false }, &[tall_dock]);
+        p.apply(Intent::Displays, &[tall_dock]);
         assert!(inside(&p, tall_dock), "{:?}", p.panel());
         let mut p = at(r(400.0, 60.0, 600.0, 700.0), None, work);
         p.apply(fit(200.0), &[work]);
         let short = p.panel();
-        p.apply(Intent::Displays { held: false }, &[tall_dock]);
+        p.apply(Intent::Displays, &[tall_dock]);
         assert_eq!(p.panel(), short);
     }
 
@@ -584,10 +584,7 @@ mod tests {
         let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
         let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
         p.apply(Intent::DragStart { cursor: (0.0, 0.0) }, &[main, second]);
-        assert_eq!(
-            p.apply(Intent::Displays { held: false }, &[main]),
-            Step::default()
-        );
+        assert_eq!(p.apply(Intent::Displays, &[main]), Step::default());
         p.apply(Intent::DragEnd, &[main]);
         assert!(inside(&p, main), "{:?}", p.panel());
     }
@@ -598,9 +595,9 @@ mod tests {
         let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
         let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
         let before = p.panel();
-        p.apply(Intent::Displays { held: false }, &[main]);
+        p.apply(Intent::Displays, &[main]);
         assert!(inside(&p, main), "{:?}", p.panel());
-        p.apply(Intent::Displays { held: false }, &[main, second]);
+        p.apply(Intent::Displays, &[main, second]);
         assert_eq!(p.panel(), before);
     }
 
@@ -612,7 +609,7 @@ mod tests {
             p.apply(
                 Intent::Scale {
                     scale: 1.5,
-                    held: false
+                    at: (0.0, 0.0)
                 },
                 &[SCREEN]
             ),
@@ -649,22 +646,50 @@ mod tests {
         },
     ];
 
-    #[test]
-    fn a_new_scale_under_hold_to_move_does_not_pull_the_panel_back() {
+    fn carried() -> (Placement, Step) {
         let home = Home::place(r(420.0, 48.0, 600.0, 384.0), &WIDE);
         let mut p = Placement::new(home, None, 1.0, &WIDE).0;
-        let scale = Intent::Scale {
-            scale: 1.5,
-            held: true,
-        };
-        assert_eq!(p.apply(scale, &WIDE), Step::default());
-        p.apply(
-            Intent::Moved {
-                frame: r(2400.0, 100.0, 600.0, 2000.0),
+        p.apply(Intent::HoldStart, &WIDE);
+        let step = p.apply(
+            Intent::Scale {
+                scale: 1.5,
+                at: (2400.0, 100.0),
             },
             &WIDE,
         );
+        (p, step)
+    }
+
+    #[test]
+    fn a_new_scale_under_hold_to_move_resizes_the_panel_where_it_is_carried() {
+        let (_, step) = carried();
+        assert!(
+            matches!(step.native, Some(Native::Frame { panel, clip: true, .. }) if panel == r(2400.0, 100.0, 900.0, 576.0)),
+            "{step:?}"
+        );
+        assert_eq!(step.save, None);
+    }
+
+    #[test]
+    fn a_new_scale_processed_after_the_key_is_released_keeps_the_drop() {
+        let (mut p, step) = carried();
+        let reported = match step.native {
+            Some(Native::Frame { panel, .. }) => panel,
+            _ => r(2400.0, 100.0, 600.0, 2000.0),
+        };
+        let drop = p.apply(Intent::Moved { frame: reported }, &WIDE);
         assert_eq!(p.panel(), r(2400.0, 100.0, 900.0, 576.0));
+        assert_eq!(drop.save.map(|s| s.home.rect.x), Some(2400.0));
+    }
+
+    #[test]
+    fn a_height_that_arrived_during_a_resize_does_not_override_it() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(Intent::ResizeStart { height: 384.0 }, &[SCREEN]);
+        p.apply(fit(600.0), &[SCREEN]);
+        p.apply(Intent::ResizeTo { dw: 0.0, dh: 50.0 }, &[SCREEN]);
+        p.apply(Intent::ResizeEnd, &[SCREEN]);
+        assert_eq!(p.panel().h, 434.0);
     }
 
     #[test]
@@ -683,7 +708,7 @@ mod tests {
         p.apply(drag, &WIDE);
         let scale = Intent::Scale {
             scale: 1.5,
-            held: false,
+            at: (0.0, 0.0),
         };
         let step = p.apply(scale, &WIDE);
         assert!(
@@ -694,18 +719,11 @@ mod tests {
         assert_eq!(p.panel(), r(1980.0, 142.0, 900.0, 576.0));
     }
 
-    fn held_fit(height: f64) -> Intent {
-        Intent::Fit {
-            height,
-            above: 0.0,
-            held: true,
-        }
-    }
-
     #[test]
     fn hiding_drops_a_height_that_was_waiting() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        p.apply(held_fit(600.0), &[SCREEN]);
+        p.apply(Intent::HoldStart, &[SCREEN]);
+        p.apply(fit(600.0), &[SCREEN]);
         p.apply(Intent::Hidden, &[SCREEN]);
         p.apply(
             Intent::Moved {
@@ -719,7 +737,8 @@ mod tests {
     #[test]
     fn a_drop_on_the_same_spot_still_applies_the_waiting_height() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        p.apply(held_fit(600.0), &[SCREEN]);
+        p.apply(Intent::HoldStart, &[SCREEN]);
+        p.apply(fit(600.0), &[SCREEN]);
         let frame = p.panel();
         p.apply(Intent::Moved { frame }, &[SCREEN]);
         assert_eq!(p.panel().h, 600.0);
@@ -733,17 +752,12 @@ mod tests {
             Intent::Fit {
                 height: 384.0,
                 above: 100.0,
-                held: false,
             },
             &[screen],
         );
-        p.apply(
-            Intent::Scale {
-                scale: 1.5,
-                held: true,
-            },
-            &[screen],
-        );
+        p.apply(Intent::HoldStart, &[screen]);
+        let at = (p.frame.x, p.frame.y);
+        p.apply(Intent::Scale { scale: 1.5, at }, &[screen]);
         assert_eq!((p.above, p.panel().h), (150.0, 576.0));
     }
 
@@ -754,7 +768,7 @@ mod tests {
         let step = p.apply(
             Intent::Scale {
                 scale: 1.5,
-                held: false,
+                at: (0.0, 0.0),
             },
             &[screen],
         );
