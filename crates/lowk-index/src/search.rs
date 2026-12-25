@@ -209,8 +209,14 @@ impl Inner {
             let (cond, params) = filter_sql(filters, false);
             let ids = self.fts_ranked(&r, &stems, &cond, &params, per_list)?;
             let cov = coverage(&r, &ids, &stems)?;
+            let vecs = self.vecs.read();
             for (rank, (id, c)) in ids.into_iter().zip(cov).enumerate() {
-                *fused.entry(id).or_default() += w_fts * c * c / (RRF_K + rank as f32 + 1.0);
+                let stand_in = if query_vec.is_some() && !vecs.contains(id) {
+                    w_vec
+                } else {
+                    0.0
+                };
+                *fused.entry(id).or_default() += (w_fts + stand_in) * c * c / (RRF_K + rank as f32 + 1.0);
             }
         }
         if let Some(q) = query_vec {

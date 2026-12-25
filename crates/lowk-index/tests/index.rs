@@ -583,6 +583,63 @@ fn search_by_meaning_stays_on_while_a_call_keeps_the_index_incomplete() {
     );
 }
 
+fn unrelated_notes(ix: &Index, n: u64) {
+    for i in 0..n {
+        ix.upsert(&item(
+            500 + i,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            &format!("Note {i}"),
+            format!("# N\n\ngardening tomatoes watering soil compost bed {i}"),
+        ))
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_file_without_a_vector_still_ranks_first_for_its_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let ix = Index::open(&dir.path().join("index.db")).unwrap();
+    unrelated_notes(&ix, 60);
+    ix.set_embedder(Some(Arc::new(HashEmbedder::new(256))), SemanticState::Off)
+        .unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    ix.pause_embedding(true);
+    let doc = |n: u64, text: &str| {
+        item(
+            n,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            "Fresh",
+            format!("# F\n\n{text}"),
+        )
+    };
+    ix.upsert(&doc(41, "The zeppelin hangar opens at the northern airfield"))
+        .unwrap();
+    ix.upsert(&doc(42, "A zeppelin poster hangs in the kitchen"))
+        .unwrap();
+    let words = "zeppelin hangar airfield";
+    let page = ix.search(&q(words)).unwrap();
+    assert_eq!(page.mode_used, SearchMode::Hybrid);
+    let at = |id: Ulid| page.hits.iter().position(|h| h.source.id == id);
+    assert_eq!(at(uid(41)), Some(0));
+    assert_ne!(at(uid(42)), Some(1), "one shared word is not enough to rise");
+    let context = ix.retrieve_pack(&rq(None, words)).unwrap().relevant;
+    assert_eq!(context[0].source_ref.id, uid(41));
+}
+
+#[test]
+fn ranking_of_a_fully_embedded_index_is_the_plain_fusion() {
+    let (_d, ix, ..) = fixture();
+    unrelated_notes(&ix, 6);
+    ix.set_embedder(Some(Arc::new(HashEmbedder::new(256))), SemanticState::Off)
+        .unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    let page = ix.search(&q("бюджет проекта compost")).unwrap();
+    let got: Vec<Ulid> = page.hits.iter().map(|h| h.source.id).collect();
+    assert_eq!(got, [1, 3, 500, 501, 502, 503, 504, 505, 2].map(uid));
+}
+
 struct Flaky {
     inner: HashEmbedder,
     down: std::sync::atomic::AtomicBool,
