@@ -350,11 +350,11 @@ impl AudioBackend for Wasapi {
         let stop = Arc::new(AtomicBool::new(false));
         let want_mic = cfg.mic.as_deref() != Some(MIC_NONE);
         let aec = AecLink::new(false);
-        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), ev.clone(), Some(aec.clone())));
+        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), Some(aec.clone())));
         let sys_w = cfg
             .system
             .is_some()
-            .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
+            .then(|| spawn_worker(Stream::System, sink.clone(), Some(aec.clone())));
         let mic_on = Arc::new(AtomicBool::new(cfg.mic_on));
         let (has_me, has_sys) = (me_w.is_some(), sys_w.is_some());
         let aec_mode = cfg.aec;
