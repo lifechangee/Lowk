@@ -148,3 +148,14 @@ describe('stop while the core is already stopping', () => {
     expect(session.phase).toBe('idle');
   });
 });
+
+describe('the retry offer of a failed start', () => {
+  it('is withdrawn when a call begins any other way', async () => {
+    const st = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
+    vi.spyOn(api, 'sessionStart').mockRejectedValueOnce(refused('perm_microphone'));
+    await session.start(null, { kind: 'whole_system' }, 'System', ['en'], 'listen');
+    expect(ui.toastAction).not.toBeNull();
+    session.sync(st);
+    expect([ui.toast, ui.toastAction]).toEqual([null, null]);
+  });
+});

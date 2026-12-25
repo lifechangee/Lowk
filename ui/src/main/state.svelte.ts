@@ -232,7 +232,6 @@ class Session {
       return;
     }
     this.#pendingStart = null;
-    if (this.#retry) ui.withdraw(this.#retry);
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
     this.#mirrorMic(st);
     this.#mirrorAudio(st);
@@ -250,6 +249,8 @@ class Session {
     this.folder = folder;
     this.sourceLabel = sourceLabel;
     if (same) return;
+    if (this.#retry) ui.withdraw(this.#retry);
+    this.#retry = null;
     this.#end();
     this.callId = call;
     this.phase = 'recording';
