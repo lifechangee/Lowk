@@ -135,9 +135,10 @@ impl LlmHints {
         let (conv, flag) = (self.conv.clone(), self.compacting.clone());
         let h = std::thread::spawn(move || {
             if let Some(plan) = CompactPlan::new(&snapshot.ledger, policy.keep_recent_turns) {
-                let summary = client
-                    .as_ref()
-                    .and_then(|c| plan.summarize(&snapshot.ledger, c as &dyn ChatClient, 700).ok());
+                let summary = client.as_ref().and_then(|c| {
+                    plan.summarize(&snapshot.ledger, c as &dyn ChatClient, 700, &|| true)
+                        .ok()
+                });
                 let mut g = conv.lock();
                 if let Some(cur) = g.as_mut() {
                     if cur.call == snapshot.call
@@ -397,8 +398,9 @@ impl LlmHints {
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
             let sc = summary_client(&self.env, &settings, local_only);
-            if let Some(l) = compact_ledger(&conv.ledger, &policy, sc.as_ref().map(|c| c as &dyn ChatClient))
-            {
+            let summarizer = sc.as_ref().map(|c| c as &dyn ChatClient);
+            let wanted = || !cancelled.load(Ordering::SeqCst);
+            if let Some(l) = compact_ledger(&conv.ledger, &policy, summarizer, &wanted)? {
                 tracing::info!(
                     summarized = l.compactions().last().is_some_and(|e| e.summarized),
                     "ask conversation compacted inline"
@@ -892,6 +894,39 @@ mod tests {
         if r.hints.compactions().len() == compactions && b[2]["content"] == a[2]["content"] {
             assert_eq!(a[..], b[..a.len()]);
         }
+    }
+
+    #[test]
+    fn stop_during_compaction_returns_at_once_and_keeps_the_history() {
+        let srv = MockServer::start(|req, _| {
+            if is_summary_call(&req.json()) {
+                Reply::Hang
+            } else {
+                Reply::answer(&["an answer"])
+            }
+        });
+        let r = rig("cmp-stop", srv.base_url());
+        let call = Ulid::new();
+        ask_n(&r, FolderRef::Unsorted, call, 0, 8);
+        set_window(&r, 3000);
+        let history = || r.hints.conv.lock().as_ref().unwrap().ledger.messages().to_vec();
+        let before = history();
+        let mut q = request(FolderRef::Unsorted, vec![]);
+        q.call = Some(call);
+        q.first_turn = false;
+        let stop = q.cancelled.clone();
+        let pressed = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let t = std::time::Instant::now();
+        let got = run(&r, &q).map(|o| o.answer).map_err(|e| e.code);
+        pressed.join().unwrap();
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        assert_eq!(got, Err(ErrorCode::LlmCancelled));
+        assert_eq!(history(), before);
+        assert!(r.hints.compactions().is_empty());
+        assert!(summaries(&srv) >= 1, "compaction was under way");
     }
 
     #[test]

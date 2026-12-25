@@ -76,7 +76,13 @@ impl CompactPlan {
         (upto > HEAD).then_some(Self { upto })
     }
 
-    pub fn summarize(&self, ledger: &ChatLedger, client: &dyn ChatClient, max_tokens: u32) -> Result<String> {
+    pub fn summarize(
+        &self,
+        ledger: &ChatLedger,
+        client: &dyn ChatClient,
+        max_tokens: u32,
+        should_continue: &dyn Fn() -> bool,
+    ) -> Result<String> {
         let transcript = transcript_of(&ledger.messages()[HEAD..self.upto]);
         let mut l = ChatLedger::new();
         l.append_system(
@@ -93,7 +99,7 @@ impl CompactPlan {
             session_id: None,
             single_attempt: false,
         };
-        let out = client.stream_ex(&l, &opts, &mut |_| {}, &|| true)?;
+        let out = client.stream_ex(&l, &opts, &mut |_| {}, should_continue)?;
         let t = out.text.trim().to_string();
         if t.is_empty() {
             return Err(AppError::new(ErrorCode::LlmBadResponse).with_detail("empty compaction summary"));
@@ -137,10 +143,16 @@ pub fn compact_ledger(
     ledger: &ChatLedger,
     policy: &CompactPolicy,
     client: Option<&dyn ChatClient>,
-) -> Option<ChatLedger> {
-    let plan = CompactPlan::new(ledger, policy.keep_recent_turns)?;
-    let summary = client.and_then(|c| plan.summarize(ledger, c, 700).ok());
-    Some(plan.apply(ledger, summary.as_deref()))
+    should_continue: &dyn Fn() -> bool,
+) -> Result<Option<ChatLedger>> {
+    let Some(plan) = CompactPlan::new(ledger, policy.keep_recent_turns) else {
+        return Ok(None);
+    };
+    let summary = match client.map(|c| plan.summarize(ledger, c, 700, should_continue)) {
+        Some(Err(e)) if e.code == ErrorCode::LlmCancelled => return Err(e),
+        answered => answered.and_then(Result::ok),
+    };
+    Ok(Some(plan.apply(ledger, summary.as_deref())))
 }
 
 fn role(m: &str) -> String {
@@ -243,7 +255,9 @@ mod tests {
             &l,
             &CompactPolicy::for_window(1000),
             Some(&FakeLlm("SUMMARY TEXT".into())),
+            &|| true,
         )
+        .unwrap()
         .unwrap();
         let (a, b) = (old.messages(), c.messages());
         assert_eq!(a[..2], b[..2], "system + folder context turn unchanged");
@@ -261,17 +275,25 @@ mod tests {
 
     #[test]
     fn nothing_to_compact_in_a_short_conversation() {
-        assert!(compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None).is_none());
+        assert!(
+            compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None, &|| true)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn failed_summary_falls_back_to_truncation() {
         let l = convo(8);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing)).unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing), &|| true)
+            .unwrap()
+            .unwrap();
         assert!(c.messages()[2].contains("omitted"));
         assert!(!c.compactions()[0].summarized);
         assert_eq!(l.messages()[l.len() - 8..], c.messages()[c.len() - 8..]);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None).unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None, &|| true)
+            .unwrap()
+            .unwrap();
         assert!(!c.compactions()[0].summarized);
     }
 
