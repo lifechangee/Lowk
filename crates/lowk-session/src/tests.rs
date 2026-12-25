@@ -3381,3 +3381,70 @@ fn a_cut_during_a_start_that_then_fails_is_not_left_on_screen() {
     assert!(started.is_err());
     assert!(!r.session.state().cloud_cut);
 }
+
+struct Cut(lowk_stt::FakeEngine, Stream, Option<Arc<dyn SttSink>>);
+impl lowk_stt::SttEngine for Cut {
+    fn descriptor(&self) -> &EngineDescriptor {
+        self.0.descriptor()
+    }
+    fn start(&mut self, cfg: &lowk_stt::SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
+        self.2 = Some(sink.clone());
+        self.0.start(cfg, sink)
+    }
+    fn push(&mut self, frame: &Frame16k) -> Result<()> {
+        self.0.push(frame)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.0.flush()
+    }
+    fn stop(&mut self) -> Result<()> {
+        if let Some(sink) = self.2.take() {
+            sink.error(SttError {
+                stream: self.1,
+                message: "cut".into(),
+                recoverable: false,
+                code: Some(ErrorCode::SttBacklog),
+            });
+        }
+        self.0.stop()
+    }
+    fn backlog_ms(&self) -> u32 {
+        0
+    }
+}
+struct CutFactory;
+impl lowk_stt::SttEngineFactory for CutFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        Ok(Box::new(Cut(lowk_stt::FakeEngine::new(stream), stream, None)))
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+}
+
+#[test]
+fn a_transcript_cut_off_at_stop_says_so_where_it_ends() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(CutFactory));
+        d.stt = Arc::new(reg);
+    });
+    r.session.start(opts(false)).unwrap();
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    let marks: Vec<&str> = entries
+        .iter()
+        .filter_map(|e| match e {
+            CallEntry::Marker { text, .. } if text.contains("не распознан") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 2, "one line for each side: {entries:?}");
+    assert_ne!(marks[0], marks[1]);
+}
