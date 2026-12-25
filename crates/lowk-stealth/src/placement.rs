@@ -694,6 +694,59 @@ mod tests {
         assert_eq!(p.panel(), r(1980.0, 142.0, 900.0, 576.0));
     }
 
+    fn held_fit(height: f64) -> Intent {
+        Intent::Fit {
+            height,
+            above: 0.0,
+            held: true,
+        }
+    }
+
+    #[test]
+    fn hiding_drops_a_height_that_was_waiting() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(held_fit(600.0), &[SCREEN]);
+        p.apply(Intent::Hidden, &[SCREEN]);
+        p.apply(
+            Intent::Moved {
+                frame: r(100.0, 60.0, 600.0, 384.0),
+            },
+            &[SCREEN],
+        );
+        assert_eq!(p.panel().h, 384.0);
+    }
+
+    #[test]
+    fn a_drop_on_the_same_spot_still_applies_the_waiting_height() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(held_fit(600.0), &[SCREEN]);
+        let frame = p.panel();
+        p.apply(Intent::Moved { frame }, &[SCREEN]);
+        assert_eq!(p.panel().h, 600.0);
+    }
+
+    #[test]
+    fn a_new_scale_also_scales_the_room_above_the_panel() {
+        let screen = r(0.0, 0.0, 2160.0, 1350.0);
+        let mut p = at(r(630.0, 800.0, 600.0, 384.0), None, screen);
+        p.apply(
+            Intent::Fit {
+                height: 384.0,
+                above: 100.0,
+                held: false,
+            },
+            &[screen],
+        );
+        p.apply(
+            Intent::Scale {
+                scale: 1.5,
+                held: true,
+            },
+            &[screen],
+        );
+        assert_eq!((p.above, p.panel().h), (150.0, 576.0));
+    }
+
     #[test]
     fn a_new_scale_recomputes_size_window_and_layout() {
         let screen = r(0.0, 0.0, 2160.0, 1350.0);
