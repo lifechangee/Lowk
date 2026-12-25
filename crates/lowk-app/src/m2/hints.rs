@@ -29,8 +29,8 @@ fn answer_tokens(template_id: &str) -> u32 {
     }
 }
 
-fn policy_for(s: &LlmSettings, route: &route::Route, answer_tokens: u32) -> CompactPolicy {
-    let window = if s.ask_context_tokens > 0 {
+fn window_for(s: &LlmSettings, route: &route::Route) -> usize {
+    if s.ask_context_tokens > 0 {
         s.ask_context_tokens as usize
     } else if !route.cloud {
         WINDOW_LOCAL
@@ -38,7 +38,11 @@ fn policy_for(s: &LlmSettings, route: &route::Route, answer_tokens: u32) -> Comp
         WINDOW_CLAUDE
     } else {
         WINDOW_CLOUD
-    };
+    }
+}
+
+fn policy_for(s: &LlmSettings, route: &route::Route, answer_tokens: u32) -> CompactPolicy {
+    let window = window_for(s, route);
     let mut p = CompactPolicy::for_window(window);
     p.hard_tokens -= (answer_tokens as usize).min(window / 4);
     p
@@ -404,15 +408,16 @@ impl LlmHints {
         on_sources(built.sources.clone(), built.withheld);
 
         let client = self.client_for(&route.cfg);
+        let policy = policy_for(&settings.llm, &route, answer_tokens(&req.template_id));
+        let room = window_for(&settings.llm, &route) - policy.hard_tokens;
         let opts = ChatOptions {
-            max_tokens: Some(answer_tokens(&req.template_id)),
+            max_tokens: Some(answer_tokens(&req.template_id).min(room as u32)),
             temperature: Some(0.1),
             session_id: route.cfg.session_id.clone(),
             single_attempt: false,
         };
         rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();
-        let policy = policy_for(&settings.llm, &route, answer_tokens(&req.template_id));
         let local_only = !req.folder_allows_cloud;
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
@@ -1358,5 +1363,28 @@ mod tests {
         let text = last_request_text(&srv);
         assert!(!text.contains("аааа"), "the conversation was not restarted");
         assert_eq!(text.matches(LIMIT).count(), 1, "the folder limit is gone");
+    }
+
+    #[test]
+    fn the_history_limit_and_the_answer_fit_the_window_together() {
+        for (window, hard, asked) in [
+            (8_000, 4_800, 3_200),
+            (12_000, 7_200, 4_096),
+            (16_000, 9_600, 4_096),
+        ] {
+            let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+            let r = rig(&format!("window-{window}"), srv.base_url());
+            r.settings
+                .patch(SettingsPatch(
+                    serde_json::json!({ "llm": { "ask_context_tokens": window } }),
+                ))
+                .unwrap();
+            let mut ask = request(FolderRef::Unsorted, vec![]);
+            ask.template_id = TEMPLATE_LIVE_CODE.into();
+            run(&r, &ask).unwrap();
+            let max = early_requests(&srv)[0]["max_tokens"].as_u64().unwrap();
+            assert_eq!(max, asked, "window {window}");
+            assert!(hard + max <= window, "window {window}");
+        }
     }
 }
