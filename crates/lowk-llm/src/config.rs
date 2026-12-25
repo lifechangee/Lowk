@@ -155,6 +155,10 @@ impl LlmConfig {
         matches!(self.kind, ProviderKind::OpenRouter | ProviderKind::Deepseek)
     }
 
+    pub(crate) fn output_limit(&self, hosted: u32) -> Option<u32> {
+        self.needs_key().then_some(hosted)
+    }
+
     pub(crate) fn endpoint(&self, path: &str) -> String {
         format!("{}/{}", self.base_url.trim_end_matches('/'), path)
     }

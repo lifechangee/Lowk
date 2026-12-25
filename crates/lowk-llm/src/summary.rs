@@ -313,7 +313,7 @@ fn note_call(
     l.append_system(system);
     l.append_user(user);
     let opts = ChatOptions {
-        max_tokens: Some(SUMMARY_MAX_TOKENS),
+        max_tokens: client.config().output_limit(SUMMARY_MAX_TOKENS),
         temperature: Some(0.1),
         session_id: None,
         single_attempt: false,
@@ -346,7 +346,7 @@ pub(crate) fn readable_text(
             "<context>\n{context}\n</context>\n<target>\n{part}\n</target>"
         ));
         let opts = ChatOptions {
-            max_tokens: Some(SUMMARY_MAX_TOKENS),
+            max_tokens: client.config().output_limit(SUMMARY_MAX_TOKENS),
             temperature: Some(0.1),
             session_id: None,
             single_attempt: false,
@@ -399,7 +399,7 @@ pub(crate) fn tidy_instructions(client: &OpenAiClient, notes: &str) -> Result<St
     ledger.append_system(TIDY_SYSTEM);
     ledger.append_user(&format!("<notes>\n{notes}\n</notes>"));
     let opts = ChatOptions {
-        max_tokens: Some(2048),
+        max_tokens: client.config().output_limit(2048),
         temperature: Some(0.1),
         session_id: None,
         single_attempt: false,
@@ -591,7 +591,7 @@ keeping every marked moment with its timestamp and nearby context, the \"Kind:\"
     ));
     l.append_user(&user_prompt(input, body_tag, &body));
     let opts = ChatOptions {
-        max_tokens: Some(SUMMARY_MAX_TOKENS),
+        max_tokens: client.config().output_limit(SUMMARY_MAX_TOKENS),
         temperature: Some(0.2),
         session_id: None,
         single_attempt: false,

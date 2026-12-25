@@ -669,3 +669,23 @@ fn a_summary_or_a_part_cut_by_the_token_limit_is_an_error_not_a_summary() {
         "a cut part stops the work before anything is built on it"
     );
 }
+
+#[test]
+fn a_server_with_a_small_window_is_not_refused_for_the_answer_budget() {
+    let s = MockServer::start(|req, _| {
+        if req.json()["max_tokens"].as_u64().unwrap_or(0) > 2000 {
+            Reply::json(
+                400,
+                r#"{"error":{"message":"prompt and max_tokens exceed the context window"}}"#,
+            )
+        } else {
+            Reply::answer(RU_REPLY)
+        }
+    });
+    let svc = CloudLlm::new(LlmConfig::new(ProviderKind::Custom, s.base_url(), "house-model"));
+    let call = input("[00:00:01] **Я:** привет");
+    let sum = svc.summarize(&call, &mut |_| {}, &|| true).unwrap();
+    assert_eq!(sum.tasks.len(), 1);
+    assert!(svc.tidy_instructions("коротко").is_ok());
+    assert!(svc.readable_text("[00:00:01] **Я:** привет").is_ok());
+}
