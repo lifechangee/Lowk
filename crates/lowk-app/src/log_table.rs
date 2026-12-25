@@ -233,6 +233,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ("tap rebuilt", "reason"),
     ("tap start failed", ""),
     ("tap started", "rate channels tap_only out_streams"),
+    ("the conversation cannot be checked", ""),
+    ("the conversation cannot be checked; asking without documents", ""),
+    ("the conversation cannot be checked; no early send", ""),
     ("the dead keyboard listener was not released", ""),
     ("toggle_overlay ignored outside a call", ""),
     ("tone: SCStream did not start; polling instead", ""),
@@ -252,4 +255,5 @@ pub const TABLE: &[(&str, &str)] = &[
     ("whisper worker failed or timed out; restarting it", "attempt"),
     ("window was missing on the current desktop, put back", "label"),
     ("worker stderr", "worker"),
+    ("withdrawn material removed from the ask conversation", "blocks"),
 ];
