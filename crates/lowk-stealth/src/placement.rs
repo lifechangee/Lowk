@@ -84,7 +84,7 @@ pub struct Placement {
     gesture: Option<Gesture>,
     pending: Option<(f64, f64)>,
     stale: bool,
-    holding: bool,
+    holding: Option<(f64, f64)>,
     revision: u32,
 }
 
@@ -100,7 +100,7 @@ impl Placement {
             gesture: None,
             pending: None,
             stale: false,
-            holding: false,
+            holding: None,
             revision: 0,
         };
         let step = p.apply(Intent::Place { home, own, scale }, displays);
@@ -113,12 +113,12 @@ impl Placement {
             Intent::Place { home, own, scale } => {
                 (self.home, self.own, self.scale) = (home, own, scale);
                 (self.gesture, self.pending) = (None, None);
-                (self.stale, self.holding) = (false, false);
+                (self.stale, self.holding) = (false, None);
                 let frame = home.panel(home.rect.h, self.edge(), displays);
                 self.set(frame, 0.0, true, displays)
             }
             Intent::Fit { height, above } => {
-                if self.holding || self.gesture.is_some() {
+                if self.holding.is_some() || self.gesture.is_some() {
                     self.pending = Some((height, above));
                     return Step::default();
                 }
@@ -157,23 +157,28 @@ impl Placement {
                     y: frame.y,
                     ..self.frame
                 };
-                let held = std::mem::take(&mut self.holding);
-                if !held && (frame.x - self.frame.x).abs() < 1.0 && (frame.y - self.frame.y).abs() < 1.0 {
-                    return Step::default();
+                let held = self.holding.take();
+                let (x, y) = held.unwrap_or((self.frame.x, self.frame.y));
+                if (frame.x - x).abs() < 1.0 && (frame.y - y).abs() < 1.0 {
+                    if held.is_none() {
+                        return Step::default();
+                    }
+                    (self.frame.x, self.frame.y) = (frame.x, frame.y);
+                    return self.catch_up(Step::default(), displays);
                 }
                 let step = self.moved(frame, displays);
                 self.catch_up(step, displays)
             }
             Intent::Hidden => {
-                (self.pending, self.holding) = (None, false);
+                (self.pending, self.holding) = (None, None);
                 self.finish(displays)
             }
             Intent::HoldStart => {
-                self.holding = true;
+                self.holding.get_or_insert((self.frame.x, self.frame.y));
                 Step::default()
             }
             Intent::Displays => {
-                if self.holding || self.gesture.is_some() {
+                if self.holding.is_some() || self.gesture.is_some() {
                     self.stale = true;
                     return Step::default();
                 }
@@ -193,7 +198,7 @@ impl Placement {
                     self.drag_to(at, displays);
                     return self.set(self.frame, self.above, true, displays);
                 }
-                if self.holding {
+                if self.holding.is_some() {
                     (self.frame.x, self.frame.y) = at;
                     return self.set(self.frame, self.above, true, displays);
                 }
@@ -759,6 +764,61 @@ mod tests {
         let at = (p.frame.x, p.frame.y);
         p.apply(Intent::Scale { scale: 1.5, at }, &[screen]);
         assert_eq!((p.above, p.panel().h), (150.0, 576.0));
+    }
+
+    fn tap(p: &mut Placement, displays: &[Rect]) -> Step {
+        p.apply(Intent::HoldStart, displays);
+        let frame = p.panel();
+        p.apply(Intent::Moved { frame }, displays)
+    }
+
+    #[test]
+    fn a_tap_on_the_move_key_keeps_the_home_on_an_unplugged_display() {
+        let (main, second) = (SCREEN, r(1440.0, 0.0, 1920.0, 1080.0));
+        let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
+        let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
+        let before = p.panel();
+        p.apply(Intent::Displays, &[main]);
+        assert_eq!(tap(&mut p, &[main]).save, None);
+        p.apply(Intent::Displays, &[main, second]);
+        assert_eq!(p.panel(), before);
+    }
+
+    #[test]
+    fn a_tap_on_the_move_key_keeps_the_home_under_a_tall_answer() {
+        let mut p = at(r(420.0, 480.0, 600.0, 384.0), None, SCREEN);
+        p.apply(fit(880.0), &[SCREEN]);
+        assert_eq!(tap(&mut p, &[SCREEN]).save, None);
+        p.apply(fit(384.0), &[SCREEN]);
+        assert_eq!(p.panel(), r(420.0, 480.0, 600.0, 384.0));
+    }
+
+    #[test]
+    fn a_display_change_under_the_move_key_waits_for_the_drop() {
+        let mut p = at(r(420.0, 480.0, 600.0, 384.0), None, SCREEN);
+        let short = r(0.0, 0.0, 1440.0, 600.0);
+        p.apply(Intent::HoldStart, &[SCREEN]);
+        assert_eq!(p.apply(Intent::Displays, &[short]), Step::default());
+        let frame = p.panel();
+        p.apply(Intent::Moved { frame }, &[short]);
+        assert!(inside(&p, short), "{:?}", p.panel());
+    }
+
+    #[test]
+    fn hiding_or_placing_again_ends_a_hold() {
+        let home = Home::place(r(420.0, 48.0, 600.0, 384.0), &[SCREEN]);
+        let place = Intent::Place {
+            home,
+            own: None,
+            scale: 1.0,
+        };
+        for end in [Intent::Hidden, place] {
+            let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+            p.apply(Intent::HoldStart, &[SCREEN]);
+            p.apply(end, &[SCREEN]);
+            p.apply(fit(600.0), &[SCREEN]);
+            assert_eq!(p.panel().h, 600.0, "{end:?}");
+        }
     }
 
     #[test]
