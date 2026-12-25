@@ -2026,6 +2026,7 @@ mod tests {
         assert!(!user_text(&k.last()).contains("СЛАЙД"), "{}", k.sent());
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unreadable_document_is_not_dropped_from_the_index() {
         use std::os::unix::fs::PermissionsExt;
@@ -2052,6 +2053,7 @@ mod tests {
         assert_eq!(k.known().len(), before);
     }
 
+    #[cfg(unix)]
     fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         std::fs::read_dir(dir)
             .into_iter()
