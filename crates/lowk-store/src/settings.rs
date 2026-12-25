@@ -10,7 +10,6 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 pub const SETTINGS_FILE: &str = "settings.toml";
 const OLLAMA_URL: &str = "http://127.0.0.1:11434/v1";
 const LOCAL_ENGINE: &str = "nemotron-local";
-const NO_SOURCE: &str = "choose a source";
 
 pub struct FileSettingsStore {
     path: PathBuf,
@@ -106,7 +105,7 @@ fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
         s.audio.record_mic = MicMode::Off;
     }
     if (unread("audio") || unread("audio.last_source")) && s.audio.default_source.is_none() {
-        s.audio.default_source = Some(Target::App(NO_SOURCE.into()));
+        s.audio.default_source = Some(no_source());
     }
 }
 

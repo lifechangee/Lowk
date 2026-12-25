@@ -2678,3 +2678,16 @@ fn no_notice_with_early_send_off_or_in_a_folder_that_forbids_the_cloud() {
         assert_eq!(health(&rx), vec![], "local_only={local_only} presend={presend}");
     }
 }
+
+#[test]
+fn a_call_without_a_chosen_source_is_refused_before_anything_is_saved() {
+    let mut s = Settings::default();
+    s.audio.default_source = Some(Target::App("choose a source".into()));
+    let settings = Arc::new(MemSettingsStore::new(s));
+    let store = settings.clone();
+    let r = rig(move |d| d.settings = store);
+    let e = r.session.start(opts(false)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NoAudioSource);
+    assert!(r.store.calls.lock().unwrap().is_empty());
+    assert_eq!(settings.get().audio.last_source, None);
+}
