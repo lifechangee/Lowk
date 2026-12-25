@@ -229,3 +229,56 @@ fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
         }
     }
 }
+
+#[test]
+fn deleting_the_shorter_of_two_copies_never_destroys_the_fuller_one() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let first = folder(&v, "A short", true);
+    let mut w = start(&v, first.clone());
+    let id = w.id();
+    say(&mut w, "first words");
+    let short = v.root().join(w.rel_path());
+    let cut = fs::read(&short).unwrap();
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    let full_folder = folder(&v, "B full", false);
+    v.move_call(&id, &full_folder).unwrap();
+    fs::write(&short, cut).unwrap();
+
+    let meta = v.read_call(&id).unwrap().meta;
+    assert_eq!(meta.folder, full_folder);
+    let FolderRef::User(first_id) = first else {
+        panic!()
+    };
+    v.delete(&first_id).unwrap();
+    v.delete_forever(&first_id).unwrap();
+    assert!(v.read_call(&id).unwrap().md.contains("last words"));
+}
+
+#[test]
+fn a_second_copy_never_overwrites_the_one_already_in_the_trash() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let mut w = start(&v, FolderRef::Unsorted);
+    let id = w.id();
+    say(&mut w, "first words");
+    let short = v.root().join(w.rel_path());
+    let cut = fs::read(&short).unwrap();
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    let full_folder = folder(&v, "Full", false);
+    v.move_call(&id, &full_folder).unwrap();
+    fs::write(&short, cut).unwrap();
+
+    v.delete(&id).unwrap();
+    let _ = v.delete(&id);
+    let trashed = copies(&v.root().join(".lowk"), id);
+    assert!(
+        trashed
+            .iter()
+            .any(|p| fs::read_to_string(p).unwrap().contains("last words")),
+        "{trashed:?}"
+    );
+    assert_eq!(copies(v.root(), id).len(), 1, "the other copy stays where it was");
+}

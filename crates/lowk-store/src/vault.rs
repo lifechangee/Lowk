@@ -1,4 +1,4 @@
-use crate::call_codec::{self, CallDoc, CallFm};
+use crate::call_codec::{self, Block, CallDoc, CallFm};
 use crate::fm;
 use crate::folder_codec::{self, FolderDoc};
 use crate::util::*;
@@ -57,6 +57,7 @@ pub(crate) struct FileRec {
     pub title: String,
     pub hash: String,
     pub deleted: bool,
+    pub spoken: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -301,8 +302,17 @@ impl VaultInner {
                 "call" => {
                     let doc = call_codec::parse(&text);
                     let meta = meta_of(&doc, &rel, folder.clone(), deleted)?;
+                    let spoken = doc
+                        .blocks()
+                        .iter()
+                        .map(|b| match b {
+                            Block::Turn { text, .. } | Block::Marker { text, .. } => text.len(),
+                            _ => 0,
+                        })
+                        .sum();
                     Some(FileRec {
                         id,
+                        spoken,
                         kind: ItemKind::Call,
                         title: doc.fm.title.clone(),
                         rel: rel.clone(),
@@ -314,6 +324,7 @@ impl VaultInner {
                 }
                 "doc" => Some(FileRec {
                     id,
+                    spoken: 0,
                     kind: ItemKind::Doc,
                     title: f.get("title").map(fm::scalar).unwrap_or_default(),
                     rel: rel.clone(),
@@ -360,6 +371,12 @@ impl VaultInner {
                 if let Some(rec) = self.read_rec(&f, &fref, false, rel) {
                     if seen.insert(rec.id) {
                         sc.files.push(rec);
+                    } else if let Some(shown) = sc
+                        .files
+                        .iter_mut()
+                        .find(|f| f.id == rec.id && f.spoken < rec.spoken)
+                    {
+                        *shown = rec;
                     }
                 }
             }
@@ -906,6 +923,16 @@ impl VaultInner {
             };
         }
         let tdir = self.trash_root().join(id.to_string());
+        if self
+            .trash_items()?
+            .iter()
+            .any(|i| i.id == *id && tdir.join(&i.names[0]).exists())
+        {
+            return Err(err(
+                ErrorCode::AlreadyExists,
+                "another copy of this item is in the trash",
+            ));
+        }
         let mut folder = None;
         let (kind, title, orig, names, moves): (
             ItemKind,
