@@ -289,18 +289,6 @@ impl OverlayController for OverlayCtl {
         self.ended();
     }
 
-    fn panic_hide(&self) {
-        self.guard.panic_hide();
-        if self.guard.panic_active() {
-            if let Some(f) = self.follow.lock().take() {
-                f.stop.store(true, Ordering::SeqCst);
-                let _ = f.handle.join();
-                let _ = self.input(ModeInput::MoveUp);
-            }
-            self.ended();
-        }
-    }
-
     fn set_mode(&self, m: OverlayMode) -> Result<()> {
         if m == OverlayMode::Moving {
             return self.input(ModeInput::MoveDown);
@@ -610,17 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn panic_hide_reports_the_overlay_as_hidden() {
-        let (c, _, _) = setup();
-        c.show().unwrap();
-        let hidden = Arc::new(AtomicBool::new(false));
-        let seen = hidden.clone();
-        c.on_hidden(Box::new(move || seen.store(true, Ordering::SeqCst)));
-        c.panic_hide();
-        assert!(hidden.load(Ordering::SeqCst));
-    }
-
-    #[test]
     fn interactive_toggle_syncs_native_style_and_emits() {
         let (c, fb, sink) = setup();
         c.show().unwrap();
@@ -926,7 +903,7 @@ mod tests {
         assert!(!s.visible);
         assert_eq!(s.interaction, Some(Interaction::Passive));
         drop(s);
-        guard.panic_hide();
+        guard.set_panic(true);
         assert!(a.open().is_err(), "no selection window under panic hide");
         assert!(!fb.0.lock().visible);
     }

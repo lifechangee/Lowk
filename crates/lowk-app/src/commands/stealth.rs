@@ -200,7 +200,7 @@ fn announce_layout(st: &AppState) {
     }
 }
 
-fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
+pub(crate) fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
     let app = st.app.clone();
     let queued = st.app.run_on_main_thread(move || {
         if let Some(st) = app.try_state::<Shared>() {
@@ -367,12 +367,9 @@ impl AppState {
     }
 
     fn refit_overlay(self: &Arc<Self>) {
-        let Ok(stealth) = self.stealth() else { return };
         tracing::info!("displays changed, overlay placed again");
         let _ = geometry(self, Intent::Displays);
-        if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
-            crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
-        }
+        crate::visibility::settle(self);
     }
 
     pub fn place_overlay(&self) {

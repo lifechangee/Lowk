@@ -164,10 +164,12 @@ impl StealthGuard {
         self.inner.panic.load(Ordering::SeqCst)
     }
 
-    pub fn panic_hide(&self) {
-        let engage = !self.inner.panic.fetch_xor(true, Ordering::SeqCst);
+    pub fn set_panic(&self, engage: bool) {
         let this = self.clone();
         let job = move || {
+            if this.inner.panic.swap(engage, Ordering::SeqCst) == engage {
+                return;
+            }
             let wins: Vec<(String, Arc<Win>)> = this
                 .inner
                 .wins
@@ -446,12 +448,15 @@ mod tests {
         let (g, o, m) = guard();
         g.show("overlay").unwrap();
         g.show("main").unwrap();
-        g.panic_hide();
+        g.set_panic(true);
+        g.set_panic(true);
+        assert!(g.panic_active(), "asking twice does not release it");
         assert!(!o.0.lock().visible);
         assert!(m.0.lock().visible, "panic does not touch main");
         g.show("overlay").unwrap();
         assert!(!o.0.lock().visible, "re-show blocked");
-        g.panic_hide();
+        g.set_panic(false);
+        g.set_panic(false);
         assert!(o.0.lock().visible, "restored via apply->verify->show");
         assert!(!g.panic_active());
     }
@@ -531,7 +536,7 @@ mod tests {
     fn panic_hide_still_hides_a_capture_visible_overlay() {
         let (g, o) = visible_guard();
         g.show("overlay").unwrap();
-        g.panic_hide();
+        g.set_panic(true);
         assert!(!o.0.lock().visible);
         g.show("overlay").unwrap();
         assert!(!o.0.lock().visible, "re-show blocked");

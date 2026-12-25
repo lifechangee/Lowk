@@ -1,89 +1,140 @@
 use crate::follow_code::Seen;
 use crate::state::{AppState, Shared};
-use lowk_stealth::{PillCtl, StealthGuard};
+use lowk_stealth::StealthGuard;
 use lowk_types::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use tauri::Manager;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act {
-    Keep,
-    Show,
-    Hide,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Base {
+    Shown,
+    #[default]
+    NotAsked,
+    Hand,
 }
 
-pub fn plan(vis: OverlayVisibility, phase: SessionPhase, user_hidden: bool) -> (Act, Act, bool) {
-    let active = !matches!(phase, SessionPhase::Idle | SessionPhase::Stopping);
-    match (vis, active) {
-        (OverlayVisibility::Manual, true) => (Act::Keep, Act::Hide, false),
-        (OverlayVisibility::Manual, false) => (Act::Hide, Act::Hide, true),
-        (_, true) => (if user_hidden { Act::Keep } else { Act::Show }, Act::Hide, false),
-        (OverlayVisibility::RecordingOnly, false) => (Act::Hide, Act::Hide, true),
-        (OverlayVisibility::Pill, false) => (Act::Hide, Act::Show, true),
+#[derive(Clone, Copy, Debug)]
+pub struct Want {
+    phase: SessionPhase,
+    setting: OverlayVisibility,
+    base: Base,
+    panic: bool,
+    panic_before_start: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnScreen {
+    pub overlay: bool,
+    pub pill: bool,
+}
+
+pub(crate) fn live(phase: SessionPhase) -> bool {
+    !matches!(phase, SessionPhase::Idle | SessionPhase::Stopping)
+}
+
+fn ran(phase: SessionPhase) -> bool {
+    matches!(phase, SessionPhase::Recording | SessionPhase::Paused)
+}
+
+pub fn desired(w: Want) -> OnScreen {
+    let shown = match w.base {
+        Base::Shown => true,
+        Base::NotAsked => w.setting != OverlayVisibility::Manual,
+        Base::Hand => false,
+    };
+    let call = live(w.phase);
+    OnScreen {
+        overlay: call && !w.panic && shown,
+        pill: !call && !w.panic && w.setting == OverlayVisibility::Pill,
     }
 }
 
-pub struct Screen<'a> {
+impl Want {
+    pub fn new(setting: OverlayVisibility) -> Self {
+        Self {
+            phase: SessionPhase::Idle,
+            setting,
+            base: Base::NotAsked,
+            panic: false,
+            panic_before_start: false,
+        }
+    }
+
+    pub fn phase(&mut self, next: SessionPhase) {
+        let was = self.phase;
+        self.phase = next;
+        if was == SessionPhase::Idle && live(next) {
+            self.panic_before_start = self.panic;
+        }
+        if (ran(next) && self.panic_before_start) || (ran(was) && !live(next)) {
+            self.panic = false;
+            self.panic_before_start = false;
+        }
+        if !live(next) {
+            self.base = Base::NotAsked;
+            self.panic_before_start = false;
+        }
+    }
+
+    pub fn setting(&mut self, next: OverlayVisibility) {
+        if self.base == Base::NotAsked && desired(*self).overlay && next == OverlayVisibility::Manual {
+            self.base = Base::Shown;
+        }
+        self.setting = next;
+    }
+
+    pub fn toggle(&mut self) {
+        if !live(self.phase) {
+            tracing::debug!("toggle_overlay ignored outside a call");
+        } else if desired(*self).overlay {
+            self.base = Base::Hand;
+        } else {
+            self.base = Base::Shown;
+            self.panic = false;
+            self.panic_before_start = false;
+        }
+    }
+
+    pub fn panic_key(&mut self) {
+        self.panic = !self.panic;
+        self.panic_before_start = false;
+    }
+
+    pub fn close(&mut self) {
+        if live(self.phase) {
+            self.base = Base::Hand;
+        }
+    }
+
+    pub fn released(&self) -> Option<Released> {
+        (live(self.phase) && (self.panic || self.base == Base::Hand))
+            .then_some(Released { panic: self.panic })
+    }
+}
+
+pub struct Ports<'a> {
     pub guard: &'a StealthGuard,
     pub ctl: &'a dyn OverlayController,
-    pub user_hidden: &'a AtomicBool,
+    pub show_pill: &'a dyn Fn(),
+    pub hide_pill: &'a dyn Fn(),
 }
 
-impl Screen<'_> {
-    pub fn overlay(&self, act: Act) {
-        match act {
-            Act::Show => {
-                if let Err(e) = self.ctl.show() {
-                    tracing::error!(%e, "overlay not shown (failed closed)");
-                }
-            }
-            Act::Hide => self.ctl.hide(),
-            Act::Keep => {}
+pub fn put(want: Want, ports: &Ports) {
+    let on = desired(want);
+    if !on.overlay {
+        ports.ctl.hide();
+    }
+    if !on.pill {
+        (ports.hide_pill)();
+    }
+    ports.guard.set_panic(want.panic);
+    if on.overlay {
+        if let Err(e) = ports.ctl.show() {
+            tracing::error!(%e, "overlay not shown (failed closed)");
         }
     }
-
-    pub fn plan(&self, vis: OverlayVisibility, phase: SessionPhase) -> (Act, Act) {
-        let (overlay, pill, forget_hidden) = plan(vis, phase, self.user_hidden.load(Ordering::SeqCst));
-        if forget_hidden {
-            self.user_hidden.store(false, Ordering::SeqCst);
-        }
-        (overlay, pill)
-    }
-
-    pub fn panic_key(&self) {
-        self.ctl.panic_hide();
-    }
-
-    pub fn end_panic(&self) {
-        if self.guard.panic_active() {
-            self.ctl.panic_hide();
-        }
-    }
-
-    pub fn toggle(&self, phase: SessionPhase, pill: Option<&PillCtl>) -> Result<()> {
-        if !toggle_allowed(phase) {
-            tracing::debug!("toggle_overlay ignored outside a call");
-            return Ok(());
-        }
-        if !self.guard.panic_active() && self.guard.is_visible(lowk_stealth::OVERLAY) {
-            self.user_hidden.store(true, Ordering::SeqCst);
-            self.ctl.hide();
-        } else {
-            self.end_panic();
-            self.user_hidden.store(false, Ordering::SeqCst);
-            if let Some(p) = pill {
-                p.hide();
-            }
-            self.ctl.show()?;
-        }
-        Ok(())
-    }
-
-    pub fn released(&self, phase: SessionPhase) -> Option<Released> {
-        let panic = self.guard.panic_active();
-        ((panic || self.user_hidden.load(Ordering::SeqCst)) && toggle_allowed(phase))
-            .then_some(Released { panic })
+    if on.pill {
+        (ports.show_pill)();
     }
 }
 
@@ -98,43 +149,40 @@ impl Released {
     }
 }
 
-pub fn screen<'a>(st: &'a AppState, stealth: &'a lowk_stealth::Stealth) -> Screen<'a> {
-    Screen {
-        guard: &stealth.guard,
-        ctl: &*stealth.controller,
-        user_hidden: &st.overlay_user_hidden,
-    }
-}
-
-pub fn apply(st: &AppState, phase: SessionPhase) {
-    let t = std::time::Instant::now();
+fn reconcile(st: &AppState) {
     let Ok(stealth) = st.stealth() else { return };
+    let t = std::time::Instant::now();
+    let want = *st.want.lock();
     let ov = st.settings.get().overlay;
-    let screen = screen(st, stealth);
-    let (overlay, pill) = screen.plan(ov.visibility, phase);
-    if overlay == Act::Show {
-        if let Some(p) = &stealth.pill {
-            p.hide();
-        }
-    }
-    screen.overlay(overlay);
-    if overlay == Act::Hide {
+    put(
+        want,
+        &Ports {
+            guard: &stealth.guard,
+            ctl: &*stealth.controller,
+            show_pill: &|| show_pill(st, stealth, &ov),
+            hide_pill: &|| {
+                if let Some(p) = &stealth.pill {
+                    p.hide();
+                }
+            },
+        },
+    );
+    if !live(want.phase) {
         st.place_overlay();
-        tracing::info!(?phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
-    }
-    crate::boot::apply_binds(st);
-    sync_follow(st);
-    match pill {
-        Act::Hide if overlay != Act::Show => {
-            if let Some(p) = &stealth.pill {
-                p.hide();
-            }
-        }
-        Act::Show => show_pill(st, stealth, &ov),
-        _ => {}
+        tracing::info!(phase = ?want.phase, ms = t.elapsed().as_millis() as u64, "overlay hidden");
     }
 }
 
+pub fn settle(st: &AppState) {
+    crate::commands::stealth::on_main(st, |st| {
+        reconcile(st);
+        let st2 = st.clone();
+        st.driver.run(move || {
+            crate::boot::apply_binds(&st2);
+            reconcile_follow(&st2);
+        });
+    });
+}
 pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySettings) {
     if let Some(p) = &stealth.pill {
         if let Some(w) = st.app.get_webview_window(lowk_stealth::PILL) {
@@ -153,19 +201,33 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
     }
 }
 
+pub fn phase(st: &AppState, phase: SessionPhase) {
+    st.want.lock().phase(phase);
+    settle(st);
+}
+
+pub fn setting(st: &AppState, visibility: OverlayVisibility) {
+    st.want.lock().setting(visibility);
+    settle(st);
+}
+
 pub fn toggle(st: &AppState) -> Result<()> {
-    let stealth = st.stealth()?;
-    screen(st, stealth).toggle(st.session.state().phase, stealth.pill.as_ref())?;
-    crate::boot::apply_binds(st);
-    sync_follow(st);
+    st.stealth()?;
+    st.want.lock().toggle();
+    settle(st);
     Ok(())
 }
 
 pub fn panic_key(st: &AppState) -> Result<()> {
-    screen(st, st.stealth()?).panic_key();
-    crate::boot::apply_binds(st);
-    sync_follow(st);
+    st.stealth()?;
+    st.want.lock().panic_key();
+    settle(st);
     Ok(())
+}
+
+pub fn close(st: &AppState) {
+    st.want.lock().close();
+    settle(st);
 }
 
 pub fn works_while_hidden(a: ActionId) -> bool {
@@ -176,13 +238,8 @@ pub fn works_while_hidden(a: ActionId) -> bool {
 }
 
 pub fn released(st: &AppState) -> Option<Released> {
-    screen(st, st.stealth().ok()?).released(st.session.state().phase)
-}
-
-pub fn call_started(st: &AppState) {
-    if let Ok(stealth) = st.stealth() {
-        screen(st, stealth).end_panic();
-    }
+    st.stealth().ok()?;
+    st.want.lock().released()
 }
 
 pub fn show_to_others(st: &AppState, on: bool, source: &str) -> Result<()> {
@@ -196,9 +253,7 @@ pub fn show_to_others(st: &AppState, on: bool, source: &str) -> Result<()> {
 }
 
 pub fn follow_code(st: &AppState, lines: &[String]) {
-    st.code
-        .lock()
-        .answer(lines, toggle_allowed(st.session.state().phase));
+    st.code.lock().answer(lines, live(st.session.state().phase));
     sync_follow(st);
 }
 
@@ -211,7 +266,7 @@ fn reconcile_follow(st: &Shared) {
     let seen = st.stealth().map_or_else(
         |_| Seen::default(),
         |s| Seen {
-            call: toggle_allowed(st.session.state().phase),
+            call: live(st.session.state().phase),
             visible: s.guard.is_visible(lowk_stealth::OVERLAY),
             interactive: s.controller.mode() == OverlayMode::Interactive,
             own_window: st
@@ -252,10 +307,6 @@ fn read_keys(st: Shared, keys: Receiver<lowk_input::Typed>) {
     }
 }
 
-pub(crate) fn toggle_allowed(phase: SessionPhase) -> bool {
-    !matches!(phase, SessionPhase::Idle | SessionPhase::Stopping)
-}
-
 pub fn session_ended(st: &AppState) {
     st.emitter.broadcast(
         lowk_types::events::SESSION_ENDED,
@@ -267,19 +318,20 @@ pub fn session_ended(st: &AppState) {
 mod tests {
     use super::*;
     use lowk_stealth::backend::fake::FakeBackend;
-    use lowk_stealth::{OverlayCtl, WindowPolicy, OVERLAY};
+    use lowk_stealth::{OverlayCtl, WindowPolicy, OVERLAY, PILL};
     use lowk_types::fakes::InlineMainThread;
     use std::sync::Arc;
     use OverlayVisibility as V;
     use SessionPhase as P;
 
     #[test]
-    fn toggle_overlay_is_ignored_when_idle() {
-        assert!(!toggle_allowed(P::Idle));
-        assert!(!toggle_allowed(P::Stopping));
-        assert!(toggle_allowed(P::Starting));
-        assert!(toggle_allowed(P::Recording));
-        assert!(toggle_allowed(P::Paused));
+    fn a_call_is_the_phases_from_start_until_stopping() {
+        for p in [P::Idle, P::Stopping] {
+            assert!(!live(p));
+        }
+        for p in [P::Starting, P::Recording, P::Paused] {
+            assert!(live(p));
+        }
     }
 
     #[test]
@@ -300,44 +352,93 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_hides_when_the_call_starts_stopping_not_when_finalization_ends() {
-        for vis in [V::RecordingOnly, V::Pill] {
-            let (ov, _, forget) = plan(vis, P::Stopping, false);
-            assert_eq!(ov, Act::Hide, "{vis:?}: still on screen while Stopping");
-            assert!(forget);
-            assert_eq!(plan(vis, P::Idle, false).0, Act::Hide);
-        }
-    }
-
-    #[test]
-    fn idle_never_keeps_or_shows_the_overlay() {
-        for vis in [V::RecordingOnly, V::Pill, V::Manual] {
-            assert_eq!(plan(vis, P::Idle, false).0, Act::Hide, "{vis:?}");
-            assert_eq!(plan(vis, P::Idle, true).0, Act::Hide, "{vis:?}");
-        }
-    }
-
-    #[test]
-    fn stopping_and_idle_agree_for_every_setting() {
-        for vis in [V::RecordingOnly, V::Pill, V::Manual] {
-            for hidden in [false, true] {
-                assert_eq!(
-                    plan(vis, P::Stopping, hidden),
-                    plan(vis, P::Idle, hidden),
-                    "{vis:?}"
-                );
+    fn nothing_but_the_pill_setting_puts_anything_on_screen_outside_a_call() {
+        for setting in [V::RecordingOnly, V::Pill, V::Manual] {
+            for phase in [P::Idle, P::Stopping] {
+                for base in [Base::Shown, Base::NotAsked, Base::Hand] {
+                    for panic in [false, true] {
+                        let w = Want {
+                            phase,
+                            setting,
+                            base,
+                            panic,
+                            panic_before_start: false,
+                        };
+                        assert!(!desired(w).overlay, "{w:?}");
+                        assert_eq!(desired(w).pill, setting == V::Pill && !panic, "{w:?}");
+                    }
+                }
             }
         }
     }
 
-    #[test]
-    fn a_running_call_shows_the_overlay_unless_hidden_by_hand() {
-        for p in [P::Starting, P::Recording, P::Paused] {
-            assert_eq!(plan(V::RecordingOnly, p, false), (Act::Show, Act::Hide, false));
-            assert_eq!(plan(V::RecordingOnly, p, true).0, Act::Keep);
+    struct Rig {
+        want: Want,
+        guard: StealthGuard,
+        ctl: Arc<OverlayCtl>,
+    }
+
+    impl Rig {
+        fn new(setting: V) -> Self {
+            let main: Arc<dyn MainThread> = Arc::new(InlineMainThread);
+            let guard = StealthGuard::new(main.clone());
+            let window = Arc::new(FakeBackend::new());
+            guard
+                .protect_backend(OVERLAY, WindowPolicy::overlay(false), window.clone())
+                .unwrap();
+            guard
+                .protect_backend(PILL, WindowPolicy::pill(false), Arc::new(FakeBackend::new()))
+                .unwrap();
+            let ctl = OverlayCtl::new(guard.clone(), main, window);
+            let rig = Rig {
+                want: Want::new(setting),
+                guard,
+                ctl,
+            };
+            rig.put();
+            rig
         }
-        assert_eq!(plan(V::Manual, P::Recording, false).0, Act::Keep);
-        assert_eq!(plan(V::Pill, P::Idle, false), (Act::Hide, Act::Show, true));
+        fn put(&self) {
+            put(
+                self.want,
+                &Ports {
+                    guard: &self.guard,
+                    ctl: &*self.ctl,
+                    show_pill: &|| self.guard.show(PILL).unwrap(),
+                    hide_pill: &|| self.guard.hide(PILL),
+                },
+            );
+        }
+        fn phases(&mut self, phases: &[P]) {
+            for p in phases {
+                self.want.phase(*p);
+                self.put();
+            }
+        }
+        fn start(&mut self) {
+            self.phases(&[P::Starting, P::Recording]);
+        }
+        fn stop(&mut self) {
+            self.phases(&[P::Stopping, P::Idle]);
+        }
+        fn panic_key(&mut self) {
+            self.want.panic_key();
+            self.put();
+        }
+        fn toggle(&mut self) {
+            self.want.toggle();
+            self.put();
+        }
+        fn screen(&self) -> (bool, bool) {
+            (self.guard.is_visible(OVERLAY), self.guard.is_visible(PILL))
+        }
+        fn live_keys(&self) -> Vec<ActionId> {
+            let released = self.want.released();
+            actions()
+                .into_iter()
+                .filter(|a| released.is_none_or(|r| r.keeps(*a)))
+                .collect()
+        }
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -355,47 +456,17 @@ mod tests {
     }
 
     fn run(vis: V, ops: &[Op]) -> (bool, Vec<ActionId>) {
-        let main: Arc<dyn MainThread> = Arc::new(InlineMainThread);
-        let guard = StealthGuard::new(main.clone());
-        let window = Arc::new(FakeBackend::new());
-        guard
-            .protect_backend(OVERLAY, WindowPolicy::overlay(false), window.clone())
-            .unwrap();
-        let ctl = OverlayCtl::new(guard.clone(), main, window);
-        let user_hidden = AtomicBool::new(false);
-        let screen = Screen {
-            guard: &guard,
-            ctl: &*ctl,
-            user_hidden: &user_hidden,
-        };
-        let mut phase = P::Idle;
-        let live = |phase| -> Vec<ActionId> {
-            let released = screen.released(phase);
-            actions()
-                .into_iter()
-                .filter(|a| released.is_none_or(|r| r.keeps(*a)))
-                .collect()
-        };
-        screen.overlay(screen.plan(vis, phase).0);
+        let mut rig = Rig::new(vis);
         for op in ops {
             match op {
-                Op::Start => {
-                    phase = P::Recording;
-                    screen.end_panic();
-                    screen.overlay(screen.plan(vis, phase).0);
-                }
-                Op::Stop => {
-                    phase = P::Idle;
-                    screen.overlay(screen.plan(vis, phase).0);
-                }
-                Op::Panic if live(phase).contains(&ActionId::PanicHide) => screen.panic_key(),
-                Op::Toggle if live(phase).contains(&ActionId::ToggleOverlay) => {
-                    screen.toggle(phase, None).unwrap()
-                }
+                Op::Start => rig.start(),
+                Op::Stop => rig.stop(),
+                Op::Panic if rig.live_keys().contains(&ActionId::PanicHide) => rig.panic_key(),
+                Op::Toggle if rig.live_keys().contains(&ActionId::ToggleOverlay) => rig.toggle(),
                 Op::Panic | Op::Toggle => {}
             }
         }
-        (guard.is_visible(OVERLAY), live(phase))
+        (rig.screen().0, rig.live_keys())
     }
 
     #[test]
@@ -452,5 +523,123 @@ mod tests {
             })
             .collect();
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_failed_start_keeps_panic() {
+        let mut rig = Rig::new(V::Pill);
+        assert_eq!(rig.screen(), (false, true));
+        rig.panic_key();
+        assert_eq!(rig.screen(), (false, false));
+        rig.phases(&[P::Starting]);
+        assert_eq!(rig.screen(), (false, false));
+        rig.phases(&[P::Idle]);
+        assert_eq!(rig.screen(), (false, false), "the start failed");
+        rig.start();
+        assert_eq!(rig.screen(), (true, false), "a call that starts ends it");
+    }
+
+    #[test]
+    fn panic_pressed_while_a_call_is_starting_stays() {
+        let mut rig = Rig::new(V::RecordingOnly);
+        rig.phases(&[P::Starting]);
+        rig.panic_key();
+        rig.phases(&[P::Recording]);
+        assert_eq!(rig.screen(), (false, false));
+        assert!(rig.guard.panic_active());
+        rig.stop();
+        rig.panic_key();
+        rig.phases(&[P::Starting]);
+        rig.panic_key();
+        rig.panic_key();
+        rig.phases(&[P::Recording]);
+        assert!(rig.guard.panic_active(), "asked for again during the start");
+    }
+
+    #[test]
+    fn the_pill_after_panic_and_after_stop() {
+        let mut rig = Rig::new(V::Pill);
+        rig.panic_key();
+        rig.panic_key();
+        assert_eq!(rig.screen(), (false, true), "panic pressed twice outside a call");
+        rig.start();
+        rig.panic_key();
+        rig.stop();
+        assert_eq!(rig.screen(), (false, true), "panic ends with the call");
+        assert!(!rig.guard.panic_active());
+        rig.start();
+        rig.toggle();
+        assert_eq!(rig.screen(), (false, false));
+        rig.stop();
+        assert_eq!(rig.screen(), (false, true));
+    }
+
+    #[test]
+    fn a_setting_changed_to_manual_during_a_call_keeps_the_overlay() {
+        let mut rig = Rig::new(V::RecordingOnly);
+        rig.start();
+        rig.want.setting(V::Manual);
+        rig.put();
+        assert!(rig.screen().0);
+        rig.stop();
+        rig.start();
+        assert!(!rig.screen().0);
+        rig.want.setting(V::RecordingOnly);
+        rig.put();
+        assert!(rig.screen().0);
+    }
+
+    #[test]
+    fn a_closed_window_is_a_hand_hide_until_the_call_ends() {
+        let mut rig = Rig::new(V::RecordingOnly);
+        rig.start();
+        rig.want.close();
+        rig.put();
+        rig.phases(&[P::Paused]);
+        assert!(!rig.screen().0);
+        assert!(rig.want.released().is_some());
+        rig.stop();
+        rig.start();
+        assert!(rig.screen().0);
+    }
+
+    #[test]
+    fn every_change_of_the_want_reaches_the_screen() {
+        let source = |f: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join(f);
+            std::fs::read_to_string(path).unwrap().replace([' ', '\n'], "")
+        };
+        for (file, call) in [
+            ("boot.rs", "visibility::phase(&st2,s.phase)"),
+            ("boot.rs", "visibility::setting(st,new.overlay.visibility)"),
+            ("boot.rs", "visibility::settle(&state)"),
+            (
+                "actions.rs",
+                "ActionId::ToggleOverlay=>crate::visibility::toggle(st)?",
+            ),
+            (
+                "actions.rs",
+                "ActionId::PanicHide=>crate::visibility::panic_key(st)?",
+            ),
+            ("windows.rs", "crate::visibility::close(&st)"),
+            ("commands/stealth.rs", "crate::visibility::settle(self)"),
+        ] {
+            assert!(source(file).contains(call), "{file} no longer calls {call}");
+        }
+        for file in [
+            "actions.rs",
+            "area.rs",
+            "boot.rs",
+            "windows.rs",
+            "commands/stealth.rs",
+            "commands/session.rs",
+        ] {
+            for direct in ["controller.show(", "controller.hide(", "set_panic(", "show_pill("] {
+                let allowed = file == "commands/stealth.rs" && direct == "show_pill(";
+                assert!(allowed || !source(file).contains(direct), "{file} calls {direct}");
+            }
+        }
     }
 }

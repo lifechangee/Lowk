@@ -173,10 +173,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } if label == OVERLAY || label == PILL => {
             api.prevent_close();
             if let Some(st) = app.try_state::<Shared>() {
-                if let Ok(s) = st.stealth() {
-                    s.controller.hide();
-                }
-                crate::visibility::sync_follow(&st);
+                crate::visibility::close(&st);
             }
         }
         WindowEvent::CloseRequested { api, .. } if label == AREA => {

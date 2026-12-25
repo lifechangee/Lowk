@@ -45,7 +45,6 @@ impl EventSink for PhaseWatcher {
                 }
             }
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
-            let started = prev == SessionPhase::Idle && s.phase != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
                 if s.phase == SessionPhase::Stopping {
@@ -54,10 +53,7 @@ impl EventSink for PhaseWatcher {
                         "call stop: UI driver picked up Stopping"
                     );
                 }
-                if started {
-                    visibility::call_started(&st2);
-                }
-                visibility::apply(&st2, s.phase);
+                visibility::phase(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
                 if ended {
                     visibility::follow_code(&st2, &[]);
@@ -268,10 +264,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         state.spawn_ask_warmup(None);
     }
 
-    let st2 = state.clone();
-    state
-        .driver
-        .run(move || visibility::apply(&st2, SessionPhase::Idle));
+    visibility::settle(&state);
     windows::open_main(&handle);
     Ok(())
 }
@@ -473,9 +466,7 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
         ));
     }
     if old.overlay.visibility != new.overlay.visibility || old.overlay.pill_edge != new.overlay.pill_edge {
-        let st2 = st.clone();
-        let phase = st.session.state().phase;
-        st.driver.run(move || visibility::apply(&st2, phase));
+        visibility::setting(st, new.overlay.visibility);
     }
 }
 
