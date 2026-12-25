@@ -369,6 +369,9 @@ pub struct CallWriter {
 }
 
 fn keep_local(v: &VaultInner, call: &Path) -> Result<()> {
+    if !v.root.is_dir() {
+        return Err(err(ErrorCode::VaultInvalid, "the vault folder is gone"));
+    }
     match call.parent().and_then(Path::parent) {
         Some(dir) if !dir.exists() && !dir.ends_with(UNSORTED_DIR) => v.create_local_only(dir),
         _ => Ok(()),
@@ -1069,5 +1072,16 @@ mod tests {
         let v = Vault::open(d.path()).unwrap();
         let path = v.read_call(&id).unwrap().meta.path;
         assert!(path.ends_with("Mine.md"), "{path}");
+    }
+
+    #[test]
+    fn a_vault_that_is_gone_during_a_call_is_not_rebuilt() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("disk");
+        let v = Vault::open(&root).unwrap();
+        let w = renamed_during_a_call(&v);
+        fs::rename(&root, d.path().join("unplugged")).unwrap();
+        assert!(w.finish().is_err());
+        assert!(!root.exists());
     }
 }
