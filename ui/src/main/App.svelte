@@ -31,7 +31,7 @@
 
   onMount(() => {
     attachEvents();
-    const listening = api.isMock ? Promise.resolve() : import('@tauri-apps/api/event').then(({ listen }) => Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => void followNav()))));
+    const listening = api.onNav(() => void followNav());
     void (async () => {
       locale.init(await api.localeGet().catch(() => 'en'));
       await Promise.all([prefs.load(), library.reload()]);

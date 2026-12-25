@@ -185,3 +185,30 @@ test('the answer of an older key test is not shown for a changed key', async ({ 
   await page.waitForTimeout(300);
   await expect(page.locator('.content .card .msg')).toHaveCount(0);
 });
+
+test('a source or page asked for while the window is open is followed', async ({ page }) => {
+  await open(page, '#/');
+  const routes = [
+    [{ kind: 'source', source: { kind: 'doc', id: 'd1', page: 3 } }, /#\/doc\/d1.*3/],
+    [{ kind: 'source', source: { kind: 'instructions', id: '01JC8Z3K6Q9X2M4N7R5T0V0001' } }, /#\/folder\/01JC8Z3K6Q9X2M4N7R5T0V0001.*instructions/],
+    [{ kind: 'source', source: { kind: 'call', id: 'c1', at_s: 42 } }, /#\/call\/c1.*42/],
+    [{ kind: 'settings', page: 'hotkeys' }, /#\/settings\/hotkeys/],
+  ] as const;
+  for (const [route, url] of routes) {
+    await page.evaluate(async (r) => {
+      const { api } = await import('/src/main/api/index.ts');
+      api.navTake = async () => r as never;
+      (api as unknown as { emitNav(): void }).emitNav();
+    }, route);
+    await expect(page).toHaveURL(url);
+  }
+});
+
+test('a key test that only saved the key says Saved', async ({ page }) => {
+  await open(page, '#/');
+  await patchApi(page, "api.secretStatus = async () => true; api.secretCheck = async () => ({ ok: true, check: 'saved' });");
+  await page.evaluate(() => { location.hash = '#/settings/providers'; });
+  const card = page.locator('.content .card').filter({ has: page.getByRole('button', { name: 'Remove key' }) }).first();
+  await card.locator('.acts button').first().click();
+  await expect(card.locator('.msg')).toHaveText('Saved');
+});

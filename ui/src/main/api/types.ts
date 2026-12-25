@@ -192,6 +192,7 @@ export interface Backend {
   settingsWarning(): Promise<boolean>;
   settingsWarningDismiss(): Promise<void>;
   navTake(): Promise<NavRoute | null>;
+  onNav(cb: () => void): Promise<void>;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;

@@ -23,3 +23,13 @@ describe('J15 live line listeners over two calls', () => {
     }
   });
 });
+
+describe('the recording warning of a call', () => {
+  it('does not outlive it', async () => {
+    vi.spyOn(api, 'sessionStop').mockResolvedValue(undefined as never);
+    await session.start(null, { kind: 'whole_system' }, 'System');
+    session.systemIssue = 'failed';
+    await session.stop();
+    expect(session.systemIssue).toBeNull();
+  });
+});

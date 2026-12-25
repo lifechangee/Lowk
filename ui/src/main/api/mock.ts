@@ -82,6 +82,8 @@ export class MockBackend implements Backend {
   }
 
   #nav = qp('nav');
+  emitNav = (): void => {};
+  async onNav(cb: () => void): Promise<void> { this.emitNav = cb; }
   async navTake(): Promise<NavRoute | null> {
     const [kind, value] = this.#nav?.split(':') ?? [];
     this.#nav = null;

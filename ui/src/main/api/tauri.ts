@@ -28,6 +28,10 @@ export class TauriBackend implements Backend {
   async localeGet(): Promise<string> { return commands.localeGet(); }
   async settingsGet(): Promise<Settings> { return commands.settingsGet(); }
   async navTake(): Promise<NavRoute | null> { return commands.navTake(); }
+  async onNav(cb: () => void): Promise<void> {
+    const { listen } = await import('@tauri-apps/api/event');
+    await Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => cb())));
+  }
   async settingsWarning(): Promise<boolean> { return commands.settingsWarning(); }
   async settingsWarningDismiss(): Promise<void> { await commands.settingsWarningDismiss(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }

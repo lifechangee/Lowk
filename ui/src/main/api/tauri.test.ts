@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+const { drops, heard } = vi.hoisted(() => ({ drops: [] as Array<(e: unknown) => void>, heard: new Map<string, () => void>() }));
+vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async (cb: (e: unknown) => void) => { drops.push(cb); return () => {}; } }) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async (name: string, cb: () => void) => { heard.set(name, cb); return () => {}; }, emit: async () => {} }));
 
 import { TauriBackend } from './tauri';
 
@@ -23,6 +26,27 @@ describe('picked files', () => {
   it('carry their real size, so a large one can be warned about', async () => {
     answer({ 'plugin:dialog|open': () => ['/x/big.pdf'], file_sizes: () => [70_000_000] });
     expect(await new TauriBackend().pickDocuments()).toEqual([{ path: '/x/big.pdf', name: 'big.pdf', size_bytes: 70_000_000 }]);
+  });
+});
+
+describe('dropped files', () => {
+  it('carry their real size too', async () => {
+    answer({ file_sizes: () => [70_000_000] });
+    const got = vi.fn();
+    new TauriBackend().onFileDrop(got);
+    await vi.waitFor(() => expect(drops).toHaveLength(1));
+    drops[0]!({ payload: { type: 'drop', paths: ['/x/big.pdf'] } });
+    await vi.waitFor(() => expect(got).toHaveBeenCalledWith([{ path: '/x/big.pdf', name: 'big.pdf', size_bytes: 70_000_000 }]));
+  });
+});
+
+describe('a request to open something', () => {
+  it('is heard for sources and for settings', async () => {
+    const cb = vi.fn();
+    await new TauriBackend().onNav(cb);
+    heard.get('nav://source')!();
+    heard.get('nav://settings')!();
+    expect(cb).toHaveBeenCalledTimes(2);
   });
 });
 
