@@ -239,3 +239,49 @@ fn a_card_that_is_still_in_icloud_keeps_the_folder_local_only() {
     .unwrap();
     assert!(meta(&v, "Away").allow_cloud);
 }
+
+fn private_call(folder: FolderRef) -> NewCall {
+    NewCall {
+        title: "Invented".into(),
+        folder,
+        started: "2026-10-19T10:30:12+03:00".into(),
+        sources: CallSources {
+            me: None,
+            system: None,
+        },
+        stt_engine: None,
+        languages: vec![],
+        speaker_me: "Me".into(),
+        speaker_system: "Them".into(),
+        clock: None,
+    }
+}
+
+#[test]
+fn a_folder_renamed_during_a_call_is_recreated_local_only() {
+    for step in ["finish", "asset", "recover"] {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let folder = local_folder(&v, "Private");
+        let clock = SessionClock {
+            t0_wall_ms: 0,
+            t0_mono: 0,
+        };
+        let mut w = v.begin_call_with_clock(private_call(folder), clock).unwrap();
+        let id = w.id();
+        let moved = if step == "recover" { ".aside" } else { "Elsewhere" };
+        fs::rename(d.path().join("Private"), d.path().join(moved)).unwrap();
+        match step {
+            "finish" => drop(w.finish().unwrap()),
+            "asset" => drop(w.save_asset("shot.png", b"x").unwrap()),
+            _ => {
+                drop(w);
+                Vault::open(d.path()).unwrap().recover_call(&id).unwrap();
+            }
+        }
+        assert!(!meta(&v, "Private").allow_cloud, "{step}");
+        if step != "recover" {
+            assert!(!meta(&v, "Elsewhere").allow_cloud, "{step}");
+        }
+    }
+}

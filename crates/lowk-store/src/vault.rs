@@ -223,16 +223,15 @@ impl Vault {
         fs::create_dir_all(&calls_dir)?;
         let path = unique_path(&calls_dir, &name, "md");
         let id = Ulid::new();
-        let folder_title = match &m.folder {
-            FolderRef::User(fid) => self
-                .0
-                .find_folder(fid)?
-                .doc
-                .map(|d| d.title)
-                .unwrap_or(dir.clone()),
-            _ => dir.clone(),
+        let (folder_title, local_only) = match &m.folder {
+            FolderRef::User(fid) => {
+                let card = self.0.find_folder(fid)?.doc;
+                let local_only = card.as_ref().is_none_or(|d| !d.allow_cloud);
+                (card.map(|d| d.title).unwrap_or(dir.clone()), local_only)
+            }
+            _ => (dir.clone(), false),
         };
-        let w = CallWriter::create(self, id, m, clock, path, folder_title)?;
+        let w = CallWriter::create(self, id, m, clock, path, folder_title, local_only)?;
         self.0.resync()?;
         Ok(w)
     }
@@ -1182,12 +1181,16 @@ impl VaultInner {
             n += 1;
             name = format!("{orig} ({n})");
         }
+        self.create_local_only(&self.root.join(&name))?;
+        Ok(name)
+    }
+
+    pub(crate) fn create_local_only(&self, dir: &Path) -> Result<()> {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let mut card = FolderDoc::new(&Ulid::new().to_string(), &name);
         card.allow_cloud = false;
-        let dir = self.root.join(&name);
         fs::create_dir_all(dir.join(CALLS_SUBDIR))?;
-        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&card).as_bytes())?;
-        Ok(name)
+        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&card).as_bytes())
     }
 
     pub fn empty_trash(&self) -> Result<usize> {
