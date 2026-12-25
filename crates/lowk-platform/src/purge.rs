@@ -1,4 +1,5 @@
 use crate::dirs::{self, Layout, BUNDLE_ID, ROOT_SUBDIRS};
+use crate::migrate::{is_link, remove_link};
 use std::path::{Path, PathBuf};
 
 pub const SECRET_PROVIDERS: [&str; 3] = ["openrouter", "deepseek", "stt-cloud"];
@@ -60,10 +61,18 @@ pub fn purge(l: &Layout, x: &Extras, delete_secret: &mut dyn FnMut(&str) -> Resu
             r.kept.push(t);
             continue;
         }
-        if !t.exists() {
+        if t.parent()
+            .is_some_and(|p| p != l.data_root && p.starts_with(&l.data_root) && is_link(p))
+        {
+            r.kept.push(t);
             continue;
         }
-        let removed = if t.is_dir() {
+        if !t.exists() && !is_link(&t) {
+            continue;
+        }
+        let removed = if is_link(&t) {
+            remove_link(&t)
+        } else if t.is_dir() {
             std::fs::remove_dir_all(&t)
         } else {
             std::fs::remove_file(&t)
@@ -75,7 +84,7 @@ pub fn purge(l: &Layout, x: &Extras, delete_secret: &mut dyn FnMut(&str) -> Resu
     }
     let emptied = ROOT_SUBDIRS.iter().map(|s| l.data_root.join(s));
     for d in emptied.chain([l.data_root.clone()]) {
-        if d.is_dir() && !x.protected.iter().any(|v| overlaps(&d, v)) {
+        if d.is_dir() && !is_link(&d) && !x.protected.iter().any(|v| overlaps(&d, v)) {
             match std::fs::remove_dir(&d) {
                 Ok(()) => r.removed.push(d),
                 Err(_) => r.kept.push(d),
@@ -201,6 +210,23 @@ mod tests {
         for p in &ours {
             assert!(!p.exists(), "{} survived", p.display());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn purge_never_deletes_through_a_link() {
+        let (t, mut l, x) = setup();
+        l.data_root = t.path().join("D/Stuff");
+        let outside = t.path().join("disk/embedder/m.gguf");
+        touch(&outside);
+        fs::create_dir_all(&l.data_root).unwrap();
+        std::os::unix::fs::symlink(t.path().join("disk"), l.models()).unwrap();
+        fs::create_dir_all(l.engines()).unwrap();
+        std::os::unix::fs::symlink(t.path().join("disk"), l.engines().join("lowk-linked")).unwrap();
+        let rep = purge(&l, &x, &mut |_| Ok(()));
+        assert!(rep.failed.is_empty(), "{:?}", rep.failed);
+        assert!(outside.exists());
+        assert!(fs::symlink_metadata(l.engines().join("lowk-linked")).is_err());
     }
 
     #[test]

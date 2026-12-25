@@ -69,16 +69,39 @@ pub fn free_bytes(p: &Path) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-fn files_below(root: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    for e in fs::read_dir(root)? {
-        let p = e?.path();
-        if p.is_dir() {
-            files_below(&p, out)?;
-        } else {
-            out.push(p);
+pub(crate) fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+pub(crate) fn remove_link(p: &Path) -> io::Result<()> {
+    fs::remove_file(p).or_else(|_| fs::remove_dir(p))
+}
+
+#[derive(Default)]
+struct Source {
+    files: Vec<(PathBuf, bool)>,
+    links: Vec<PathBuf>,
+}
+
+impl Source {
+    fn collect(&mut self, p: &Path, linked: bool) -> io::Result<()> {
+        if !p.exists() {
+            return Ok(());
         }
+        let link = is_link(p);
+        if link && !linked {
+            self.links.push(p.to_path_buf());
+        }
+        let linked = linked || link;
+        if p.is_dir() {
+            for e in fs::read_dir(p)? {
+                self.collect(&e?.path(), linked)?;
+            }
+        } else {
+            self.files.push((p.to_path_buf(), !linked));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
@@ -155,17 +178,15 @@ pub fn move_root(
     }
     fs::create_dir_all(to)?;
     let entries = crate::dirs::movable(from);
-    let mut files = vec![];
+    let under_link = |e: &Path| e.parent().is_some_and(is_link);
+    let mut source = Source::default();
     for e in &entries {
-        if e.is_dir() {
-            files_below(e, &mut files)?;
-        } else {
-            files.push(e.clone());
-        }
+        source.collect(e, under_link(e))?;
     }
+    let target = |p: &Path| to.join(p.strip_prefix(from).unwrap_or(p));
     let mut done = 0u64;
-    for f in &files {
-        let dst = to.join(f.strip_prefix(from).unwrap_or(f));
+    for (f, _) in &source.files {
+        let dst = target(f);
         if dst.is_file() && same_content(f, &dst).unwrap_or(false) {
             done += fs::metadata(f)?.len();
             progress(done, total);
@@ -176,14 +197,18 @@ pub fn move_root(
             progress(done, total);
         })?;
     }
-    for f in &files {
+    let elsewhere = |p: &Path| fs::canonicalize(p).ok() != fs::canonicalize(target(p)).ok();
+    for (f, _) in source.files.iter().filter(|(f, own)| *own && elsewhere(f)) {
         let _ = fs::remove_file(f);
     }
-    for e in &entries {
-        remove_empty_dirs(e);
+    for l in source.links.iter().filter(|l| elsewhere(l)) {
+        let _ = remove_link(l);
     }
-    for parent in entries.iter().filter_map(|e| e.parent()) {
-        let _ = fs::remove_dir(parent);
+    for e in entries.iter().filter(|e| !under_link(e)) {
+        remove_empty_dirs(e);
+        if let Some(parent) = e.parent() {
+            let _ = fs::remove_dir(parent);
+        }
     }
     progress(total, total);
     Ok(Moved {
@@ -193,6 +218,9 @@ pub fn move_root(
 }
 
 fn remove_empty_dirs(dir: &Path) {
+    if is_link(dir) {
+        return;
+    }
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         remove_empty_dirs(&e.path());
@@ -362,6 +390,70 @@ mod tests {
         for ours in ["models/embedder/m.gguf", "engines/lowk-stt-worker"] {
             assert!(new.join(ours).exists() && !old.join(ours).exists(), "{ours}");
         }
+    }
+
+    #[cfg(unix)]
+    fn link(target: &Path, at: &Path) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_never_deletes_through_a_link() {
+        for linked in ["models/embedder", "models/embedder/nested", "models"] {
+            let t = tempfile::tempdir().unwrap();
+            let (old, new, outside) = (t.path().join("old"), t.path().join("new"), t.path().join("disk"));
+            let inside = if linked == "models" {
+                "embedder/m.gguf"
+            } else {
+                "m.gguf"
+            };
+            put(&outside.join(inside), b"the only copy");
+            if linked != "models/embedder" {
+                put(&old.join("models/embedder/own.gguf"), b"own");
+            }
+            if linked == "models" {
+                fs::rename(old.join("models"), t.path().join("aside")).unwrap();
+                put(&outside.join("embedder/own.gguf"), b"own");
+                put(&outside.join("mine.txt"), b"mine");
+            }
+            link(&outside, &old.join(linked));
+            move_root(&old, &new, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+            assert_eq!(
+                fs::read(outside.join(inside)).unwrap(),
+                b"the only copy",
+                "{linked}"
+            );
+            assert_eq!(
+                fs::read(new.join(linked).join(inside)).unwrap(),
+                b"the only copy",
+                "{linked}"
+            );
+            assert!(
+                !fs::symlink_metadata(new.join(linked)).unwrap().is_symlink(),
+                "{linked}"
+            );
+            assert_eq!(
+                fs::symlink_metadata(old.join(linked)).is_ok(),
+                linked == "models",
+                "{linked}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_into_a_link_back_to_the_source_keeps_the_files() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("old"), t.path().join("new"));
+        put(&old.join("models/embedder/m.gguf"), b"the only copy");
+        link(&old, &new);
+        move_root(&old, &new, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert_eq!(
+            fs::read(old.join("models/embedder/m.gguf")).unwrap(),
+            b"the only copy"
+        );
     }
 
     #[test]
