@@ -60,17 +60,44 @@ pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_forei
 
 pub fn strip_citations(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut fenced = false;
+    let mut open: Option<(char, usize, usize)> = None;
     for line in s.split_inclusive('\n') {
-        let fence = line.trim_start().starts_with("```");
-        fenced ^= fence;
-        if fence || fenced {
+        let (depth, rest) = unquoted(line);
+        let run = fence_run(rest);
+        if let Some((mark, len, quote)) = open.filter(|&(_, _, quote)| depth >= quote) {
+            let closes = depth == quote
+                && run.is_some_and(|(m, n, tail)| m == mark && n >= len && tail.trim().is_empty());
+            open = (!closes).then_some((mark, len, quote));
+            out.push_str(line);
+            continue;
+        }
+        open = run
+            .filter(|&(mark, _, info)| mark == '~' || !info.contains('`'))
+            .map(|(mark, len, _)| (mark, len, depth));
+        if open.is_some() {
             out.push_str(line);
         } else {
             strip_line_citations(line, &mut out);
         }
     }
     out
+}
+
+fn unquoted(line: &str) -> (usize, &str) {
+    let mut rest = line.trim_start();
+    let mut depth = 0;
+    while let Some(inner) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = inner.trim_start();
+    }
+    (depth, rest)
+}
+
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let tail = line.trim_start_matches(mark);
+    let len = line.len() - tail.len();
+    (len >= 3).then_some((mark, len, tail))
 }
 
 fn strip_line_citations(line: &str, out: &mut String) {
@@ -245,5 +272,29 @@ mod tests {
             "1. Шаг\n   ```\n   m[0][1]\n   ```"
         );
         assert_eq!(strip_citations("```\nxs[0]\n[1]"), "```\nxs[0]\n[1]");
+    }
+
+    #[test]
+    fn strip_citations_follows_the_commonmark_fence_rule() {
+        for code in [
+            "~~~py\nxs[0]\n~~~",
+            "````md\n```\nxs[0]\n```\nys[1]\n````",
+            "> ```\n> xs[0]\n> ```",
+            "```\nxs[0]\n~~~\nys[1]\n```",
+            "```\n``` not a close [1]\n```",
+        ] {
+            assert_eq!(
+                strip_citations(&format!("{code}\nИтог [2].")),
+                format!("{code}\nИтог.")
+            );
+        }
+        assert_eq!(
+            strip_citations("```js``` done [1].\nи [2]."),
+            "```js``` done.\nи."
+        );
+        assert_eq!(
+            strip_citations("> ```\n> xs[0]\nИтог [2]."),
+            "> ```\n> xs[0]\nИтог."
+        );
     }
 }
