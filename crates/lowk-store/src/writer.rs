@@ -986,51 +986,68 @@ mod segment_tests {
 mod tests {
     use super::*;
 
+    fn renamed_during_a_call(v: &Vault) -> CallWriter {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 0,
+        };
+        let new = NewCall {
+            title: "Before".into(),
+            folder: FolderRef::Unsorted,
+            started: "2026-10-19T10:30:12+03:00".into(),
+            sources: CallSources {
+                me: None,
+                system: None,
+            },
+            stt_engine: None,
+            languages: vec![],
+            speaker_me: "Me".into(),
+            speaker_system: "Them".into(),
+            clock: Some(clock),
+        };
+        let w = v.begin_call_with_clock(new, clock).unwrap();
+        v.rename_call(&w.id(), "After").unwrap();
+        w
+    }
+
+    fn finish_while_an_export_runs(v: &Vault, w: CallWriter) {
+        let shared = v.arc();
+        let _export_running = shared.op_lock();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(w.finish().map(|m| m.title)));
+        let title = finished
+            .recv_timeout(Duration::from_secs(8))
+            .expect("finish waited for the export");
+        assert_eq!(title.unwrap(), "After");
+    }
+
     #[test]
     fn finishing_a_renamed_call_does_not_wait_for_an_export() {
-        for reopen in [false, true] {
+        for ending in ["export", "failed export", "restart"] {
             let d = tempfile::tempdir().unwrap();
             let out = tempfile::tempdir().unwrap();
             let v = Vault::open(d.path()).unwrap();
-            let clock = SessionClock {
-                t0_mono: 0,
-                t0_wall_ms: 0,
-            };
-            let new = NewCall {
-                title: "Before".into(),
-                folder: FolderRef::Unsorted,
-                started: "2026-10-19T10:30:12+03:00".into(),
-                sources: CallSources {
-                    me: None,
-                    system: None,
-                },
-                stt_engine: None,
-                languages: vec![],
-                speaker_me: "Me".into(),
-                speaker_system: "Them".into(),
-                clock: Some(clock),
-            };
-            let w = v.begin_call_with_clock(new, clock).unwrap();
+            let w = renamed_during_a_call(&v);
             let id = w.id();
-            v.rename_call(&id, "After").unwrap();
-            let shared = v.arc();
-            let export_running = shared.op_lock();
-            let (done, finished) = std::sync::mpsc::channel();
-            std::thread::spawn(move || done.send(w.finish().map(|m| m.title)));
-            let title = finished
-                .recv_timeout(Duration::from_secs(8))
-                .expect("finish waited for the export");
-            assert_eq!(title.unwrap(), "After");
-            drop(export_running);
-            let v = if reopen {
-                drop(v);
-                Vault::open(d.path()).unwrap()
-            } else {
-                v.export_vault_zip(&out.path().join("v.zip"), false).unwrap();
-                v
+            finish_while_an_export_runs(&v, w);
+            let v = match ending {
+                "export" => {
+                    v.export_vault_zip(&out.path().join("v.zip"), false).unwrap();
+                    v
+                }
+                "failed export" => {
+                    let file = out.path().join("file");
+                    fs::write(&file, b"x").unwrap();
+                    assert!(v.export_vault(&file.join("inside"), false).is_err());
+                    v
+                }
+                _ => {
+                    drop(v);
+                    Vault::open(d.path()).unwrap()
+                }
             };
             let path = v.read_call(&id).unwrap().meta.path;
-            assert!(path.ends_with("After.md"), "reopen {reopen}: {path}");
+            assert!(path.ends_with("After.md"), "{ending}: {path}");
         }
     }
 }
