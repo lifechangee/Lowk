@@ -546,6 +546,58 @@ mod migration_tests {
     }
 
     #[test]
+    fn a_damaged_llm_section_never_leaves_a_cloud_name_or_address_behind() {
+        use crate::m2::route::{resolve, Purpose};
+        for damage in ["provider = \"mlx\"", "model = 5"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!("schema_version = 3\n\n[llm]\n{damage}\nlocal_model = \"qwen3\"\n");
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            for start in ["first", "second", "with a picked model"] {
+                let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+                migrate_settings(&store);
+                let picked = if start == "with a picked model" {
+                    let pick = serde_json::json!({ "llm": { "local_model": "gemma3" } });
+                    store.patch(SettingsPatch(pick)).unwrap();
+                    "gemma3"
+                } else {
+                    ""
+                };
+                for llm in [store.get().llm, store.reload().unwrap().llm] {
+                    for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                        let route = resolve(&llm, false, None, &purpose).unwrap();
+                        let at = format!("{damage}, {start} start: {}", route.cfg.model);
+                        assert_eq!(route.cfg.base_url, "http://127.0.0.1:11434/v1", "{at}");
+                        assert!(!route.cloud, "{at}");
+                        assert_eq!(route.cfg.model, picked, "{at}");
+                        if picked.is_empty() {
+                            let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                            assert_eq!(refused.code, ErrorCode::LlmModelMissing, "{at}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_file_that_cannot_be_rewritten_still_names_no_cloud_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.toml"), "[llm]\nmodel = 5\n").unwrap();
+        let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let store = lowk_store::FileSettingsStore::open(dir.path());
+        mode(0o700);
+        let store = store.unwrap();
+        mode(0o500);
+        migrate_settings(&store);
+        mode(0o700);
+        let llm = store.get().llm;
+        assert_eq!((llm.model.as_str(), llm.summary_model.as_str()), ("", ""));
+    }
+
+    #[test]
     fn current_defaults_without_a_pin_need_no_migration() {
         assert!(llm_migration(&Settings::default().llm).is_none());
     }

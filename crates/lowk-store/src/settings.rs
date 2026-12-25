@@ -93,6 +93,8 @@ fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
     if unread("llm") {
         s.llm.provider = LlmProvider::Ollama;
         s.llm.base_url = OLLAMA_URL.into();
+        s.llm.model.clear();
+        s.llm.summary_model.clear();
         s.llm.presend = false;
     }
     if unread("stealth") {
