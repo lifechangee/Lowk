@@ -129,7 +129,7 @@ export const docs = {
   'knowledge.tokens': 'токенов',
   'knowledge.mb': 'МБ',
   'transfer.title': 'Экспорт и импорт',
-  'transfer.exportVault': 'Экспортировать всё хранилище',
+  'transfer.exportVault': 'Экспортировать всё хранилище, без аудио',
   'transfer.exportVaultHint': 'Один zip-архив. Хранилище открывается в Obsidian как есть.',
   'transfer.exportBtn': 'Экспорт…',
   'transfer.importVault': 'Импортировать хранилище',

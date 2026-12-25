@@ -206,10 +206,8 @@
   }
   async function trashCall() {
     if (!detail) return;
-    await api.callTrash(detail.meta.id);
-    await library.reload();
-    ui.notify(tm('m.movedToTrash'));
-    router.go(hrefs.folder(folderKey(detail.meta.folder)));
+    const back = hrefs.folder(folderKey(detail.meta.folder));
+    if (await library.trashCall(detail.meta.id)) router.go(back);
   }
   function moveCall() {
     const r = document.querySelector('[data-testid=call-menu]')?.getBoundingClientRect();

@@ -12,7 +12,7 @@
   const path = $derived(prefs.value.vault?.path ?? '~/Documents/Lowk');
   async function change() {
     const p = await api.pickVaultDir();
-    if (p) { await prefs.patch({ vault: { path: p } }); ui.notify(tm('m.vaultChanged')); }
+    if (p && (await prefs.patch({ vault: { path: p } }))) ui.notify(tm('m.vaultChanged'));
   }
 
   let dd = $state<DataDirInfo | null>(null);

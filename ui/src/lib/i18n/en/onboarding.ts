@@ -20,7 +20,7 @@ export const onboarding = {
   'onboarding.legal.body3': 'You are responsible for complying with the laws of your country and your company’s rules. Tell participants that you are recording.',
   'onboarding.legal.ack': 'I understand and take responsibility',
   'onboarding.capture.title': 'What should be recorded?',
-  'onboarding.capture.hint': 'Whole system audio is selected by default. Each new call also starts with it; you can switch to one app in the “New call” window.',
+  'onboarding.capture.hint': 'In the “New call” window a call starts with whole system audio; you can switch to one app there.',
   'onboarding.capture.app': 'One app',
   'onboarding.capture.appHint': 'Only the call’s audio reaches the transcript; YouTube or music playing nearby does not.',
   'onboarding.capture.recommended': 'Recommended',

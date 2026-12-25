@@ -31,12 +31,12 @@
   <div class="brand"><Mark size={22} /><span class="lbl">{tm('app.name')}</span></div>
 
   <div class="nc" data-np-trigger data-tour="newcall">
-    {#if session.phase === 'recording'}
+    {#if session.phase !== 'idle'}
       <div class="recpill" role="status">
         <div class="r1"><RecDot pulse /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
         <div class="r2">
           <Button size="sm" onclick={() => session.callId && router.go(hrefs.call(session.callId))}>{tm('common.open')}</Button>
-          <Button size="sm" variant="stop" onclick={() => session.stop()}>{tm('common.stop')}</Button>
+          <Button size="sm" variant="stop" disabled={session.phase === 'stopping'} onclick={() => session.stop()}>{tm(session.phase === 'stopping' ? 'docs.instr.saving' : 'common.stop')}</Button>
         </div>
       </div>
     {:else}
@@ -79,7 +79,7 @@
     <button class="help" aria-label={tm('main.nav.tour')} title={tm('main.nav.tour')} data-testid="tour-open" onclick={() => tour.start()}><Icon name="help" /></button>
   </div>
 
-  {#if ui.newCallOpen && session.phase !== 'recording'}
+  {#if ui.newCallOpen && session.phase === 'idle'}
     <Lazy load={views.newCall} silent {folderHint} onclose={() => { ui.newCallOpen = false; ui.newCallFolder = null; }} />
   {/if}
 </aside>

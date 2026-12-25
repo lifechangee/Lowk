@@ -532,3 +532,20 @@ fn hold_delay_migration_preserves_custom_values_and_persists() {
         );
     }
 }
+
+#[test]
+fn a_user_with_an_own_live_coding_style_can_still_save_styles() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        let mut old = s.get();
+        old.templates.retain(|t| t.id != "livecode");
+        old.templates.push(mine("own", "Лайвкодинг", "Live coding"));
+        fs::write(s.path(), toml::to_string(&old).unwrap()).unwrap();
+    }
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let mut t = TemplateSet::from_settings(&s.get());
+    t.upsert(mine("new", "Новый", "New")).unwrap();
+    s.set_templates(&t).unwrap();
+    assert!(s.get().templates.iter().any(|t| t.id == "livecode"));
+}
