@@ -19,7 +19,7 @@
   store.captureVisible = q.get('capvis') === '1';
   store.setScenario(q.get('scenario') === 'null' ? null : q.get('scenario') === 'listen' ? 'listen' : q.get('scenario') === 'run' ? 'run' : 'assist');
   store.fontPx = Number(q.get('font') ?? 14);
-  if (q.get('place') === 'bottom') store.layout = { bottom: true, limit: 664, own: null, height: 384, above: 0, inset: 0 };
+  if (q.get('place') === 'bottom') store.layout = { bottom: true, limit: 664, own: null, height: 384, above: 0, inset: 0, revision: 0 };
   store.lang = q.get('lang') === 'en' ? 'en' : 'ru';
   let view = $state<'overlay' | 'pill'>(q.get('view') === 'pill' ? 'pill' : 'overlay');
   let pos = $state({ x: 0, y: 0 });
@@ -100,8 +100,7 @@
     }
     if (typing(e) && e.key !== 'Escape') return;
     if (e.key === 'Escape') {
-      if (store.menuOpen) store.menuOpen = false;
-      else store.setMode('passive');
+      if (!store.menuOpen) store.setMode('passive');
     } else if (e.key.toLowerCase() === 'i') store.setMode(store.mode === 'interactive' ? 'passive' : 'interactive');
     else if (e.key === 'Enter') source.ask();
     else if (e.key.toLowerCase() === 's') source.screenshot();

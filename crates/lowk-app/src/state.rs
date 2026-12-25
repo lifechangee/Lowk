@@ -38,14 +38,6 @@ impl Driver {
 
 pub type Shared = Arc<AppState>;
 
-#[derive(Clone, Copy, Debug)]
-pub struct OverlayPlace {
-    pub home: lowk_stealth::magnet::Home,
-    pub frame: lowk_types::Rect,
-    pub window: lowk_types::Rect,
-    pub above: f64,
-}
-
 pub struct AppState {
     pub app: AppHandle,
     pub settings: Arc<FileSettingsStore>,
@@ -57,11 +49,8 @@ pub struct AppState {
     pub stealth: OnceLock<Arc<Stealth>>,
     pub tone: SamplerSlot,
     pub binds_report: Mutex<BindReport>,
-    pub drag_origin: Mutex<Option<(f64, f64)>>,
-    pub resize_origin: Mutex<Option<lowk_types::Rect>>,
     pub code: Mutex<crate::follow_code::Typing>,
-    pub overlay_place: Mutex<Option<OverlayPlace>>,
-    pub pill_drag_origin: Mutex<Option<(f64, f64)>>,
+    pub placement: Mutex<Option<lowk_stealth::placement::Placement>>,
     pub pill_moving: std::sync::atomic::AtomicU8,
     pub hover_gen: std::sync::atomic::AtomicU64,
     pub template: Mutex<String>,
@@ -117,11 +106,8 @@ impl AppState {
             stealth: OnceLock::new(),
             tone: SamplerSlot::default(),
             binds_report: Mutex::new(BindReport::default()),
-            drag_origin: Mutex::new(None),
-            resize_origin: Mutex::new(None),
             code: Mutex::default(),
-            overlay_place: Mutex::new(None),
-            pill_drag_origin: Mutex::new(None),
+            placement: Mutex::new(None),
             pill_moving: std::sync::atomic::AtomicU8::new(0),
             hover_gen: std::sync::atomic::AtomicU64::new(0),
             template: Mutex::new(template),

@@ -119,6 +119,7 @@ export class TauriSource implements OverlaySource {
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.audioLost = e.audio_lost ?? false;
+    store.cloudCut = e.cloud_cut ?? false;
     store.micOn = e.mic_on ?? true;
     const issue = store.micOn ? (e.mic_issue ?? null) : null;
     if (issue !== store.micIssue) {
@@ -196,12 +197,12 @@ export class TauriSource implements OverlaySource {
   };
   escape = () => this.#action(commands.overlayEscape());
   dragStart = () => this.#action(commands.overlayDragStart());
-  dragTo = (dx: number, dy: number) => this.#action(commands.overlayDragTo(dx, dy));
+  dragTo = () => this.#action(commands.overlayDragTo());
   dragEnd = () => this.#action(commands.overlayDragEnd());
-  resizeStart = () => this.#action(commands.overlayResizeStart());
+  resizeStart = (height: number) => this.#layout(commands.overlayResizeStart(height));
   resizeTo = (dw: number, dh: number) => this.#layout(commands.overlayResizeTo(dw, dh));
   resizeEnd = () => this.#action(commands.overlayResizeEnd());
   pillDragStart = () => this.#action(commands.pillDragStart());
-  pillDragTo = (dx: number, dy: number) => this.#action(commands.pillDragTo(dx, dy));
+  pillDragTo = () => this.#action(commands.pillDragTo());
   pillDragEnd = () => this.#action(commands.pillDragEnd());
 }

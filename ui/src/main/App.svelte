@@ -8,6 +8,7 @@
   import { recoveryNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
+  import LocalOnlyDialog from './LocalOnlyDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
   import { followNav } from './nav';
   import { dnd } from './dnd.svelte';
@@ -135,6 +136,9 @@
         {#if session.phase === 'recording' && session.systemIssue}
           <div class="lostbar" role="alert" data-testid="system-issue"><span>{tm(`m.systemIssue.${session.systemIssue}`)}</span>{#if session.systemIssue !== 'failed'}<button type="button" onclick={() => router.go(hrefs.settings('permissions'))}>{tm('m.openPermissions')}</button>{/if}</div>
         {/if}
+        {#if session.phase !== 'idle' && session.cloudCut}
+          <div class="lostbar" role="alert" data-testid="cloud-cut">{tm('m.cloudCut')}</div>
+        {/if}
         {#if session.phase === 'recording' && session.aiIssue}
           <div class="lostbar" role="alert" data-testid="ai-down">{tm(`ai.down.${session.aiIssue}`)}</div>
         {/if}
@@ -156,6 +160,7 @@
   {/if}
   {#if paletteSeen}<Lazy load={views.palette} silent />{/if}
   <EngineNeededDialog />
+  <LocalOnlyDialog />
   <MoveMenu />
   <NewFolderDialog />
   <DeleteFolderDialog />

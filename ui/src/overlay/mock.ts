@@ -64,7 +64,7 @@ export class MockSource implements OverlaySource {
   start(store: OverlayStore): void {
     this.#store = store;
     store.phase = 'recording';
-    store.layout ??= { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0 };
+    store.layout ??= { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0, revision: 0 };
     store.elapsedMs = SEED_ELAPSED_MS;
     this.#tick = setInterval(() => {
       if (this.#store.phase === 'recording') this.#store.elapsedMs += 1000;
@@ -193,8 +193,10 @@ export class MockSource implements OverlaySource {
   }
 
   fit(height: number, above: number): void {
+    ((window as Window & { __ovFit?: number[] }).__ovFit ??= []).push(height);
     const l = this.#store.layout;
-    this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, inset: l?.inset ?? 0, height, above };
+    const room = Reflect.get(window, '__ovRoom') as number | undefined;
+    this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, inset: l?.inset ?? 0, height, above: Math.min(above, room ?? above), revision: (l?.revision ?? 0) + 1 };
   }
   showToOthers(on: boolean): void {
     const s = this.#store;
@@ -214,8 +216,29 @@ export class MockSource implements OverlaySource {
   #resize(call: string) {
     ((window as unknown as { __ovResize?: string[] }).__ovResize ??= []).push(call);
   }
-  resizeStart(): void {
-    this.#resize('start');
+  resizeStart(height: number): void {
+    this.#resize(`start ${Math.round(height)}`);
+  }
+  dragStart(): void {
+    this.#drag('start');
+  }
+  dragTo(): void {
+    this.#drag('to');
+  }
+  dragEnd(): void {
+    this.#drag('end');
+  }
+  pillDragStart(): void {
+    this.#drag('start');
+  }
+  pillDragTo(): void {
+    this.#drag('to');
+  }
+  pillDragEnd(): void {
+    this.#drag('end');
+  }
+  #drag(call: string) {
+    ((window as Window & { __ovDrag?: string[] }).__ovDrag ??= []).push(call);
   }
   resizeTo(dw: number, dh: number): void {
     this.#resize(`to ${Math.round(dw)} ${Math.round(dh)}`);

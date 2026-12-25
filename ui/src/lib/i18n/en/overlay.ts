@@ -23,6 +23,7 @@ export const overlay = {
   'overlay.sttDropped': 'Part of the sound is missing from the transcript',
   'overlay.audioLost': 'The call sound is gone',
   'overlay.audioLostAutoStop': 'If it does not return, recording stops after {n} min of silence',
+  'overlay.cloudCut': 'Transcript stopped. Start a new recording',
   'overlay.sttFailed': 'The transcript stopped',
   'overlay.waiting': 'Listening…',
   'overlay.more.ans': 'More ↓',

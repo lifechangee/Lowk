@@ -96,14 +96,17 @@ pub struct FolderUpdate {
     pub instructions: Option<String>,
 }
 
-#[tauri::command(async)]
-#[specta::specta]
-pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
-    let v = vault(&st)?;
+pub(crate) fn save_folder(
+    svc: Option<Arc<Services>>,
+    v: &Vault,
+    session: &lowk_session::Session,
+    id: &Ulid,
+    patch: FolderUpdate,
+) -> Result<FolderMeta> {
     let meta = update_folder(
-        st.m2.read().clone(),
-        &v,
-        &id,
+        svc,
+        v,
+        id,
         FolderPatch {
             title: patch.title,
             allow_cloud: patch.allow_cloud,
@@ -114,7 +117,16 @@ pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Re
             retx: patch.retx,
             instructions: patch.instructions,
         },
-    )?;
+    );
+    session.folder_privacy_changed();
+    meta
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
+    let v = vault(&st)?;
+    let meta = save_folder(st.m2.read().clone(), &v, &st.session, &id, patch)?;
     changed(&st, StoreChangeKind::Updated, id, true);
     Ok(meta)
 }

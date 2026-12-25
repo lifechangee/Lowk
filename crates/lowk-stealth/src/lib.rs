@@ -6,6 +6,7 @@ pub mod magnet;
 pub mod mode;
 mod native;
 pub mod palette;
+pub mod placement;
 pub mod policy;
 #[cfg(any(test, feature = "swatches"))]
 pub mod swatches;
@@ -205,7 +206,12 @@ pub fn create_stealth(
         ctl.set_main_backend(Some(b));
     }
     let g2 = guard.clone();
-    native::install_observers(Arc::new(move || g2.on_policy_change()));
+    let c2 = ctl.clone();
+    native::install_observers(
+        &overlay_raw,
+        Arc::new(move || g2.on_policy_change()),
+        Arc::new(move || c2.displays_changed()),
+    );
     let watchdog = guard.spawn_watchdog(Duration::from_millis(u64::from(cfg.verify_interval_ms.max(100))));
     let capture = CaptureSwitch::new(guard.clone(), pill.is_some());
     Ok(Stealth {

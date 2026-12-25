@@ -219,6 +219,7 @@ class Session {
   sttLoading = $state(false);
   audioLost = $state(false);
   systemIssue = $state<SessionState['system_issue']>(null);
+  cloudCut = $state(false);
   autoStop = $state<SessionState['auto_stop']>(null);
   aiIssue = $state<AiIssue | null>(null);
   micOn = $state(true);
@@ -333,6 +334,7 @@ class Session {
   #mirrorAudio(s: SessionState): void {
     this.audioLost = s.audio_lost ?? false;
     this.systemIssue = s.system_issue ?? null;
+    this.cloudCut = s.cloud_cut ?? false;
     this.autoStop = s.auto_stop ?? null;
   }
   #mirrorMic(s: SessionState): void {
@@ -368,6 +370,7 @@ class Session {
     if (this.callId !== done) return;
     this.audioLost = false;
     this.systemIssue = null;
+    this.cloudCut = false;
     await this.#close();
   }
 }
@@ -389,6 +392,7 @@ class Ui {
   newFolderOpen = $state(false);
   deleteFolderKey = $state<string | null>(null);
   engineNeeded = $state<EngineNeeded | null>(null);
+  localOnlyAsk = $state<string | null>(null);
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void; dismissLabel?: string } | null>(null);
   #timer: ReturnType<typeof setTimeout> | null = null;

@@ -48,6 +48,7 @@ export const errors = {
   'error.embedder_missing': 'The semantic search model is not installed',
   'error.embed_failed': 'Could not build the semantic index. Keyword search still works',
   'error.llm_bad_response': 'The model replied in an unexpected shape. Try again',
+  'error.local_speech_needed': 'This folder is local only: its sound never goes to the cloud, and local speech recognition is not ready. Check Settings → Providers',
   'error.llm_model_missing': 'No model is chosen. Enter its name in Settings → Providers',
   'error.llm_cut_off': 'The model’s answer was cut off before the end, so nothing was saved. Try again or choose another model',
   'error.local_only_blocked': 'This folder is local-only: connect a local model (Ollama / LM Studio) in Settings',

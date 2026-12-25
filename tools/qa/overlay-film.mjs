@@ -170,8 +170,7 @@ try {
   }
   for (const [name, y] of [['up', screen.y + 30], ['down', screen.y + screen.h - 290]]) {
     const from = await frame();
-    await invoke('overlay_drag_start');
-    await invoke('overlay_drag_to', { dx: 0, dy: y - from.y });
+    await cmd(`overlay-drag 0 ${y - from.y}`);
     await sleep(400);
     await film(`drop across the middle ${name}`, 1300, () => invoke('overlay_drag_end'), name === 'up' ? 'top' : 'bottom');
   }

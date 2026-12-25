@@ -5,7 +5,7 @@
   import Modal from '../../lib/components/Modal.svelte';
   import Tabs from '../../lib/components/Tabs.svelte';
   import { tPlural } from '../../lib/i18n/locale.svelte';
-  import { api, isSystemKey, SYS_TRASH, SYS_UNSORTED } from '../api';
+  import { api, folderKey, isSystemKey, SYS_TRASH, SYS_UNSORTED } from '../api';
   import DocumentsTab from '../docs/DocumentsTab.svelte';
   import InstructionsTab from '../docs/InstructionsTab.svelte';
   import { errText } from '../errors';
@@ -65,8 +65,15 @@
   async function setRetx(retx: RetxPreset) {
     try { await api.folderUpdate(folder, { retx }); await library.reload(); } catch (e) { fail(e); }
   }
-  async function setLocalOnly(localOnly: boolean) {
-    try { await api.folderUpdate(folder, { allow_cloud: !localOnly }); await library.reload(); } catch (e) { fail(e); }
+  async function setLocalOnly(box: HTMLInputElement) {
+    const [key, localOnly] = [folder, box.checked];
+    try {
+      if (localOnly) {
+        const cloud = (await api.sessionState()).cloud_folder;
+        if (cloud && folderKey(cloud) === key) { box.checked = false; ui.localOnlyAsk = key; return; }
+      }
+      await api.folderUpdate(key, { allow_cloud: !localOnly }); await library.reload();
+    } catch (e) { fail(e); }
   }
   async function exportFolder() {
     try {
@@ -93,7 +100,7 @@
         <div class="meta">
           <span>{tPlural('main.calls', calls.length)}</span>
           {#if meta}<span class="micsel" data-testid="folder-mic"><span class="micl">{tm('m.folderMic')}</span><Select label={tm('m.folderMic')} value={meta.mic ?? 'inherit'} options={micOptions} onchange={setMic} /></span>{/if}
-          {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} onchange={(e) => setLocalOnly(e.currentTarget.checked)} /><span>{tm('m.folderLocalOnly')}</span></label>{/if}
+          {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label>{/if}
           {#if meta && !system}<span class="micsel" data-testid="folder-retx"><span class="micl">{tm('m.folderRetx')}</span><Select label={tm('m.folderRetx')} value={meta.retx ?? 'inherit'} options={retxOptions} onchange={setRetx} /></span>{/if}
         </div>
         {/key}
