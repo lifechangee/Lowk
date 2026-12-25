@@ -18,14 +18,15 @@ pub use compact::{
 pub use config::{
     is_local_url, provider_url, stays_here, ChatOptions, LlmConfig, ProviderKind, FALLBACK_MODEL,
 };
-pub use ledger::{ChatLedger, CompactionEvent};
+pub use ledger::{Block, ChatLedger, CompactionEvent};
 pub use local::{
     detect_local, parse_ollama_tags, parse_openai_models, LocalTarget, DEFAULT_TARGETS, PROBE_TIMEOUT,
 };
 pub use netcheck::{check as net_check, CHECK_URL as NET_CHECK_URL};
 pub use probe::{list_providers, probe_fastest_provider, ProbeOptions, ProbeResult, ProbeSample};
 pub use prompt::{
-    estimate_text_tokens, BuildInput, BuiltTurn, DocKey, ImagePart, PromptBuilder, PromptSizes, SYSTEM_PROMPT,
+    estimate_text_tokens, render_block, BuildInput, BuiltTurn, DocKey, ImagePart, PromptBuilder, PromptSizes,
+    SYSTEM_PROMPT,
 };
 pub use sse::{SseEvent, SseParser};
 pub use summary::{parse_summary, part_range, pick_language, split_parts, split_parts_timed, Lang};

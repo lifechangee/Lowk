@@ -197,7 +197,6 @@ fn hint_req(
         }],
         pack,
         first_turn: first,
-        sent_chunk_ids: vec![],
         cite_docs: vec![],
         folder: folder.clone(),
         folder_allows_cloud: cloud,
@@ -548,7 +547,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             ]
         }),
     );
-    let hints = LlmHints::new(ctx.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+    let hints = LlmHints::new(
+        ctx.env.clone(),
+        Arc::new(RwLock::new(Some(vault.clone()))),
+        Arc::new(svc.index.clone()),
+    );
     let req = hint_req(
         &svc,
         &docs,
@@ -631,7 +634,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         &nokey,
         serde_json::json!({ "llm": { "base_url": srv.base_url() } }),
     );
-    let h2 = LlmHints::new(nokey.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+    let h2 = LlmHints::new(
+        nokey.env.clone(),
+        Arc::new(RwLock::new(Some(vault.clone()))),
+        Arc::new(svc.index.clone()),
+    );
     r.add(
         h2.preflight(&docs).err().map(|e| e.code) == Some(ErrorCode::ApiKeyMissing),
         "no API key: the ask is refused with ApiKeyMissing",
@@ -821,7 +828,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         None => r.skip("live ask (OpenRouter)", "no key given"),
         Some(k) => {
             let live = make_ctx(&tmp.join("live"), Some(k.clone()), models.clone());
-            let h = LlmHints::new(live.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+            let h = LlmHints::new(
+                live.env.clone(),
+                Arc::new(RwLock::new(Some(vault.clone()))),
+                Arc::new(svc.index.clone()),
+            );
             let mut req = hint_req(
                 &svc,
                 &docs,

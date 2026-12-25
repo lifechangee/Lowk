@@ -941,6 +941,18 @@ struct SeenHints {
     cloud: bool,
 }
 impl HintGenerator for SeenHints {
+    fn sent_ids(&self, _: &FolderRef, _: bool, _: Option<Ulid>, _: bool, _: bool) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|r| {
+                let p = &r.pack;
+                p.instructions.iter().chain(&p.pinned).chain(&p.relevant)
+            })
+            .map(|c| c.id.clone())
+            .collect()
+    }
     fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
         unreachable!("the session uses generate_ex")
     }
@@ -960,7 +972,6 @@ impl HintGenerator for SeenHints {
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.seen.lock().unwrap().push(req.clone());
-        let mut ids = vec![];
         let mut srcs = vec![];
         let mut cites = req.cite_docs.clone();
         for c in req
@@ -970,7 +981,6 @@ impl HintGenerator for SeenHints {
             .chain(&req.pack.pinned)
             .chain(&req.pack.relevant)
         {
-            ids.push(c.id.clone());
             let key = (c.source_ref.kind, c.source_ref.id);
             if !cites.contains(&key) {
                 cites.push(key);
@@ -981,7 +991,6 @@ impl HintGenerator for SeenHints {
         on_delta("ответ");
         Ok(HintOutcome {
             answer: "ответ".into(),
-            sent_chunk_ids: ids,
             cite_docs: cites,
             ..HintOutcome::default()
         })

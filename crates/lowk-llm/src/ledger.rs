@@ -1,21 +1,50 @@
-use serde_json::json;
+use serde_json::{json, Value};
+use std::collections::HashSet;
 
 const ANSWER_REMOVED: &str = "[earlier answer removed: it may quote a document that was withdrawn]";
 
-fn cut(value: &mut serde_json::Value, openings: &[String]) {
-    let serde_json::Value::String(text) = value else {
-        return;
-    };
-    for open in openings {
-        let close = if open.starts_with("<folder") {
-            "</folder>\n"
-        } else {
-            "</chunk>\n"
-        };
-        while let Some(a) = text.find(open.as_str()) {
-            let Some(len) = text[a..].find(close) else { break };
-            text.replace_range(a..a + len + close.len(), "");
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub id: String,
+    pub pinned: bool,
+    pub n: u32,
+    pub text: String,
+}
+
+#[derive(Default, Debug, Clone)]
+pub(crate) struct Entry {
+    blocks: Vec<Block>,
+    pub(crate) replaced: Vec<(String, Entry)>,
+}
+
+impl Entry {
+    fn collect<'a>(&'a self, out: &mut Vec<&'a Block>) {
+        out.extend(&self.blocks);
+        for (_, e) in &self.replaced {
+            e.collect(out);
         }
+    }
+
+    fn holds(&self, dead: &HashSet<&str>) -> bool {
+        self.blocks.iter().any(|b| dead.contains(b.text.as_str()))
+            || self.replaced.iter().any(|(_, e)| e.holds(dead))
+    }
+}
+
+fn restore(message: String, entry: Entry, dead: &HashSet<&str>, out: &mut Vec<(String, Entry)>) {
+    if entry.replaced.iter().any(|(_, e)| e.holds(dead)) {
+        for (m, e) in entry.replaced {
+            restore(m, e, dead, out);
+        }
+    } else {
+        out.push((message, entry));
+    }
+}
+
+fn cut(value: &mut Value, dead: &HashSet<&str>) {
+    let Value::String(text) = value else { return };
+    for block in dead {
+        *text = text.replace(block, "");
     }
 }
 
@@ -30,6 +59,7 @@ pub struct CompactionEvent {
 #[derive(Default, Debug, Clone)]
 pub struct ChatLedger {
     messages: Vec<String>,
+    entries: Vec<Entry>,
     compactions: Vec<CompactionEvent>,
 }
 
@@ -39,7 +69,15 @@ impl ChatLedger {
     }
 
     pub fn append(&mut self, serialized: String) {
+        self.append_blocks(serialized, Vec::new());
+    }
+
+    pub fn append_blocks(&mut self, serialized: String, blocks: Vec<Block>) {
         self.messages.push(serialized);
+        self.entries.push(Entry {
+            blocks,
+            replaced: Vec::new(),
+        });
     }
 
     pub fn append_system(&mut self, text: &str) {
@@ -62,28 +100,78 @@ impl ChatLedger {
         &self.compactions
     }
 
-    pub(crate) fn from_parts(messages: Vec<String>, compactions: Vec<CompactionEvent>) -> Self {
+    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+        self.entries.iter().flat_map(|e| &e.blocks)
+    }
+
+    pub fn blocks_and_summarized(&self) -> Vec<&Block> {
+        let mut out = Vec::new();
+        for e in &self.entries {
+            e.collect(&mut out);
+        }
+        out
+    }
+
+    pub fn set_system(&mut self, serialized: String) {
+        if let Some(first) = self.messages.first_mut() {
+            *first = serialized;
+        }
+    }
+
+    pub(crate) fn turns(&self) -> Vec<(String, Entry)> {
+        self.messages
+            .iter()
+            .cloned()
+            .zip(self.entries.iter().cloned())
+            .collect()
+    }
+
+    pub(crate) fn set_compactions(&mut self, compactions: Vec<CompactionEvent>) {
+        self.compactions = compactions;
+    }
+
+    pub(crate) fn from_turns(turns: Vec<(String, Entry)>, compactions: Vec<CompactionEvent>) -> Self {
+        let (messages, entries) = turns.into_iter().unzip();
         Self {
             messages,
+            entries,
             compactions,
         }
     }
 
-    pub fn withdraw(&mut self, openings: &[String]) {
-        for m in self.messages.iter_mut().skip(1) {
-            let Ok(mut v) = serde_json::from_str::<serde_json::Value>(m) else {
-                continue;
-            };
-            if v["role"] == "assistant" {
-                v["content"] = ANSWER_REMOVED.into();
-            } else if let Some(parts) = v["content"].as_array_mut() {
-                for p in parts {
-                    cut(&mut p["text"], openings);
+    pub fn withdraw(&mut self, dead: &HashSet<&str>) {
+        if dead.is_empty() {
+            return;
+        }
+        let mut turns = Vec::new();
+        for (m, e) in std::mem::take(&mut self.messages)
+            .into_iter()
+            .zip(std::mem::take(&mut self.entries))
+        {
+            restore(m, e, dead, &mut turns);
+        }
+        let first = turns
+            .iter()
+            .position(|(_, e)| e.blocks.iter().any(|b| dead.contains(b.text.as_str())));
+        for (i, (mut m, mut e)) in turns.into_iter().enumerate() {
+            if first.is_some_and(|f| i >= f) {
+                if let Ok(mut v) = serde_json::from_str::<Value>(&m) {
+                    if v["role"] == "assistant" {
+                        v["content"] = ANSWER_REMOVED.into();
+                        e.replaced.clear();
+                    } else if let Some(parts) = v["content"].as_array_mut() {
+                        for p in parts {
+                            cut(&mut p["text"], dead);
+                        }
+                    } else {
+                        cut(&mut v["content"], dead);
+                    }
+                    m = v.to_string();
                 }
-            } else {
-                cut(&mut v["content"], openings);
+                e.blocks.retain(|b| !dead.contains(b.text.as_str()));
             }
-            *m = v.to_string();
+            self.messages.push(m);
+            self.entries.push(e);
         }
     }
 

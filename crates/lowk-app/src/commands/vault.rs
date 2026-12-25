@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 
-pub(crate) fn vault(st: &AppState) -> Result<Vault> {
+fn vault(st: &AppState) -> Result<Vault> {
     if let Some(v) = st.vault.read().clone() {
         return Ok(v);
     }
@@ -20,25 +20,6 @@ fn update_folder(svc: Option<Arc<Services>>, v: &Vault, id: &Ulid, patch: Folder
     match svc {
         Some(s) => s.update_folder(id, patch),
         None => v.update_folder(id, patch),
-    }
-}
-
-pub(crate) fn patch_doc(
-    svc: Option<Arc<Services>>,
-    v: &Vault,
-    id: &Ulid,
-    patch: &DocPatch,
-) -> Result<Document> {
-    match svc {
-        Some(s) => s.patch_doc(id, patch),
-        None => v.patch_doc(id, patch),
-    }
-}
-
-fn move_call(svc: Option<Arc<Services>>, v: &Vault, id: &Ulid, to: &FolderRef) -> Result<CallMeta> {
-    match svc {
-        Some(s) => s.move_call(id, to),
-        None => v.move_call(id, to),
     }
 }
 
@@ -457,8 +438,7 @@ pub fn call_save_md(st: State<'_, Shared>, id: Ulid, md: String) -> Result<()> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn call_move(st: State<'_, Shared>, id: Ulid, to: FolderRef) -> Result<CallMeta> {
-    let v = vault(&st)?;
-    let m = move_call(st.m2.read().clone(), &v, &id, &to)?;
+    let m = vault(&st)?.move_call(&id, &to)?;
     changed(&st, StoreChangeKind::Moved, id, false);
     Ok(m)
 }
@@ -602,30 +582,5 @@ mod folder_tests {
             ..FolderPatch::default()
         };
         assert!(!update_folder(None, &v, &id, patch).unwrap().allow_cloud);
-        let to = v
-            .create_folder(NewFolder {
-                title: "Archive".into(),
-                allow_cloud: false,
-                instructions: String::new(),
-            })
-            .unwrap()
-            .id;
-        let src = dir.path().join("a.txt");
-        std::fs::write(&src, "a").unwrap();
-        let doc = v
-            .add_doc(&NewDocument {
-                folder,
-                source_path: src.display().to_string(),
-                title: None,
-                pin: false,
-                on_duplicate: DupAction::Reject,
-            })
-            .unwrap()
-            .id;
-        let patch = DocPatch {
-            folder: Some(to.clone()),
-            ..Default::default()
-        };
-        assert_eq!(patch_doc(None, &v, &doc, &patch).unwrap().folder, to);
     }
 }

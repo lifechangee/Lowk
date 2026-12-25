@@ -1,9 +1,9 @@
 use crate::db::{db_err, folder_key};
 use crate::index::Index;
-use crate::search::{map_row, Row};
+use crate::search::{map_row, Row, ROW_SQL};
 use lowk_types::{
-    ChunkKind, ContextChunk, ContextPack, FolderRef, RefKind, Result, RetrievalQuery, Retriever,
-    SearchFilters, SearchMode, SourceRef,
+    ChunkKind, ContextChunk, ContextPack, FolderRef, RefKind, Result, RetrievalQuery, RetrievalScope,
+    Retriever, SearchFilters, SearchMode, SourceRef,
 };
 use rusqlite::types::Value;
 use std::collections::{HashMap, HashSet};
@@ -167,10 +167,7 @@ impl Index {
         let rows: Vec<Row> = {
             let r = self.inner.r.lock();
             let sql = format!(
-                "{} WHERE f.folder=?1 AND f.pinned=1 AND f.deleted=0 AND f.kind='doc' ORDER BY f.when_ms, f.fid, c.ord",
-                "SELECT c.id, c.cid, c.fid, c.ord, c.kind, c.start_s, c.page, c.heading, c.text, c.n_tokens,
-                 f.id, f.kind, f.folder, f.title, f.tags, f.when_ts, f.when_ms, f.pinned
-                 FROM chunks c JOIN files f ON f.fid=c.fid"
+                "{ROW_SQL} WHERE f.folder=?1 AND f.pinned=1 AND f.deleted=0 AND f.kind='doc' ORDER BY f.when_ms, f.fid, c.ord"
             );
             let mut st = r.prepare(&sql).map_err(db_err)?;
             let it = st.query_map([&key], map_row).map_err(db_err)?;
@@ -211,10 +208,11 @@ impl Index {
 
     fn instructions(
         &self,
-        q: &RetrievalQuery,
+        scope: &RetrievalScope,
         folders: &HashMap<String, FolderInfo>,
+        cloud_provider: bool,
     ) -> (Option<ContextChunk>, u32) {
-        let Some(folder) = q.scope.folder else {
+        let Some(folder) = scope.folder else {
             return (None, 0);
         };
         let key = folder_key(&FolderRef::User(folder));
@@ -224,7 +222,7 @@ impl Index {
         if info.instructions.trim().is_empty() {
             return (None, 0);
         }
-        if q.cloud_provider && !info.allow_cloud {
+        if cloud_provider && !info.allow_cloud {
             return (None, 1);
         }
         let text = info.instructions.trim().to_string();
@@ -263,7 +261,7 @@ impl Index {
         let mut pack = ContextPack::default();
         let mut skip: HashSet<String> = HashSet::new();
         if q.include_folder_context {
-            let (ins, w) = self.instructions(q, &folders);
+            let (ins, w) = self.instructions(&q.scope, &folders, q.cloud_provider);
             pack.instructions = ins;
             pack.withheld += w;
             let (pinned, dropped, w) = self.pinned(q, &folders)?;
@@ -281,11 +279,43 @@ impl Index {
 
 impl Retriever for Index {
     fn retrieve(&self, q: &RetrievalQuery) -> Result<Vec<ContextChunk>> {
+        self.caught_up()?;
         let folders = self.folder_infos()?;
         Ok(self.relevant(q, &folders, &HashSet::new())?.0)
     }
 
     fn retrieve_pack(&self, q: &RetrievalQuery) -> Result<ContextPack> {
+        self.caught_up()?;
         self.build_pack(q)
+    }
+
+    fn current(&self, ids: &[String], cloud_provider: bool) -> Result<Vec<ContextChunk>> {
+        self.caught_up()?;
+        let folders = self.folder_infos()?;
+        let cloud_ok = |key: &str| !cloud_provider || folders.get(key).is_some_and(|f| f.allow_cloud);
+        let mut out: Vec<ContextChunk> = ids
+            .iter()
+            .filter_map(|id| id.strip_prefix("instr:")?.parse().ok())
+            .filter_map(|folder| {
+                let q = RetrievalScope {
+                    folder: Some(folder),
+                    call: None,
+                    all_folders: false,
+                };
+                self.instructions(&q, &folders, cloud_provider).0
+            })
+            .collect();
+        let wanted = serde_json::to_string(ids).unwrap_or_default();
+        let r = self.inner.r.lock();
+        let sql = format!("{ROW_SQL} WHERE f.deleted=0 AND c.cid IN (SELECT value FROM json_each(?1))");
+        let mut st = r.prepare_cached(&sql).map_err(db_err)?;
+        let rows = st.query_map([wanted], map_row).map_err(db_err)?;
+        for row in rows {
+            let row = row.map_err(db_err)?;
+            if cloud_ok(&row.folder) {
+                out.push(to_chunk(&row, 0.0, row.pinned));
+            }
+        }
+        Ok(out)
     }
 }

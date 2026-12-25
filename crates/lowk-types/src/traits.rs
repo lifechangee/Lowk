@@ -33,6 +33,10 @@ pub trait Retriever: Send + Sync {
             ..ContextPack::default()
         })
     }
+
+    fn current(&self, _ids: &[String], _cloud_provider: bool) -> Result<Vec<ContextChunk>> {
+        Ok(vec![])
+    }
 }
 
 pub trait OverlayController: Send + Sync {

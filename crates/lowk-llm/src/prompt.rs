@@ -1,8 +1,8 @@
-use crate::ledger::ChatLedger;
+use crate::ledger::{Block, ChatLedger};
 use lowk_types::{
     ContextChunk, ContextPack, LlmEvent, RefKind, ReqId, SourceRef, Stream, TranscriptLine, Ulid,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 
 pub const SYSTEM_PROMPT: &str = "You are Lowk, a quiet live assistant for the user during a call or interview. \
 Lines marked Me are the user's own words; lines marked Other are the other side. \
@@ -48,9 +48,8 @@ pub struct BuildInput<'a> {
     pub typed_text: Option<&'a str>,
     pub my_answer: Option<&'a str>,
     pub pack: Option<&'a ContextPack>,
-    pub history: &'a [String],
+    pub history: &'a [&'a Block],
     pub extra_chunks: &'a [ContextChunk],
-    pub sent_chunk_ids: &'a [String],
     pub cite_docs: &'a [DocKey],
     pub transcript: &'a [TranscriptLine],
     pub images: &'a [ImagePart],
@@ -94,7 +93,7 @@ pub struct BuiltTurn {
     pub sources: Vec<SourceRef>,
     pub withheld: u32,
     pub pinned_dropped: u32,
-    pub chunk_ids: Vec<String>,
+    pub blocks: Vec<Block>,
     pub cite_docs: Vec<DocKey>,
     pub sizes: PromptSizes,
 }
@@ -141,7 +140,7 @@ impl PromptBuilder {
 
     pub fn build(&self, input: &BuildInput) -> BuiltTurn {
         let mut sources: Vec<SourceRef> = Vec::new();
-        let mut chunk_ids: Vec<String> = Vec::new();
+        let mut blocks: Vec<Block> = Vec::new();
         let mut text = String::new();
         let (mut withheld, mut pinned_dropped) = (0, 0);
 
@@ -153,34 +152,29 @@ impl PromptBuilder {
             n
         };
         let mut cites: Vec<DocKey> = input.cite_docs.to_vec();
-        let already = |id: &str| input.sent_chunk_ids.iter().any(|s| s == id);
-
-        let held = |message: &str, block: &str| {
-            let escaped = Value::from(block).to_string();
-            message.contains(&escaped[1..escaped.len() - 1])
-        };
+        let held = |text: &str| input.history.iter().any(|b| b.text == text);
 
         if let Some(pack) = input.pack {
             withheld = pack.withheld;
             pinned_dropped = pack.pinned_dropped;
             if let Some(ins) = &pack.instructions {
-                let body = format!(">\n{}\n</folder>\n", esc(&ins.text));
-                if !input.history.iter().any(|m| held(m, &body)) {
-                    let n = cite_number(&mut cites, &ins.source_ref);
-                    text.push_str(&format!("<folder n=\"{n}\"{body}"));
+                let n = cite_number(&mut cites, &ins.source_ref);
+                let xml = render_block(ins, n);
+                if !held(&xml) {
+                    text.push_str(&xml);
                     push_source(&mut sources, &ins.source_ref, n);
-                    chunk_ids.push(ins.id.clone());
+                    blocks.push(block(ins, n, xml));
                 }
             }
             sizes.folder = take(&text, &mut mark);
             let mut pinned = String::new();
             for c in &pack.pinned {
                 let n = cite_number(&mut cites, &c.source_ref);
-                let xml = chunk_xml(c, n);
-                if !input.history.iter().any(|m| held(m, &xml)) {
+                let xml = render_block(c, n);
+                if !held(&xml) {
                     pinned.push_str(&xml);
                     push_source(&mut sources, &c.source_ref, n);
-                    chunk_ids.push(c.id.clone());
+                    blocks.push(block(c, n, xml));
                 }
             }
             if !pinned.is_empty() {
@@ -198,15 +192,16 @@ impl PromptBuilder {
             .into_iter()
             .flatten()
             .chain(input.extra_chunks.iter())
-            .filter(|c| !already(&c.id) && !chunk_ids.contains(&c.id))
+            .filter(|c| !input.history.iter().any(|b| b.id == c.id) && !blocks.iter().any(|b| b.id == c.id))
             .collect();
         if !relevant.is_empty() {
             text.push_str("<context>\n");
             for c in relevant {
                 let n = cite_number(&mut cites, &c.source_ref);
-                text.push_str(&chunk_xml(c, n));
+                let xml = render_block(c, n);
+                text.push_str(&xml);
                 push_source(&mut sources, &c.source_ref, n);
-                chunk_ids.push(c.id.clone());
+                blocks.push(block(c, n, xml));
             }
             text.push_str("</context>\n");
         }
@@ -243,10 +238,27 @@ impl PromptBuilder {
             sources,
             withheld,
             pinned_dropped,
-            chunk_ids,
+            blocks,
             cite_docs: cites,
             sizes,
         }
+    }
+}
+
+pub fn render_block(c: &ContextChunk, n: u32) -> String {
+    if c.source_ref.kind == RefKind::Instructions {
+        format!("<folder n=\"{n}\">\n{}\n</folder>\n", esc(&c.text))
+    } else {
+        chunk_xml(c, n)
+    }
+}
+
+fn block(c: &ContextChunk, n: u32, text: String) -> Block {
+    Block {
+        id: c.id.clone(),
+        pinned: c.pinned,
+        n,
+        text,
     }
 }
 
@@ -375,12 +387,12 @@ mod tests {
         let content = v["content"].as_str().unwrap();
         assert!(content.contains("<folder n=\"1\">") && content.contains("<pinned>"));
         assert!(content.contains("<\\/context>"), "data cannot close our tags");
-        assert_eq!(t.chunk_ids, ["i", "p1", "r1", "r2"]);
+        let ids: Vec<&str> = t.blocks.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["i", "p1", "r1", "r2"]);
         let t2 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack),
-            history: std::slice::from_ref(&t.message),
-            sent_chunk_ids: &t.chunk_ids,
+            history: &t.blocks.iter().collect::<Vec<_>>(),
             cite_docs: &t.cite_docs,
             ..Default::default()
         });
@@ -501,7 +513,7 @@ mod tests {
         let t2 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack2),
-            sent_chunk_ids: &t1.chunk_ids,
+            history: &t1.blocks.iter().collect::<Vec<_>>(),
             cite_docs: &t1.cite_docs,
             ..Default::default()
         });
@@ -516,11 +528,11 @@ mod tests {
             relevant: vec![a3, bdoc],
             ..Default::default()
         };
-        let sent: Vec<String> = t1.chunk_ids.iter().chain(&t2.chunk_ids).cloned().collect();
+        let sent: Vec<&Block> = t1.blocks.iter().chain(&t2.blocks).collect();
         let t3 = b.build(&BuildInput {
             instruction: "x",
             pack: Some(&pack3),
-            sent_chunk_ids: &sent,
+            history: &sent,
             cite_docs: &t2.cite_docs,
             ..Default::default()
         });

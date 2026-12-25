@@ -90,7 +90,6 @@ struct Core {
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
     folder: FolderRef,
-    sent_chunks: Vec<String>,
     cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
     last_meta: Option<CallMeta>,
@@ -157,7 +156,6 @@ impl Core {
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
             folder: FolderRef::Unsorted,
-            sent_chunks: vec![],
             cite_docs: vec![],
             asked: false,
             last_meta: None,
@@ -703,19 +701,7 @@ impl Session {
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
         let joins = joins_conversation(&template.id);
-        let (
-            delta,
-            prev_cursor,
-            my_gen,
-            question,
-            origin,
-            my_answer,
-            folder,
-            call,
-            first_turn,
-            sent,
-            cite_docs,
-        ) = {
+        let (delta, prev_cursor, my_gen, question, origin, my_answer, folder, call, first_turn, cite_docs) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -789,7 +775,6 @@ impl Session {
                 c.folder.clone(),
                 c.state.call,
                 !c.asked,
-                c.sent_chunks.clone(),
                 c.cite_docs.clone(),
             )
         };
@@ -837,6 +822,13 @@ impl Session {
                     c.pending_origin.insert(qa_id, QaOrigin::Screenshot);
                 }
                 let t_retrieval = Instant::now();
+                let sent = if joins {
+                    me.deps
+                        .hints
+                        .sent_ids(&folder, folder_allows_cloud, call, !images.is_empty(), first_turn)
+                } else {
+                    vec![]
+                };
                 let pack = match &folder {
                     _ if !joins => ContextPack::default(),
                     FolderRef::User(fid) => me
@@ -850,7 +842,7 @@ impl Session {
                                 all_folders: false,
                             },
                             budget_tokens: settings.docs.retrieved_budget_tokens,
-                            exclude: sent.clone(),
+                            exclude: sent,
                             cloud_provider: cloud,
                             pinned_budget_tokens: settings.docs.pinned_budget_tokens,
                             include_folder_context: true,
@@ -871,7 +863,6 @@ impl Session {
                     delta,
                     pack,
                     first_turn,
-                    sent_chunk_ids: sent,
                     cite_docs,
                     folder: folder.clone(),
                     folder_allows_cloud,
@@ -936,7 +927,6 @@ impl Session {
                             if c.ask_gen == my_gen {
                                 c.transcript.mark_sent(&hint_req.delta);
                             }
-                            c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
                             c.cite_docs = out.cite_docs.clone();
                         }
                         let images = if hint_req.cancelled.load(Ordering::SeqCst) {

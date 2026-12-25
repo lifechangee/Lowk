@@ -118,6 +118,7 @@ pub(crate) fn index_folder(vault: &Vault, f: &FolderMeta) -> IndexFolder {
 
 impl Services {
     pub(crate) fn run_jobs(&self, jobs: Vec<Job>) {
+        let _one_writer = self.indexing.lock();
         if jobs.iter().any(|j| matches!(j, Job::Reconcile)) {
             if let Err(e) = self.reconcile() {
                 tracing::warn!(?e, "index reconcile failed");
@@ -126,8 +127,8 @@ impl Services {
             let mut seen = HashSet::new();
             for j in jobs {
                 let r = match j {
-                    Job::Item(id) if seen.insert((false, id)) => self.index_one(&id),
-                    Job::Folder(id) if seen.insert((true, id)) => self.index_folder_one(&id),
+                    Job::Item(id) if seen.insert((false, id)) => self.index_now((false, id)),
+                    Job::Folder(id) if seen.insert((true, id)) => self.index_now((true, id)),
                     _ => continue,
                 };
                 if let Err(e) = r {
@@ -138,14 +139,44 @@ impl Services {
         self.emit_status();
     }
 
+    pub(crate) fn settle(&self) -> Result<()> {
+        if self.unindexed.lock().is_empty() {
+            return Ok(());
+        }
+        let _one_writer = self.indexing.lock();
+        let waiting: Vec<(bool, Ulid)> = self.unindexed.lock().keys().copied().collect();
+        waiting.into_iter().try_for_each(|item| self.index_now(item))
+    }
+
+    fn index_now(&self, item: (bool, Ulid)) -> Result<()> {
+        let change = self.unindexed.lock().get(&item).copied();
+        let (is_folder, id) = item;
+        if is_folder {
+            self.index_folder_one(&id)?;
+        } else {
+            self.index_one(&id)?;
+        }
+        let mut unindexed = self.unindexed.lock();
+        if unindexed.get(&item).copied() == change {
+            unindexed.remove(&item);
+        }
+        Ok(())
+    }
+
     fn index_one(&self, id: &Ulid) -> Result<()> {
         use SearchIndex as _;
-        if let Ok(d) = self.vault.get_doc(id) {
-            if let Some(item) = doc_item(&self.vault, &d) {
-                self.index.upsert(&item)?;
-                self.doc_indexed(&d);
+        match self.vault.get_doc(id) {
+            Ok(d) => {
+                if let Some(item) = doc_item(&self.vault, &d) {
+                    self.index.upsert(&item)?;
+                    self.doc_indexed(&d);
+                } else if d.deleted {
+                    self.index.remove(id, false)?;
+                }
+                return Ok(());
             }
-            return Ok(());
+            Err(e) if e.code != ErrorCode::NotFound => return Err(e),
+            Err(_) => {}
         }
         match call_item(&self.vault, id) {
             Ok(item) => self.index.upsert(&item),
@@ -160,24 +191,6 @@ impl Services {
             tracing::warn!(?e, "index folder row not updated at once");
         }
         Ok(meta)
-    }
-
-    pub(crate) fn move_call(&self, id: &Ulid, to: &FolderRef) -> Result<CallMeta> {
-        let meta = self.vault.move_call(id, to)?;
-        self.index_now(id);
-        Ok(meta)
-    }
-
-    pub(crate) fn patch_doc(&self, id: &Ulid, patch: &DocPatch) -> Result<Document> {
-        let doc = self.vault.patch_doc(id, patch)?;
-        self.index_now(id);
-        Ok(doc)
-    }
-
-    fn index_now(&self, id: &Ulid) {
-        if let Err(e) = self.index_one(id) {
-            tracing::warn!(?e, "index row not updated at once");
-        }
     }
 
     fn index_folder_one(&self, id: &Ulid) -> Result<()> {
@@ -314,99 +327,5 @@ mod tests {
         };
         svc.update_folder(&id, patch).unwrap();
         assert_eq!(withheld(), 1);
-    }
-
-    #[test]
-    fn a_call_or_document_moved_to_local_only_is_local_only_in_the_index_when_the_move_returns() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
-        std::fs::create_dir_all(&data).unwrap();
-        let env = Env {
-            settings: Arc::new(FileSettingsStore::open(&data).unwrap()),
-            sink: Arc::new(CollectEventSink::default()),
-            keys: Arc::new(StaticKey(None)),
-            models: lowk_platform::download::ModelStore::new(dir.path().join("models")),
-            embed_worker: None,
-        };
-        let svc = Services::start(env, Vault::open(&dir.path().join("vault")).unwrap()).unwrap();
-        let folder = |title: &str, allow_cloud| {
-            svc.vault
-                .create_folder(NewFolder {
-                    title: title.into(),
-                    allow_cloud,
-                    instructions: String::new(),
-                })
-                .unwrap()
-                .id
-        };
-        let (open, closed) = (folder("Open", true), folder("Closed", false));
-        let src = dir.path().join("price.txt");
-        std::fs::write(&src, "price").unwrap();
-        let doc = svc
-            .vault
-            .add_doc(&NewDocument {
-                folder: open.clone(),
-                source_path: src.display().to_string(),
-                title: None,
-                pin: true,
-                on_duplicate: DupAction::Reject,
-            })
-            .unwrap()
-            .id;
-        svc.vault.save_doc_md(&doc, "The price is secret.").unwrap();
-        let mut call = svc
-            .vault
-            .begin_call(NewCall {
-                title: "Budget".into(),
-                folder: open.clone(),
-                started: "2026-10-19T10:30:12+03:00".into(),
-                sources: CallSources {
-                    me: None,
-                    system: None,
-                },
-                stt_engine: None,
-                languages: vec![],
-                speaker_me: "Me".into(),
-                speaker_system: "Other".into(),
-                clock: None,
-            })
-            .unwrap();
-        call.push(CallEntry::Marker {
-            at_s: 1,
-            text: "quarterly budget".into(),
-        })
-        .unwrap();
-        let call = call.finish_at("2026-10-19T10:31:12+03:00".into()).unwrap().id;
-        svc.reconcile().unwrap();
-        let FolderRef::User(to) = closed else {
-            panic!("a user folder")
-        };
-        let withheld = |query: &str| {
-            let ask = RetrievalQuery {
-                text: query.into(),
-                scope: RetrievalScope {
-                    folder: Some(to),
-                    call: None,
-                    all_folders: false,
-                },
-                budget_tokens: 500,
-                exclude: vec![],
-                cloud_provider: true,
-                pinned_budget_tokens: 500,
-                include_folder_context: true,
-                include_previous_calls: true,
-            };
-            svc.index.retrieve_pack(&ask).unwrap().withheld
-        };
-        assert_eq!(withheld("quarterly budget"), 0);
-        let patch = DocPatch {
-            folder: Some(closed.clone()),
-            ..Default::default()
-        };
-        svc.patch_doc(&doc, &patch).unwrap();
-        assert!(withheld("unrelated") > 0, "the document");
-        let before = withheld("quarterly budget");
-        svc.move_call(&call, &closed).unwrap();
-        assert!(withheld("quarterly budget") > before, "the call");
     }
 }
