@@ -19,7 +19,7 @@
   const ready = $derived(store.hasAnswered && !store.streaming);
   const noFiles = $derived(ready && !store.cancelled && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
   const sources = $derived(noFiles || store.cancelled || store.codeLine !== null ? [] : answerChips(store.sources, store.citeRefs, cited, lang));
-  const steps = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [Math.max(...b.lines.map((l) => l.n))] : [])).filter((n) => n >= 0));
+  const steps = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [Math.max(...b.lines.map((l) => l.n ?? -1))] : [])).filter((n) => n >= 0));
   const step = $derived.by(() => {
     const at = store.codeLine;
     if (at === null || at < 0 || !ready || store.cancelled) return '';
@@ -37,7 +37,7 @@
       if (next < 0) return Infinity;
       if (next > 0) return blocks.slice(0, i).some((x) => x.kind === 'code') ? Infinity : 0;
       const code = blocks[i + 1]!;
-      return code.kind === 'code' ? Math.max(0, ...code.lines.map((l) => l.n)) : Infinity;
+      return code.kind === 'code' ? Math.max(0, ...code.lines.map((l) => l.n ?? 0)) : Infinity;
     }),
   );
   const over = (i: number) => store.codeLine !== null && store.codeLine > titleEnd[i]!;
@@ -124,7 +124,7 @@
           {#if b.kind === 'code'}
             <div class="cb" class:steps={store.codeLine !== null}>
               {#each b.lines as l, k (k)}
-                <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n >= 0 && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n >= 0 && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
+                <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n !== undefined && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n !== undefined && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
               {/each}
             </div>
           {:else if b.kind === 'table' && b.head.length > 4}

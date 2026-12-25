@@ -517,6 +517,18 @@ describe('typed code cannot be followed (B3)', () => {
     s.applyStt({ kind: 'final', stream: 'me', utt: 2, rev: 0, text: 'Считаю' } as Parameters<OverlayStore['applyStt']>[0]);
     expect(s.said).toBe(-1);
   });
+  it('marks no blank line as the current step', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n\nb = 2\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    const marked = () => render(Answer, { props: { store: s, source: {} as OverlaySource } }).body.match(/class="cl[^"]*\b(now|ok)\b[^"]*"/g) ?? [];
+    s.setCodeLine(null);
+    expect(marked()).toEqual([]);
+    s.setCodeLine(1);
+    expect(marked()).toHaveLength(2);
+  });
   it('a click still marks the step by hand, and the notice stays', () => {
     const s = answerWithCode();
     s.setCodeLine(null);

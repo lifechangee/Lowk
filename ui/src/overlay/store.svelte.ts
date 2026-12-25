@@ -187,7 +187,7 @@ export class OverlayStore {
     clearInterval(this.#slowTimer);
     if (!this.fresh) return;
     this.#sentences = answerBlocks(this.answer, () => true).flatMap((b) => blockSentences(b).map((x) => x.text));
-    const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n >= 0).map((l) => l.text) : []));
+    const code = answerBlocks(this.answer, () => true).flatMap((b) => (b.kind === 'code' ? b.lines.filter((l) => l.n !== undefined).map((l) => l.text) : []));
     if (this.#template === LIVE_CODE && code.length) {
       this.codeLine = 0;
       this.onCode(code);
