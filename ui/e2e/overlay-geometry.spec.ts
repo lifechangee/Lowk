@@ -92,20 +92,15 @@ test('a header drag ends when the button is no longer held, even if its release 
 
 test('pressing the resize edge does not jump to a height from before the press', async ({ page }) => {
   await open(page, 'scenario=assist');
-  await layout(page, { height: 500, revision: 100 });
-  await page.waitForTimeout(400);
+  const panel = page.locator('.ov');
+  const shown = await panel.evaluate((e: HTMLElement) => e.offsetHeight);
   await page.evaluate(() => {
     const s = Reflect.get(window, '__ovStore') as OverlayStore;
-    s.panel = 300;
+    s.layout = { ...s.layout!, height: 600 };
+    document.querySelector('[data-testid="ov-resize"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
   });
-  await page.waitForTimeout(400);
-  const shown = await page.locator('.ov').evaluate((e: HTMLElement) => e.offsetHeight);
-  const rz = (await page.getByTestId('ov-resize').boundingBox())!;
-  await page.mouse.move(rz.x + rz.width / 2, rz.y + rz.height / 2);
-  await page.mouse.down();
   await page.waitForTimeout(300);
-  expect(await page.locator('.ov').evaluate((e: HTMLElement) => e.offsetHeight)).toBe(shown);
-  await page.mouse.up();
+  expect(await panel.evaluate((e: HTMLElement) => e.offsetHeight)).toBe(shown);
 });
 
 test('a dragged pill gets its last position once, and stops following after the release', async ({ page }) => {
