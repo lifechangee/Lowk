@@ -6,6 +6,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("a call that never started stays in the library", ""),
     ("a model name DeepSeek does not serve was replaced", ""),
     ("actions: received from input", "action phase"),
+    ("an item cannot be indexed; it is left out until it can", ""),
     ("adaptive scrim sampler switched", "adaptive_scrim running"),
     ("adopting external documents failed", ""),
     ("aggregate runs at another rate than the tap format", "tap_rate agg_rate"),

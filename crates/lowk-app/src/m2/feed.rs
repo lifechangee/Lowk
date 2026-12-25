@@ -7,6 +7,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
+const INDEX_WAIT: Duration = Duration::from_millis(300);
 
 pub(crate) fn spawn(svc: Weak<Services>, rx: Receiver<Job>) {
     std::thread::Builder::new()
@@ -140,12 +141,31 @@ impl Services {
     }
 
     pub(crate) fn settle(&self) -> Result<()> {
-        if self.unindexed.lock().is_empty() {
+        use SearchIndex as _;
+        let waiting = || -> Vec<(bool, Ulid)> {
+            let items: Vec<(bool, Ulid)> = self.unindexed.lock().keys().copied().collect();
+            items
+                .into_iter()
+                .filter(|(is_folder, id)| *is_folder || !self.vault.is_recording(id))
+                .collect()
+        };
+        if waiting().is_empty() {
             return Ok(());
         }
-        let _one_writer = self.indexing.lock();
-        let waiting: Vec<(bool, Ulid)> = self.unindexed.lock().keys().copied().collect();
-        waiting.into_iter().try_for_each(|item| self.index_now(item))
+        let _one_writer = self
+            .indexing
+            .try_lock_for(INDEX_WAIT)
+            .ok_or_else(|| AppError::new(ErrorCode::Io).with_detail("the index is busy"))?;
+        for item in waiting() {
+            if let Err(e) = self.index_now(item) {
+                if item.0 {
+                    return Err(e);
+                }
+                tracing::warn!(?e, "an item cannot be indexed; it is left out until it can");
+                self.index.remove(&item.1, true)?;
+            }
+        }
+        Ok(())
     }
 
     fn index_now(&self, item: (bool, Ulid)) -> Result<()> {

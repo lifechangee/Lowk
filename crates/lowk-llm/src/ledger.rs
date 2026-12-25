@@ -46,6 +46,7 @@ fn cut(value: &mut Value, dead: &HashSet<&str>) {
     for block in dead {
         *text = text.replace(block, "");
     }
+    *text = text.replace("<pinned>\n</pinned>\n", "");
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2026,13 +2026,67 @@ mod tests {
         assert!(!user_text(&k.last()).contains("СЛАЙД"), "{}", k.sent());
     }
 
+    fn recording(r: &Rig, folder: &FolderRef) -> lowk_store::CallWriter {
+        let mut call = r
+            .vault
+            .begin_call(NewCall {
+                title: "Now".into(),
+                folder: folder.clone(),
+                started: "2026-10-19T10:30:12+03:00".into(),
+                sources: CallSources {
+                    me: None,
+                    system: None,
+                },
+                stt_engine: None,
+                languages: vec![],
+                speaker_me: "Me".into(),
+                speaker_system: "Other".into(),
+                clock: None,
+            })
+            .unwrap();
+        call.push(CallEntry::Marker {
+            at_s: 1,
+            text: "идёт запись".into(),
+        })
+        .unwrap();
+        call
+    }
+
+    #[test]
+    fn a_question_during_a_recording_does_not_index_that_call() {
+        let mut k = Kit::new("live");
+        k.ask();
+        let call = recording(&k.r, &k.ask.folder.clone());
+        k.ask.call = Some(call.id());
+        let item = (false, call.id());
+        k.r.svc.unindexed.lock().insert(item, 1);
+        k.ask();
+        assert!(
+            k.r.svc.unindexed.lock().contains_key(&item),
+            "the question indexed the call being recorded"
+        );
+        assert!(k.sent().contains(FOUND), "{}", k.sent());
+    }
+
+    #[test]
+    fn a_question_does_not_wait_for_a_busy_index() {
+        let k = Kit::new("busy");
+        k.r.svc.settle().unwrap();
+        let _reconcile = k.r.svc.indexing.lock();
+        k.r.svc.unindexed.lock().insert((false, k.found), 1);
+        let (done, result) = std::sync::mpsc::channel();
+        let retriever = k.r.hints.retriever.clone();
+        std::thread::spawn(move || done.send(retriever.current(&["c".into()], true).is_err()));
+        let failed = result.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(failed, Ok(true), "the question waited for the index");
+    }
+
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_document_is_not_dropped_from_the_index() {
+    fn an_item_that_cannot_be_indexed_takes_only_itself_out() {
         use std::os::unix::fs::PermissionsExt;
-        let k = Kit::new("unreadable");
-        k.r.svc.settle().unwrap();
-        let before = k.known().len();
+        let mut k = Kit::new("unreadable");
+        k.ask();
         let md = walk(k.r.vault.root())
             .into_iter()
             .find(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains(PRICE)))
@@ -2047,10 +2101,16 @@ mod tests {
         k.r.vault.get_doc(&k.pinned).unwrap();
         std::fs::set_permissions(&md, std::fs::Permissions::from_mode(0o000)).unwrap();
         changed(&k.r, StoreChangeKind::Updated, k.pinned, false);
-        let settled = k.r.svc.settle();
+        k.quote_no_more.store(true, Ordering::SeqCst);
+        k.ask();
+        let without = user_text(&k.last());
         std::fs::set_permissions(&md, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(settled.is_err(), "a read error passed as nothing to do");
-        assert_eq!(k.known().len(), before);
+        assert!(!without.contains(PRICE), "{without}");
+        for kept in [FOUND, LIMIT] {
+            assert!(without.contains(kept), "{kept} is lost: {without}");
+        }
+        k.ask();
+        assert!(user_text(&k.last()).contains(PRICE), "it can be read again");
     }
 
     #[cfg(unix)]
