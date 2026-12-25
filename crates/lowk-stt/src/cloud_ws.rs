@@ -25,6 +25,7 @@ const STOP_BUDGET: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
+const PONG_WAITS_BEFORE_GIVING_UP: u32 = 6;
 const RATE: f64 = 1.25;
 const SHORTEST_WRITE: Duration = Duration::from_millis(100);
 const MESSAGE_SAMPLES: usize = 3_200;
@@ -217,6 +218,7 @@ struct Conn {
     last_tx: Instant,
     closed: bool,
     last_ping: Instant,
+    last_rx: Instant,
     ping_id: u32,
     pings: VecDeque<(u32, MonoNs, Instant)>,
     sent_to: MonoNs,
@@ -254,6 +256,7 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
         last_tx: Instant::now(),
         closed: false,
         last_ping: Instant::now(),
+        last_rx: Instant::now(),
         ping_id: 0,
         pings: VecDeque::new(),
         sent_to: 0,
@@ -295,6 +298,14 @@ impl Conn {
         }
     }
 
+    fn dead(&self, wait: Duration) -> bool {
+        self.pings.front().is_some_and(|ping| {
+            let unanswered = ping.2.elapsed();
+            (unanswered > wait && self.last_rx.elapsed() > wait)
+                || unanswered > wait * PONG_WAITS_BEFORE_GIVING_UP
+        })
+    }
+
     fn complete(&self) -> bool {
         self.parser.finished || self.closed
     }
@@ -308,7 +319,11 @@ fn pump(
     failure: &mut Option<Failure>,
 ) -> bool {
     loop {
-        match c.ws.read() {
+        let message = c.ws.read();
+        if message.is_ok() {
+            c.last_rx = Instant::now();
+        }
+        match message {
             Ok(Message::Text(t)) => {
                 let v = serde_json::from_str::<Value>(&t).unwrap_or_default();
                 if v["type"] == "pong" {
@@ -575,7 +590,7 @@ fn serve(
         if !pump(conn, &mut feed.queue, sink, stats, &mut failure) {
             return Ended::Lost(failure);
         }
-        if conn.pings.front().is_some_and(|p| p.2.elapsed() > link.pong_wait) {
+        if conn.dead(link.pong_wait) {
             return Ended::Lost(Some("the server stopped answering".into()));
         }
     }

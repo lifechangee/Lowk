@@ -671,3 +671,39 @@ fn a_bare_close_in_mid_call_does_not_confirm_the_audio() {
     });
     assert!(rig.stop(ms(10_000)));
 }
+
+fn talks_but_never_pongs(mut ws: Peer, reads: bool) {
+    let _ = ws.get_ref().set_read_timeout(Some(ms(100)));
+    for i in 0..300 {
+        if reads {
+            let _ = ws.read();
+        } else {
+            std::thread::sleep(ms(100));
+        }
+        say(&mut ws, words("still here", i * 100, i * 100 + 50));
+    }
+}
+
+#[test]
+fn a_late_pong_is_not_death_while_results_still_arrive() {
+    let (url, connections) = mock(|_, ws| talks_but_never_pongs(ws, true));
+    let mut rig = start(Link {
+        pong_wait: ms(500),
+        ..link(Vendor::Soniox, url)
+    });
+    std::thread::sleep(ms(1800));
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.sink.recoverable(), Vec::<bool>::new());
+    assert!(rig.stop(ms(10_000)));
+}
+
+#[test]
+fn a_link_that_only_talks_back_does_not_live_for_ever() {
+    let (url, connections) = mock(|_, ws| talks_but_never_pongs(ws, false));
+    let mut rig = start(Link {
+        pong_wait: ms(500),
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("a new connection", || connections.load(Ordering::SeqCst) >= 2);
+    assert!(rig.stop(ms(10_000)));
+}
