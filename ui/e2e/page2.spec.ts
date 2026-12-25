@@ -73,6 +73,7 @@ test('lost settings are announced during onboarding too', async ({ page }) => {
   const bar = page.getByTestId('settings-reset');
   await expect(bar).toContainText('microphone may be off');
   await expect(bar.getByRole('button', { name: 'Open settings' })).toHaveCount(0);
+  expect(await page.locator('.win').evaluate((el) => el.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThanOrEqual(0);
   await bar.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toHaveCount(0);
 });

@@ -106,8 +106,10 @@
 
 {#if ready}
   {#if route.name === 'onboarding'}
-    {@render resetBar(false)}
-    <Lazy load={views.onboarding} step={route.step} />
+    <div class="ob">
+      {@render resetBar(false)}
+      <Lazy load={views.onboarding} step={route.step} />
+    </div>
   {:else}
     <div class="app">
       <Sidebar {folder} />
@@ -174,6 +176,10 @@
 {/if}
 
 <style>
+  @media (min-width: 861px) {
+    .ob { display: flex; flex-direction: column; height: calc(100vh / var(--z, 1)); }
+    .ob :global(.win) { flex: 1; height: auto; min-height: 0; }
+  }
   .lostbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) var(--s4); background: rgba(245, 165, 36, 0.2); border-bottom: 1px solid rgba(245, 165, 36, 0.75); color: var(--tx); font-size: 13px; line-height: 20px; }
   .lostbar button { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; }
   .lostbar button:focus-visible { text-decoration: underline; }
