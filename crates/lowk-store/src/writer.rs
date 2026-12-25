@@ -644,8 +644,12 @@ impl Vault {
             return;
         };
         for p in rd.flatten().map(|e| e.path()) {
-            if let Some((Line::Begin { id, .. }, _, Some(_), _)) = read_journal(&p) {
-                if !self.live.lock().contains(&id) && self.rename_finished_locked(&id).is_ok() {
+            if let Some((Line::Begin { id, rel, .. }, _, Some(_), _)) = read_journal(&p) {
+                if self.live.lock().contains(&id) {
+                    continue;
+                }
+                let moved = self.find(&id).is_ok_and(|call| call.rel != rel);
+                if moved || self.rename_finished_locked(&id).is_ok() {
                     let _ = fs::remove_file(&p);
                 }
             }
@@ -1049,5 +1053,21 @@ mod tests {
             let path = v.read_call(&id).unwrap().meta.path;
             assert!(path.ends_with("After.md"), "{ending}: {path}");
         }
+    }
+
+    #[test]
+    fn an_owed_rename_leaves_a_name_given_by_hand() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let w = renamed_during_a_call(&v);
+        let id = w.id();
+        finish_while_an_export_runs(&v, w);
+        let calls = d.path().join("Unsorted/Calls");
+        let old = d.path().join(v.read_call(&id).unwrap().meta.path);
+        fs::rename(old, calls.join("Mine.md")).unwrap();
+        drop(v);
+        let v = Vault::open(d.path()).unwrap();
+        let path = v.read_call(&id).unwrap().meta.path;
+        assert!(path.ends_with("Mine.md"), "{path}");
     }
 }
