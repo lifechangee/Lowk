@@ -64,8 +64,6 @@ macro_rules! all_commands {
             crate::commands::stealth::stealth_status,
             crate::commands::stealth::stealth_selftest,
             crate::commands::stealth::overlay_set_mode,
-            crate::commands::stealth::overlay_show,
-            crate::commands::stealth::overlay_hide,
             crate::commands::stealth::overlay_escape,
             crate::commands::stealth::overlay_drag_start,
             crate::commands::stealth::overlay_drag_to,

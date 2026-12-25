@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const BACKEND_ONLY: &[&str] = &["overlay_show", "overlay_hide"];
-
 fn quoted(s: &str) -> BTreeSet<String> {
     s.split('"')
         .skip(1)
@@ -40,10 +38,7 @@ fn every_command_is_declared_and_allowed_for_a_window() {
     }
     let undeclared: Vec<_> = registered.iter().filter(|c| !declared.contains(*c)).collect();
     assert!(undeclared.is_empty(), "missing in build.rs: {undeclared:?}");
-    let unallowed: Vec<_> = registered
-        .iter()
-        .filter(|c| !allowed.contains(*c) && !BACKEND_ONLY.contains(&c.as_str()))
-        .collect();
+    let unallowed: Vec<_> = registered.iter().filter(|c| !allowed.contains(*c)).collect();
     assert!(
         unallowed.is_empty(),
         "not allowed for any window (capabilities/*.json): {unallowed:?}"

@@ -72,7 +72,7 @@ for (const g of [...byId.values()].sort((a, b) => (a.group + a.id).localeCompare
 }
 
 const realCards = real.flatMap((r) =>
-  (r.checks ?? []).map((c) => `<section class="card ${c.ok ? 'ok' : c.fid ? 'knownc' : 'fail'}" data-state="${c.ok ? 'ok' : c.fid ? 'known' : 'fail'}"><h3>${esc(c.name)} <small>real app</small></h3><div class="shots">${(c.shots ?? []).map((s) => { const src = copy(join(realDir, s), 'real/' + s); return src ? `<figure><a href="${src}"><img loading="lazy" src="${src}"></a></figure>` : ''; }).join('')}</div><ul><li class="${c.ok ? 'okl' : c.fid ? 'known' : 'bad'}">${c.fid ? `<b>${esc(c.fid)}</b> ` : ''}${esc(c.detail ?? '')}</li></ul></section>`),
+  (r.checks ?? []).map((c) => `<section class="card ${c.ok ? 'ok' : c.fid || c.ok === null ? 'knownc' : 'fail'}" data-state="${c.ok ? 'ok' : c.fid || c.ok === null ? 'known' : 'fail'}"><h3>${esc(c.name)} <small>real app</small></h3><div class="shots">${(c.shots ?? []).map((s) => { const src = copy(join(realDir, s), 'real/' + s); return src ? `<figure><a href="${src}"><img loading="lazy" src="${src}"></a></figure>` : ''; }).join('')}</div><ul><li class="${c.ok ? 'okl' : c.fid || c.ok === null ? 'known' : 'bad'}">${c.ok === null ? 'NOT CHECKED: ' : ''}${c.fid ? `<b>${esc(c.fid)}</b> ` : ''}${esc(c.detail ?? '')}</li></ul></section>`),
 );
 
 const fSummary = Object.entries(fRows).sort().map(([fid, ts]) => `<tr><td><b>${fid}</b></td><td>${esc(ts[0].title)}</td><td>${[...new Set(ts.map((t) => `${t.project}: ${verdict(t)}`))].join('<br>')}</td></tr>`).join('');

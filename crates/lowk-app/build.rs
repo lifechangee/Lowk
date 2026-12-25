@@ -43,8 +43,6 @@ const COMMANDS: &[&str] = &[
     "stealth_status",
     "stealth_selftest",
     "overlay_set_mode",
-    "overlay_show",
-    "overlay_hide",
     "overlay_escape",
     "overlay_drag_start",
     "overlay_drag_to",
