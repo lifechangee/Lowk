@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, Runtime};
 
 static GOT: AtomicI32 = AtomicI32::new(0);
 
@@ -41,6 +41,15 @@ pub fn close_call(session: &Arc<Session>, limit: Duration) -> bool {
         let _ = done.send(());
     });
     closed.recv_timeout(limit).is_ok()
+}
+
+pub fn on_exit<R: Runtime>(handle: &AppHandle<R>) {
+    if let Some(session) = handle.try_state::<Arc<Session>>() {
+        if !close_call(&session, CLOSE_LIMIT) {
+            tracing::warn!("closing the call timed out, leaving anyway");
+        }
+    }
+    lowk_index::embedder::local::stop_workers();
 }
 
 pub fn install(handle: AppHandle, session: Arc<Session>) {
@@ -117,9 +126,14 @@ mod tests {
             Ok(None)
         }
     }
-    struct GateStore(Mutex<Option<Gate>>);
+    type Hold = (Sender<()>, Receiver<()>);
+    struct GateStore(Mutex<Option<Gate>>, Mutex<Option<Hold>>);
     impl CallStore for GateStore {
         fn begin_call(&self, _new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
+            if let Some((entered, release)) = self.1.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                release.recv().unwrap();
+            }
             Ok((CallId::new(), Box::new(self.0.lock().unwrap().take().unwrap())))
         }
     }
@@ -132,31 +146,33 @@ mod tests {
         _dir: tempfile::TempDir,
     }
 
-    fn recording() -> Rig {
+    fn demo() -> StartOpts {
+        StartOpts {
+            scenario: None,
+            title: None,
+            folder: None,
+            system: None,
+            mic: None,
+            demo: true,
+            languages: None,
+        }
+    }
+
+    fn rig(begin: Option<Hold>) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(lowk_store::FileSettingsStore::open(dir.path()).unwrap());
         let (entered_tx, entered) = channel();
         let (release, release_rx) = channel();
         let written = Arc::new(AtomicI32::new(0));
         let mut deps = SessionDeps::new(Arc::new(Inline), Arc::new(FakeRetriever), settings);
-        deps.store = Arc::new(GateStore(Mutex::new(Some(Gate {
+        let gate = Gate {
             entered: entered_tx,
             release: release_rx,
             written: written.clone(),
-        }))));
+        };
+        deps.store = Arc::new(GateStore(Mutex::new(Some(gate)), Mutex::new(begin)));
         deps.record_demo = true;
         let session = Arc::new(Session::new(deps));
-        session
-            .start(StartOpts {
-                scenario: None,
-                title: None,
-                folder: None,
-                system: None,
-                mic: None,
-                demo: true,
-                languages: None,
-            })
-            .unwrap();
         Rig {
             session,
             entered,
@@ -164,6 +180,43 @@ mod tests {
             written,
             _dir: dir,
         }
+    }
+
+    fn recording() -> Rig {
+        let r = rig(None);
+        r.session.start(demo()).unwrap();
+        r
+    }
+
+    #[test]
+    fn leaving_while_a_call_is_starting_saves_it_once_it_has_started() {
+        let (entered_tx, entered) = channel();
+        let (begin, begin_rx) = channel();
+        let r = rig(Some((entered_tx, begin_rx)));
+        let s = r.session.clone();
+        let starting = std::thread::spawn(move || s.start(demo()));
+        entered.recv().unwrap();
+        r.release.send(()).unwrap();
+        let s = r.session.clone();
+        let leaving = std::thread::spawn(move || close_call(&s, Duration::from_secs(8)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!leaving.is_finished(), "left while the call was starting");
+        begin.send(()).unwrap();
+        assert!(leaving.join().unwrap());
+        starting.join().unwrap().unwrap();
+        assert_eq!(r.written.load(Ordering::SeqCst), 1);
+        assert_eq!(r.session.state().phase, SessionPhase::Idle);
+    }
+
+    #[test]
+    fn the_exit_event_writes_the_call_the_app_holds() {
+        let r = recording();
+        r.release.send(()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(r.session.clone());
+        on_exit(app.handle());
+        lowk_index::embedder::local::allow_workers();
+        assert_eq!(r.written.load(Ordering::SeqCst), 1);
     }
 
     #[test]

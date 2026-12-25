@@ -260,7 +260,6 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    use lowk_audio::AudioBackend as _;
     let mics = lowk_audio::default_backend().list_mics().unwrap_or_default();
     let apps = lowk_audio::list_sources().unwrap_or_default();
     let proxy = lowk_platform::proxy::current()

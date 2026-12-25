@@ -174,6 +174,7 @@ pub fn run() {
             app.manage(ups.clone());
             boot::setup(app)?;
             if let Some(st) = app.try_state::<state::Shared>() {
+                app.manage(st.session.clone());
                 updater::spawn(st.inner().clone(), ups);
             }
             Ok(())
@@ -184,14 +185,7 @@ pub fn run() {
 
     app.run(|handle, event| match event {
         RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
-        RunEvent::Exit => {
-            if let Some(st) = handle.try_state::<state::Shared>() {
-                if !sigterm::close_call(&st.session, sigterm::CLOSE_LIMIT) {
-                    tracing::warn!("closing the call timed out, leaving anyway");
-                }
-            }
-            lowk_index::embedder::local::stop_workers();
-        }
+        RunEvent::Exit => sigterm::on_exit(handle),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => windows::open_main(handle),
         _ => {}

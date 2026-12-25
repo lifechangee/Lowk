@@ -47,18 +47,22 @@ pub enum KeyCheck {
     Saved,
 }
 
+fn cloud_provider(id: &str) -> Option<LlmProvider> {
+    match id {
+        "openrouter" => Some(LlmProvider::Openrouter),
+        "deepseek" => Some(LlmProvider::Deepseek),
+        _ => None,
+    }
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn llm_key_test(st: State<'_, Shared>, provider_id: String) -> Result<KeyCheck> {
-    let provider = match provider_id.as_str() {
-        "openrouter" => LlmProvider::Openrouter,
-        "deepseek" => LlmProvider::Deepseek,
-        _ => {
-            return match crate::commands::settings::secret_status(provider_id)? {
-                true => Ok(KeyCheck::Saved),
-                false => Err(AppError::new(ErrorCode::ApiKeyMissing)),
-            }
-        }
+    let Some(provider) = cloud_provider(&provider_id) else {
+        return match crate::commands::settings::secret_status(provider_id)? {
+            true => Ok(KeyCheck::Saved),
+            false => Err(AppError::new(ErrorCode::ApiKeyMissing)),
+        };
     };
     st.svc()?.key_test(provider)?;
     Ok(KeyCheck::Works)
@@ -78,4 +82,16 @@ pub fn llm_detect_local() -> Result<Vec<LocalServer>> {
         lowk_llm::PROBE_TIMEOUT,
         &crate::m2::route::model_has_vision,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_key_is_tested_against_its_own_provider() {
+        assert_eq!(cloud_provider("openrouter"), Some(LlmProvider::Openrouter));
+        assert_eq!(cloud_provider("deepseek"), Some(LlmProvider::Deepseek));
+        assert_eq!(cloud_provider("stt-cloud"), None);
+    }
 }
