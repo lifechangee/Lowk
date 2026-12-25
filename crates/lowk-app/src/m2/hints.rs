@@ -1640,27 +1640,35 @@ mod tests {
     }
 
     #[test]
-    fn edited_folder_instructions_are_sent_and_marked_as_replacing_the_old_ones() {
+    fn edited_folder_instructions_are_the_only_ones_in_the_request() {
         let mut l = Live::new("folder-edit");
-        let old = l.ask.pack.instructions.as_ref().unwrap().text.clone();
+        let FolderRef::User(folder) = l.ask.folder else {
+            panic!("a user folder")
+        };
+        let mut old = LIMIT.to_string();
         l.ask("q".into());
-        assert!(!l.last()["messages"].to_string().contains("replaces_earlier"));
-        for text in ["Отвечай <кратко> \"и\" по делу.\nБез вступлений.", old.as_str()]
+        for text in ["Отвечай <кратко> \"и\" по делу.\nБез вступлений.", LIMIT]
         {
+            let patch = lowk_store::FolderPatch {
+                instructions: Some(text.into()),
+                ..Default::default()
+            };
+            l.r.vault.update_folder(&folder, patch).unwrap();
             l.ask.pack.instructions.as_mut().unwrap().text = text.into();
             l.ask("q".into());
             l.ask("q".into());
-            let j = l.last();
-            let users: Vec<&str> = j["messages"]
+            let sent: Vec<String> = l.last()["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter_map(|m| m["content"].as_str().filter(|_| m["role"] == "user"))
+                .filter(|m| m["role"] == "user")
+                .filter_map(|m| m["content"].as_str().map(Into::into))
                 .collect();
-            let latest = users.iter().rfind(|m| m.contains("<folder n=")).unwrap();
-            assert!(latest.contains(text), "{latest}");
-            assert!(latest.contains("replaces_earlier=\"yes\""), "{latest}");
-            assert!(!users.last().unwrap().contains("<folder n="), "sent once");
+            let holding: Vec<&String> = sent.iter().filter(|m| m.contains("<folder n=")).collect();
+            assert_eq!(holding.len(), 1, "{sent:?}");
+            assert!(holding[0].contains(&format!(">\n{text}\n</folder>")), "{sent:?}");
+            assert!(!sent.iter().any(|m| m.contains(&format!(">\n{old}\n</folder>"))));
+            old = text.into();
         }
     }
 

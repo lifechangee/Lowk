@@ -165,11 +165,9 @@ impl PromptBuilder {
             pinned_dropped = pack.pinned_dropped;
             if let Some(ins) = &pack.instructions {
                 let body = format!(">\n{}\n</folder>\n", esc(&ins.text));
-                let earlier = input.history.iter().rfind(|m| m.contains("<folder n="));
-                if !earlier.is_some_and(|m| held(m, &body)) {
+                if !input.history.iter().any(|m| held(m, &body)) {
                     let n = cite_number(&mut cites, &ins.source_ref);
-                    let replaces = earlier.map_or("", |_| " replaces_earlier=\"yes\"");
-                    text.push_str(&format!("<folder n=\"{n}\"{replaces}{body}"));
+                    text.push_str(&format!("<folder n=\"{n}\"{body}"));
                     push_source(&mut sources, &ins.source_ref, n);
                     chunk_ids.push(ins.id.clone());
                 }
