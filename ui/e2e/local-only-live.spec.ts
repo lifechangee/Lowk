@@ -57,6 +57,29 @@ for (const lang of ['en', 'ru'] as const) {
         (await import(state)).session.sync(await (await import(api)).api.sessionState());
       });
       await expect(page.getByTestId('cloud-cut')).toBeVisible();
+      await page.evaluate(async () => {
+        const path = '/src/main/state.svelte.ts';
+        (await import(path)).session.phase = 'paused';
+      });
+      await expect(page.getByTestId('cloud-cut')).toBeVisible();
+    });
+
+    test('the overlay line fits the real window in one piece', async ({ page }, info) => {
+      await page.setViewportSize({ width: 600, height: 384 });
+      await page.goto(`/overlay.html?still=1&expose=1&bare=1&bg=dark&t=25&lang=${lang}`);
+      await page.waitForSelector('.ans .body');
+      await page.evaluate(() => {
+        const s = (window as unknown as { __ovStore: { cloudCut: boolean; fontPx: number } }).__ovStore;
+        s.fontPx = 18;
+        s.cloudCut = true;
+      });
+      const toast = page.getByTestId('cloud-cut').locator('.toast');
+      await expect(toast).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`cloud-cut-${lang}.png`) });
+      const cut = await toast.evaluate((e) =>
+        [e, e.querySelector('.lbl')!].some((x) => x.scrollWidth > x.clientWidth + 1 || x.getBoundingClientRect().right > window.innerWidth - 8),
+      );
+      expect(cut).toBe(false);
     });
 
     test('the question stays answerable when the call ends under it', async ({ page }) => {

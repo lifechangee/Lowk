@@ -285,6 +285,21 @@ describe('bottom line', () => {
     expect(problems(s)).toEqual([{ id: 'cloud-cut', text: ot('overlay.cloudCut', 'ru') }]);
   });
 
+  it('says nothing about the transcript that would contradict the cut', () => {
+    const s = new OverlayStore();
+    s.cloudCut = true;
+    s.sttDropped = true;
+    s.sttError = { recoverable: true } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    s.sttError = { recoverable: false } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    expect(readFileSync(new URL('./Header.svelte', import.meta.url), 'utf8')).toContain('store.sttBehind > 0 && !store.cloudCut');
+  });
+
+  it('takes the cut from the session the core reports', () => {
+    expect(readFileSync(new URL('./tauri.ts', import.meta.url), 'utf8')).toContain('store.cloudCut = e.cloud_cut ?? false');
+  });
+
   it('a notice stands above the problems and leaves after eight seconds', () => {
     vi.useFakeTimers();
     try {

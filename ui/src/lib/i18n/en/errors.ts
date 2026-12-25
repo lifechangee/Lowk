@@ -46,7 +46,7 @@ export const errors = {
   'error.embedder_missing': 'The semantic search model is not installed',
   'error.embed_failed': 'Could not build the semantic index. Keyword search still works',
   'error.llm_bad_response': 'The model replied in an unexpected shape. Try again',
-  'error.local_speech_needed': 'This folder is local only: its sound never goes to the cloud, and there is no local speech model. Download one in Settings → Providers',
+  'error.local_speech_needed': 'This folder is local only: its sound never goes to the cloud, and local speech recognition is not ready. Check Settings → Providers',
   'error.local_only_blocked': 'This folder is local-only: connect a local model (Ollama / LM Studio) in Settings',
   'error.image_local_only': 'This folder is local-only: screenshots need a local model that can read images',
   'error.image_too_large': 'The screenshots are too large for the model even after shrinking',
