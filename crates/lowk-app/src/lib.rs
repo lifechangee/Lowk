@@ -62,9 +62,7 @@ fn write_record(out: &mut impl std::io::Write, record: &[u8]) -> std::io::Result
 struct Tee;
 static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
 fn log() -> Option<std::sync::MutexGuard<'static, std::fs::File>> {
-    LOG.get_or_init(|| log_file().map(std::sync::Mutex::new))
-        .as_ref()
-        .and_then(|m| m.lock().ok())
+    LOG.get()?.as_ref().and_then(|m| m.lock().ok())
 }
 impl std::io::Write for Tee {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -140,6 +138,7 @@ fn capture_local_offset() {
 fn init_tracing() {
     use tracing_subscriber::EnvFilter;
     capture_local_offset();
+    let _ = LOG.set(log_file().map(std::sync::Mutex::new));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .with_ansi(false)
@@ -237,6 +236,12 @@ mod log_time_tests {
 
 #[cfg(test)]
 mod record_tests {
+    #[test]
+    fn a_test_never_opens_the_log_file() {
+        crate::log_raw("probe").unwrap();
+        assert!(crate::LOG.get().is_none());
+    }
+
     #[test]
     fn a_newline_in_a_value_or_a_panic_message_starts_no_new_line() {
         #[derive(Clone, Default)]
