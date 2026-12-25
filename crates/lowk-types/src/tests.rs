@@ -219,6 +219,7 @@ fn events_roundtrip_and_names() {
             mic_mode: MicMode::On,
             mic_auto_unsupported: false,
             mic_issue: None,
+            system_issue: None,
             audio_lost: false,
             auto_stop: None,
         }),

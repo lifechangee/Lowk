@@ -178,7 +178,7 @@ fn hint_req(
             exclude: vec![],
             cloud_provider: cloud,
             pinned_budget_tokens: s.docs.pinned_budget_tokens,
-            include_folder_context: first,
+            include_folder_context: true,
             include_previous_calls: true,
         })
         .expect("retrieve_pack");
@@ -193,6 +193,7 @@ fn hint_req(
             offset_s: 65,
             text: text.into(),
             is_final: true,
+            correction: false,
         }],
         pack,
         first_turn: first,

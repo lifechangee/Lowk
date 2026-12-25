@@ -53,8 +53,6 @@ export const commands = {
 	stealthStatus: () => __TAURI_INVOKE<StealthStatus>("stealth_status"),
 	stealthSelftest: () => typedError<SelfTestReport, AppError>(__TAURI_INVOKE("stealth_selftest")),
 	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
-	overlayShow: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_show")),
-	overlayHide: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_hide")),
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
 	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
@@ -1005,6 +1003,7 @@ export type SessionState = {
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
 	mic_issue?: MicIssue | null,
+	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
 	auto_stop?: AutoStop | null,
 };
@@ -1213,6 +1212,8 @@ export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
+
+export type SystemIssue = "no_permission" | "silent" | "failed";
 
 export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 

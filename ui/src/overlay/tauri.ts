@@ -62,7 +62,7 @@ export class TauriSource implements OverlaySource {
     add(on<ToneEvent>(EVENTS.overlayTone, (e) => store.applyTone(e)));
     add(on<boolean>(EVENTS.stealthCapture, (v) => this.#captureVisible(v === true)));
     add(on<OverlayLayout>(EVENTS.overlayLayout, (e) => (store.layout = e)));
-    add(on<number>(EVENTS.codeLine, (n) => store.setCodeLine(n)));
+    add(on<number | null>(EVENTS.codeLine, (n) => store.setCodeLine(n)));
     add(on<QueueState>(EVENTS.queueChanged, (e) => store.setQueue(e.shots, e.thumbs)));
     const holdOff = (r: BindReport) => (store.holdDegraded = r.entries.some((e) => (e.action === 'move_hold' || e.action === 'click_hold') && e.status.state !== 'active'));
     add(on<BindReport>('binds://report', holdOff));

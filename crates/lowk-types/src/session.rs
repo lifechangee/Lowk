@@ -74,9 +74,19 @@ pub struct SessionState {
     #[serde(default)]
     pub mic_issue: Option<MicIssue>,
     #[serde(default)]
+    pub system_issue: Option<SystemIssue>,
+    #[serde(default)]
     pub audio_lost: bool,
     #[serde(default)]
     pub auto_stop: Option<AutoStop>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemIssue {
+    NoPermission,
+    Silent,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
