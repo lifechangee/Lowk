@@ -139,6 +139,18 @@ impl PromptBuilder {
         json!({"role":"user","content":transcript_block(lines)}).to_string()
     }
 
+    pub fn folder_context(&self, pack: &ContextPack, cite_docs: &[DocKey]) -> String {
+        let mut text = String::new();
+        let mut cites = cite_docs.to_vec();
+        let (mut sources, mut chunk_ids) = (Vec::new(), Vec::new());
+        if let Some(ins) = &pack.instructions {
+            push_folder(&mut text, ins, &mut cites, &mut sources, &mut chunk_ids);
+        }
+        let pinned: Vec<&ContextChunk> = pack.pinned.iter().collect();
+        push_pinned(&mut text, &pinned, &mut cites, &mut sources, &mut chunk_ids);
+        text
+    }
+
     pub fn build(&self, input: &BuildInput) -> BuiltTurn {
         let mut sources: Vec<SourceRef> = Vec::new();
         let mut chunk_ids: Vec<String> = Vec::new();
@@ -160,23 +172,11 @@ impl PromptBuilder {
             pinned_dropped = pack.pinned_dropped;
             if input.include_folder_context {
                 if let Some(ins) = pack.instructions.as_ref().filter(|c| !already(&c.id)) {
-                    let n = cite_number(&mut cites, &ins.source_ref);
-                    text.push_str(&format!("<folder n=\"{n}\">\n{}\n</folder>\n", esc(&ins.text)));
-                    push_source(&mut sources, &ins.source_ref, n);
-                    chunk_ids.push(ins.id.clone());
+                    push_folder(&mut text, ins, &mut cites, &mut sources, &mut chunk_ids);
                 }
                 sizes.folder = take(&text, &mut mark);
                 let pinned: Vec<&ContextChunk> = pack.pinned.iter().filter(|c| !already(&c.id)).collect();
-                if !pinned.is_empty() {
-                    text.push_str("<pinned>\n");
-                    for c in pinned {
-                        let n = cite_number(&mut cites, &c.source_ref);
-                        text.push_str(&chunk_xml(c, n));
-                        push_source(&mut sources, &c.source_ref, n);
-                        chunk_ids.push(c.id.clone());
-                    }
-                    text.push_str("</pinned>\n");
-                }
+                push_pinned(&mut text, &pinned, &mut cites, &mut sources, &mut chunk_ids);
                 sizes.pinned = take(&text, &mut mark);
             }
         }
@@ -240,6 +240,39 @@ impl PromptBuilder {
             sizes,
         }
     }
+}
+
+fn push_folder(
+    text: &mut String,
+    ins: &ContextChunk,
+    cites: &mut Vec<DocKey>,
+    sources: &mut Vec<SourceRef>,
+    chunk_ids: &mut Vec<String>,
+) {
+    let n = cite_number(cites, &ins.source_ref);
+    text.push_str(&format!("<folder n=\"{n}\">\n{}\n</folder>\n", esc(&ins.text)));
+    push_source(sources, &ins.source_ref, n);
+    chunk_ids.push(ins.id.clone());
+}
+
+fn push_pinned(
+    text: &mut String,
+    pinned: &[&ContextChunk],
+    cites: &mut Vec<DocKey>,
+    sources: &mut Vec<SourceRef>,
+    chunk_ids: &mut Vec<String>,
+) {
+    if pinned.is_empty() {
+        return;
+    }
+    text.push_str("<pinned>\n");
+    for c in pinned {
+        let n = cite_number(cites, &c.source_ref);
+        text.push_str(&chunk_xml(c, n));
+        push_source(sources, &c.source_ref, n);
+        chunk_ids.push(c.id.clone());
+    }
+    text.push_str("</pinned>\n");
 }
 
 fn transcript_block(lines: &[TranscriptLine]) -> String {
