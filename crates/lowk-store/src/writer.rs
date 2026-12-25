@@ -1054,7 +1054,7 @@ mod tests {
                 "failed export" => {
                     let file = out.path().join("file");
                     fs::write(&file, b"x").unwrap();
-                    assert!(v.export_vault(&file.join("inside"), false).is_err());
+                    assert!(v.export_vault_zip(&file.join("inside"), false).is_err());
                     v
                 }
                 _ => {

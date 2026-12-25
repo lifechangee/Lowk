@@ -158,28 +158,6 @@ fn rename_clashing(from: &Path, to: &Path, files: &[PathBuf]) -> std::io::Result
 }
 
 impl Vault {
-    pub fn export_vault(&self, dest: &Path, include_service: bool) -> Result<usize> {
-        let _g = self.op_lock();
-        if dest.exists() && fs::read_dir(dest)?.next().is_some() {
-            return Err(err(ErrorCode::AlreadyExists, "destination is not empty"));
-        }
-        if dest.starts_with(&self.root) {
-            return Err(err(ErrorCode::InvalidArgument, "destination is inside the vault"));
-        }
-        let mut files = vec![];
-        files_in(&self.root, !include_service, &mut files)?;
-        let copied = files.iter().try_for_each(|f| -> Result<()> {
-            let to = dest.join(f.strip_prefix(&self.root).unwrap_or(f));
-            if let Some(p) = to.parent() {
-                fs::create_dir_all(p)?;
-            }
-            fs::copy(f, &to)?;
-            Ok(())
-        });
-        self.rename_deferred();
-        copied.map(|()| files.len())
-    }
-
     pub fn import_vault(&self, src: &Path) -> Result<ImportReport> {
         let _g = self.op_lock();
         if !src.is_dir() {
