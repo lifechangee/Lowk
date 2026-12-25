@@ -173,15 +173,15 @@ test('the answer of an older key test is not shown for a changed key', async ({ 
   await card.locator('input').fill('new-key');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(test).toBeEnabled();
-  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await page.evaluate(() => (window as Window & { answer?(): void }).answer?.());
   await page.waitForTimeout(300);
   await expect(card.locator('.msg')).toHaveCount(0);
   await test.click();
-  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await page.evaluate(() => (window as Window & { answer?(): void }).answer?.());
   await expect(card.locator('.msg')).toContainText('rejected');
   await test.click();
   await card.getByRole('button', { name: 'Remove key' }).click();
-  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await page.evaluate(() => (window as Window & { answer?(): void }).answer?.());
   await page.waitForTimeout(300);
   await expect(page.locator('.content .card .msg')).toHaveCount(0);
 });
@@ -198,7 +198,7 @@ test('a source or page asked for while the window is open is followed', async ({
     await page.evaluate(async (r) => {
       const { api } = await import('/src/main/api/index.ts');
       api.navTake = async () => r as never;
-      (api as unknown as { emitNav(): void }).emitNav();
+      (api as typeof api & { emitNav(): void }).emitNav();
     }, route);
     await expect(page).toHaveURL(url);
   }

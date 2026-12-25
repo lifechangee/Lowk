@@ -56,7 +56,10 @@ fn request(route: NavRoute) -> (&'static str, serde_json::Value) {
     let event = match &route {
         NavRoute::Source { source } => ("nav://source", serde_json::to_value(source).unwrap_or_default()),
         NavRoute::Settings { page } => ("nav://settings", serde_json::json!({ "page": page })),
-        NavRoute::Notice { code } => (lowk_types::events::APP_NOTICE, serde_json::json!({ "code": code })),
+        NavRoute::Notice { code } => (
+            lowk_types::events::APP_NOTICE,
+            serde_json::json!({ "code": code }),
+        ),
     };
     *PENDING.lock() = Some(route);
     event
