@@ -130,6 +130,7 @@ impl Core {
                 system_issue: None,
                 audio_lost: false,
                 cloud_cut: false,
+                cloud_folder: None,
                 auto_stop: None,
             },
             clock: None,
@@ -179,6 +180,7 @@ impl Core {
                 self.state.audio_lost = false;
                 self.state.mic_issue = None;
                 self.state.system_issue = None;
+                self.state.cloud_folder = None;
                 self.set_phase(SessionPhase::Stopping, out);
                 Ok(())
             }
@@ -566,7 +568,11 @@ impl Session {
                 if let Some(r) = rec {
                     r.discard();
                 }
-                inner.core().set_phase(SessionPhase::Idle, &mut out);
+                {
+                    let mut c = inner.core();
+                    c.state.cloud_folder = None;
+                    c.set_phase(SessionPhase::Idle, &mut out);
+                }
                 inner.flush(out);
                 return Err(e);
             }
@@ -1229,6 +1235,7 @@ impl Inner {
                 return;
             }
             c.state.cloud_cut = true;
+            c.state.cloud_folder = None;
             out.events.push(AppEvent::Session(c.state.clone()));
         }
         self.flush(out);
@@ -1406,7 +1413,11 @@ impl Inner {
             .factory(&engine_id)
             .is_some_and(|f| f.descriptor().kind != EngineKind::Local)
             .then(|| Arc::new(AtomicBool::new(false)));
-        self.core().cloud_cut = cloud_cut.clone();
+        {
+            let mut c = self.core();
+            c.cloud_cut = cloud_cut.clone();
+            c.state.cloud_folder = cloud_cut.is_some().then(|| c.folder.clone());
+        }
         let mut engines = HashMap::new();
         for stream in [Stream::Me, Stream::System] {
             let mut eng = if stream == Stream::Me && !self.mic_on.load(Ordering::SeqCst) {

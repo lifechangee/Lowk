@@ -222,6 +222,7 @@ fn events_roundtrip_and_names() {
             system_issue: None,
             audio_lost: false,
             cloud_cut: false,
+            cloud_folder: None,
             auto_stop: None,
         }),
         AppEvent::Llm(LlmEvent::Delta {

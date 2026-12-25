@@ -3195,3 +3195,67 @@ fn a_microphone_opened_after_the_cut_never_reaches_the_cloud() {
     assert!(t.speak().is_empty());
     assert!(!t.made.lock().unwrap().is_empty());
 }
+
+#[test]
+fn the_state_names_the_folder_of_a_call_whose_sound_goes_to_the_cloud() {
+    let t = local_only_rig(true);
+    let cloud = || t.r.session.state().cloud_folder;
+    t.start(Some(t.folder.clone())).unwrap();
+    assert_eq!(cloud(), Some(t.folder.clone()));
+    t.r.session.pause().unwrap();
+    assert_eq!(cloud(), Some(t.folder.clone()));
+    t.r.session.stop().unwrap();
+    assert_eq!(cloud(), None);
+    t.start(Some(t.folder.clone())).unwrap();
+    t.forbid_cloud();
+    t.r.session.folder_privacy_changed();
+    assert_eq!(cloud(), None);
+    t.r.session.stop().unwrap();
+    t.start(Some(t.folder.clone())).unwrap();
+    assert_eq!(cloud(), None);
+}
+
+struct NoCapture;
+
+impl lowk_audio::AudioBackend for NoCapture {
+    fn list_apps(&self) -> Result<Vec<AudioApp>> {
+        Ok(vec![])
+    }
+    fn list_mics(&self) -> Result<Vec<DeviceInfo>> {
+        Ok(vec![])
+    }
+    fn start(
+        &mut self,
+        _cfg: &lowk_audio::CaptureConfig,
+        _sink: lowk_audio::FrameSink,
+        _events: lowk_audio::AudioEventSink,
+    ) -> Result<Box<dyn lowk_audio::CaptureHandle>> {
+        Err(AppError::new(ErrorCode::AudioDevice))
+    }
+}
+
+#[test]
+fn a_cloud_call_that_never_started_leaves_no_cloud_folder_behind() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(SpyFactory {
+            id: "vendor",
+            kind: EngineKind::Cloud,
+            installed: true,
+            heard: Heard::default(),
+            stopped: Heard::default(),
+            made: Default::default(),
+        }));
+        d.stt = Arc::new(reg);
+        d.audio = Arc::new(Mutex::new(NoCapture));
+    });
+    let folder = Some(FolderRef::User(Ulid::new()));
+    assert!(r
+        .session
+        .start(StartOpts {
+            folder,
+            ..opts(false)
+        })
+        .is_err());
+    assert_eq!(r.session.state().cloud_folder, None);
+}

@@ -87,11 +87,14 @@ pub struct FolderUpdate {
     pub instructions: Option<String>,
 }
 
-#[tauri::command(async)]
-#[specta::specta]
-pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
-    let meta = vault(&st)?.update_folder(
-        &id,
+pub(crate) fn save_folder(
+    vault: &Vault,
+    session: &lowk_session::Session,
+    id: &Ulid,
+    patch: FolderUpdate,
+) -> Result<FolderMeta> {
+    let meta = vault.update_folder(
+        id,
         FolderPatch {
             title: patch.title,
             allow_cloud: patch.allow_cloud,
@@ -103,7 +106,14 @@ pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Re
             instructions: patch.instructions,
         },
     )?;
-    st.session.folder_privacy_changed();
+    session.folder_privacy_changed();
+    Ok(meta)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
+    let meta = save_folder(&vault(&st)?, &st.session, &id, patch)?;
     changed(&st, StoreChangeKind::Updated, id, true);
     Ok(meta)
 }

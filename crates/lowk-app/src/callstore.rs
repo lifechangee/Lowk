@@ -244,6 +244,15 @@ mod tests {
             vault.move_call(&call, &private.id).unwrap_err().code,
             ErrorCode::SessionBusy
         );
+        let FolderRef::User(open_id) = open.id else {
+            panic!("a created folder is a user folder");
+        };
+        let local_only = crate::commands::vault::FolderUpdate {
+            allow_cloud: Some(false),
+            ..Default::default()
+        };
+        crate::commands::vault::save_folder(&vault, &session, &open_id, local_only).unwrap();
+        assert!(session.state().cloud_cut);
         session.stop().unwrap();
     }
 

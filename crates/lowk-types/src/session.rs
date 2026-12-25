@@ -80,6 +80,8 @@ pub struct SessionState {
     #[serde(default)]
     pub cloud_cut: bool,
     #[serde(default)]
+    pub cloud_folder: Option<FolderRef>,
+    #[serde(default)]
     pub auto_stop: Option<AutoStop>,
 }
 
