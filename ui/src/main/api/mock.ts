@@ -61,7 +61,7 @@ export class MockBackend implements Backend {
       vault: { path: '~/Documents/Lowk', unsorted_dir: 'Unsorted', trash_dir: 'Trash' },
       audio: { default_source: fresh || (typeof location !== 'undefined' && /[?&]src=system\b/.test(location.search)) ? null : { kind: 'app', id: 'us.zoom.xos' }, last_source: qp('last') === 'app' ? { kind: 'app', id: 'com.spotify.client' } : null, aec: 'auto', keep_audio: false },
       stt: { engine: 'whisper-large-v3-turbo', languages: ['ru', 'en'], cloud_vendor: 'soniox' },
-      llm: { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4.1-flash-1017', reasoning: false, data_collection_deny: true, default_template: 'brief', summary_model: 'deepseek/deepseek-v4.1-flash-1017', pinned_provider: 'DeepInfra', local_base_url: '', local_model: '', vision_model: 'anthropic/claude-haiku-5.5', local_vision_model: '', ask_context_tokens: 0, presend: true },
+      llm: { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4.1-flash-1017', reasoning: false, data_collection_deny: true, default_template: 'brief', summary_model: 'deepseek/deepseek-v4.1-flash-1017', pinned_provider: 'DeepInfra', local_base_url: '', local_model: '', vision_model: 'anthropic/claude-haiku-5.5', local_vision_model: '', ask_context_tokens: 0, presend: true, saved_models: {} },
       embedder: { mode: qp('embedder') === 'off' ? 'off' : 'local', model: 'embeddinggemma-2-q8_0', cloud_model: 'openai/text-embedding-3-small' },
       docs: { pinned_budget_tokens: 6000, warn_slow_mb: Number(qp('warnmb') ?? 50), max_file_mb: 500, ocr: true, retrieved_budget_tokens: 3000 },
       overlay: { opacity: 25, font_px: 14, display: 'primary', visibility: 'recording_only', pill_edge: 'right', tone_mode: 'auto' },
@@ -807,7 +807,7 @@ export class MockBackend implements Backend {
     if (qp('key') === 'bad') throw appErr('llm_provider');
   }
 
-  async llmModels(): Promise<string[]> { return ['deepseek-chat', 'deepseek-reasoner']; }
+  async llmModels(): Promise<string[]> { return ['deepseek-flash', 'deepseek-v4-pro']; }
 
   async pickSavePath(defaultName: string): Promise<string | null> { return `~/Downloads/${defaultName}`; }
   async pickOpenPath(extension: string): Promise<string | null> { return `~/Downloads/lowk-export.${extension}`; }
