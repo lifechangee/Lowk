@@ -4,8 +4,8 @@ import { lintInPage, type Issue } from './lib/lint';
 test.use({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC' });
 
 const T = {
-  en: { found: 'Version 0.2.0 is available', update: 'Update', later: 'Later', skip: 'Skip this version', unavailable: 'Auto-update is not available in this build', checkNow: 'Check now', latest: 'You are on the latest version', restart: 'Restart', waiting: 'Restarts right after the recording', net: 'Could not reach the update server', sig: 'The update signature did not verify', rec: 'A recording is running', auto: 'Check for updates automatically' },
-  ru: { found: 'Доступна версия 0.2.0', update: 'Обновить', later: 'Позже', skip: 'Пропустить версию', unavailable: 'Автообновление недоступно в этой сборке', checkNow: 'Проверить сейчас', latest: 'У вас последняя версия', restart: 'Перезапустить', waiting: 'Перезапуск сразу после записи', net: 'Не удалось связаться с сервером обновлений', sig: 'Подпись обновления не прошла проверку', rec: 'Идёт запись', auto: 'Проверять обновления автоматически' },
+  en: { found: 'Version 0.2.0 is available', update: 'Update', later: 'Later', skip: 'Skip this version', unavailable: 'Auto-update is not available in this build', checkNow: 'Check now', latest: 'You are on the latest version', restart: 'Restart', waiting: 'Restarts as soon as Lowk finishes its current work', net: 'Could not reach the update server', sig: 'The update signature did not verify', rec: 'A recording is running', auto: 'Check for updates automatically' },
+  ru: { found: 'Доступна версия 0.2.0', update: 'Обновить', later: 'Позже', skip: 'Пропустить версию', unavailable: 'Автообновление недоступно в этой сборке', checkNow: 'Проверить сейчас', latest: 'У вас последняя версия', restart: 'Перезапустить', waiting: 'Перезапустится, когда Lowk закончит текущую работу', net: 'Не удалось связаться с сервером обновлений', sig: 'Подпись обновления не прошла проверку', rec: 'Идёт запись', auto: 'Проверять обновления автоматически' },
 } as const;
 
 const open = (page: Page, lang: 'en' | 'ru', update: string, hash = '#/') =>
