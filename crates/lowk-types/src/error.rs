@@ -99,6 +99,10 @@ pub enum ErrorCode {
     EmbedFailed,
     #[error("llm returned an unusable answer")]
     LlmBadResponse,
+    #[error("llm answer was cut off before the end")]
+    LlmCutOff,
+    #[error("no model is chosen for this provider")]
+    LlmModelMissing,
     #[error("archive is invalid")]
     ArchiveInvalid,
     #[error("folder is local-only and no local model is configured")]

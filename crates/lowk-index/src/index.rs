@@ -11,7 +11,7 @@ use parking_lot::{Condvar, Mutex, RwLock};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -23,12 +23,10 @@ pub(crate) struct Inner {
     pub(crate) vecs: RwLock<FlatI8>,
     pub(crate) embedder: RwLock<Option<SharedEmbedder>>,
     pub(crate) override_state: Mutex<Option<SemanticState>>,
-    pub(crate) generation: AtomicU64,
     on_status: Mutex<Option<StatusFn>>,
     paused: AtomicBool,
     wake: (Mutex<bool>, Condvar),
     pub(crate) last_error: Mutex<Option<AppError>>,
-    pub(crate) ready_cache: Mutex<Option<(u64, bool)>>,
     pub(crate) tuning: [std::sync::atomic::AtomicU32; 3],
 }
 
@@ -49,12 +47,10 @@ impl Index {
                 vecs: RwLock::new(FlatI8::new(0)),
                 embedder: RwLock::new(None),
                 override_state: Mutex::new(Some(SemanticState::Off)),
-                generation: AtomicU64::new(0),
                 on_status: Mutex::new(None),
                 paused: AtomicBool::new(false),
                 wake: (Mutex::new(false), Condvar::new()),
                 last_error: Mutex::new(None),
-                ready_cache: Mutex::new(None),
                 tuning: [
                     std::sync::atomic::AtomicU32::new(crate::search::W_FTS.to_bits()),
                     std::sync::atomic::AtomicU32::new(crate::search::W_VEC.to_bits()),
@@ -110,7 +106,6 @@ impl Index {
             }
         }
         *inner.embedder.write() = e;
-        inner.generation.fetch_add(1, Ordering::Relaxed);
         self.notify();
         Ok(())
     }
@@ -123,8 +118,7 @@ impl Index {
     }
 
     fn notify(&self) {
-        *self.inner.wake.0.lock() = true;
-        self.inner.wake.1.notify_all();
+        self.inner.notify();
     }
 
     pub fn start_background(&self) {
@@ -147,11 +141,6 @@ impl Index {
         for (a, v) in self.inner.tuning.iter().zip([w_fts, w_vec, min_cosine]) {
             a.store(v.to_bits(), Ordering::Relaxed);
         }
-        self.invalidate_caches();
-    }
-
-    pub fn invalidate_caches(&self) {
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -166,16 +155,21 @@ fn background(weak: Weak<Inner>) {
     let mut cursor = 0i64;
     loop {
         let Some(inner) = weak.upgrade() else { return };
-        let idle = inner.paused.load(Ordering::Relaxed) || inner.embedder.read().is_none();
+        let woken = std::mem::take(&mut *inner.wake.0.lock());
+        let idle = inner.paused.load(Ordering::Relaxed)
+            || inner.embedder.read().is_none()
+            || inner.failed() && !woken;
         let mut n = 0;
         if !idle {
             match inner.embed_batch(16, &mut cursor) {
-                Ok(k) => n = k,
+                Ok(k) => {
+                    n = k;
+                    inner.recovered();
+                }
                 Err(e) => {
                     tracing::warn!(code = ?e.code, "background embedding failed");
                     *inner.last_error.lock() = Some(e.clone());
                     *inner.override_state.lock() = Some(SemanticState::Failed { error: e });
-                    inner.paused.store(true, Ordering::Relaxed);
                 }
             }
             if n == 0 {
@@ -193,7 +187,6 @@ fn background(weak: Weak<Inner>) {
             if !*g {
                 inner.wake.1.wait_for(&mut g, Duration::from_millis(1500));
             }
-            *g = false;
         }
         drop(inner);
     }
@@ -208,6 +201,23 @@ pub(crate) struct Counts {
 }
 
 impl Inner {
+    pub(crate) fn notify(&self) {
+        *self.wake.0.lock() = true;
+        self.wake.1.notify_all();
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        matches!(*self.override_state.lock(), Some(SemanticState::Failed { .. }))
+    }
+
+    fn recovered(&self) {
+        if !self.failed() {
+            return;
+        }
+        *self.override_state.lock() = None;
+        *self.last_error.lock() = None;
+    }
+
     pub(crate) fn counts(&self) -> Result<Counts> {
         let r = self.r.lock();
         let q = |sql: &str| -> Result<u32> {
@@ -344,7 +354,6 @@ impl Inner {
             flat.upsert(*id, *fid, &blob);
         }
         tx.commit().map_err(db_err)?;
-        self.generation.fetch_add(1, Ordering::Relaxed);
         *cursor = rows.last().map(|r| r.0).unwrap_or(*cursor);
         Ok(rows.len())
     }
@@ -408,7 +417,6 @@ impl SearchIndex for Index {
         if let ReindexScope::Item(_) = scope {
             self.reload_vectors()?;
         }
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
         self.notify();
         Ok(())
     }
@@ -530,7 +538,6 @@ impl SearchIndex for Index {
                 v.remove(d);
             }
         }
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
         self.notify();
         Ok(())
     }
@@ -550,7 +557,6 @@ impl SearchIndex for Index {
             ],
         )
         .map_err(db_err)?;
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -603,7 +609,6 @@ impl SearchIndex for Index {
                 v.remove(rid);
             }
         }
-        self.inner.generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }

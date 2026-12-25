@@ -1,4 +1,4 @@
-use lowk_llm::mock::{MockServer, Reply};
+use lowk_llm::mock::{content_event, MockServer, Reply};
 use lowk_llm::{probe_fastest_provider, CloudLlm, LlmConfig, ProbeOptions, ProviderKind};
 use lowk_types::{CallId, ErrorCode, LlmService, QaDigest, SummarizeInput};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -623,4 +623,69 @@ fn other_scenarios_do_not_see_pins_or_the_run_rules() {
         assert!(!j["messages"][0]["content"].as_str().unwrap().contains("pinned"));
         assert!(!j["messages"][1]["content"].as_str().unwrap().contains("<pinned>"));
     }
+}
+
+fn cut_below(budget: u64) -> MockServer {
+    MockServer::start(move |req, _| {
+        if req.json()["max_tokens"].as_u64().unwrap_or(0) >= budget {
+            return Reply::answer(RU_REPLY);
+        }
+        Reply::Sse {
+            pieces: vec![
+                content_event("## Главное\n- Релиз сдвигается на"),
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n".into(),
+                "data: [DONE]\n\n".into(),
+            ],
+            piece_delay: Duration::ZERO,
+            hang_after: false,
+        }
+    })
+}
+
+#[test]
+fn a_long_summary_has_room_to_finish() {
+    let s = cut_below(4000);
+    let sum = CloudLlm::new(cfg(&s))
+        .summarize(&input("[00:00:01] **Я:** привет"), &mut |_| {}, &|| true)
+        .unwrap();
+    assert_eq!(sum.tasks.len(), 1);
+}
+
+#[test]
+fn a_summary_or_a_part_cut_by_the_token_limit_is_an_error_not_a_summary() {
+    let s = cut_below(u64::MAX);
+    let svc = CloudLlm::new(cfg(&s));
+    let whole = svc.summarize(&input("[00:00:01] **Я:** привет"), &mut |_| {}, &|| true);
+    assert_eq!(whole.map(|x| x.md).map_err(|e| e.code), Err(ErrorCode::LlmCutOff));
+
+    let mut c = cfg(&s);
+    c.summary_part_chars = 5_000;
+    let before = s.chat_requests().len();
+    let parts = CloudLlm::new(c).summarize(&input(&lecture_2h()), &mut |_| {}, &|| true);
+    assert_eq!(parts.map(|x| x.md).map_err(|e| e.code), Err(ErrorCode::LlmCutOff));
+    assert_eq!(
+        s.chat_requests().len(),
+        before + 1,
+        "a cut part stops the work before anything is built on it"
+    );
+}
+
+#[test]
+fn a_server_with_a_small_window_is_not_refused_for_the_answer_budget() {
+    let s = MockServer::start(|req, _| {
+        if req.json()["max_tokens"].as_u64().unwrap_or(0) > 2000 {
+            Reply::json(
+                400,
+                r#"{"error":{"message":"prompt and max_tokens exceed the context window"}}"#,
+            )
+        } else {
+            Reply::answer(RU_REPLY)
+        }
+    });
+    let svc = CloudLlm::new(LlmConfig::new(ProviderKind::Custom, s.base_url(), "house-model"));
+    let call = input("[00:00:01] **Я:** привет");
+    let sum = svc.summarize(&call, &mut |_| {}, &|| true).unwrap();
+    assert_eq!(sum.tasks.len(), 1);
+    assert!(svc.tidy_instructions("коротко").is_ok());
+    assert!(svc.readable_text("[00:00:01] **Я:** привет").is_ok());
 }
