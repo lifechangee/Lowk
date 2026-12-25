@@ -53,28 +53,29 @@ struct CallConv {
     call: Option<CallId>,
     model: String,
     ledger: ChatLedger,
-    sent: Vec<SourceRef>,
+    sent: Vec<(SourceRef, Option<blake3::Hash>)>,
 }
 
-fn still_shared(vault: &Vault, s: &SourceRef, folder: &FolderRef, cloud: bool) -> bool {
-    let at = match s.kind {
+fn shared_state(vault: &Vault, s: &SourceRef, folder: &FolderRef, cloud: bool) -> Option<blake3::Hash> {
+    let (at, text) = match s.kind {
         RefKind::Instructions => vault
             .folder_doc(&s.id)
             .ok()
-            .filter(|d| !d.instructions().trim().is_empty())
-            .map(|_| FolderRef::User(s.id)),
+            .map(|d| d.instructions().trim().to_string())
+            .filter(|t| !t.is_empty())
+            .map(|t| (FolderRef::User(s.id), t))?,
         RefKind::Doc | RefKind::Image => vault
             .get_doc(&s.id)
             .ok()
             .filter(|d| !d.deleted && (!s.pinned || (d.pinned && d.folder == *folder)))
-            .map(|d| d.folder),
+            .and_then(|d| Some((d.folder, vault.read_doc_md(&s.id).ok()?)))?,
         RefKind::Call => vault
             .read_call(&s.id)
             .ok()
             .filter(|c| !c.meta.deleted)
-            .map(|c| c.meta.folder),
+            .map(|c| (c.meta.folder, String::new()))?,
     };
-    at.is_some_and(|at| !cloud || folder_allows_cloud(vault, &at))
+    (!cloud || folder_allows_cloud(vault, &at)).then(|| blake3::hash(text.as_bytes()))
 }
 
 fn summary_client(env: &Env, settings: &Settings, local_only: bool) -> Option<OpenAiClient> {
@@ -163,16 +164,20 @@ impl LlmHints {
     fn forget_withdrawn(&self, conv: &mut CallConv, folder: &FolderRef, cloud: bool) {
         let vault = self.vault.read();
         let Some(vault) = vault.as_ref() else { return };
-        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut conv.sent)
-            .into_iter()
-            .partition(|s| still_shared(vault, s, folder, cloud));
+        let (kept, gone): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut conv.sent)
+                .into_iter()
+                .partition(|(s, state)| {
+                    let now = shared_state(vault, s, folder, cloud);
+                    now.is_some() && now == *state
+                });
         conv.sent = kept;
         if gone.is_empty() {
             return;
         }
         let openings: Vec<String> = gone
             .iter()
-            .filter_map(|s| {
+            .filter_map(|(s, _)| {
                 let n = s.cite?;
                 Some(if s.kind == RefKind::Instructions {
                     format!("<folder n=\"{n}\"")
@@ -491,6 +496,13 @@ impl LlmHints {
             .filter(|m| m.contains("data:image/"))
             .count();
         rec.image_bytes = sent_images.iter().map(|i| i.bytes.len()).sum();
+        let sending: Vec<_> = self.vault.read().as_ref().map_or_else(Vec::new, |v| {
+            built
+                .sources
+                .iter()
+                .map(|s| (s.clone(), shared_state(v, s, &req.folder, route.cloud)))
+                .collect()
+        });
         let mut attempt = 0;
         let (out, ledger) = loop {
             let mut ledger = conv.ledger.clone();
@@ -525,7 +537,7 @@ impl LlmHints {
         ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
-        conv.sent.extend(built.sources.iter().cloned());
+        conv.sent.extend(sending);
         if joins {
             *self.conv.lock() = Some(conv);
             if soft {
@@ -1836,6 +1848,28 @@ mod tests {
                 .presend(&early(call, f.ask.folder.clone(), lines(10, 6)), &|| true)
                 .unwrap());
             assert!(!f.sent().contains(gone), "{name}: still sent");
+        }
+    }
+
+    #[test]
+    fn an_edited_and_reverted_pinned_file_is_current_last() {
+        let mut f = Filed::new("reverted");
+        f.ask();
+        for text in ["ВТОРАЯ-ВЕРСИЯ", PRICE] {
+            f.r.vault.save_doc_md(&f.pinned, text).unwrap();
+            f.ask.pack.pinned = vec![piece(RefKind::Doc, f.pinned, text, true)];
+            f.ask();
+            let sent = f.sent();
+            assert!(sent.contains(text), "{text} is not sent");
+            let other = if text == PRICE {
+                "ВТОРАЯ-ВЕРСИЯ"
+            } else {
+                PRICE
+            };
+            assert!(
+                !sent.contains(other),
+                "the old version is still in the history: {sent}"
+            );
         }
     }
 
