@@ -238,6 +238,7 @@ mod tests {
             assert_eq!(start(&f.id).unwrap_err().code, ErrorCode::LocalSpeechNeeded);
         }
         assert_eq!(*cloud.lock(), 0);
+        assert_eq!(crate::m2::folder_cloud(&vault, &broken.id), None);
         let call = start(&open.id).unwrap();
         assert_eq!(*cloud.lock(), 2);
         assert_eq!(
@@ -251,7 +252,7 @@ mod tests {
             allow_cloud: Some(false),
             ..Default::default()
         };
-        crate::commands::vault::save_folder(&vault, &session, &open_id, local_only).unwrap();
+        crate::commands::vault::save_folder(None, &vault, &session, &open_id, local_only).unwrap();
         assert!(session.state().cloud_cut);
         session.stop().unwrap();
     }

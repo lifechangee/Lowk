@@ -6,6 +6,26 @@ pub const BUNDLE_ID: &str = "dev.lowk.app";
 const APP_DIR: &str = "Lowk";
 const POINTER_FILE: &str = "data-root.txt";
 pub const ROOT_SUBDIRS: [&str; 3] = ["models", "engines", "logs"];
+pub const MODEL_DIRS: [&str; 3] = ["nemotron-local", "whisper-turbo-local", "embedder"];
+const ENGINE_PREFIX: &str = "lowk-";
+
+pub fn movable(root: &Path) -> Vec<PathBuf> {
+    let models = MODEL_DIRS.iter().map(|m| root.join("models").join(m));
+    let engines = std::fs::read_dir(root.join("engines"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(ENGINE_PREFIX))
+        .map(|e| e.path());
+    models.chain(engines).filter(|p| p.exists()).collect()
+}
+
+pub fn owned(root: &Path) -> Vec<PathBuf> {
+    let layout = Layout::new(PathBuf::new(), root.to_path_buf());
+    let mut all = movable(root);
+    all.extend([layout.log_file(), layout.prev_log_file()]);
+    all
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {

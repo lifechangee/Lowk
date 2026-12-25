@@ -1,8 +1,10 @@
+use crate::m2::Services;
 use crate::state::Shared;
 use lowk_types::{SessionPhase, SettingsPatch, SettingsStore, UpdateSettings};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use time::format_description::well_known::Rfc3339;
@@ -10,6 +12,7 @@ use time::OffsetDateTime;
 
 pub const ENDPOINT: &str = "https://github.com/lifechangee/Lowk/releases/latest/download/latest.json";
 pub const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+pub const FAILED_CHECK_PAUSE_SECS: i64 = 60 * 60;
 const NOTES_MAX: usize = 400;
 const TICK: std::time::Duration = std::time::Duration::from_secs(45);
 
@@ -99,8 +102,8 @@ pub fn offered(version: &str, skipped: Option<&str>, manual: bool) -> bool {
     manual || skipped != Some(version)
 }
 
-pub fn may_install(phase: SessionPhase) -> bool {
-    phase == SessionPhase::Idle
+pub fn may_install(phase: SessionPhase, busy: bool) -> bool {
+    phase == SessionPhase::Idle && !busy
 }
 
 pub fn key_usable(pubkey: &str) -> bool {
@@ -131,7 +134,7 @@ pub fn classify(e: &tauri_plugin_updater::Error) -> UpdateErrorKind {
         | E::SignatureUtf8(_)
         | E::SignedVersionMismatch { .. }
         | E::MissingSignedVersion => UpdateErrorKind::Signature,
-        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound | E::Io(_) => UpdateErrorKind::Network,
+        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound => UpdateErrorKind::Network,
         _ => UpdateErrorKind::Other,
     }
 }
@@ -154,7 +157,9 @@ struct Inner {
     total: Option<u64>,
     error: Option<UpdateErrorKind>,
     restart_pending: bool,
+    installed: bool,
     blocked_by_recording: bool,
+    failed_at: Option<OffsetDateTime>,
 }
 
 pub struct Updates {
@@ -175,7 +180,9 @@ impl Updates {
                 total: None,
                 error: None,
                 restart_pending: false,
+                installed: false,
                 blocked_by_recording: false,
+                failed_at: None,
             }),
         }
     }
@@ -223,6 +230,7 @@ impl Updates {
         i.bytes = None;
         i.error = None;
         i.restart_pending = false;
+        i.installed = false;
         i.downloaded = 0;
         i.total = None;
     }
@@ -235,8 +243,43 @@ impl Updates {
         self.inner.lock().restart_pending = true;
     }
 
-    pub fn restart_pending(&self) -> bool {
-        self.inner.lock().restart_pending
+    pub fn restart_due(&self) -> bool {
+        let i = self.inner.lock();
+        i.restart_pending && i.phase == UpdatePhase::Ready
+    }
+
+    fn restart_if_automatic(&self, manual: bool, auto_install: bool) -> bool {
+        let automatic = !manual && auto_install && self.phase() == UpdatePhase::Available;
+        if automatic {
+            self.request_restart();
+        }
+        automatic
+    }
+
+    fn set_installed(&self) {
+        self.inner.lock().installed = true;
+    }
+
+    fn take_install(
+        &self,
+        phase: SessionPhase,
+        services: Option<&Services>,
+    ) -> Option<Option<(Update, Vec<u8>)>> {
+        let mut i = self.inner.lock();
+        if i.phase != UpdatePhase::Ready {
+            return None;
+        }
+        if !may_install(phase, background_busy(services)) {
+            i.restart_pending = true;
+            return None;
+        }
+        if i.installed {
+            return Some(None);
+        }
+        match (i.update.clone(), i.bytes.take()) {
+            (Some(u), Some(b)) => Some(Some((u, b))),
+            _ => None,
+        }
     }
 }
 
@@ -244,6 +287,7 @@ impl Updates {
 pub enum CheckOutcome {
     Blocked(Block),
     Checked,
+    Failed,
 }
 
 pub async fn check<R: Runtime>(
@@ -265,6 +309,13 @@ pub async fn check<R: Runtime>(
         ) {
             return CheckOutcome::Blocked(Block::Busy);
         }
+        let just_failed = i
+            .failed_at
+            .is_some_and(|at| (0..FAILED_CHECK_PAUSE_SECS).contains(&(c.now - at).whole_seconds()));
+        if just_failed && !c.manual {
+            return CheckOutcome::Blocked(Block::TooSoon);
+        }
+        i.failed_at = None;
         i.phase = UpdatePhase::Checking;
         i.error = None;
     }
@@ -296,6 +347,8 @@ pub async fn check<R: Runtime>(
         Err(e) => {
             tracing::warn!(%e, "update check failed");
             ups.fail(classify(&e));
+            ups.inner.lock().failed_at = Some(c.now);
+            return CheckOutcome::Failed;
         }
     }
     CheckOutcome::Checked
@@ -333,40 +386,67 @@ pub async fn download(ups: &Updates) {
 }
 
 pub fn apply(st: &Shared, ups: &Updates) {
-    let (update, bytes) = {
-        let mut i = ups.inner.lock();
-        if i.phase != UpdatePhase::Ready {
-            return;
-        }
-        if !may_install(st.session.state().phase) {
-            i.restart_pending = true;
-            return;
-        }
-        match (i.update.clone(), i.bytes.take()) {
-            (Some(u), Some(b)) => (u, b),
-            _ => return,
-        }
+    let take = || {
+        let services = st.m2.read().clone();
+        ups.take_install(st.session.state().phase, services.as_deref())
     };
-    lowk_index::embedder::local::stop_workers();
-    match update.install(&bytes) {
-        Ok(()) => {
-            tracing::info!("update installed; relaunching");
-            crate::commands::settings::relaunch(&st.app);
-        }
-        Err(e) => {
+    let Some(job) = take() else {
+        return;
+    };
+    if let Some((update, bytes)) = job {
+        lowk_index::embedder::local::stop_workers();
+        if let Err(e) = update.install(&bytes) {
             tracing::warn!(%e, "update install failed");
-            lowk_index::embedder::local::allow_workers();
-            if let Ok(svc) = st.svc() {
-                svc.apply_embedder();
-            }
+            restore_workers(st);
             ups.fail(classify(&e));
+            return;
         }
+        ups.set_installed();
+        if take().is_none() {
+            restore_workers(st);
+            return;
+        }
+    }
+    tracing::info!("update installed; relaunching");
+    crate::commands::settings::relaunch(&st.app);
+}
+
+fn restore_workers(st: &Shared) {
+    lowk_index::embedder::local::allow_workers();
+    if let Ok(svc) = st.svc() {
+        svc.apply_embedder();
     }
 }
 
 fn recording(st: &Shared) -> bool {
-    !may_install(st.session.state().phase)
+    st.session.state().phase != SessionPhase::Idle
 }
+
+static HOLDS: AtomicUsize = AtomicUsize::new(0);
+
+pub struct Hold(());
+
+pub fn hold() -> Hold {
+    HOLDS.fetch_add(1, Ordering::SeqCst);
+    Hold(())
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HOLDS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn held() -> bool {
+    HOLDS.load(Ordering::SeqCst) > 0
+}
+
+pub(crate) fn background_busy(services: Option<&Services>) -> bool {
+    held() || crate::datadir::moving() || services.is_some_and(Services::busy)
+}
+
+#[cfg(test)]
+pub(crate) static HOLDING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
@@ -394,8 +474,7 @@ pub async fn run_check(st: &Shared, ups: &Updates, manual: bool) -> CheckOutcome
         let _ = st.settings.patch(SettingsPatch(
             serde_json::json!({ "updates": { "last_checked": now_rfc3339() } }),
         ));
-        if !manual && settings.auto_install && ups.phase() == UpdatePhase::Available {
-            ups.request_restart();
+        if ups.restart_if_automatic(manual, settings.auto_install) {
             download(ups).await;
         }
     }
@@ -411,7 +490,7 @@ pub fn spawn(st: Shared, ups: std::sync::Arc<Updates>) {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         loop {
             run_check(&st, &ups, false).await;
-            if ups.restart_pending() && ups.phase() == UpdatePhase::Ready {
+            if ups.restart_due() {
                 apply(&st, &ups);
             }
             tokio::time::sleep(TICK).await;
@@ -424,7 +503,6 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use tauri::test::MockRuntime;
 
@@ -512,14 +590,18 @@ mod tests {
 
     #[test]
     fn policy_installs_only_outside_a_session() {
-        assert!(may_install(SessionPhase::Idle));
+        assert!(may_install(SessionPhase::Idle, false));
+        assert!(
+            !may_install(SessionPhase::Idle, true),
+            "background work must finish first"
+        );
         for p in [
             SessionPhase::Starting,
             SessionPhase::Recording,
             SessionPhase::Paused,
             SessionPhase::Stopping,
         ] {
-            assert!(!may_install(p), "{p:?}");
+            assert!(!may_install(p, false), "{p:?}");
         }
     }
 
@@ -706,12 +788,47 @@ mod tests {
                 .unwrap()
         };
         let s = UpdateSettings::default();
-        assert_eq!(run(&app, &ups, &s, false, true, &dead), CheckOutcome::Checked);
+        assert_eq!(run(&app, &ups, &s, false, true, &dead), CheckOutcome::Failed);
         let st = ups.status(None);
         assert_eq!(
             (st.phase, st.error),
             (UpdatePhase::Error, Some(UpdateErrorKind::Network))
         );
+    }
+
+    #[test]
+    fn a_local_file_error_is_not_a_network_error() {
+        assert_eq!(
+            classify(&tauri_plugin_updater::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            ))),
+            UpdateErrorKind::Other
+        );
+    }
+
+    #[test]
+    fn a_failed_check_is_not_a_check_done_and_is_tried_again_within_the_hour() {
+        let app = app();
+        let ups = Updates::new(true);
+        let dead: url::Url = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://127.0.0.1:{}/latest.json", l.local_addr().unwrap().port())
+                .parse()
+                .unwrap()
+        };
+        let s = UpdateSettings::default();
+        let at = |secs: i64| {
+            let mut c = ctx(&s, false, true, false);
+            c.now = now() + time::Duration::seconds(secs);
+            tauri::async_runtime::block_on(check(app.handle(), &ups, c, &dead))
+        };
+        assert_ne!(
+            at(0),
+            CheckOutcome::Checked,
+            "run_check stamps last_checked on Checked"
+        );
+        assert_eq!(at(45), CheckOutcome::Blocked(Block::TooSoon), "not on every tick");
+        assert_ne!(at(3601), CheckOutcome::Blocked(Block::TooSoon));
     }
 
     #[test]
@@ -733,6 +850,50 @@ mod tests {
             "an unverified package is dropped"
         );
         assert_ne!(ups.phase(), UpdatePhase::Ready);
+    }
+
+    #[test]
+    fn only_an_automatic_check_with_auto_install_asks_for_a_restart() {
+        for (manual, auto_install, asked) in [(false, true, true), (true, true, false), (false, false, false)]
+        {
+            let ups = Updates::new(true);
+            ups.inner.lock().phase = UpdatePhase::Available;
+            assert_eq!(ups.restart_if_automatic(manual, auto_install), asked);
+            assert_eq!(ups.status(None).restart_pending, asked);
+            assert!(!ups.restart_due(), "nothing is downloaded yet");
+            ups.inner.lock().phase = UpdatePhase::Ready;
+            assert_eq!(ups.restart_due(), asked);
+        }
+    }
+
+    #[test]
+    fn a_ready_update_waits_for_background_work() {
+        let _one = HOLDING.lock();
+        let m = serve("sig");
+        let app = app();
+        let ups = Updates::new(true);
+        run(&app, &ups, &UpdateSettings::default(), false, true, &m.url());
+        {
+            let mut i = ups.inner.lock();
+            i.bytes = Some(vec![1]);
+            i.phase = UpdatePhase::Ready;
+        }
+        let work = hold();
+        assert!(ups.take_install(SessionPhase::Idle, None).is_none());
+        assert!(ups.restart_due(), "it is installed later");
+        drop(work);
+        assert!(ups.take_install(SessionPhase::Idle, None).is_some());
+    }
+
+    #[test]
+    fn an_installed_update_waits_for_the_call_that_began_meanwhile_and_only_relaunches() {
+        let _one = HOLDING.lock();
+        let ups = Updates::new(true);
+        ups.inner.lock().phase = UpdatePhase::Ready;
+        ups.set_installed();
+        assert!(ups.take_install(SessionPhase::Recording, None).is_none());
+        assert!(ups.restart_due(), "the restart stays pending");
+        assert!(matches!(ups.take_install(SessionPhase::Idle, None), Some(None)));
     }
 
     #[test]

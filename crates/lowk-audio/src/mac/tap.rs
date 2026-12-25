@@ -314,9 +314,9 @@ pub fn start_tap(target: &TapTarget, ring: RingIn) -> Result<TapSession> {
     tracing::info!(
         rate,
         channels = asbd.channels_per_frame,
-        ?target,
         tap_only,
         out_streams,
+        ?target,
         "tap started"
     );
     Ok(TapSession {

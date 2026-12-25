@@ -154,6 +154,14 @@ impl Services {
         }
     }
 
+    pub(crate) fn update_folder(&self, id: &Ulid, patch: lowk_store::FolderPatch) -> Result<FolderMeta> {
+        let meta = self.vault.update_folder(id, patch)?;
+        if let Err(e) = self.index_folder_one(id) {
+            tracing::warn!(?e, "index folder row not updated at once");
+        }
+        Ok(meta)
+    }
+
     fn index_folder_one(&self, id: &Ulid) -> Result<()> {
         use SearchIndex as _;
         if let Some(f) = self
@@ -206,7 +214,7 @@ impl Services {
             for c in self.vault.calls_in(&f.id)? {
                 match call_item(&self.vault, &c.id) {
                     Ok(item) => feed_item(item, self)?,
-                    Err(e) => tracing::warn!(?e, id = %c.id, "call not indexed"),
+                    Err(e) => tracing::warn!(id = %c.id, ?e, "call not indexed"),
                 }
             }
             for d in self.vault.list_docs(&f.id)? {
@@ -227,5 +235,66 @@ impl Services {
             "index reconciled with the vault"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::m2::{Env, StaticKey};
+    use lowk_store::{FileSettingsStore, FolderPatch};
+    use lowk_types::test_support::CollectEventSink;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_folder_switched_to_local_only_is_local_only_in_the_index_when_the_call_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let env = Env {
+            settings: Arc::new(FileSettingsStore::open(&data).unwrap()),
+            sink: Arc::new(CollectEventSink::default()),
+            keys: Arc::new(StaticKey(None)),
+            models: lowk_platform::download::ModelStore::new(dir.path().join("models")),
+            embed_worker: None,
+        };
+        let svc = Services::start(env, Vault::open(&dir.path().join("vault")).unwrap()).unwrap();
+        let folder = svc
+            .vault
+            .create_folder(NewFolder {
+                title: "Client".into(),
+                allow_cloud: true,
+                instructions: "Answer formally.".into(),
+            })
+            .unwrap()
+            .id;
+        let FolderRef::User(id) = folder else {
+            panic!("a user folder")
+        };
+        svc.reconcile().unwrap();
+        let withheld = || {
+            let ask = RetrievalQuery {
+                text: "anything".into(),
+                scope: RetrievalScope {
+                    folder: Some(id),
+                    call: None,
+                    all_folders: false,
+                },
+                budget_tokens: 500,
+                exclude: vec![],
+                cloud_provider: true,
+                pinned_budget_tokens: 500,
+                include_folder_context: true,
+                include_previous_calls: true,
+            };
+            svc.index.retrieve_pack(&ask).unwrap().withheld
+        };
+        assert_eq!(withheld(), 0);
+        let patch = FolderPatch {
+            allow_cloud: Some(false),
+            ..FolderPatch::default()
+        };
+        svc.update_folder(&id, patch).unwrap();
+        assert_eq!(withheld(), 1);
     }
 }

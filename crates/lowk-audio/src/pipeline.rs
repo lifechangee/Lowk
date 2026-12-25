@@ -223,7 +223,7 @@ fn worker_loop(
                 }
                 Err(e) => {
                     if !conv_failed {
-                        tracing::error!(?stream, "{e}");
+                        tracing::error!(?stream, error = %e, "resampler not created");
                         conv_failed = true;
                     }
                     std::thread::sleep(Duration::from_millis(50));
@@ -249,7 +249,7 @@ fn worker_loop(
             }
             let remaining = c.occupied_len();
             if let Err(e) = conv.run(&inbuf[..need], &mut out) {
-                tracing::error!(?stream, "resample: {e}");
+                tracing::error!(?stream, error = %e, "resample failed");
                 break;
             }
             let behind_ns = ((remaining + need) as u64).saturating_mul(1_000_000_000) / cur_rate as u64;

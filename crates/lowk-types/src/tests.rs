@@ -684,6 +684,16 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
 }
 
 #[test]
+fn a_saved_placeholder_source_does_not_beat_a_real_default() {
+    let a = AudioSettings {
+        default_source: Some(Target::App("us.zoom.xos".into())),
+        last_source: Some(Target::App("choose a source".into())),
+        ..AudioSettings::default()
+    };
+    assert_eq!(a.start_source(None), Target::App("us.zoom.xos".into()));
+}
+
+#[test]
 fn built_in_templates_the_app_puts_back_cannot_be_deleted() {
     for id in [
         "brief",

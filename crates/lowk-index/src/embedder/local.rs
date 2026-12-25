@@ -6,7 +6,7 @@ use lowk_types::{
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -172,21 +172,107 @@ fn worker_exit_error(st: &std::process::ExitStatus, stderr_tail: &str) -> AppErr
 }
 
 const QUERY_LOCK_BUDGET: Duration = Duration::from_millis(300);
+const BATCH_TIMEOUT: Duration = Duration::from_secs(180);
+const LATE_QUERIES_BEFORE_RESTART: u32 = 3;
+
+fn post(
+    agent: &ureq::Agent,
+    port: u16,
+    texts: &[String],
+    limit: Duration,
+) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let body = serde_json::json!({ "input": texts, "encoding_format": "float" });
+    agent
+        .post(&format!("http://127.0.0.1:{port}/v1/embeddings"))
+        .header("Content-Type", "application/json")
+        .config()
+        .timeout_global(Some(limit))
+        .build()
+        .send(body.to_string())
+}
+
+fn failed(e: ureq::Error) -> AppError {
+    let late = matches!(e, ureq::Error::Timeout(_));
+    let err = AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string());
+    if late {
+        err.with_param("late", true)
+    } else {
+        err
+    }
+}
+
+fn spawn(worker: &Path, model: &Path, agent: &ureq::Agent) -> Result<Proc> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string()))?;
+    let mut cmd = lowk_platform::process::command(worker);
+    cmd.args(["-m"])
+        .arg(model)
+        .args(["--embedding", "--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .args([
+            "-c",
+            "4096",
+            "-b",
+            "4096",
+            "-ub",
+            "4096",
+            "-np",
+            "1",
+            "-ngl",
+            "99",
+            "--no-webui",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let child = start_worker(&mut cmd)?;
+    let tail = child
+        .lock()
+        .stderr
+        .take()
+        .map(|e| lowk_platform::process::tail_stderr(e, 20))
+        .unwrap_or_default();
+    let p = Proc { child, port };
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let exited = p.child.lock().try_wait();
+        if let Ok(Some(st)) = exited {
+            return Err(worker_exit_error(&st, &lowk_platform::process::tail_text(&tail)));
+        }
+        let ok = agent
+            .get(&format!("http://127.0.0.1:{port}/health"))
+            .call()
+            .map(|r| r.status().as_u16() == 200)
+            .unwrap_or(false);
+        if ok {
+            return Ok(p);
+        }
+        if Instant::now() > deadline {
+            tracing::warn!(stderr_tail = %lowk_platform::process::tail_text(&tail), "embed worker not ready in time");
+            return Err(AppError::new(ErrorCode::EmbedFailed).with_detail("worker did not become ready"));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
 
 pub struct LocalEmbedder {
     worker: PathBuf,
     model: PathBuf,
     dim: usize,
     id: String,
-    proc: Mutex<Option<Proc>>,
+    proc: Arc<Mutex<Option<Proc>>>,
     agent: ureq::Agent,
+    query_limit: Duration,
+    late_in_a_row: AtomicU32,
 }
 
 impl LocalEmbedder {
     pub fn new(worker: PathBuf, model: PathBuf, dim: usize) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .proxy(None)
-            .timeout_global(Some(Duration::from_secs(180)))
+            .timeout_global(Some(BATCH_TIMEOUT))
             .http_status_as_error(false)
             .build()
             .into();
@@ -195,81 +281,43 @@ impl LocalEmbedder {
             model,
             dim,
             id: format!("{DEFAULT_EMBEDDER_ID}:{dim}"),
-            proc: Mutex::new(None),
+            proc: Default::default(),
             agent,
+            query_limit: super::QUERY_TIMEOUT,
+            late_in_a_row: AtomicU32::new(0),
         }
     }
 
-    fn spawn(&self) -> Result<Proc> {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .map(|a| a.port())
-            .map_err(|e| AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string()))?;
-        let mut cmd = lowk_platform::process::command(&self.worker);
-        cmd.args(["-m"])
-            .arg(&self.model)
-            .args(["--embedding", "--host", "127.0.0.1", "--port"])
-            .arg(port.to_string())
-            .args([
-                "-c",
-                "4096",
-                "-b",
-                "4096",
-                "-ub",
-                "4096",
-                "-np",
-                "1",
-                "-ngl",
-                "99",
-                "--no-webui",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        let child = start_worker(&mut cmd)?;
-        let tail = child
-            .lock()
-            .stderr
-            .take()
-            .map(|e| lowk_platform::process::tail_stderr(e, 20))
-            .unwrap_or_default();
-        let p = Proc { child, port };
-        let deadline = Instant::now() + Duration::from_secs(180);
-        loop {
-            let exited = p.child.lock().try_wait();
-            if let Ok(Some(st)) = exited {
-                return Err(worker_exit_error(&st, &lowk_platform::process::tail_text(&tail)));
-            }
-            let ok = self
-                .agent
-                .get(&format!("http://127.0.0.1:{port}/health"))
-                .call()
-                .map(|r| r.status().as_u16() == 200)
-                .unwrap_or(false);
-            if ok {
-                return Ok(p);
-            }
-            if Instant::now() > deadline {
-                tracing::warn!(stderr_tail = %lowk_platform::process::tail_text(&tail), "embed worker not ready in time");
-                return Err(AppError::new(ErrorCode::EmbedFailed).with_detail("worker did not become ready"));
-            }
-            std::thread::sleep(Duration::from_millis(250));
+    fn revive(&self) {
+        let (worker, model, agent) = (self.worker.clone(), self.model.clone(), self.agent.clone());
+        let proc = self.proc.clone();
+        let started = std::thread::Builder::new()
+            .name("lowk-embed-revive".into())
+            .spawn(move || {
+                let Some(mut guard) = proc.try_lock() else { return };
+                if guard.is_none() {
+                    match spawn(&worker, &model, &agent) {
+                        Ok(p) => {
+                            let warm = post(&agent, p.port, &["warm up".into()], BATCH_TIMEOUT)
+                                .and_then(|mut r| r.body_mut().read_to_vec());
+                            if let Err(e) = warm {
+                                tracing::warn!(%e, "embed worker warm-up failed");
+                            }
+                            *guard = Some(p);
+                        }
+                        Err(e) => tracing::warn!(code = ?e.code, "embed worker restart failed"),
+                    }
+                }
+            });
+        if let Err(e) = started {
+            tracing::warn!(%e, "embed worker restart not started");
         }
     }
 
-    fn call(&self, port: u16, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        let body = serde_json::json!({ "input": texts, "encoding_format": "float" });
-        let mut resp = self
-            .agent
-            .post(&format!("http://127.0.0.1:{port}/v1/embeddings"))
-            .header("Content-Type", "application/json")
-            .send(body.to_string())
-            .map_err(|e| AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string()))?;
+    fn call(&self, port: u16, texts: &[String], limit: Duration) -> Result<Vec<Vec<f32>>> {
+        let mut resp = post(&self.agent, port, texts, limit).map_err(failed)?;
         let status = resp.status().as_u16();
-        let text = resp
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| AppError::new(ErrorCode::EmbedFailed).with_detail(e.to_string()))?;
+        let text = resp.body_mut().read_to_string().map_err(failed)?;
         if status != 200 {
             return Err(AppError::new(ErrorCode::EmbedFailed)
                 .with_param("status", status)
@@ -313,14 +361,27 @@ impl Embedder for LocalEmbedder {
     fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
         let busy = || AppError::new(ErrorCode::EmbedFailed).with_detail("embedder busy or not running");
         let mut guard = self.proc.try_lock_for(QUERY_LOCK_BUDGET).ok_or_else(busy)?;
-        let port = guard.as_ref().map(|p| p.port).ok_or_else(busy)?;
-        match self.call(port, &[text.to_string()]) {
-            Ok(mut v) => v.pop().ok_or_else(busy),
-            Err(e) => {
-                *guard = None;
-                Err(e)
+        let result = match guard.as_ref().map(|p| p.port) {
+            Some(port) => self.call(port, &[text.to_string()], self.query_limit),
+            None => Err(busy()),
+        };
+        let restart = match &result {
+            Ok(_) => {
+                self.late_in_a_row.store(0, Ordering::SeqCst);
+                false
             }
+            Err(e) => {
+                !e.params.contains_key("late")
+                    || self.late_in_a_row.fetch_add(1, Ordering::SeqCst) + 1 >= LATE_QUERIES_BEFORE_RESTART
+            }
+        };
+        if restart {
+            self.late_in_a_row.store(0, Ordering::SeqCst);
+            *guard = None;
+            drop(guard);
+            self.revive();
         }
+        result?.pop().ok_or_else(busy)
     }
     fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         if texts.is_empty() {
@@ -329,10 +390,10 @@ impl Embedder for LocalEmbedder {
         let mut guard = self.proc.lock();
         for attempt in 0..2 {
             if guard.is_none() {
-                *guard = Some(self.spawn()?);
+                *guard = Some(spawn(&self.worker, &self.model, &self.agent)?);
             }
             let port = guard.as_ref().map(|p| p.port).unwrap_or(0);
-            match self.call(port, texts) {
+            match self.call(port, texts, BATCH_TIMEOUT) {
                 Ok(v) => return Ok(v),
                 Err(e) => {
                     tracing::warn!(attempt, error = ?e.code, "embedder worker call failed");
@@ -407,8 +468,182 @@ mod tests {
         drop(batch);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn a_query_never_starts_the_worker() {
+    fn a_query_that_finds_the_worker_dead_restarts_it_without_waiting() {
+        use std::os::unix::fs::PermissionsExt;
+        let _one = WORKERS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("worker");
+        let started = dir.path().join("started");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch {}\n", started.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = LocalEmbedder::new(script, PathBuf::from("m"), 2);
+        assert_eq!(e.embed_query("q").unwrap_err().code, ErrorCode::EmbedFailed);
+        let t0 = Instant::now();
+        while !started.exists() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "worker never restarted");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(e.proc.lock());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_worker_does_not_hold_a_query() {
+        let _one = WORKERS.lock();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let e = std::sync::Arc::new(LocalEmbedder::new(PathBuf::from("/nonexistent"), "m".into(), 2));
+        let child = start_worker(lowk_platform::process::command("sleep").arg("60")).unwrap();
+        *e.proc.lock() = Some(Proc { child, port });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let q = e.clone();
+        std::thread::spawn(move || tx.send(q.embed_query("q").map_err(|x| x.code)));
+        let got = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("query still waiting");
+        assert_eq!(got.unwrap_err(), ErrorCode::EmbedFailed);
+    }
+
+    fn serve(l: std::net::TcpListener, seen: std::sync::mpsc::Sender<String>) {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, seen) = (s.unwrap(), seen.clone());
+                std::thread::spawn(move || {
+                    let mut req = Vec::new();
+                    let mut b = [0u8; 4096];
+                    loop {
+                        let n = s.read(&mut b).unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        req.extend_from_slice(&b[..n]);
+                        let text = String::from_utf8_lossy(&req).into_owned();
+                        let health = text.starts_with("GET /health") && text.ends_with("\r\n\r\n");
+                        if !health && !text.ends_with('}') {
+                            continue;
+                        }
+                        req.clear();
+                        let slow = text.contains("slow");
+                        if slow {
+                            std::thread::sleep(Duration::from_millis(900));
+                        }
+                        if !health {
+                            let _ = seen.send(text);
+                        }
+                        let v = if slow { "[1,0]" } else { "[0,1]" };
+                        let body = format!(r#"{{"data":[{{"index":0,"embedding":{v}}}]}}"#);
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_worker_is_killed_only_after_three_late_answers_in_a_row() {
+        let _one = WORKERS.lock();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        serve(l, std::sync::mpsc::channel().0);
+        let mut e = LocalEmbedder::new(PathBuf::from("/nonexistent"), "m".into(), 2);
+        e.query_limit = Duration::from_millis(300);
+        let child = start_worker(lowk_platform::process::command("sleep").arg("60")).unwrap();
+        *e.proc.lock() = Some(Proc {
+            child: child.clone(),
+            port,
+        });
+        let alive = || child.lock().try_wait().unwrap().is_none();
+        for round in 0..2 {
+            for _ in 0..2 {
+                assert!(e.embed_query("slow").is_err());
+                assert!(alive(), "round {round}");
+                std::thread::sleep(Duration::from_millis(100));
+                assert_eq!(
+                    e.embed_query("next").unwrap(),
+                    vec![0.0, 1.0],
+                    "the late answer to the earlier query is not this one"
+                );
+                assert!(e.embed_query("slow").is_err());
+                assert!(alive());
+                assert_eq!(e.embed_query("next").unwrap(), vec![0.0, 1.0]);
+            }
+        }
+        for _ in 0..2 {
+            assert!(e.embed_query("slow").is_err());
+            assert!(alive());
+        }
+        assert!(e.embed_query("slow").is_err());
+        assert!(!alive());
+
+        let refused = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let child = start_worker(lowk_platform::process::command("sleep").arg("60")).unwrap();
+        *e.proc.lock() = Some(Proc {
+            child: child.clone(),
+            port: refused,
+        });
+        assert!(e.embed_query("next").is_err());
+        assert!(
+            child.lock().try_wait().unwrap().is_some(),
+            "any other error restarts at once"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restarted_worker_is_warmed_before_anyone_asks() {
+        use std::os::unix::fs::PermissionsExt;
+        let _one = WORKERS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("worker");
+        let args = dir.path().join("args");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$@\" > {0}.new\nmv {0}.new {0}\nexec sleep 30\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = LocalEmbedder::new(script, PathBuf::from("m"), 2);
+        assert!(e.embed_query("q").is_err());
+        let t0 = Instant::now();
+        while !args.exists() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "worker never restarted");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let line = std::fs::read_to_string(&args).unwrap();
+        let port = line
+            .split_whitespace()
+            .skip_while(|a| *a != "--port")
+            .nth(1)
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        serve(
+            std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap(),
+            tx,
+        );
+        let warmed = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("no warm-up request");
+        assert!(warmed.contains("warm up"));
+        drop(e.proc.lock());
+    }
+
+    #[test]
+    fn a_query_without_a_worker_fails_at_once() {
         let _one = WORKERS.lock();
         let e = LocalEmbedder::new(PathBuf::from("/nonexistent/worker"), PathBuf::from("m"), 2);
         assert_eq!(e.embed_query("q").unwrap_err().code, ErrorCode::EmbedFailed);
@@ -463,7 +698,7 @@ mod tests {
             );
         });
         let e = LocalEmbedder::new(PathBuf::from("x"), PathBuf::from("m"), 2);
-        let v = e.call(port, &["a".into(), "b".into()]).unwrap();
+        let v = e.call(port, &["a".into(), "b".into()], BATCH_TIMEOUT).unwrap();
         assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
     }
 }

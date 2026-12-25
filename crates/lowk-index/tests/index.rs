@@ -270,7 +270,7 @@ fn reindex_all_blanks_hashes_but_keeps_serving() {
 }
 
 #[test]
-fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
+fn hybrid_uses_the_vectors_that_exist_and_says_keyword_without_any() {
     let (_d, ix, ..) = fixture();
     let emb = Arc::new(
         HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill", "счёт"], &["limit", "quota", "лимит"]]),
@@ -278,11 +278,7 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
     ix.set_embedder(Some(emb), SemanticState::Off).unwrap();
     assert!(matches!(ix.status().semantic, SemanticState::Building { .. }));
     let r = ix.search(&q("bill quota")).unwrap();
-    assert_eq!(
-        r.mode_used,
-        SearchMode::Keyword,
-        "no silent downgrade: partial vectors = keyword"
-    );
+    assert_eq!(r.mode_used, SearchMode::Keyword, "no vectors yet = keyword");
     while ix.embed_pending(2).unwrap() > 0 {}
     assert_eq!(ix.status().semantic, SemanticState::Ready);
     let r = ix.search(&q("bill quota")).unwrap();
@@ -301,7 +297,13 @@ fn hybrid_uses_vectors_when_ready_and_says_keyword_while_building() {
         ix.status().semantic,
         SemanticState::Building { done: 0, .. }
     ));
-    assert!(!ix.search(&q("webhooks")).unwrap().hits.is_empty());
+    let r = ix.search(&q("webhooks")).unwrap();
+    assert_eq!(
+        r.mode_used,
+        SearchMode::Keyword,
+        "old model's vectors are never used"
+    );
+    assert!(!r.hits.is_empty());
     ix.set_embedder(None, SemanticState::Off).unwrap();
     assert_eq!(ix.status().semantic, SemanticState::Off);
     assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Keyword);
@@ -562,6 +564,265 @@ fn background_thread_embeds_and_emits_status() {
         seen.load(std::sync::atomic::Ordering::Relaxed) >= 1,
         "a Ready status event was emitted"
     );
+}
+
+#[test]
+fn search_by_meaning_stays_on_while_a_call_keeps_the_index_incomplete() {
+    let (_d, ix, fa, _) = fixture();
+    let emb = HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill"], &["limit", "quota"]]);
+    ix.set_embedder(Some(Arc::new(emb)), SemanticState::Off).unwrap();
+    while ix.embed_pending(8).unwrap() > 0 {}
+    ix.pause_embedding(true);
+    ix.upsert(&item(
+        41,
+        IndexItemKind::Call,
+        fa,
+        "Live call",
+        call_md(&[("System", "The zeppelin hangar opens tomorrow.")]),
+    ))
+    .unwrap();
+    assert!(ix.pending_vectors() > 0);
+    let r = ix.search(&q("bill quota")).unwrap();
+    assert_eq!(r.mode_used, SearchMode::Hybrid);
+    assert_eq!(r.hits[0].source.kind, RefKind::Doc);
+    let r = ix.search(&q("zeppelin hangar")).unwrap();
+    assert!(
+        r.hits.iter().any(|h| h.source.id == uid(41)),
+        "the new file is found by words"
+    );
+}
+
+fn unrelated_notes(ix: &Index, n: u64) {
+    for i in 0..n {
+        ix.upsert(&item(
+            500 + i,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            &format!("Note {i}"),
+            format!("# N\n\ngardening tomatoes watering soil compost bed {i}"),
+        ))
+        .unwrap();
+    }
+}
+
+const TALK_RU: &[(&str, &str)] = &[
+    ("System", "Добрый день всем, спасибо, что нашли время, у нас сегодня насыщенная повестка."),
+    ("Me", "Давайте начнём, все уже подключились, звук нормальный, меня хорошо слышно, можно переходить к делам."),
+    ("System", "Слышно отлично. Сначала коротко про прошлую неделю: отчёт отправили, клиент ответил, замечаний почти нет."),
+    ("System", "Так, мы с вами сегодня обсуждаем, как будем работать в следующем квартале, и что нужно решить до конца недели."),
+    ("Me", "Да, давайте по порядку, у меня несколько вопросов по бюджету и по срокам, потом про команду."),
+    ("System", "Хорошо. Ещё мы думали перенести склад, потому что старое помещение нам уже не подходит по размеру."),
+    ("Me", "Понятно, а логистика тогда как, поставщики готовы возить на новый адрес или это отдельный разговор?"),
+    ("System", "Это отдельный разговор, но в целом да. И ещё по технике: у нас теперь есть дирижабль для доставки."),
+    ("Me", "Серьёзно, дирижабль? Тогда ему нужна стоянка, а это деньги, которых в плане пока не было."),
+    ("System", "Именно поэтому и спрашиваю: сколько у нас стоит аренда ангара, и можно ли уложиться в бюджет?"),
+];
+
+const TALK_EN: &[(&str, &str)] = &[
+    ("System", "Good afternoon everyone, thank you for making the time, the agenda is full today."),
+    ("Me", "Let us get started, everyone has joined, the sound is fine, you can hear me well, so on to business."),
+    ("System", "Loud and clear. First a short word on last week: the report went out, the client replied, few remarks."),
+    ("System", "So today we are going through how we want to work next quarter and what has to be settled this week."),
+    ("Me", "Sure, let us take it in order, I have a few questions about the budget and the dates, then the team."),
+    ("System", "Fine. We were also thinking of moving the warehouse, because the old building is too small for us now."),
+    ("Me", "Right, and what about logistics, are the suppliers ready to deliver to the new address or is that separate?"),
+    ("System", "That is a separate talk, but broadly yes. On the equipment side we now have an airship for deliveries."),
+    ("Me", "An airship, really? Then it needs somewhere to stand, and that is money we never put into the plan."),
+    ("System", "That is exactly why I ask: how much is the hangar rent for us, and does it fit into the budget?"),
+];
+
+fn spoken(talk: &[(&str, &str)]) -> String {
+    talk.iter().map(|(_, t)| *t).collect::<Vec<_>>().join(" ")
+}
+
+fn notes_and_a_fresh_file() -> (tempfile::TempDir, Index) {
+    let dir = tempfile::tempdir().unwrap();
+    let ix = Index::open(&dir.path().join("index.db")).unwrap();
+    for n in 0..40u64 {
+        ix.upsert(&item(
+            500 + n,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            &format!("Note {n}"),
+            format!("# N\n\nWe watered the tomatoes this week, bed {n}. Мы сегодня поливали помидоры, грядка {n}."),
+        ))
+        .unwrap();
+    }
+    let emb = HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill"], &["limit", "quota"]]);
+    ix.set_embedder(Some(Arc::new(emb)), SemanticState::Off).unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    ix.upsert(&item(
+        2,
+        IndexItemKind::Doc,
+        FolderRef::Unsorted,
+        "Billing",
+        "# B\n\nbill quota".into(),
+    ))
+    .unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    ix.pause_embedding(true);
+    ix.upsert(&item(
+        41,
+        IndexItemKind::Doc,
+        FolderRef::Unsorted,
+        "Hangar",
+        "# H\n\nHangar rent is 40 thousand a month, the airship fits. Аренда ангара стоит 40 тысяч в месяц, дирижабль помещается."
+            .into(),
+    ))
+    .unwrap();
+    let mut lines = vec![];
+    for _ in 0..30 {
+        lines.extend_from_slice(TALK_RU);
+        lines.extend_from_slice(TALK_EN);
+    }
+    ix.upsert(&item(
+        77,
+        IndexItemKind::Call,
+        FolderRef::Unsorted,
+        "Live",
+        call_md(&lines),
+    ))
+    .unwrap();
+    (dir, ix)
+}
+
+#[test]
+fn a_file_without_a_vector_reaches_the_context_from_a_natural_question_during_a_call() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    for asked in [
+        spoken(TALK_RU),
+        spoken(TALK_EN),
+        "zeppelin hangar price".into(),
+        "Подскажите, пожалуйста, во сколько нам обойдётся ангар?".into(),
+        "Could you tell me what the hangar would cost us?".into(),
+    ] {
+        assert!(asked.chars().count() < 100 || asked.chars().count() > 900);
+        let mut ask = rq(None, &asked);
+        ask.scope.call = Some(uid(77));
+        let context = ix.retrieve_pack(&ask).unwrap().relevant;
+        let at = context.iter().position(|c| c.source_ref.id == uid(41));
+        assert!(at.is_some_and(|i| i < 2), "{at:?} of {}: {asked}", context.len());
+    }
+}
+
+#[test]
+fn a_file_without_a_vector_is_on_top_of_the_search_page() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    ix.remove(&uid(77), true).unwrap();
+    for asked in ["zeppelin hangar price", "во сколько нам обойдётся ангар"] {
+        let page = ix.search(&q(asked)).unwrap();
+        assert_eq!(page.mode_used, SearchMode::Hybrid);
+        assert_eq!(
+            page.hits.iter().position(|h| h.source.id == uid(41)),
+            Some(0),
+            "{asked}"
+        );
+    }
+}
+
+#[test]
+fn a_strong_meaning_match_stays_in_the_first_two() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    ix.remove(&uid(77), true).unwrap();
+    let page = ix.search(&q("invoice limit hangar")).unwrap();
+    let at = |id: Ulid| page.hits.iter().position(|h| h.source.id == id);
+    assert!(at(uid(2)).is_some_and(|i| i < 2), "{:?}", at(uid(2)));
+    assert!(at(uid(41)).is_some_and(|i| i < 2), "{:?}", at(uid(41)));
+}
+
+#[test]
+fn ranking_of_a_fully_embedded_index_is_the_plain_fusion() {
+    let (_d, ix, ..) = fixture();
+    unrelated_notes(&ix, 6);
+    ix.set_embedder(Some(Arc::new(HashEmbedder::new(256))), SemanticState::Off)
+        .unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    let page = ix.search(&q("бюджет проекта compost")).unwrap();
+    let got: Vec<Ulid> = page.hits.iter().map(|h| h.source.id).collect();
+    assert_eq!(got, [1, 3, 500, 501, 502, 503, 504, 505, 2].map(uid));
+}
+
+struct Flaky {
+    inner: HashEmbedder,
+    down: std::sync::atomic::AtomicBool,
+    batches: std::sync::atomic::AtomicU32,
+}
+impl lowk_index::Embedder for Flaky {
+    fn id(&self) -> &str {
+        "flaky"
+    }
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+    fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.batches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::new(ErrorCode::EmbedFailed));
+        }
+        self.inner.embed_docs(texts)
+    }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        self.inner.embed_query(text)
+    }
+}
+
+fn wait_for(what: &str, ok: impl Fn() -> bool) {
+    let t = std::time::Instant::now();
+    while !ok() {
+        assert!(t.elapsed().as_secs() < 10, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_background_embedding_error_heals_without_a_restart_and_does_not_spin() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_d, ix, ..) = fixture();
+    let emb = Arc::new(Flaky {
+        inner: HashEmbedder::new(64),
+        down: Default::default(),
+        batches: Default::default(),
+    });
+    ix.start_background();
+    ix.set_embedder(Some(emb.clone()), SemanticState::Off).unwrap();
+    wait_for("first build", || ix.status().semantic == SemanticState::Ready);
+    let late = |n: u64| {
+        item(
+            n,
+            IndexItemKind::Doc,
+            FolderRef::Unsorted,
+            "Late",
+            format!("# L\n\nlate arrival {n}"),
+        )
+    };
+    let failed = || matches!(ix.status().semantic, SemanticState::Failed { .. });
+
+    emb.down.store(true, SeqCst);
+    ix.upsert(&late(50)).unwrap();
+    wait_for("failure is reported", failed);
+    let tried = emb.batches.load(SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(3500));
+    assert_eq!(
+        emb.batches.load(SeqCst),
+        tried,
+        "an idle failure is not retried in a loop"
+    );
+
+    emb.down.store(false, SeqCst);
+    assert_eq!(ix.search(&q("webhooks")).unwrap().mode_used, SearchMode::Hybrid);
+    wait_for("a working query heals it", || {
+        ix.status().semantic == SemanticState::Ready
+    });
+    assert!(ix.status().last_error.is_none());
+
+    emb.down.store(true, SeqCst);
+    ix.upsert(&late(51)).unwrap();
+    wait_for("failure is reported", failed);
+    emb.down.store(false, SeqCst);
+    ix.upsert(&late(52)).unwrap();
+    wait_for("the next change heals it", || {
+        ix.status().semantic == SemanticState::Ready
+    });
 }
 
 struct SpyCloud {

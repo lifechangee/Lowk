@@ -93,7 +93,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let settings = Arc::new(FileSettingsStore::open(&data_dir()?)?);
     if let Some(w) = settings.load_warning() {
-        tracing::warn!("settings.toml was unreadable and reset: {w}");
+        tracing::warn!(warning = %w, "settings.toml was not loaded as written");
     }
     let emitter = UiEmitter::new(handle.clone());
     let vault = Arc::new(RwLock::new(None));
@@ -277,10 +277,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 }
 
 fn log_startup_facts(st: &AppState) {
-    let perms: Vec<String> = lowk_platform::perm::ALL
-        .iter()
-        .map(|k| format!("{k:?}={:?}", lowk_platform::perm::status(*k)))
-        .collect();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         demo_allowed = crate::commands::session::demo_allowed(),
@@ -289,7 +285,15 @@ fn log_startup_facts(st: &AppState) {
         worker = ?lowk_stt::local::find_worker(),
         "startup: engine"
     );
-    tracing::info!(perms = %perms.join(" "), "startup: permissions");
+    use lowk_platform::perm::status;
+    tracing::info!(
+        microphone = ?status(PermKind::Microphone),
+        system_audio = ?status(PermKind::SystemAudio),
+        screen_recording = ?status(PermKind::ScreenRecording),
+        input_monitoring = ?status(PermKind::InputMonitoring),
+        accessibility = ?status(PermKind::Accessibility),
+        "startup: permissions"
+    );
 }
 
 pub fn apply_binds(st: &AppState) {
@@ -306,10 +310,16 @@ pub fn apply_binds(st: &AppState) {
         Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
-                match &e.status {
-                    BindStatus::Active => tracing::debug!(action = ?e.action, "bind active"),
-                    other => tracing::warn!(action = ?e.action, status = ?other, "bind not fully active"),
-                }
+                let kind = match e.status {
+                    BindStatus::Active => {
+                        tracing::debug!(action = ?e.action, "bind active");
+                        continue;
+                    }
+                    BindStatus::Degraded(_) => "degraded",
+                    BindStatus::Conflict(_) => "conflict",
+                    BindStatus::Failed(_) => "failed",
+                };
+                tracing::warn!(action = ?e.action, kind, detail = ?e.status, "bind not fully active");
             }
             tracing::info!(
                 total = rep.entries.len(),
@@ -370,13 +380,21 @@ fn spawn_settings_watcher(st: Shared) {
 }
 
 fn llm_migration(l: &LlmSettings) -> Option<serde_json::Value> {
-    let superseded = |m: &str| SUPERSEDED_LLM_MODELS.contains(&m);
+    let local_program = matches!(
+        l.provider,
+        LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer
+    );
     let mut patch = serde_json::Map::new();
-    if superseded(&l.model) {
-        patch.insert("model".into(), DEFAULT_LLM_MODEL.into());
-    }
-    if superseded(&l.summary_model) {
-        patch.insert("summary_model".into(), DEFAULT_LLM_MODEL_PINNED.into());
+    for (key, name, current) in [
+        ("model", &l.model, DEFAULT_LLM_MODEL),
+        ("summary_model", &l.summary_model, DEFAULT_LLM_MODEL_PINNED),
+    ] {
+        let superseded = SUPERSEDED_LLM_MODELS.contains(&name.as_str());
+        if local_program && (superseded || name == current) {
+            patch.insert(key.into(), "".into());
+        } else if superseded {
+            patch.insert(key.into(), current.into());
+        }
     }
     if l.pinned_provider.is_some() {
         if !patch.is_empty() {
@@ -504,6 +522,89 @@ mod migration_tests {
         assert_eq!(l.pinned_model.as_deref(), Some(DEFAULT_LLM_MODEL));
         assert_eq!(l.pin_for(DEFAULT_LLM_MODEL).as_deref(), Some("Host"));
         assert_eq!(l.pin_for("some/other-model"), None);
+    }
+
+    #[test]
+    fn a_shipped_cloud_name_saved_for_a_local_program_in_0_1_2_is_cleared() {
+        use crate::m2::route::{resolve, Purpose};
+        for (provider, local_model, name, sent) in [
+            ("ollama", "qwen3", DEFAULT_LLM_MODEL, "qwen3"),
+            ("lmstudio", "qwen3", LEGACY_LLM_MODEL, "qwen3"),
+            ("llama_server", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "qwen3", "llama3:8b", "llama3:8b"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!(
+                "schema_version = 3\n\n[llm]\nprovider = \"{provider}\"\n\
+                 base_url = \"https://openrouter.ai/api/v1\"\nmodel = \"{name}\"\n\
+                 summary_model = \"{name}\"\nlocal_base_url = \"\"\nlocal_model = \"{local_model}\"\n"
+            );
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+            migrate_settings(&store);
+            let llm = store.get().llm;
+            for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                let route = resolve(&llm, false, None, &purpose).unwrap();
+                assert_eq!(route.cfg.model, sent, "{provider} {name}");
+                if sent.is_empty() && provider == "ollama" {
+                    let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                    assert_eq!(refused.code, ErrorCode::LlmModelMissing);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_llm_section_never_leaves_a_cloud_name_or_address_behind() {
+        use crate::m2::route::{resolve, Purpose};
+        for damage in ["provider = \"mlx\"", "model = 5"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!("schema_version = 3\n\n[llm]\n{damage}\nlocal_model = \"qwen3\"\n");
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            for start in ["first", "second", "with a picked model"] {
+                let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+                migrate_settings(&store);
+                let picked = if start == "with a picked model" {
+                    let pick = serde_json::json!({ "llm": { "local_model": "gemma3" } });
+                    store.patch(SettingsPatch(pick)).unwrap();
+                    "gemma3"
+                } else {
+                    ""
+                };
+                for llm in [store.get().llm, store.reload().unwrap().llm] {
+                    for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                        let route = resolve(&llm, false, None, &purpose).unwrap();
+                        let at = format!("{damage}, {start} start: {}", route.cfg.model);
+                        assert_eq!(route.cfg.base_url, "http://127.0.0.1:11434/v1", "{at}");
+                        assert!(!route.cloud, "{at}");
+                        assert_eq!(route.cfg.model, picked, "{at}");
+                        if picked.is_empty() {
+                            let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                            assert_eq!(refused.code, ErrorCode::LlmModelMissing, "{at}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_file_that_cannot_be_rewritten_still_names_no_cloud_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.toml"), "[llm]\nmodel = 5\n").unwrap();
+        let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let store = lowk_store::FileSettingsStore::open(dir.path());
+        mode(0o700);
+        let store = store.unwrap();
+        mode(0o500);
+        migrate_settings(&store);
+        mode(0o700);
+        let llm = store.get().llm;
+        assert_eq!((llm.model.as_str(), llm.summary_model.as_str()), ("", ""));
     }
 
     #[test]
