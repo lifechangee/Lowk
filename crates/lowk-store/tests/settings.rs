@@ -728,3 +728,21 @@ fn an_unreadable_section_is_dropped_whole_but_what_was_made_by_hand_stays() {
     assert_eq!(got.templates, saved.templates);
     assert_eq!(got.ui.font_px, 19);
 }
+
+#[test]
+fn a_dropped_value_is_not_written_back() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(
+        &p,
+        "schema_version = 3\n[overlay.positions.main]\nx = 1.0\ny = 2.0\nscreen = \"left\"\n",
+    )
+    .unwrap();
+    for start in 1..=4 {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        assert_eq!(s.load_warning().is_some(), start == 1, "start {start}");
+    }
+    assert!(d.path().join("settings.toml.bad").exists());
+    assert!(!d.path().join("settings.toml.bad2").exists());
+    assert!(!fs::read_to_string(&p).unwrap().contains("left"));
+}

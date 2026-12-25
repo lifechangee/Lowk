@@ -102,10 +102,9 @@ fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
     }
 }
 
-fn read_what_can_be_read(raw: &Value) -> Result<(Settings, String)> {
+fn read_what_can_be_read(raw: &mut Value) -> Result<(Settings, String)> {
     let bad = |e: serde_json::Error| err(ErrorCode::SettingsInvalid, e.to_string());
     let mut doc = serde_json::to_value(Settings::default()).map_err(bad)?;
-    let mut raw = raw.clone();
     let mut unread = vec![];
     if let Some(audio) = raw.get_mut("audio").and_then(Value::as_object_mut) {
         let source = audio.get("last_source");
@@ -133,6 +132,9 @@ fn read_what_can_be_read(raw: &Value) -> Result<(Settings, String)> {
                 }
             }
         }
+    }
+    if let Some(raw) = raw.as_object_mut() {
+        raw.retain(|name, _| !unread.contains(name));
     }
     let mut settings: Settings = serde_json::from_value(doc).map_err(bad)?;
     private_where_unread(&mut settings, |name| unread.iter().any(|u| u == name));
@@ -220,7 +222,7 @@ impl FileSettingsStore {
         match serde_json::from_value::<Settings>(raw.clone()) {
             Ok(s) => Ok((s, raw, None, visibility_migrated)),
             Err(_) => {
-                let (s, warning) = read_what_can_be_read(&raw)?;
+                let (s, warning) = read_what_can_be_read(&mut raw)?;
                 Ok((s, raw, Some(warning), visibility_migrated))
             }
         }
