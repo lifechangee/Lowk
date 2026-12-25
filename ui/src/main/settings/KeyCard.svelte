@@ -32,7 +32,7 @@
     msg = null;
     const r = await api.secretCheck(provider);
     busy = false;
-    msg = r.ok ? { ok: true, text: r.balance ? tm('m.keyWorksBalance', { amount: r.balance }) : tm('onboarding.apiKey.ok') } : { ok: false, text: r.error ? appErrorText(r.error) : tm('m.keyNotWorking') };
+    msg = r.ok ? { ok: true, text: r.check === 'saved' ? tm('m.keySaved') : r.balance ? tm('m.keyWorksBalance', { amount: r.balance }) : tm('onboarding.apiKey.ok') } : { ok: false, text: r.error ? appErrorText(r.error) : tm('m.keyNotWorking') };
   }
   async function remove() {
     try { await api.secretDelete(provider); present = false; msg = null; } catch (e) { ui.notify(errText(e)); }

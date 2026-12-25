@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { commands, EVENTS, on } from '../../lib/ipc';
-import type { AboutInfo, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { AboutInfo, KeyCheck, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
 
 export { CommandError };
@@ -134,9 +134,8 @@ export class TauriBackend implements Backend {
   async llmModels(): Promise<string[]> { return ok(await commands.llmModels()); }
   async secretSet(p: SecretProvider, value: string): Promise<void> { ok(await commands.secretSet(p, value)); }
   async secretDelete(p: SecretProvider): Promise<void> { ok(await commands.secretDelete(p)); }
-  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }> {
-    if (p !== 'openrouter') return { ok: await this.secretStatus(p) };
-    try { await this.llmKeyTest(); return { ok: true }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
+  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; error?: AppError }> {
+    try { return { ok: true, check: await this.llmKeyTest(p) }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
   }
   async pickVaultDir(): Promise<string | null> {
     const r = await invoke<string | string[] | null>('plugin:dialog|open', { options: { multiple: false, directory: true } });
@@ -209,7 +208,7 @@ export class TauriBackend implements Backend {
   async llmSummarizeCancel(call: string): Promise<void> { ok(await commands.llmSummarizeCancel(call)); }
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void { return TauriBackend.#listen('summary://event', cb); }
   async llmProviderStatus(): Promise<LlmProviderStatus> { return ok(await commands.llmProviderStatus()); }
-  async llmKeyTest(): Promise<void> { ok(await commands.llmKeyTest()); }
+  async llmKeyTest(providerId: string): Promise<KeyCheck> { return ok(await commands.llmKeyTest(providerId)); }
   async llmDetectLocal(): Promise<LocalServer[]> { return ok(await commands.llmDetectLocal()); }
 
   async retxStatus(call: string): Promise<RetxStatus> { return ok(await commands.retxStatus(call)); }

@@ -570,4 +570,5 @@ export const m = {
   'm.readable.working': 'Обрабатываю…',
   'm.readable.part': 'часть {step} из {total}',
   'm.readable.failed': 'Не удалось подготовить текст: {reason}',
+  'm.keySaved': 'Сохранён',
 } as const;

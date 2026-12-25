@@ -1,4 +1,5 @@
 import type {
+  KeyCheck,
   AiIssue,
   AboutInfo,
   AppError,
@@ -184,7 +185,7 @@ export interface Backend {
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void;
   llmProviderStatus(): Promise<LlmProviderStatus>;
   llmDetectLocal(): Promise<LocalServer[]>;
-  llmKeyTest(): Promise<void>;
+  llmKeyTest(providerId: string): Promise<KeyCheck>;
   llmModels(): Promise<string[]>;
 
   retxStatus(call: string): Promise<RetxStatus>;
@@ -222,7 +223,7 @@ export interface Backend {
   secretStatus(provider: SecretProvider): Promise<boolean>;
   secretSet(provider: SecretProvider, value: string): Promise<void>;
   secretDelete(provider: SecretProvider): Promise<void>;
-  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }>;
+  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }>;
   pickVaultDir(): Promise<string | null>;
   revealPath(path: string): Promise<void>;
   logsReveal(): Promise<void>;

@@ -1,4 +1,4 @@
-import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
@@ -342,12 +342,11 @@ export class MockBackend implements Backend {
   async secretStatus(p: SecretProvider): Promise<boolean> { return this.#secrets.has(p); }
   async secretSet(p: SecretProvider, value: string): Promise<void> { if (value.trim()) this.#secrets.add(p); }
   async secretDelete(p: SecretProvider): Promise<void> { this.#secrets.delete(p); }
-  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }> {
-    if (p === 'openrouter') {
-      try { await this.llmKeyTest(); return { ok: true, balance: '$4.20' }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
-    }
-    await delay(500);
-    return this.#secrets.has(p) ? { ok: true } : { ok: false };
+  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }> {
+    try {
+      const check = await this.llmKeyTest(p);
+      return { ok: true, check, ...(p === 'openrouter' ? { balance: '$4.20' } : {}) };
+    } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
   }
   async pickVaultDir(): Promise<string | null> { return this.#os === 'windows' ? 'D:\\Notes\\Lowk' : '~/Obsidian/Lowk'; }
   async revealPath(_path: string): Promise<void> { await delay(); }
@@ -801,10 +800,12 @@ export class MockBackend implements Backend {
     if (mode === 'one') return [o];
     return [o, { kind: 'lmstudio', base_url: 'http://127.0.0.1:1234/v1', models: [{ name: 'llama-3.2-3b', vision: false }] }];
   }
-  async llmKeyTest(): Promise<void> {
+  async llmKeyTest(providerId: string): Promise<KeyCheck> {
     await delay(400);
-    if (!this.#secrets.has('openrouter')) throw appErr('api_key_missing');
+    if (!this.#secrets.has(providerId as SecretProvider)) throw appErr('api_key_missing');
+    if (providerId === 'stt-cloud') return 'saved';
     if (qp('key') === 'bad') throw appErr('llm_provider');
+    return 'works';
   }
 
   async llmModels(): Promise<string[]> { return ['deepseek-flash', 'deepseek-v4-pro']; }
