@@ -3,6 +3,7 @@ import type { Lang } from '../lib/i18n';
 import { ot } from './i18n';
 import { keyLabels, type KeyLabels } from './keys';
 import { answerBlocks, blockSentences } from './blocks';
+import { splitBold } from './cite';
 import { readOn, words, type Reading } from './reading';
 import { GRID_COLS, GRID_ROWS, PRESETS, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
 
@@ -363,15 +364,4 @@ export function formatElapsed(ms: number): string {
   return `${p(h)}:${p(m)}:${p(s % 60)}`;
 }
 
-export function splitBold(s: string): { text: string; bold: boolean }[] {
-  const out: { text: string; bold: boolean }[] = [];
-  const re = /\*\*(.+?)\*\*/gs;
-  let last = 0;
-  for (const m of s.matchAll(re)) {
-    if (m.index > last) out.push({ text: s.slice(last, m.index), bold: false });
-    out.push({ text: m[1]!, bold: true });
-    last = m.index + m[0].length;
-  }
-  if (last < s.length) out.push({ text: s.slice(last), bold: false });
-  return out;
-}
+export { splitBold };
