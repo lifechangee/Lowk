@@ -124,3 +124,41 @@ test('a failed hotkey start is announced by a window that opened after it', asyn
   await page.locator('.toast').getByRole('button', { name: 'Choose a source' }).click();
   await expect(page.locator('.np')).toBeVisible();
 });
+
+test('a number or name field shows what is in force, not what was typed', async ({ page }) => {
+  await open(page, '#/settings/knowledge');
+  const budget = page.locator('.content input[type=number]').nth(1);
+  for (const typed of ['1', '2']) {
+    await budget.fill(typed);
+    await budget.press('Tab');
+    await expect(budget).toHaveValue('500');
+  }
+  await open(page, '#/settings/providers');
+  const model = page.getByRole('combobox', { name: 'Model', exact: true }).or(page.locator('.content input.in').first()).first();
+  const name = await model.inputValue();
+  await model.fill(`  ${name}  `);
+  await model.press('Tab');
+  await expect(model).toHaveValue(name);
+  const local = page.getByLabel('Local model name', { exact: true });
+  await local.fill('  qwen3  ');
+  await local.press('Tab');
+  await local.fill(' qwen3 ');
+  await local.press('Tab');
+  await expect(local).toHaveValue('qwen3');
+});
+
+test('a folder setting that was not saved is put back', async ({ page }) => {
+  await open(page, '#/folder/01JC8Z3K6Q9X2M4N7R5T0V0001');
+  await patchApi(page, "api.folderUpdate = () => Promise.reject(new CommandError({ code: 'io', params: {} }));");
+  const box = page.getByTestId('folder-local-only').locator('input');
+  const was = await box.isChecked();
+  await box.click();
+  await expect(page.locator('.toast')).toBeVisible();
+  await expect(box).toBeChecked({ checked: was });
+  for (const id of ['folder-mic', 'folder-retx']) {
+    const select = page.getByTestId(id).locator('select');
+    const value = await select.inputValue();
+    await select.selectOption({ index: 1 });
+    await expect(select).toHaveValue(value);
+  }
+});
