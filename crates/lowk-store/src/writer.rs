@@ -592,6 +592,15 @@ pub struct Recoverable {
 
 type JournalRead = (Line, Vec<CallEntry>, Option<String>, Option<u32>);
 
+impl VaultInner {
+    pub(crate) fn forget_finished_journal(&self, id: &Ulid) {
+        let journal = self.live_dir().join(format!("{id}.jsonl"));
+        if matches!(read_journal(&journal), Some((_, _, Some(_), _))) {
+            let _ = fs::remove_file(journal);
+        }
+    }
+}
+
 fn read_journal(path: &std::path::Path) -> Option<JournalRead> {
     let f = File::open(path).ok()?;
     let mut begin = None;
@@ -1083,5 +1092,26 @@ mod tests {
         fs::rename(&root, d.path().join("unplugged")).unwrap();
         assert!(w.finish().is_err());
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn deleting_forever_removes_the_owed_journal_of_that_call_only() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let journal = |id: Ulid| d.path().join(format!(".lowk/state/live/{id}.jsonl"));
+        let gone = renamed_during_a_call(&v);
+        let kept = renamed_during_a_call(&v);
+        let unfinished = renamed_during_a_call(&v);
+        let (gone_id, kept_id, unfinished_id) = (gone.id(), kept.id(), unfinished.id());
+        finish_while_an_export_runs(&v, gone);
+        finish_while_an_export_runs(&v, kept);
+        drop(unfinished);
+        for id in [gone_id, unfinished_id] {
+            v.delete(&id).unwrap();
+            v.delete_forever(&id).unwrap();
+        }
+        assert!(!journal(gone_id).exists());
+        assert!(journal(kept_id).exists());
+        assert!(journal(unfinished_id).exists());
     }
 }

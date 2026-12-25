@@ -1268,6 +1268,7 @@ impl VaultInner {
             for d in ["audio", "revisions"] {
                 let _ = fs::remove_dir_all(svc.join(d).join(id.to_string()));
             }
+            self.forget_finished_journal(&id);
         }
         Ok(())
     }
