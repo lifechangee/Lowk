@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
+use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
 const POLL: Duration = Duration::from_millis(20);
@@ -258,7 +259,13 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mu
                     return false;
                 }
             }
-            Ok(Message::Close(_)) => return false,
+            Ok(Message::Close(frame)) => {
+                *failure = frame.filter(|f| f.code != CloseCode::Normal).map(|f| Failure {
+                    message: format!("closed {} {}", f.code, f.reason),
+                    fatal: f.code == CloseCode::Policy,
+                });
+                return false;
+            }
             Ok(_) => {}
             Err(e) if is_timeout(&e) => return true,
             Err(e) => {

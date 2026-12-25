@@ -4,6 +4,8 @@ use std::net::TcpListener;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::channel;
 use std::sync::Mutex;
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::CloseFrame;
 
 type Peer = WebSocket<TcpStream>;
 
@@ -413,4 +415,27 @@ fn stop_does_not_send_a_long_backlog_to_a_slow_peer_to_the_end() {
     }
     assert!(rig.stop(ms(4_000)), "stop waits for the whole backlog");
     assert!(rig.stats.dropped_frames.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn a_close_reason_is_reported_and_a_policy_refusal_is_fatal() {
+    for (code, recoverable) in [(CloseCode::Policy, false), (CloseCode::Error, true)] {
+        let (url, connections) = mock(move |_, mut ws| {
+            let _ = ws.read();
+            let _ = ws.close(Some(CloseFrame {
+                code,
+                reason: "DATA-0000".into(),
+            }));
+            while ws.read().is_ok() {}
+        });
+        let mut rig = start(link(Vendor::Deepgram, url));
+        rig.audio(0, 1600);
+        wait_until("the error", || !rig.sink.recoverable().is_empty());
+        std::thread::sleep(ms(300));
+        assert_eq!(rig.sink.recoverable(), vec![recoverable], "{code}");
+        let message = rig.sink.errors.lock().unwrap()[0].message.clone();
+        assert!(message.contains("DATA-0000"), "{message}");
+        assert_eq!(connections.load(Ordering::SeqCst) == 1, !recoverable, "{code}");
+        assert!(rig.stop(ms(3000)));
+    }
 }
