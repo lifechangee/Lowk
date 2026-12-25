@@ -197,7 +197,6 @@ fn transcript_of(msgs: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::client::FakeLlm;
-    use crate::ledger::Block;
 
     struct Failing;
     impl ChatClient for Failing {
