@@ -1,4 +1,5 @@
-use super::route::{is_local_url, resolve, resolve_vision, Purpose};
+use super::route::{resolve, resolve_vision, Purpose};
+use lowk_llm::is_local_url;
 use lowk_store::FileSettingsStore;
 use lowk_types::{SettingsStore, DEFAULT_DEEPSEEK_URL};
 

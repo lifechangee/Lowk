@@ -219,6 +219,7 @@ fn events_roundtrip_and_names() {
             mic_mode: MicMode::On,
             mic_auto_unsupported: false,
             mic_issue: None,
+            system_issue: None,
             audio_lost: false,
             auto_stop: None,
         }),
@@ -688,4 +689,21 @@ fn a_saved_placeholder_source_does_not_beat_a_real_default() {
         ..AudioSettings::default()
     };
     assert_eq!(a.start_source(None), Target::App("us.zoom.xos".into()));
+}
+
+#[test]
+fn built_in_templates_the_app_puts_back_cannot_be_deleted() {
+    for id in [
+        "brief",
+        "complement",
+        "summary",
+        "say",
+        "recap",
+        "explain",
+        TEMPLATE_LIVE_CODE,
+    ] {
+        let mut s = Settings::default();
+        s.templates.retain(|t| t.id != id);
+        assert!(s.validate_templates().is_err(), "{id} was deleted");
+    }
 }

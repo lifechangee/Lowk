@@ -835,3 +835,63 @@ fn a_lost_engine_or_source_does_not_widen_what_is_heard_or_sent() {
         assert_eq!(got.audio.start_source(None), source, "{text}");
     }
 }
+
+#[test]
+fn a_direct_deepseek_settings_file_of_0_1_2_gets_a_deepseek_model_and_keeps_the_openrouter_one() {
+    let dir = tempfile::tempdir().unwrap();
+    FileSettingsStore::open(dir.path()).unwrap();
+    let path = dir.path().join("settings.toml");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let old = written
+        .replace("provider = \"openrouter\"", "provider = \"deepseek\"")
+        .replace("[llm.saved_models]\n", "");
+    std::fs::write(&path, old).unwrap();
+
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(store.get().llm.model, "deepseek-flash");
+    let back = store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "openrouter" } }),
+        ))
+        .unwrap();
+    assert_eq!(back.llm.model, DEFAULT_LLM_MODEL);
+    drop(store);
+    let again = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(again.get().llm, back.llm);
+}
+
+#[test]
+fn reloading_a_direct_deepseek_file_replaces_a_name_deepseek_would_reject() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "deepseek" } }),
+        ))
+        .unwrap();
+    let written = std::fs::read_to_string(store.path()).unwrap();
+    let edited = written.replacen("model = \"deepseek-flash\"", "model = \"llama3:8b\"", 1);
+    assert_ne!(edited, written);
+    std::fs::write(store.path(), edited).unwrap();
+
+    assert_eq!(store.reload().unwrap().llm.model, "deepseek-flash");
+    let kept = std::fs::read_to_string(store.path()).unwrap();
+    assert!(!kept.contains("llama3:8b"), "the file is rewritten too");
+}
+
+#[test]
+fn a_user_with_an_own_live_coding_style_can_still_save_styles() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        let mut old = s.get();
+        old.templates.retain(|t| t.id != "livecode");
+        old.templates.push(mine("own", "Лайвкодинг", "Live coding"));
+        fs::write(s.path(), toml::to_string(&old).unwrap()).unwrap();
+    }
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let mut t = TemplateSet::from_settings(&s.get());
+    t.upsert(mine("new", "Новый", "New")).unwrap();
+    s.set_templates(&t).unwrap();
+    assert!(s.get().templates.iter().any(|t| t.id == "livecode"));
+}

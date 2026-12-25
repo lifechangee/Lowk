@@ -108,6 +108,7 @@
     "allow-trash-delete-forever",
     "allow-settings-get",
     "allow-settings-patch",
+    "allow-template-defaults",
     "allow-source-list",
     "allow-source-list-installed",
     "allow-stealth-selftest",

@@ -9,6 +9,7 @@ pub trait VectorIndex: Send + Sync {
     }
     fn upsert(&mut self, id: i64, file: i64, blob: &[u8]);
     fn remove(&mut self, id: i64);
+    fn contains(&self, id: i64) -> bool;
     fn clear(&mut self);
     fn search(&self, query: &[f32], k: usize, allow: Option<&HashSet<i64>>) -> Vec<(i64, f32)>;
 }
@@ -138,6 +139,9 @@ impl VectorIndex for FlatI8 {
         self.files.pop();
         self.scales.pop();
         self.data.truncate(last * self.dim);
+    }
+    fn contains(&self, id: i64) -> bool {
+        self.slot.contains_key(&id)
     }
     fn clear(&mut self) {
         *self = Self::new(self.dim);

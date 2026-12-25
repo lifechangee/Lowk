@@ -30,6 +30,16 @@ fn words(text: &str) -> impl Iterator<Item = char> + '_ {
         .flat_map(char::to_lowercase)
 }
 
+pub fn latest_question<'a>(
+    lines: impl DoubleEndedIterator<Item = &'a TranscriptLine> + Clone,
+) -> Option<&'a TranscriptLine> {
+    lines
+        .clone()
+        .rev()
+        .find(|l| l.stream == Stream::System)
+        .or_else(|| lines.last())
+}
+
 #[derive(Default)]
 pub struct TranscriptBuf {
     entries: Vec<Entry>,
@@ -67,6 +77,7 @@ impl TranscriptBuf {
                 offset_s: (clock.offset_ns(ev.t_start_ns) / 1_000_000_000) as u32,
                 text: ev.text.clone(),
                 is_final,
+                correction: false,
             },
             rev: ev.rev,
             t_start_ns: ev.t_start_ns,
@@ -91,9 +102,24 @@ impl TranscriptBuf {
         self.entries
             .iter()
             .filter(|e| e.line.seq >= from_seq || e.changed_since_sent())
-            .map(|e| e.line.clone())
+            .map(|e| TranscriptLine {
+                correction: e.changed_since_sent(),
+                ..e.line.clone()
+            })
             .filter(|l| !l.text.trim().is_empty())
             .collect()
+    }
+
+    pub fn question(&self, new_from: u64, fixed: &[u64]) -> Option<&TranscriptLine> {
+        let spoken = self.entries.iter().filter(|e| !e.line.text.trim().is_empty());
+        let new = spoken.clone().filter(|e| e.line.seq >= new_from).map(|e| &e.line);
+        latest_question(new).or_else(|| {
+            latest_question(
+                spoken
+                    .filter(|e| e.changed_since_sent() || fixed.contains(&e.line.seq))
+                    .map(|e| &e.line),
+            )
+        })
     }
 
     pub fn mark_sent(&mut self, lines: &[TranscriptLine]) {

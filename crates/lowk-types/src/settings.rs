@@ -14,6 +14,8 @@ pub const DEFAULT_VISION_MODEL: &str = "anthropic/claude-haiku-5.5";
 pub const DEFAULT_OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 pub const DEFAULT_DEEPSEEK_URL: &str = "https://api.deepseek.com/v1";
 pub const DEFAULT_LLM_MODEL_PINNED: &str = "deepseek/deepseek-v4.1-flash-1017";
+pub const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-flash";
+const RETIRED_DEEPSEEK_MODELS: &[&str] = &["deepseek-chat", "deepseek-reasoner"];
 pub const DEFAULT_EMBEDDER_ID: &str = "embeddinggemma-2-q8_0";
 pub const TEMPLATE_BRIEF: &str = "brief";
 pub const TEMPLATE_COMPLEMENT: &str = "complement";
@@ -21,6 +23,10 @@ pub const TEMPLATE_SUMMARY: &str = "summary";
 pub const TEMPLATE_SAY: &str = "say";
 pub const TEMPLATE_RECAP: &str = "recap";
 pub const TEMPLATE_LIVE_CODE: &str = "livecode";
+
+pub fn joins_conversation(template_id: &str) -> bool {
+    template_id != TEMPLATE_RECAP
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -83,10 +89,12 @@ impl Settings {
                 }
             }
         }
-        for builtin in default_templates() {
+        for mut builtin in default_templates() {
             if [TEMPLATE_SAY, TEMPLATE_RECAP, "explain", TEMPLATE_LIVE_CODE].contains(&builtin.id.as_str())
                 && !self.templates.iter().any(|t| t.id == builtin.id)
             {
+                builtin.names.ru = self.free_name(builtin.names.ru, |n| &n.ru);
+                builtin.names.en = self.free_name(builtin.names.en, |n| &n.en);
                 if builtin.id == TEMPLATE_LIVE_CODE {
                     let after = self.templates.iter().position(|t| t.id == TEMPLATE_BRIEF);
                     self.templates.insert(after.map_or(0, |i| i + 1), builtin);
@@ -97,6 +105,21 @@ impl Settings {
             }
         }
         changed
+    }
+
+    fn free_name(&self, wanted: String, of: fn(&LocalizedName) -> &String) -> String {
+        let taken = |name: &str| {
+            self.templates.iter().any(|t| {
+                t.id != TEMPLATE_SUMMARY && of(&t.names).trim().to_lowercase() == name.to_lowercase()
+            })
+        };
+        let mut name = wanted.clone();
+        let mut n = 1;
+        while taken(&name) {
+            n += 1;
+            name = format!("{wanted} {n}");
+        }
+        name
     }
 
     pub fn validate_templates(&self) -> crate::Result<()> {
@@ -130,6 +153,7 @@ impl Settings {
             TEMPLATE_SAY,
             TEMPLATE_RECAP,
             "explain",
+            TEMPLATE_LIVE_CODE,
         ] {
             if !ids.contains(id) {
                 return Err(bad(format!("built-in template {id:?} cannot be deleted")));
@@ -186,8 +210,39 @@ impl Settings {
         true
     }
 
+    pub fn migrate_deepseek_models(&mut self) -> bool {
+        let llm = &mut self.llm;
+        let foreign = |m: &str| m.contains('/');
+        let unusable =
+            |m: &str| !m.starts_with("deepseek-") || m.contains(':') || RETIRED_DEEPSEEK_MODELS.contains(&m);
+        if llm.provider != LlmProvider::Deepseek || !(unusable(&llm.model) || unusable(&llm.summary_model)) {
+            return false;
+        }
+        if foreign(&llm.model) || foreign(&llm.summary_model) {
+            let mut kept = ModelNames::openrouter();
+            if foreign(&llm.model) {
+                kept.model = llm.model.clone();
+            }
+            if foreign(&llm.summary_model) {
+                kept.summary_model = llm.summary_model.clone();
+            }
+            llm.saved_models.insert(LlmProvider::Openrouter, kept);
+        }
+        for m in [&mut llm.model, &mut llm.summary_model] {
+            if unusable(m) {
+                *m = DEFAULT_DEEPSEEK_MODEL.into();
+            }
+        }
+        true
+    }
+
     pub fn apply_patch(&self, patch: &SettingsPatch) -> crate::Result<Settings> {
-        let mut v = serde_json::to_value(self).map_err(|e| {
+        let mut base = self.clone();
+        let provider = patch.0.pointer("/llm/provider");
+        if let Some(to) = provider.and_then(|p| LlmProvider::deserialize(p).ok()) {
+            base.llm.switch_provider(to);
+        }
+        let mut v = serde_json::to_value(base).map_err(|e| {
             crate::AppError::new(crate::ErrorCode::SettingsInvalid).with_detail(e.to_string())
         })?;
         merge(&mut v, &patch.0);
@@ -353,7 +408,7 @@ pub struct SttBenchmark {
     pub app_version: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmProvider {
     Openrouter,
@@ -382,8 +437,58 @@ pub struct LlmSettings {
     pub local_vision_model: String,
     pub ask_context_tokens: u32,
     pub presend: bool,
+    pub saved_models: BTreeMap<LlmProvider, ModelNames>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ModelNames {
+    pub model: String,
+    pub summary_model: String,
+}
+
+impl ModelNames {
+    fn both(name: &str) -> Self {
+        Self {
+            model: name.into(),
+            summary_model: name.into(),
+        }
+    }
+
+    fn deepseek() -> Self {
+        Self::both(DEFAULT_DEEPSEEK_MODEL)
+    }
+
+    fn openrouter() -> Self {
+        Self {
+            model: DEFAULT_LLM_MODEL.into(),
+            summary_model: DEFAULT_LLM_MODEL_PINNED.into(),
+        }
+    }
+}
+
 impl LlmSettings {
+    fn switch_provider(&mut self, to: LlmProvider) {
+        let from = self.provider;
+        if from == to {
+            return;
+        }
+        let leaving = ModelNames {
+            model: std::mem::take(&mut self.model),
+            summary_model: std::mem::take(&mut self.summary_model),
+        };
+        let arriving = self.saved_models.get(&to).cloned().unwrap_or_else(|| match to {
+            LlmProvider::Openrouter => ModelNames::openrouter(),
+            LlmProvider::Deepseek => ModelNames::deepseek(),
+            LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer | LlmProvider::Custom => {
+                ModelNames::both("")
+            }
+        });
+        self.saved_models.insert(from, leaving);
+        self.model = arriving.model;
+        self.summary_model = arriving.summary_model;
+        self.provider = to;
+    }
+
     pub fn pin_for(&self, model: &str) -> Option<String> {
         self.pinned_provider
             .clone()
@@ -409,6 +514,7 @@ impl Default for LlmSettings {
             local_vision_model: String::new(),
             ask_context_tokens: 0,
             presend: true,
+            saved_models: BTreeMap::new(),
         }
     }
 }
@@ -787,6 +893,87 @@ mod tests {
     }
 
     #[test]
+    fn each_provider_keeps_its_own_model_names() {
+        let to = |s: &Settings, llm: serde_json::Value| {
+            s.apply_patch(&SettingsPatch(serde_json::json!({ "llm": llm })))
+                .unwrap()
+        };
+        let mut start = Settings::defaults_for(Os::Macos);
+        start.llm.model = "vendor/mine".into();
+        start.llm.summary_model = "vendor/mine-long".into();
+
+        let direct = to(&start, serde_json::json!({ "provider": "deepseek" }));
+        assert_eq!(direct.llm.model, "deepseek-flash");
+        assert_eq!(direct.llm.summary_model, "deepseek-flash");
+
+        let typed = to(&direct, serde_json::json!({ "model": "deepseek-v4-pro" }));
+        let back = to(&typed, serde_json::json!({ "provider": "openrouter" }));
+        assert_eq!(back.llm.model, "vendor/mine");
+        assert_eq!(back.llm.summary_model, "vendor/mine-long");
+
+        let again = to(&back, serde_json::json!({ "provider": "deepseek" }));
+        assert_eq!(again.llm.model, "deepseek-v4-pro");
+
+        let own = to(&start, serde_json::json!({ "provider": "custom" }));
+        let own = to(&own, serde_json::json!({ "model": "house-model" }));
+        let back = to(&own, serde_json::json!({ "provider": "openrouter" }));
+        assert_eq!(back.llm.model, "vendor/mine");
+    }
+
+    #[test]
+    fn a_first_visit_never_carries_the_left_providers_names_over() {
+        let to = |s: &Settings, provider: &str| {
+            let patch = serde_json::json!({ "llm": { "provider": provider } });
+            s.apply_patch(&SettingsPatch(patch)).unwrap().llm
+        };
+        let names = |l: LlmSettings| (l.model, l.summary_model);
+        let both = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let mut start = Settings::defaults_for(Os::Macos);
+        start.llm.model = "vendor/mine".into();
+        start.llm.summary_model = "vendor/mine-long".into();
+
+        assert_eq!(names(to(&start, "custom")), both("", ""));
+        for local in ["ollama", "lmstudio", "llama_server"] {
+            assert_eq!(names(to(&start, local)), both("", ""));
+        }
+        start.llm.local_model = "qwen3".into();
+        assert_eq!(names(to(&start, "ollama")), both("", ""));
+
+        start.llm.provider = LlmProvider::Ollama;
+        start.llm.model = "llama3:8b".into();
+        assert_eq!(
+            names(to(&start, "openrouter")),
+            both(DEFAULT_LLM_MODEL, DEFAULT_LLM_MODEL_PINNED)
+        );
+    }
+
+    #[test]
+    fn a_direct_deepseek_setup_keeps_only_names_deepseek_answers_to() {
+        let after = |name: &str| {
+            let mut s = Settings::defaults_for(Os::Macos);
+            s.llm.provider = LlmProvider::Deepseek;
+            s.llm.model = name.into();
+            s.llm.summary_model = name.into();
+            s.migrate_deepseek_models();
+            s.llm.model
+        };
+        for foreign in [
+            "llama3:8b",
+            "deepseek-r1:8b",
+            "qwen3",
+            "gpt-oss",
+            "vendor/model",
+            "deepseek-chat",
+            "",
+        ] {
+            assert_eq!(after(foreign), DEFAULT_DEEPSEEK_MODEL, "{foreign}");
+        }
+        for own in ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"] {
+            assert_eq!(after(own), own);
+        }
+    }
+
+    #[test]
     fn overlay_size_is_optional_and_round_trips() {
         let old: OverlaySettings = serde_json::from_str(r#"{"opacity": 50, "font_px": 14}"#).unwrap();
         assert_eq!(old.size, None);
@@ -846,5 +1033,38 @@ mod tests {
         assert!(settings.templates.iter().any(|t| t.id == TEMPLATE_SAY));
         assert!(settings.templates.iter().any(|t| t.id == TEMPLATE_RECAP));
         settings.validate_templates().unwrap();
+    }
+
+    #[test]
+    fn a_users_style_with_a_builtin_name_does_not_block_later_edits() {
+        let mut settings = Settings::defaults_for(Os::Macos);
+        settings.templates.retain(|t| t.id != TEMPLATE_LIVE_CODE);
+        for (id, ru, en) in [
+            ("mine", "лайвкодинг", "My style"),
+            ("other", "Мой", "Live coding 2"),
+        ] {
+            settings.templates.push(Template {
+                id: id.into(),
+                names: LocalizedName {
+                    ru: ru.into(),
+                    en: en.into(),
+                },
+                instruction: "Keep".into(),
+                needs_my_answer: false,
+                vision: false,
+                reasoning: None,
+            });
+        }
+        assert!(settings.migrate_templates());
+        settings.validate_templates().unwrap();
+        let added = settings
+            .templates
+            .iter()
+            .find(|t| t.id == TEMPLATE_LIVE_CODE)
+            .unwrap();
+        assert_eq!(
+            (added.names.ru.as_str(), added.names.en.as_str()),
+            ("Лайвкодинг 2", "Live coding")
+        );
     }
 }

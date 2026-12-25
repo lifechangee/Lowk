@@ -63,6 +63,7 @@ export const overlay = {
   'overlay.mic.live': 'Microphone on',
   'overlay.state.paused': 'Paused',
   'overlay.hint.degraded': '{key} does not work: “Input Monitoring” access is needed',
+  'overlay.followOff': 'Steps are not marked: your typing cannot be seen. Check permissions',
   'overlay.more.all': 'Full answer',
   'overlay.more.code': 'Full code',
   'overlay.more.less': 'Collapse',

@@ -8,6 +8,7 @@
   import { library, session } from '../state.svelte';
 
   const folder = $derived(session.folder && session.folder !== 'sys:unsorted' ? (library.folder(session.folder)?.title ?? '') : tm('m.noFolder'));
+  const saving = $derived(session.phase === 'stopping');
   let box: HTMLElement | undefined = $state();
   $effect(() => {
     session.lines.length;
@@ -22,7 +23,7 @@
   </div>
   <div class="doc" bind:this={box}>
     <div class="cin">
-      <div class="livebar"><RecDot pulse /><span class="t">{clock(session.elapsed)}</span><span class="m">{session.sttLoading ? tm('main.sttLoading') : tm('main.liveNotice')}</span><span class="ctl"><button class="mic auto" class:on={session.micMode === 'auto'} type="button" data-testid="mic-auto" aria-pressed={session.micMode === 'auto'} title={tm('m.micAutoTitle')} aria-label={tm('m.micAutoTitle')} onclick={() => void session.setMicMode(session.micMode === 'auto' ? (session.micOn ? 'on' : 'off') : 'auto').catch(() => undefined)}><span>{tm('m.micAuto')}</span></button><button class="mic" class:off={!session.micOn} type="button" data-testid="mic-toggle" aria-pressed={session.micOn} title={session.micOn ? tm('m.micOff') : tm('m.micOn')} aria-label={session.micOn ? tm('m.micOff') : tm('m.micOn')} onclick={() => void session.setMic(!session.micOn).catch(() => undefined)}><Icon name={session.micOn ? 'mic' : 'mic-off'} size={16} /><span>{tm('m.micLabel')}</span></button><Button variant="stop" icon="stop" onclick={() => session.stop()}>{tm('main.stopRecording')}</Button></span></div>
+      <div class="livebar"><RecDot pulse={!saving} /><span class="t">{clock(session.elapsed)}</span><span class="m">{saving ? '' : session.sttLoading ? tm('main.sttLoading') : tm('main.liveNotice')}</span><span class="ctl"><button class="mic auto" class:on={session.micMode === 'auto'} type="button" data-testid="mic-auto" disabled={saving} aria-pressed={session.micMode === 'auto'} title={tm('m.micAutoTitle')} aria-label={tm('m.micAutoTitle')} onclick={() => void session.setMicMode(session.micMode === 'auto' ? (session.micOn ? 'on' : 'off') : 'auto').catch(() => undefined)}><span>{tm('m.micAuto')}</span></button><button class="mic" class:off={!session.micOn} type="button" data-testid="mic-toggle" disabled={saving} aria-pressed={session.micOn} title={session.micOn ? tm('m.micOff') : tm('m.micOn')} aria-label={session.micOn ? tm('m.micOff') : tm('m.micOn')} onclick={() => void session.setMic(!session.micOn).catch(() => undefined)}><Icon name={session.micOn ? 'mic' : 'mic-off'} size={16} /><span>{tm('m.micLabel')}</span></button><Button variant="stop" icon="stop" disabled={saving} onclick={() => session.stop()}>{tm(saving ? 'docs.instr.saving' : 'main.stopRecording')}</Button></span></div>
       {#if session.micMode === 'auto'}<div class="autohint lbl" data-testid="mic-auto-hint">{session.micAutoUnsupported ? tm('m.micAutoUnsupported') : tm(session.micOn ? 'm.micAutoHeld' : 'm.micAutoIdle')} {tm('m.micAutoLimit')}</div>{/if}
       {#each session.lines as l, i (i)}
         <div class="ln" class:sys={l.speaker === 'system'}><span class="ts">{clock(l.at_s)}</span><span class={l.speaker === 'me' ? 'sp-me' : 'sp-sys'}>{l.speaker === 'me' ? tm('main.speakerMe') : tm('main.speakerSystem')}</span><span class="tx">{l.text}</span></div>
@@ -46,6 +47,7 @@
   .autohint { color: var(--tx2); font-size: 12px; line-height: 18px; margin: calc(-1 * var(--s2)) 0 var(--s4); }
   .mic.auto.on { border-color: var(--ac); color: var(--ac); }
   .mic:hover { background: var(--hv); }
+  .mic:disabled { cursor: default; opacity: 0.5; }
   .mic[data-testid='mic-toggle'] { width: 128px; }
   .mic.off { color: var(--rec); border-color: rgba(255, 77, 79, 0.45); }
   .mic:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }

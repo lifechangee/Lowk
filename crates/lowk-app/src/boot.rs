@@ -45,6 +45,7 @@ impl EventSink for PhaseWatcher {
                 }
             }
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
+            let started = prev == SessionPhase::Idle && s.phase != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
                 if s.phase == SessionPhase::Stopping {
@@ -52,6 +53,9 @@ impl EventSink for PhaseWatcher {
                         waited_ms = queued.elapsed().as_millis() as u64,
                         "call stop: UI driver picked up Stopping"
                     );
+                }
+                if started {
+                    visibility::call_started(&st2);
                 }
                 visibility::apply(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
@@ -65,6 +69,20 @@ impl EventSink for PhaseWatcher {
                     visibility::session_ended(&st2);
                 }
             });
+        }
+    }
+}
+
+struct StealthWatcher(Weak<AppState>, Arc<UiEmitter>);
+impl EventSink for StealthWatcher {
+    fn emit(&self, ev: AppEvent) {
+        let changes_screen = matches!(
+            ev,
+            AppEvent::Overlay(OverlayEvent::Mode(_)) | AppEvent::Stealth(_)
+        );
+        self.1.emit(ev);
+        if let Some(st) = self.0.upgrade().filter(|_| changes_screen) {
+            visibility::sync_follow(&st);
         }
     }
 }
@@ -200,7 +218,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         Box::new(move |t| tone_emitter.emit(AppEvent::Overlay(OverlayEvent::Tone(t)))),
     ) {
         Ok(stealth) => {
-            stealth.set_event_sink(emitter.clone());
+            stealth.set_event_sink(Arc::new(StealthWatcher(Arc::downgrade(&state), emitter.clone())));
             stealth.set_tone_mode(s.overlay.effective_tone_mode());
             if let Some(g) = capture::screen_grab() {
                 stealth.overlay.set_selftest_capture(g);
@@ -281,20 +299,11 @@ pub fn apply_binds(st: &AppState) {
     input.set_hold_delay(std::time::Duration::from_millis(
         settings.hold_delay_ms.min(3000) as u64
     ));
-    let r = input.set_binds(&binds);
-    if st.binds_released.load(std::sync::atomic::Ordering::SeqCst) {
-        let kept: Vec<_> = binds
-            .iter()
-            .filter(|b| visibility::works_while_hidden(b.action))
-            .cloned()
-            .collect();
-        if let Err(e) = input.set_binds(&kept) {
-            tracing::error!(%e, "hotkeys were not released while the overlay is hidden");
-        }
-        tracing::info!(kept = kept.len(), "overlay hidden: other hotkeys released");
-    }
+    let released = visibility::released(st);
+    let r = input.set_live_binds(&binds, |a| released.is_none_or(|r| r.keeps(a)));
     drop(input);
     match r {
+        Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
                 match &e.status {
@@ -314,7 +323,6 @@ pub fn apply_binds(st: &AppState) {
             st.emitter
                 .broadcast("binds://report", serde_json::to_value(&rep).unwrap_or_default());
             *st.binds_report.lock() = rep;
-            *st.applied_binds.lock() = binds;
         }
         Err(e) => tracing::error!(%e, "binds not applied"),
     }
@@ -362,13 +370,21 @@ fn spawn_settings_watcher(st: Shared) {
 }
 
 fn llm_migration(l: &LlmSettings) -> Option<serde_json::Value> {
-    let superseded = |m: &str| SUPERSEDED_LLM_MODELS.contains(&m);
+    let local_program = matches!(
+        l.provider,
+        LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer
+    );
     let mut patch = serde_json::Map::new();
-    if superseded(&l.model) {
-        patch.insert("model".into(), DEFAULT_LLM_MODEL.into());
-    }
-    if superseded(&l.summary_model) {
-        patch.insert("summary_model".into(), DEFAULT_LLM_MODEL_PINNED.into());
+    for (key, name, current) in [
+        ("model", &l.model, DEFAULT_LLM_MODEL),
+        ("summary_model", &l.summary_model, DEFAULT_LLM_MODEL_PINNED),
+    ] {
+        let superseded = SUPERSEDED_LLM_MODELS.contains(&name.as_str());
+        if local_program && (superseded || name == current) {
+            patch.insert(key.into(), "".into());
+        } else if superseded {
+            patch.insert(key.into(), current.into());
+        }
     }
     if l.pinned_provider.is_some() {
         if !patch.is_empty() {
@@ -437,7 +453,7 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             ));
         }
     }
-    if new.binds != *st.applied_binds.lock() || old.hold_delay_ms != new.hold_delay_ms {
+    if old.binds != new.binds || old.hold_delay_ms != new.hold_delay_ms {
         apply_binds(st);
     }
     crate::indicator::refresh(st);
@@ -496,6 +512,37 @@ mod migration_tests {
         assert_eq!(l.pinned_model.as_deref(), Some(DEFAULT_LLM_MODEL));
         assert_eq!(l.pin_for(DEFAULT_LLM_MODEL).as_deref(), Some("Host"));
         assert_eq!(l.pin_for("some/other-model"), None);
+    }
+
+    #[test]
+    fn a_shipped_cloud_name_saved_for_a_local_program_in_0_1_2_is_cleared() {
+        use crate::m2::route::{resolve, Purpose};
+        for (provider, local_model, name, sent) in [
+            ("ollama", "qwen3", DEFAULT_LLM_MODEL, "qwen3"),
+            ("lmstudio", "qwen3", LEGACY_LLM_MODEL, "qwen3"),
+            ("llama_server", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "qwen3", "llama3:8b", "llama3:8b"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!(
+                "schema_version = 3\n\n[llm]\nprovider = \"{provider}\"\n\
+                 base_url = \"https://openrouter.ai/api/v1\"\nmodel = \"{name}\"\n\
+                 summary_model = \"{name}\"\nlocal_base_url = \"\"\nlocal_model = \"{local_model}\"\n"
+            );
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+            migrate_settings(&store);
+            let llm = store.get().llm;
+            for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                let route = resolve(&llm, false, None, &purpose).unwrap();
+                assert_eq!(route.cfg.model, sent, "{provider} {name}");
+                if sent.is_empty() && provider == "ollama" {
+                    let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                    assert_eq!(refused.code, ErrorCode::LlmModelMissing);
+                }
+            }
+        }
     }
 
     #[test]

@@ -742,6 +742,36 @@ fn a_missing_microphone_is_told_once_and_the_call_goes_on() {
 }
 
 #[test]
+fn a_system_sound_problem_reaches_the_session_state() {
+    use lowk_audio::AudioEvent::System;
+    let r = rig(|_| {});
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let _ = rx.try_iter().count();
+    for issue in [
+        Some(SystemIssue::Silent),
+        Some(SystemIssue::Silent),
+        None,
+        Some(SystemIssue::Failed),
+    ] {
+        assert!(r.audio.push_event(System(issue)));
+    }
+    let published: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Session(s) => Some(s.system_issue),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        published,
+        [Some(SystemIssue::Silent), None, Some(SystemIssue::Failed)]
+    );
+    r.session.stop().unwrap();
+    assert_eq!(r.session.state().system_issue, None);
+}
+
+#[test]
 fn a_lecture_starts_with_the_microphone_off() {
     let r = rig(|_| {});
     let start = |scenario| {
@@ -1020,7 +1050,7 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     r.session.ask(brief(Some("А ARR?"))).unwrap();
     wait_llm_end(&rx);
     let q2 = spy.queries.lock().unwrap()[1].clone();
-    assert!(!q2.include_folder_context);
+    assert!(q2.include_folder_context, "the folder is asked for every time");
     assert_eq!(q2.exclude.len(), 3);
     assert!(!hints.seen.lock().unwrap()[1].first_turn);
     r.session.stop().unwrap();
@@ -1467,6 +1497,26 @@ fn shot_rig(fail: bool) -> (Rig, Arc<FakeShots>, Arc<ImgHints>) {
         d.hints = h2;
     });
     (r, shots, hints)
+}
+
+#[test]
+fn a_recap_leaves_the_queued_screenshots_for_the_next_ask() {
+    let (r, shots, hints) = shot_rig(false);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .ask(AskRequest {
+            template_id: TEMPLATE_RECAP.into(),
+            typed_text: None,
+        })
+        .unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(shots.q.lock().unwrap().len(), 2, "the recap used them up");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    assert_eq!(hints.seen.lock().unwrap()[1].0, 2);
+    assert!(shots.q.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -1952,6 +2002,73 @@ fn recap_does_not_advance_normal_ask_cursor() {
 }
 
 #[test]
+fn the_first_ask_after_a_recap_still_brings_the_folder_context() {
+    let spy = Arc::new(SpyRetriever {
+        queries: Mutex::new(vec![]),
+    });
+    let retriever = spy.clone();
+    let r = rig(|d| {
+        d.hints = Arc::new(StubHints("Подсказка.".into()));
+        d.retriever = Arc::new(SpyHandle(retriever));
+    });
+    let rx = r.session.subscribe();
+    r.session.start(user_folder_opts()).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Расскажите о себе."));
+    r.session
+        .ask(AskRequest {
+            template_id: TEMPLATE_RECAP.into(),
+            typed_text: None,
+        })
+        .unwrap();
+    wait_llm_end(&rx);
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let queries = spy.queries.lock().unwrap();
+    assert!(queries.last().unwrap().include_folder_context);
+}
+
+#[test]
+fn a_recap_does_not_count_the_correction_as_sent() {
+    let hints = Arc::new(SeenHints {
+        seen: Mutex::new(vec![]),
+        refuse: None,
+        cloud: false,
+    });
+    let h = hints.clone();
+    let r = rig(|d| d.hints = h);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let recap = || AskRequest {
+        template_id: TEMPLATE_RECAP.into(),
+        typed_text: None,
+    };
+    let run = |req: AskRequest| {
+        r.session.ask(req).unwrap();
+        wait_llm_end(&rx);
+    };
+    let heard = ev(Stream::System, 1, 0, 2, "Что такое сиджем?");
+    r.session.inject_stt(heard.clone());
+    run(brief(None));
+    r.session.inject_stt(SttEvent {
+        rev: heard.rev + 1,
+        text: "Что такое CJM?".into(),
+        ..heard
+    });
+    run(recap());
+    run(brief(None));
+    r.session.stop().unwrap();
+    let seen = hints.seen.lock().unwrap();
+    let last: Vec<_> = seen[2].delta.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        last,
+        ["Что такое CJM?"],
+        "the recap marked the correction as sent"
+    );
+}
+
+#[test]
 fn screenshot_is_saved_at_capture_and_reused_by_ask() {
     let (r, shots, _) = shot_rig(false);
     let image = img(1);
@@ -2416,6 +2533,87 @@ fn asking_again_sends_the_corrected_wording() {
     assert_eq!(seen, [(1, "Что такое сиджем?"), (1, "Что такое CJM?"), (0, "")]);
 }
 
+fn ask_presender(r: &Rig, h: &Presender, template: &str, count: usize) {
+    r.session
+        .ask(AskRequest {
+            template_id: template.into(),
+            typed_text: None,
+        })
+        .unwrap();
+    wait_for("ask", || h.asked.lock().unwrap().len() == count);
+    std::thread::sleep(Duration::from_millis(50));
+}
+
+fn questions(h: &Presender) -> Vec<String> {
+    h.asked.lock().unwrap().iter().map(|(_, q)| q.clone()).collect()
+}
+
+#[test]
+fn a_corrected_old_line_loses_to_newer_speech_as_the_question() {
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), false);
+    r.session.start(opts(false)).unwrap();
+    let heard = ev(Stream::System, 1, 0, 2, "Что такое сиджем?");
+    r.session.inject_stt(heard.clone());
+    ask_presender(&r, &h, TEMPLATE_BRIEF, 1);
+    r.session.inject_stt(SttEvent {
+        rev: heard.rev + 1,
+        text: "Что такое CJM?".into(),
+        ..heard
+    });
+    r.session
+        .inject_stt(ev(Stream::Me, 2, 3, 5, "Как мне это объяснить?"));
+    ask_presender(&r, &h, TEMPLATE_BRIEF, 2);
+    r.session.stop().unwrap();
+    assert_eq!(questions(&h)[1], "Как мне это объяснить?");
+}
+
+#[test]
+fn a_correction_already_sent_early_is_still_the_question() {
+    for (new_speech, want) in [(None, "Что такое CJM?"), (Some("Объясни мне."), "Объясни мне.")]
+    {
+        let h = Arc::new(Presender::default());
+        let r = presend_rig(h.clone(), true);
+        r.session.start(opts(false)).unwrap();
+        let early = |n: usize| {
+            wait_for("early send", || h.sent.lock().unwrap().iter().sum::<usize>() == n);
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let heard = ev(Stream::System, 1, 0, 2, "Что такое сиджем?");
+        r.session.inject_stt(heard.clone());
+        early(1);
+        ask_presender(&r, &h, TEMPLATE_BRIEF, 1);
+        r.session.inject_stt(SttEvent {
+            rev: heard.rev + 1,
+            text: "Что такое CJM?".into(),
+            ..heard
+        });
+        early(2);
+        if let Some(text) = new_speech {
+            r.session.inject_stt(ev(Stream::Me, 2, 3, 5, text));
+            early(3);
+        }
+        ask_presender(&r, &h, TEMPLATE_BRIEF, 2);
+        r.session.stop().unwrap();
+        assert_eq!(questions(&h)[1], want);
+    }
+}
+
+#[test]
+fn a_recap_keeps_the_early_sent_question_for_the_next_ask() {
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), true);
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_stt(ev(Stream::System, 1, 0, 2, "Почему вы ушли?"));
+    wait_for("early send", || !h.sent.lock().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(50));
+    ask_presender(&r, &h, TEMPLATE_RECAP, 1);
+    ask_presender(&r, &h, TEMPLATE_BRIEF, 2);
+    r.session.stop().unwrap();
+    assert_eq!(questions(&h)[1], "Почему вы ушли?");
+}
+
 #[test]
 fn nothing_is_sent_early_when_the_setting_is_off() {
     let h = Arc::new(Presender::default());
@@ -2690,4 +2888,80 @@ fn a_call_without_a_chosen_source_is_refused_before_anything_is_saved() {
     assert_eq!(e.code, ErrorCode::NoAudioSource);
     assert!(r.store.calls.lock().unwrap().is_empty());
     assert_eq!(settings.get().audio.last_source, None);
+}
+
+struct LosesOnStop(lowk_stt::FakeEngine, Stream, u64);
+impl lowk_stt::SttEngine for LosesOnStop {
+    fn descriptor(&self) -> &EngineDescriptor {
+        self.0.descriptor()
+    }
+    fn start(&mut self, cfg: &lowk_stt::SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
+        self.0.start(cfg, sink)
+    }
+    fn push(&mut self, frame: &Frame16k) -> Result<()> {
+        self.0.push(frame)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.0.flush()
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.2 += 3;
+        self.0.stop()
+    }
+    fn backlog_ms(&self) -> u32 {
+        0
+    }
+    fn stats(&self) -> Option<StreamDiag> {
+        Some(StreamDiag {
+            stream: self.1,
+            emit_lag: Percentiles::default(),
+            final_lag: Percentiles::default(),
+            backlog_ms: 0,
+            restarts: self.2 as u32,
+            dropped_frames: self.2,
+        })
+    }
+}
+struct LosesOnStopFactory;
+impl lowk_stt::SttEngineFactory for LosesOnStopFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        Ok(Box::new(LosesOnStop(
+            lowk_stt::FakeEngine::new(stream),
+            stream,
+            0,
+        )))
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+}
+
+#[test]
+fn losses_made_while_the_call_stops_are_in_the_diagnostics_once_per_stream() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(LosesOnStopFactory));
+        d.stt = Arc::new(reg);
+        d.folder_mic = Arc::new(|_| MicPreset::Off);
+    });
+    r.session.start(opts(false)).unwrap();
+    r.session.set_mic_enabled(true).unwrap();
+    for i in 0..5 {
+        r.audio.push_frame(frame(Stream::Me, 1_000 + i));
+        r.audio.push_frame(frame(Stream::System, 1_000 + i));
+    }
+    r.session.stop().unwrap();
+    let d = r.session.stt_diagnostics().unwrap();
+    let lost: Vec<_> = d
+        .streams
+        .iter()
+        .map(|s| (s.stream, s.dropped_frames, s.restarts))
+        .collect();
+    assert_eq!(lost, [(Stream::Me, 3, 3), (Stream::System, 3, 3)]);
 }

@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_patch",
+    "template_defaults",
     "network_status",
     "network_check",
     "locale_get",
@@ -42,8 +43,6 @@ const COMMANDS: &[&str] = &[
     "stealth_status",
     "stealth_selftest",
     "overlay_set_mode",
-    "overlay_show",
-    "overlay_hide",
     "overlay_escape",
     "overlay_drag_start",
     "overlay_drag_to",

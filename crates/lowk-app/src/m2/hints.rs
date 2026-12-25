@@ -17,11 +17,20 @@ use std::time::Instant;
 const WINDOW_CLOUD: usize = 128_000;
 const WINDOW_CLAUDE: usize = 200_000;
 const WINDOW_LOCAL: usize = 16_384;
-const ANSWER_RESERVE: usize = 1_024;
+const ANSWER_TOKENS: u32 = 1_024;
+const CODE_ANSWER_TOKENS: u32 = 4_096;
 const PRESEND_MIN_TOKENS: usize = 300;
 
-fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
-    let window = if s.ask_context_tokens > 0 {
+fn answer_tokens(template_id: &str) -> u32 {
+    if template_id == TEMPLATE_LIVE_CODE {
+        CODE_ANSWER_TOKENS
+    } else {
+        ANSWER_TOKENS
+    }
+}
+
+fn window_for(s: &LlmSettings, route: &route::Route) -> usize {
+    if s.ask_context_tokens > 0 {
         s.ask_context_tokens as usize
     } else if !route.cloud {
         WINDOW_LOCAL
@@ -29,9 +38,13 @@ fn policy_for(s: &LlmSettings, route: &route::Route) -> CompactPolicy {
         WINDOW_CLAUDE
     } else {
         WINDOW_CLOUD
-    };
+    }
+}
+
+fn policy_for(s: &LlmSettings, route: &route::Route, answer_tokens: u32) -> CompactPolicy {
+    let window = window_for(s, route);
     let mut p = CompactPolicy::for_window(window);
-    p.hard_tokens -= ANSWER_RESERVE.min(window / 10);
+    p.hard_tokens -= (answer_tokens as usize).min(window / 4);
     p
 }
 
@@ -102,7 +115,8 @@ impl LlmHints {
 
     fn client_for(&self, cfg: &lowk_llm::LlmConfig) -> Arc<OpenAiClient> {
         let sig = format!(
-            "{:?}|{}|{}|{:?}|{}|{}|{}",
+            "{}|{:?}|{}|{}|{:?}|{}|{}|{}",
+            cfg.local_only,
             cfg.kind,
             cfg.base_url,
             cfg.model,
@@ -135,9 +149,10 @@ impl LlmHints {
         let (conv, flag) = (self.conv.clone(), self.compacting.clone());
         let h = std::thread::spawn(move || {
             if let Some(plan) = CompactPlan::new(&snapshot.ledger, policy.keep_recent_turns) {
-                let summary = client
-                    .as_ref()
-                    .and_then(|c| plan.summarize(&snapshot.ledger, c as &dyn ChatClient, 700).ok());
+                let summary = client.as_ref().and_then(|c| {
+                    plan.summarize(&snapshot.ledger, c as &dyn ChatClient, 700, &|| true)
+                        .ok()
+                });
                 let mut g = conv.lock();
                 if let Some(cur) = g.as_mut() {
                     if cur.call == snapshot.call
@@ -209,7 +224,8 @@ impl LlmHints {
             ledger: builder.new_ledger(),
         });
         let message = builder.transcript_message(&req.lines);
-        if policy_for(&settings.llm, &route).need(&conv.ledger, &message) != CompactNeed::None {
+        if policy_for(&settings.llm, &route, ANSWER_TOKENS).need(&conv.ledger, &message) != CompactNeed::None
+        {
             return Ok(false);
         }
         conv.ledger.append(message);
@@ -298,13 +314,12 @@ impl LlmHints {
         rec.first_turn = req.first_turn;
 
         let builder = PromptBuilder::new(&route.cfg.model);
+        let joins = joins_conversation(&req.template_id);
         let mut conv = {
             let g = self.conv.lock();
             match g.as_ref() {
-                Some(c) if req.template_id != "recap" && c.call == req.call && c.model == route.cfg.model => {
-                    c.clone()
-                }
-                Some(c) if req.template_id != "recap" && req.first_turn && c.call == req.call => {
+                Some(c) if joins && c.call == req.call && c.model == route.cfg.model => c.clone(),
+                Some(c) if joins && req.first_turn && c.call == req.call => {
                     let mut ledger = builder.new_ledger();
                     for m in &c.ledger.messages()[1..] {
                         ledger.append(m.clone());
@@ -324,10 +339,9 @@ impl LlmHints {
         };
         let edges = [prep::SEND_EDGE, prep::RETRY_EDGES[0], prep::RETRY_EDGES[1]];
         let restarted = std::cell::Cell::new(false);
-        let fresh_ctx = std::cell::Cell::new(req.first_turn || conv.ledger.len() <= 1);
         let image_ms = std::cell::Cell::new(0u64);
         let build_ms = std::cell::Cell::new(0u64);
-        let build = |edge: u32| -> Result<(lowk_llm::BuiltTurn, Vec<SentImage>)> {
+        let build = |history: &[String], edge: u32| -> Result<(lowk_llm::BuiltTurn, Vec<SentImage>)> {
             let t_img = Instant::now();
             let mut parts = Vec::new();
             let mut sent = Vec::new();
@@ -365,7 +379,7 @@ impl LlmHints {
                 typed_text: req.typed_text.as_deref(),
                 my_answer: req.my_answer.as_deref(),
                 pack: Some(&req.pack),
-                include_folder_context: fresh_ctx.get(),
+                history,
                 extra_chunks: &[],
                 sent_chunk_ids: if restarted.get() { &[] } else { &req.sent_chunk_ids },
                 cite_docs: &req.cite_docs,
@@ -375,43 +389,40 @@ impl LlmHints {
             build_ms.set(build_ms.get() + t_build.elapsed().as_millis() as u64);
             Ok((built, sent))
         };
-        let (mut built, mut sent_images) = build(edges[0])?;
-        rec.sizes = Some(built.sizes.clone());
-        on_sources(built.sources.clone(), built.withheld);
+        let (mut built, mut sent_images) = build(conv.ledger.messages(), edges[0])?;
 
         let client = self.client_for(&route.cfg);
+        let policy = policy_for(&settings.llm, &route, answer_tokens(&req.template_id));
+        let room = window_for(&settings.llm, &route) - policy.hard_tokens;
         let opts = ChatOptions {
-            max_tokens: Some(if req.template_id == TEMPLATE_LIVE_CODE {
-                4096
-            } else {
-                1024
-            }),
+            max_tokens: Some(answer_tokens(&req.template_id).min(room as u32)),
             temperature: Some(0.1),
             session_id: route.cfg.session_id.clone(),
             single_attempt: false,
         };
         rec.max_tokens = opts.max_tokens.unwrap_or(0);
         let cancelled = req.cancelled.clone();
-        let policy = policy_for(&settings.llm, &route);
         let local_only = !req.folder_allows_cloud;
         let t_compact = Instant::now();
         if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard {
             let sc = summary_client(&self.env, &settings, local_only);
-            if let Some(l) = compact_ledger(&conv.ledger, &policy, sc.as_ref().map(|c| c as &dyn ChatClient))
-            {
+            let summarizer = sc.as_ref().map(|c| c as &dyn ChatClient);
+            let wanted = || !cancelled.load(Ordering::SeqCst);
+            if let Some(l) = compact_ledger(&conv.ledger, &policy, summarizer, &wanted) {
                 tracing::info!(
                     summarized = l.compactions().last().is_some_and(|e| e.summarized),
                     "ask conversation compacted inline"
                 );
                 conv.ledger = l;
+                (built, sent_images) = build(conv.ledger.messages(), edges[0])?;
             }
             if policy.need(&conv.ledger, &built.message) == CompactNeed::Hard && conv.ledger.len() > 2 {
                 conv.ledger = builder.new_ledger();
                 restarted.set(true);
-                fresh_ctx.set(true);
-                (built, sent_images) = build(edges[0])?;
+                (built, sent_images) = build(conv.ledger.messages(), edges[0])?;
             }
         }
+        on_sources(built.sources.clone(), built.withheld);
         rec.compact_ms = t_compact.elapsed().as_millis() as u64;
         rec.image_encode_ms = image_ms.get();
         rec.prompt_build_ms = build_ms.get();
@@ -448,7 +459,7 @@ impl LlmHints {
                             AppError::new(ErrorCode::ImageTooLarge).with_detail(e.detail.unwrap_or_default())
                         );
                     }
-                    (built, sent_images) = build(edges[attempt])?;
+                    (built, sent_images) = build(conv.ledger.messages(), edges[attempt])?;
                 }
                 r => break (r?, ledger),
             }
@@ -459,11 +470,11 @@ impl LlmHints {
         ledger.drop_images();
         let soft = policy.need(&ledger, "") != CompactNeed::None;
         conv.ledger = ledger;
-        if req.template_id != "recap" {
+        if joins {
             *self.conv.lock() = Some(conv);
-        }
-        if soft && req.template_id != "recap" {
-            self.compact_in_background(policy, summary_client(&self.env, &settings, local_only));
+            if soft {
+                self.compact_in_background(policy, summary_client(&self.env, &settings, local_only));
+            }
         }
         if !out.model.is_empty() {
             *self.last_model.lock() = out.model.clone();
@@ -895,6 +906,67 @@ mod tests {
     }
 
     #[test]
+    fn stop_during_compaction_returns_at_once_and_keeps_the_history() {
+        let srv = MockServer::start(|req, _| {
+            if is_summary_call(&req.json()) {
+                Reply::Hang
+            } else {
+                Reply::answer(&["an answer"])
+            }
+        });
+        let r = rig("cmp-stop", srv.base_url());
+        let call = Ulid::new();
+        ask_n(&r, FolderRef::Unsorted, call, 0, 8);
+        set_window(&r, 3000);
+        let history = || r.hints.conv.lock().as_ref().unwrap().ledger.messages().to_vec();
+        let before = history();
+        let mut q = request(FolderRef::Unsorted, vec![]);
+        q.call = Some(call);
+        q.first_turn = false;
+        let stop = q.cancelled.clone();
+        let pressed = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let t = std::time::Instant::now();
+        let got = run(&r, &q).map(|o| o.answer).map_err(|e| e.code);
+        pressed.join().unwrap();
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        assert_eq!(got, Err(ErrorCode::LlmCancelled));
+        assert_eq!(history(), before);
+        assert!(r.hints.compactions().is_empty());
+        assert!(summaries(&srv) >= 1, "compaction was under way");
+    }
+
+    #[test]
+    fn a_detected_model_picked_on_the_first_visit_answers_asks_and_summaries() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["an answer"]));
+        let r = rig_with_key("detect", "https://openrouter.ai/api/v1".into(), None);
+        for patch in [
+            serde_json::json!({ "llm": { "provider": "lmstudio" } }),
+            serde_json::json!({ "llm": { "local_base_url": srv.base_url(), "local_model": "qwen3" } }),
+        ] {
+            r.settings.patch(SettingsPatch(patch)).unwrap();
+        }
+        run(&r, &request(FolderRef::Unsorted, vec![])).unwrap();
+        let summary = route::resolve(&r.settings.get().llm, false, None, &Purpose::Summary).unwrap();
+        lowk_llm::CloudLlm::new(summary.cfg).test_key().unwrap();
+        let sent = srv.chat_requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|q| q.json()["model"] == "qwen3"));
+    }
+
+    #[test]
+    fn a_local_only_ask_never_reuses_a_client_that_was_not_local_only() {
+        let r = rig("cache", "http://127.0.0.1:9/v1".into());
+        let open = lowk_llm::LlmConfig::new(lowk_llm::ProviderKind::Custom, "http://127.0.0.1:9/v1", "m");
+        let mut closed = open.clone();
+        closed.local_only = true;
+        assert!(!r.hints.client_for(&open).config().local_only);
+        assert!(r.hints.client_for(&closed).config().local_only);
+    }
+
+    #[test]
     fn a_failed_summary_falls_back_to_truncation_and_the_ask_still_works() {
         let srv = mock_with_summary(true);
         let r = rig("cmp-fail", srv.base_url());
@@ -1043,6 +1115,7 @@ mod tests {
                 offset_s: i as u32,
                 text: format!("реплика номер {i} {}", "слово ".repeat(40)),
                 is_final: true,
+                correction: false,
             })
             .collect()
     }
@@ -1174,5 +1247,359 @@ mod tests {
             ErrorCode::LlmCancelled
         );
         assert!(r.hints.conv.lock().is_none());
+    }
+
+    #[test]
+    fn a_line_sent_again_after_a_correction_is_marked_in_the_prompt() {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 0,
+        };
+        let heard = SttEvent {
+            stream: Stream::System,
+            utt: 1,
+            rev: 0,
+            kind: SttKind::Final,
+            text: "Что такое сиджем?".into(),
+            lang: None,
+            lang_src: None,
+            t_start_ns: 5_000_000_000,
+            t_audio_end_ns: 6_000_000_000,
+            t_emit_ns: 6_000_000_000,
+        };
+        let mut buf = lowk_session::TranscriptBuf::default();
+        let builder = PromptBuilder::new("deepseek/x");
+        buf.apply(&heard, &clock);
+        let first = buf.snapshot_for_ask(0);
+        assert!(!builder.transcript_message(&first).contains("(correction)"));
+        buf.mark_sent(&first);
+        buf.apply(
+            &SttEvent {
+                rev: 1,
+                text: "Что такое CJM?".into(),
+                ..heard
+            },
+            &clock,
+        );
+        let again = builder.transcript_message(&buf.snapshot_for_ask(buf.next_seq()));
+        assert!(
+            again.contains("[00:00:05] Other (correction): Что такое CJM?"),
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn the_room_kept_for_the_answer_is_the_room_the_request_asks_for() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+        let r = rig("reserve", srv.base_url());
+        r.settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
+            ))
+            .unwrap();
+        let call = Ulid::new();
+        let mut ask = request(FolderRef::Unsorted, vec![]);
+        ask.call = Some(call);
+        ask.typed_text = Some("а".repeat(20_000));
+        run(&r, &ask).unwrap();
+        ask.first_turn = false;
+        ask.template_id = TEMPLATE_LIVE_CODE.into();
+        ask.typed_text = Some("б".repeat(15_000));
+        run(&r, &ask).unwrap();
+        let second = &early_requests(&srv)[1];
+        assert_eq!(second["max_tokens"], 4096);
+        assert_eq!(
+            second["messages"].as_array().unwrap().len(),
+            2,
+            "the earlier turn does not fit beside a 4096 token answer"
+        );
+    }
+
+    const LIMIT: &str = "Отвечай только по документам.";
+
+    fn folder_pack() -> ContextPack {
+        ContextPack {
+            instructions: Some(ContextChunk {
+                id: "folder".into(),
+                kind: ChunkKind::Doc,
+                text: LIMIT.into(),
+                source: "folder".into(),
+                heading_path: vec![],
+                page: None,
+                score: 1.0,
+                source_ref: SourceRef {
+                    kind: RefKind::Instructions,
+                    id: Ulid::new(),
+                    folder: FolderRef::Unsorted,
+                    title: "folder".into(),
+                    at_s: None,
+                    page: None,
+                    heading_path: vec![],
+                    chunk_id: None,
+                    pinned: true,
+                    cite: None,
+                },
+                pinned: true,
+                tokens: 10,
+            }),
+            ..Default::default()
+        }
+    }
+
+    const PRICE: &str = "СЕКРЕТНЫЙ-ПРАЙС";
+
+    struct Live {
+        srv: MockServer,
+        r: Rig,
+        ask: HintRequest,
+        sources: Vec<SourceRef>,
+    }
+
+    impl Live {
+        fn new(name: &str) -> Self {
+            let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+            let r = rig(name, srv.base_url());
+            r.settings
+                .patch(SettingsPatch(
+                    serde_json::json!({ "llm": { "ask_context_tokens": 16000 } }),
+                ))
+                .unwrap();
+            let mut ask = request(FolderRef::Unsorted, vec![]);
+            ask.pack = folder_pack();
+            let mut price = ask.pack.instructions.clone().unwrap();
+            price.id = "price".into();
+            price.text = PRICE.into();
+            price.source = "Price.md".into();
+            price.source_ref.kind = RefKind::Doc;
+            price.source_ref.id = Ulid::new();
+            ask.pack.pinned = vec![price];
+            Self {
+                srv,
+                r,
+                ask,
+                sources: vec![],
+            }
+        }
+
+        fn model(&self, model: &str) {
+            self.r
+                .settings
+                .patch(SettingsPatch(serde_json::json!({ "llm": { "model": model } })))
+                .unwrap();
+        }
+
+        fn early(&self) {
+            let call = self.ask.call.unwrap();
+            assert!(self
+                .r
+                .hints
+                .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
+                .unwrap());
+        }
+
+        fn ask(&mut self, typed: String) {
+            self.ask.typed_text = Some(typed);
+            let mut req = self.ask.clone();
+            req.folder_allows_cloud &= self.r.hints.folder_allows_cloud(&req.folder);
+            let sources = &mut self.sources;
+            let out = self
+                .r
+                .hints
+                .generate_ex(&req, &mut |s, _| *sources = s, &mut |_| {})
+                .unwrap();
+            self.r.hints.wait_compaction();
+            self.ask.first_turn = false;
+            self.ask.images = vec![];
+            self.ask.sent_chunk_ids.extend(out.sent_chunk_ids);
+            self.ask.cite_docs = out.cite_docs;
+        }
+
+        fn long(&mut self, chars: usize) {
+            self.ask("а".repeat(chars));
+        }
+
+        fn withdraw(&mut self) {
+            self.ask.pack.pinned.clear();
+        }
+
+        fn last(&self) -> serde_json::Value {
+            early_requests(&self.srv)
+                .into_iter()
+                .rev()
+                .find(|r| r["max_tokens"] == 1024)
+                .unwrap()
+        }
+
+        fn check(&self, case: &str, price: usize) {
+            let j = self.last();
+            let messages = j["messages"].as_array().unwrap();
+            let text = j["messages"].to_string();
+            assert_eq!(text.matches(LIMIT).count(), 1, "{case}: the folder limit");
+            assert_eq!(text.matches(PRICE).count(), price, "{case}: the pinned file");
+            let size: usize = messages
+                .iter()
+                .map(|m| lowk_llm::estimate_message_tokens(&m.to_string()))
+                .sum();
+            assert!(size <= 12_576, "{case}: {size} tokens do not fit");
+        }
+
+        fn compacted(&self) -> bool {
+            !self.r.hints.compactions().is_empty()
+        }
+    }
+
+    type Case = (&'static str, fn(&mut Live) -> usize);
+
+    #[test]
+    fn every_request_holds_the_folder_context_of_now_exactly_once() {
+        let cases: [Case; 11] = [
+            ("early send", |l| {
+                l.early();
+                l.ask("q".into());
+                l.ask("q".into());
+                1
+            }),
+            ("background compaction", |l| {
+                l.early();
+                l.ask("q".into());
+                l.withdraw();
+                (0..10).for_each(|_| l.long(6_000));
+                assert!(l.compacted());
+                0
+            }),
+            ("inline compaction", |l| {
+                l.early();
+                (0..5).for_each(|_| l.long(5_000));
+                l.withdraw();
+                assert!(!l.compacted());
+                l.long(17_000);
+                assert!(l.compacted());
+                0
+            }),
+            ("restart", |l| {
+                l.long(20_000);
+                l.withdraw();
+                l.long(25_000);
+                assert_eq!(l.last()["messages"].as_array().unwrap().len(), 2, "restarted");
+                assert!(l.sources.iter().any(|s| s.kind == RefKind::Instructions));
+                0
+            }),
+            ("large instructions after compaction", |l| {
+                l.ask.pack.instructions.as_mut().unwrap().text = format!("{LIMIT}{}", "я".repeat(14_000));
+                l.early();
+                (0..4).for_each(|_| l.long(1_000));
+                l.withdraw();
+                l.long(24_000);
+                0
+            }),
+            ("model change", |l| {
+                l.ask("q".into());
+                l.withdraw();
+                l.model("google/gemini-2.5-flash");
+                l.ask("q".into());
+                0
+            }),
+            ("model change with an early send", |l| {
+                l.early();
+                l.ask("q".into());
+                l.withdraw();
+                l.model("google/gemini-2.5-flash");
+                l.ask("q".into());
+                0
+            }),
+            ("screenshot to a model that reads images", |l| {
+                l.ask("q".into());
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], lowk_types::LlmSettings::default().model);
+                assert_eq!(l.last()["messages"].as_array().unwrap().len(), 4);
+                1
+            }),
+            ("screenshot sent to another model", |l| {
+                l.model("deepseek/deepseek-v4-pro");
+                l.ask("q".into());
+                l.withdraw();
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], lowk_types::DEFAULT_VISION_MODEL);
+                l.check("screenshot", 0);
+                0
+            }),
+            ("text after a screenshot sent to another model", |l| {
+                l.model("deepseek/deepseek-v4-pro");
+                l.ask("q".into());
+                l.ask.images = vec![shot(1)];
+                l.ask("q".into());
+                l.withdraw();
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], "deepseek/deepseek-v4-pro");
+                0
+            }),
+            ("folder switched to local-only", |l| {
+                l.r.settings
+                    .patch(SettingsPatch(serde_json::json!({
+                        "llm": { "local_base_url": l.srv.base_url(), "local_model": "qwen3" }
+                    })))
+                    .unwrap();
+                l.ask("q".into());
+                l.ask.folder_allows_cloud = false;
+                l.ask("q".into());
+                assert_eq!(l.last()["model"], "qwen3");
+                1
+            }),
+        ];
+        for (i, (name, steps)) in cases.into_iter().enumerate() {
+            let mut live = Live::new(&format!("folder-{i}"));
+            let price = steps(&mut live);
+            live.check(name, price);
+        }
+    }
+
+    #[test]
+    fn edited_folder_instructions_are_sent_and_marked_as_replacing_the_old_ones() {
+        let mut l = Live::new("folder-edit");
+        let old = l.ask.pack.instructions.as_ref().unwrap().text.clone();
+        l.ask("q".into());
+        assert!(!l.last()["messages"].to_string().contains("replaces_earlier"));
+        for text in ["Отвечай <кратко> \"и\" по делу.\nБез вступлений.", old.as_str()]
+        {
+            l.ask.pack.instructions.as_mut().unwrap().text = text.into();
+            l.ask("q".into());
+            l.ask("q".into());
+            let j = l.last();
+            let users: Vec<&str> = j["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|m| m["content"].as_str().filter(|_| m["role"] == "user"))
+                .collect();
+            let latest = users.iter().rfind(|m| m.contains("<folder n=")).unwrap();
+            assert!(latest.contains(text), "{latest}");
+            assert!(latest.contains("replaces_earlier=\"yes\""), "{latest}");
+            assert!(!users.last().unwrap().contains("<folder n="), "sent once");
+        }
+    }
+
+    #[test]
+    fn the_history_limit_and_the_answer_fit_the_window_together() {
+        for (window, hard, asked) in [
+            (8_000, 4_800, 3_200),
+            (12_000, 7_200, 4_096),
+            (16_000, 9_600, 4_096),
+        ] {
+            let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+            let r = rig(&format!("window-{window}"), srv.base_url());
+            r.settings
+                .patch(SettingsPatch(
+                    serde_json::json!({ "llm": { "ask_context_tokens": window } }),
+                ))
+                .unwrap();
+            let mut ask = request(FolderRef::Unsorted, vec![]);
+            ask.template_id = TEMPLATE_LIVE_CODE.into();
+            run(&r, &ask).unwrap();
+            let max = early_requests(&srv)[0]["max_tokens"].as_u64().unwrap();
+            assert_eq!(max, asked, "window {window}");
+            assert!(hard + max <= window, "window {window}");
+        }
     }
 }

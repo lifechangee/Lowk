@@ -178,7 +178,7 @@ fn hint_req(
             exclude: vec![],
             cloud_provider: cloud,
             pinned_budget_tokens: s.docs.pinned_budget_tokens,
-            include_folder_context: first,
+            include_folder_context: true,
             include_previous_calls: true,
         })
         .expect("retrieve_pack");
@@ -193,6 +193,7 @@ fn hint_req(
             offset_s: 65,
             text: text.into(),
             is_final: true,
+            correction: false,
         }],
         pack,
         first_turn: first,
@@ -485,10 +486,10 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             .iter()
             .map(|h| h.chunk_id.clone())
             .collect();
-        (!a.is_empty()).then_some(a)
+        (a == before).then_some(())
     });
     r.add(
-        after.as_ref() == Some(&before) && !before.is_empty(),
+        after.is_some() && !before.is_empty(),
         "index rebuilds from the vault (deleted index.db, same chunk ids)",
         format!("{} chunks", before.len()),
     );
@@ -542,6 +543,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
                 { "id": "say", "names": { "ru": "Что сказать?", "en": "What to say?" }, "instruction": "Подскажи, что сказать." },
                 { "id": "recap", "names": { "ru": "Рекап", "en": "Recap" }, "instruction": "Перескажи кратко." },
                 { "id": "explain", "names": { "ru": "Объясни", "en": "Explain" }, "instruction": "Объясни простыми словами." },
+                { "id": "livecode", "names": { "ru": "Лайвкодинг", "en": "Live coding" }, "instruction": "Пиши код по шагам." },
                 { "id": "pirate", "names": { "ru": "Пират", "en": "Pirate" }, "instruction": "Отвечай как пират, одним предложением." }
             ]
         }),

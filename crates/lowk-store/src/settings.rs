@@ -158,6 +158,14 @@ fn migrate_hold_delay(settings: &mut Settings) -> bool {
     }
 }
 
+fn migrate_model_names(settings: &mut Settings) -> bool {
+    let replaced = settings.migrate_deepseek_models();
+    if replaced {
+        tracing::warn!("a model name DeepSeek does not serve was replaced");
+    }
+    replaced
+}
+
 impl FileSettingsStore {
     pub fn open(config_dir: &Path) -> Result<Self> {
         fs::create_dir_all(config_dir)?;
@@ -200,6 +208,7 @@ impl FileSettingsStore {
         let migrated = visibility_migrated || (!fresh && settings.migrate_binds(Os::current()));
         let migrated = (!fresh && settings.migrate_templates()) || migrated;
         let migrated = (!fresh && migrate_hold_delay(&mut settings)) || migrated;
+        let migrated = (!fresh && migrate_model_names(&mut settings)) || migrated;
         if fresh {
             settings.templates = TemplateSet::defaults().into_vec();
         }
@@ -288,6 +297,7 @@ impl FileSettingsStore {
         *self.unknown.lock() = writable.then(|| unknown_in(&raw, &s)).transpose()?;
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
+        let migrated = migrate_model_names(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
         if old_schema {
             s.schema_version = SETTINGS_SCHEMA_VERSION;
