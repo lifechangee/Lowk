@@ -70,3 +70,14 @@ test('a start without a sound source leads to choosing one', async ({ page }) =>
   await page.locator('.toast').getByRole('button', { name: 'Choose a source' }).click();
   await expect(page.locator('.np')).toBeVisible();
 });
+
+test('a call being saved no longer looks like a recording', async ({ page }) => {
+  await open(page, '#/');
+  await startCall(page);
+  await page.locator('.recpill').getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('.recpill .rdot')).toHaveClass(/pulse/);
+  await patchApi(page, 'api.sessionStop = () => new Promise(() => {});');
+  await page.locator('.livebar button.stop').click();
+  await expect(page.locator('.recpill .rdot')).not.toHaveClass(/pulse/);
+  await expect(page.locator('.livebar')).toHaveClass(/saving/);
+});
