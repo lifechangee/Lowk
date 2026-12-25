@@ -15,6 +15,12 @@ function localUrl(value: string): boolean {
   } catch { return false; }
 }
 
+function ollamaCloud(model: string): boolean {
+  const colon = model.trim().lastIndexOf(':');
+  const tag = model.trim().slice(colon + 1).toLowerCase();
+  return colon >= 0 && (tag === 'cloud' || (!tag.includes('/') && tag.endsWith('-cloud')));
+}
+
 export function summaryRoute(llm: Settings['llm'] | undefined, allowCloud: boolean, pinnedProvider?: string | null): SummaryRoute {
   const provider = llm?.provider ?? 'openrouter';
   const model = llm?.model ?? '';
@@ -26,10 +32,10 @@ export function summaryRoute(llm: Settings['llm'] | undefined, allowCloud: boole
   const providerLocal = program
     ? ownAddress === '' || localUrl(ownAddress)
     : provider === 'custom' && localUrl(baseUrl);
-  if (providerLocal) return { kind: 'local', model };
+  if (providerLocal && !ollamaCloud(model)) return { kind: 'local', model };
   if (!allowCloud) {
-    if (!localModel || !localUrl(localBase)) return { kind: 'blocked' };
+    if (providerLocal || !localModel || !localUrl(localBase) || ollamaCloud(localModel)) return { kind: 'blocked' };
     return { kind: 'local', model: localModel };
   }
-  return { kind: 'cloud', model: program ? model : (llm?.summary_model ?? model), provider: provider === 'openrouter' ? (pinnedProvider || 'OpenRouter') : provider === 'deepseek' ? 'DeepSeek' : 'custom' };
+  return { kind: 'cloud', model: program || providerLocal ? model : (llm?.summary_model ?? model), provider: (program || providerLocal) && ollamaCloud(model) ? 'Ollama Cloud' : provider === 'openrouter' ? (pinnedProvider || 'OpenRouter') : provider === 'deepseek' ? 'DeepSeek' : 'custom' };
 }

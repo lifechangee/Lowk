@@ -1,4 +1,4 @@
-use lowk_llm::{is_local_url, provider_url, LlmConfig, ProviderKind};
+use lowk_llm::{is_local_url, provider_url, stays_here, LlmConfig, ProviderKind};
 use lowk_types::{AppError, ErrorCode, LlmProvider, LlmSettings, Result, Template};
 
 #[derive(Clone, Debug)]
@@ -40,7 +40,23 @@ fn base(s: &LlmSettings, key: Option<String>, purpose: &Purpose) -> LlmConfig {
     }
 }
 
+fn seal(mut r: Route, local_only: bool, refusal: ErrorCode) -> Result<Route> {
+    r.cloud |= is_local_url(&r.cfg.base_url) && !stays_here(&r.cfg.base_url, &r.cfg.model);
+    if local_only && r.cloud {
+        return Err(AppError::new(refusal).with_detail("the model runs in the cloud"));
+    }
+    Ok(r)
+}
+
 pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpose) -> Result<Route> {
+    seal(
+        pick(s, local_only, key, purpose)?,
+        local_only,
+        ErrorCode::LocalOnlyBlocked,
+    )
+}
+
+fn pick(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpose) -> Result<Route> {
     if provider_is_local(s) {
         let mut cfg = base(s, None, purpose);
         cfg.fallback_model = None;
@@ -125,6 +141,19 @@ pub fn resolve_vision(
     key: Option<String>,
     session_id: Option<String>,
 ) -> Result<Route> {
+    seal(
+        pick_vision(s, local_only, key, session_id)?,
+        local_only,
+        ErrorCode::ImageLocalOnly,
+    )
+}
+
+fn pick_vision(
+    s: &LlmSettings,
+    local_only: bool,
+    key: Option<String>,
+    session_id: Option<String>,
+) -> Result<Route> {
     let purpose = Purpose::Ask {
         session_id: session_id.clone(),
     };
@@ -136,7 +165,7 @@ pub fn resolve_vision(
         } else {
             return Err(AppError::new(ErrorCode::NoVision).with_detail("local model has no vision"));
         };
-        let mut r = resolve(s, local_only, None, &purpose)?;
+        let mut r = pick(s, local_only, None, &purpose)?;
         r.cfg.model = model;
         return Ok(r);
     }
@@ -164,7 +193,7 @@ pub fn resolve_vision(
             "DeepSeek does not support screenshots; choose a vision-capable provider or local model",
         ));
     }
-    let mut r = resolve(s, false, key, &purpose)?;
+    let mut r = pick(s, false, key, &purpose)?;
     if !model_has_vision(&r.cfg.model) {
         let v = s.vision_model.trim();
         r.cfg.model = if v.is_empty() {
@@ -255,6 +284,30 @@ mod tests {
             let by_hand = resolve(&s, true, None, &ask).unwrap();
             assert_eq!(by_hand.cfg.base_url, s.base_url);
             assert!(by_hand.cfg.local_only && !by_hand.cloud);
+        }
+    }
+
+    #[test]
+    fn an_ollama_cloud_model_on_a_local_server_is_not_local() {
+        let mut s = cloud();
+        s.provider = LlmProvider::Ollama;
+        s.model = "qwen3".into();
+        s.local_vision_model = "gemma4:31b-cloud".into();
+        let ask = Purpose::Ask { session_id: None };
+        assert!(resolve_vision(&s, false, None, None).unwrap().cloud);
+        assert_eq!(
+            resolve_vision(&s, true, None, None).unwrap_err().code,
+            ErrorCode::ImageLocalOnly
+        );
+        s.model = "gemma4:cloud".into();
+        s.local_vision_model = "llava".into();
+        assert!(!resolve_vision(&s, true, None, None).unwrap().cloud);
+        for purpose in [&ask, &Purpose::Summary] {
+            assert!(resolve(&s, false, None, purpose).unwrap().cloud);
+            assert_eq!(
+                resolve(&s, true, None, purpose).unwrap_err().code,
+                ErrorCode::LocalOnlyBlocked
+            );
         }
     }
 

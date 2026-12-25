@@ -483,5 +483,15 @@ fn a_local_only_config_never_sends_to_a_remote_address() {
     blocked(client.models().map(drop));
     blocked(CloudLlm::new(c.clone()).test_key());
     blocked(CloudLlm::new(c.clone()).tidy_instructions("notes").map(drop));
-    blocked(CloudLlm::new(c).readable_text("[00:00:01] **Me:** hi").map(drop));
+    blocked(
+        CloudLlm::new(c.clone())
+            .readable_text("[00:00:01] **Me:** hi")
+            .map(drop),
+    );
+    let server = MockServer::scripted(vec![Reply::answer(&["LEAK"])]);
+    let mut here = c;
+    here.base_url = server.base_url();
+    here.model = "gemma4:cloud".into();
+    blocked(run(&OpenAiClient::new(here), &ledger()).0.map(drop));
+    assert!(server.requests().is_empty());
 }

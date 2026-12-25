@@ -22,5 +22,15 @@
   {"llm": {"provider": "custom", "base_url": "http://localhost:1234/v1", "local_base_url": "", "local_model": "", "model": "m", "summary_model": "s"}, "allow_cloud": true, "expect": "local"},
   {"llm": {"provider": "custom", "base_url": "https://api.example.com/v1", "local_base_url": "", "local_model": "", "model": "m", "summary_model": "s"}, "allow_cloud": false, "expect": "blocked"},
   {"llm": {"provider": "deepseek", "base_url": "http://localhost:1234/v1", "local_base_url": "", "local_model": "", "model": "m", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"},
-  {"llm": {"provider": "openrouter", "base_url": "http://localhost:1234/v1", "local_base_url": "", "local_model": "", "model": "m", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"}
+  {"llm": {"provider": "openrouter", "base_url": "http://localhost:1234/v1", "local_base_url": "", "local_model": "", "model": "m", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "gemma4:cloud", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "gemma4:cloud", "summary_model": "s"}, "allow_cloud": false, "expect": "blocked"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "gpt-oss:120b-cloud", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "gpt-oss:120b-cloud", "summary_model": "s"}, "allow_cloud": false, "expect": "blocked"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "glm-4.6:CLOUD", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "glm-4.6:CLOUD", "summary_model": "s"}, "allow_cloud": false, "expect": "blocked"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "nextcloud:7b", "summary_model": "s"}, "allow_cloud": false, "expect": "local"},
+  {"llm": {"provider": "ollama", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "", "local_model": "", "model": "my-cloud", "summary_model": "s"}, "allow_cloud": false, "expect": "local"},
+  {"llm": {"provider": "openrouter", "base_url": "https://openrouter.ai/api/v1", "local_base_url": "http://127.0.0.1:11434/v1", "local_model": "gemma4:cloud", "model": "m", "summary_model": "s"}, "allow_cloud": false, "expect": "blocked"},
+  {"llm": {"provider": "custom", "base_url": "http://localhost:11434/v1", "local_base_url": "", "local_model": "", "model": "gemma4:cloud", "summary_model": "s"}, "allow_cloud": true, "expect": "cloud"}
 ]

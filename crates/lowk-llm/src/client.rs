@@ -1,4 +1,4 @@
-use crate::config::is_local_url;
+use crate::config::stays_here;
 use crate::config::{ChatOptions, LlmConfig, ProviderKind};
 use crate::ledger::ChatLedger;
 use crate::sse::SseParser;
@@ -135,7 +135,7 @@ impl OpenAiClient {
 
     fn agent_for(&self, url: &str) -> Result<ureq::Agent> {
         let local_only = self.cfg.local_only;
-        if local_only && !is_local_url(url) {
+        if local_only && !stays_here(url, &self.cfg.model) {
             return Err(AppError::new(ErrorCode::LocalOnlyBlocked));
         }
         Ok(self.agent.get(url, |proxy| {

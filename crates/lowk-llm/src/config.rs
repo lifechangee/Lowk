@@ -58,6 +58,14 @@ pub fn is_local_url(url: &str) -> bool {
     p[0] == 127 || p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16..=31).contains(&p[1]))
 }
 
+pub fn stays_here(url: &str, model: &str) -> bool {
+    let ollama_cloud = model.trim().rsplit_once(':').is_some_and(|(_, tag)| {
+        let tag = tag.to_ascii_lowercase();
+        tag == "cloud" || !tag.contains('/') && tag.ends_with("-cloud")
+    });
+    is_local_url(url) && !ollama_cloud
+}
+
 pub fn provider_url(s: &LlmSettings) -> String {
     let program = match s.provider {
         LlmProvider::Openrouter | LlmProvider::Custom => return s.base_url.clone(),
