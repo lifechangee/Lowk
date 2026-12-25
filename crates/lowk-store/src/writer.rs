@@ -555,12 +555,15 @@ impl CallWriter {
         self.materialize()?;
         self.append(&Line::End { ended })?;
         self.done = true;
-        let _ = fs::remove_file(&self.journal_path);
         self.v.live.lock().remove(&self.id);
         self.v.resync()?;
+        let mut name_is_right = true;
         if self.v.pending_titles.lock().contains_key(&self.id) {
-            self.v.rename_finished(&self.id)?;
+            name_is_right = self.v.rename_finished(&self.id)?;
             self.v.resync()?;
+        }
+        if name_is_right {
+            let _ = fs::remove_file(&self.journal_path);
         }
         self.meta_now()
     }
@@ -634,6 +637,19 @@ impl Vault {
         }
         out.sort_by(|a, b| a.started.cmp(&b.started));
         Ok(out)
+    }
+
+    pub(crate) fn rename_deferred(&self) {
+        let Ok(rd) = fs::read_dir(self.live_dir()) else {
+            return;
+        };
+        for p in rd.flatten().map(|e| e.path()) {
+            if let Some((Line::Begin { id, .. }, _, Some(_), _)) = read_journal(&p) {
+                if !self.live.lock().contains(&id) && self.rename_finished_locked(&id).is_ok() {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
     }
 
     pub fn recover_call(&self, id: &Ulid) -> Result<CallMeta> {
@@ -963,5 +979,58 @@ mod segment_tests {
         assert!(turn_texts(&m).len() >= 2);
         m.apply(&final_event(1, 2, "Short.", 0, 40)).unwrap();
         assert_eq!(turn_texts(&m), vec!["Short."]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finishing_a_renamed_call_does_not_wait_for_an_export() {
+        for reopen in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let v = Vault::open(d.path()).unwrap();
+            let clock = SessionClock {
+                t0_mono: 0,
+                t0_wall_ms: 0,
+            };
+            let new = NewCall {
+                title: "Before".into(),
+                folder: FolderRef::Unsorted,
+                started: "2026-10-19T10:30:12+03:00".into(),
+                sources: CallSources {
+                    me: None,
+                    system: None,
+                },
+                stt_engine: None,
+                languages: vec![],
+                speaker_me: "Me".into(),
+                speaker_system: "Them".into(),
+                clock: Some(clock),
+            };
+            let w = v.begin_call_with_clock(new, clock).unwrap();
+            let id = w.id();
+            v.rename_call(&id, "After").unwrap();
+            let shared = v.arc();
+            let export_running = shared.op_lock();
+            let (done, finished) = std::sync::mpsc::channel();
+            std::thread::spawn(move || done.send(w.finish().map(|m| m.title)));
+            let title = finished
+                .recv_timeout(Duration::from_secs(8))
+                .expect("finish waited for the export");
+            assert_eq!(title.unwrap(), "After");
+            drop(export_running);
+            let v = if reopen {
+                drop(v);
+                Vault::open(d.path()).unwrap()
+            } else {
+                v.export_vault_zip(&out.path().join("v.zip"), false).unwrap();
+                v
+            };
+            let path = v.read_call(&id).unwrap().meta.path;
+            assert!(path.ends_with("After.md"), "reopen {reopen}: {path}");
+        }
     }
 }

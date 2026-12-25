@@ -200,6 +200,7 @@ impl Vault {
             live: Arc::new(Mutex::new(HashSet::new())),
             pending_titles: Mutex::new(HashMap::new()),
         }));
+        v.rename_deferred();
         v.resync()?;
         Ok(v)
     }
@@ -783,10 +784,20 @@ impl VaultInner {
             .ok_or_else(|| err(ErrorCode::NotFound, "call"))
     }
 
-    pub(crate) fn rename_finished(&self, id: &Ulid) -> Result<()> {
-        let _g = self.op.lock();
+    pub(crate) fn rename_finished(&self, id: &Ulid) -> Result<bool> {
         self.pending_titles.lock().remove(id);
+        let Some(_g) = self.op.try_lock_for(Duration::from_secs(1)) else {
+            return Ok(false);
+        };
+        self.rename_finished_locked(id)?;
+        Ok(true)
+    }
+
+    pub(crate) fn rename_finished_locked(&self, id: &Ulid) -> Result<()> {
         let rec = self.find(id)?;
+        if rec.deleted {
+            return Ok(());
+        }
         let path = self.root.join(&rec.rel);
         let doc = call_codec::parse(&fs::read_to_string(&path)?);
         self.rename_to_title(&path, &doc.fm)?;

@@ -176,6 +176,7 @@ impl Vault {
             }
             fs::copy(f, &to)?;
         }
+        self.rename_deferred();
         Ok(files.len())
     }
 
@@ -350,7 +351,9 @@ impl Vault {
         let mut files = vec![];
         files_in(&self.root, !include_service, &mut files)?;
         files.sort();
-        self.zip_files(&self.root, &files, dest)
+        let count = self.zip_files(&self.root, &files, dest);
+        self.rename_deferred();
+        count
     }
 
     pub fn import_zip(&self, src: &Path) -> Result<ImportReport> {
