@@ -36,11 +36,9 @@ impl CallRecorder for Recorder {
                 let k = Arc::new(k);
                 self.keeper = Some(k.clone());
                 let emitter = self.emitter.clone();
-                Some(Arc::new(move |f: &Frame16k| {
-                    if k.write(f).is_some() {
-                        use lowk_types::EventSink;
-                        emitter.emit(AppEvent::Notice(ErrorCode::Io));
-                    }
+                Some(audio_tap(k, move |notice| {
+                    use lowk_types::EventSink;
+                    emitter.emit(notice);
                 }))
             }
             Err(e) => {
@@ -86,6 +84,17 @@ impl CallRecorder for Recorder {
     }
 }
 
+fn audio_tap(
+    keeper: Arc<lowk_store::audio::AudioKeeper>,
+    emit: impl Fn(AppEvent) + Send + Sync + 'static,
+) -> lowk_session::AudioTap {
+    Arc::new(move |f: &Frame16k| {
+        if keeper.write(f).is_some() {
+            emit(AppEvent::Notice(ErrorCode::Io));
+        }
+    })
+}
+
 impl CallStore for VaultCallStore {
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         let vault = self
@@ -110,5 +119,32 @@ impl CallStore for VaultCallStore {
                 keeper: None,
             }),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+
+    #[test]
+    fn audio_that_cannot_be_saved_raises_one_notice() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("me.wav")).unwrap();
+        let keeper = lowk_store::audio::AudioKeeper::create(d.path().to_path_buf(), 0).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let got = seen.clone();
+        let tap = audio_tap(Arc::new(keeper), move |e| got.lock().push(e));
+        let frame = Frame16k {
+            stream: Stream::Me,
+            t_mono_ns: 0,
+            pcm: vec![0.0; 160],
+        };
+        tap(&frame);
+        tap(&frame);
+        assert!(matches!(
+            seen.lock().as_slice(),
+            [AppEvent::Notice(ErrorCode::Io)]
+        ));
     }
 }
