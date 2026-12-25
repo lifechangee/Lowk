@@ -1122,7 +1122,6 @@ export type StreamDiag = {
 	backlog_ms: number,
 	restarts: number,
 	dropped_frames: number,
-	doubtful_frames: number,
 };
 
 export type StreamingMode = "native" | "pseudo";

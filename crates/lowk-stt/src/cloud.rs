@@ -71,7 +71,6 @@ pub struct Parser {
     sent_ns: u64,
     heard_final: MonoNs,
     heard_interim: MonoNs,
-    processed: MonoNs,
     utt_base: u64,
     utt: u64,
     rev: u32,
@@ -92,7 +91,6 @@ impl Parser {
             sent_ns: 0,
             heard_final: 0,
             heard_interim: 0,
-            processed: 0,
             utt_base,
             utt: 1,
             rev: 0,
@@ -111,10 +109,6 @@ impl Parser {
             self.anchors.push((self.sent_ns, captured));
         }
         self.sent_ns += samples as u64 * SAMPLE_NS;
-    }
-
-    pub fn processed(&self) -> MonoNs {
-        self.processed
     }
 
     pub fn heard(&self) -> MonoNs {
@@ -204,15 +198,8 @@ impl Parser {
         }
     }
 
-    fn process(&mut self, ms: f64) {
-        self.processed = self.processed.max(self.end_at(ms));
-    }
-
     fn soniox(&mut self, v: &Value, now: MonoNs) -> Vec<SttEvent> {
         let mut out = vec![];
-        if let Some(ms) = v["total_audio_proc_ms"].as_f64() {
-            self.process(ms);
-        }
         if v["finished"] == true {
             self.finished = true;
         }
@@ -260,7 +247,6 @@ impl Parser {
                 let start = v["start"].as_f64().unwrap_or(0.0);
                 let dur = v["duration"].as_f64().unwrap_or(0.0);
                 self.t_end = self.t_end.max(self.end_at((start + dur) * 1000.0));
-                self.process((start + dur) * 1000.0);
                 if !tr.is_empty() && self.t_start.is_none() {
                     self.t_start = Some(self.start_at(start * 1000.0));
                 }

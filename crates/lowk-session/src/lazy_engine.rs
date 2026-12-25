@@ -153,7 +153,6 @@ mod tests {
                 backlog_ms: 0,
                 restarts: 0,
                 dropped_frames: 7,
-                doubtful_frames: 0,
             })
         }
     }
