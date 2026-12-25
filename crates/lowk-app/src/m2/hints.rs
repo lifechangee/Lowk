@@ -1562,7 +1562,7 @@ mod tests {
                 if body.to_string().contains("image_url") && refuse.swap(false, Ordering::SeqCst) {
                     return Reply::json(413, "{}");
                 }
-                if quiet.load(Ordering::SeqCst) {
+                if quiet.load(Ordering::SeqCst) && !is_summary_call(&body) {
                     return Reply::answer(&["ok"]);
                 }
                 Reply::answer(&[PRICE, " ", FOUND, " ", LIMIT])

@@ -197,6 +197,7 @@ fn transcript_of(msgs: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::client::FakeLlm;
+    use crate::ledger::Block;
 
     struct Failing;
     impl ChatClient for Failing {
@@ -297,6 +298,21 @@ mod tests {
         assert!(
             !plan.still_applies(&base, &other)
                 || other.messages()[plan.upto - 1] == base.messages()[plan.upto - 1]
+        );
+    }
+
+    #[test]
+    fn a_plan_is_dropped_when_any_message_it_summarizes_has_changed() {
+        let base = convo(8);
+        let plan = CompactPlan::new(&base, 4).unwrap();
+        assert!(plan.upto > HEAD + 2);
+        let mut changed = ChatLedger::new();
+        for (i, m) in base.messages().iter().enumerate() {
+            changed.append(if i == HEAD { "{}".into() } else { m.clone() });
+        }
+        assert!(
+            !plan.still_applies(&base, &changed),
+            "a summary of withdrawn text would be applied"
         );
     }
 
