@@ -271,6 +271,9 @@ impl OverlayCtl {
 
 impl OverlayController for OverlayCtl {
     fn show(&self) -> Result<()> {
+        if self.guard.is_visible(OVERLAY) {
+            return Ok(());
+        }
         self.guard.show(OVERLAY)?;
         *self.applied.lock() = Interaction::Passive;
         self.sync_style()
@@ -652,6 +655,20 @@ mod tests {
         c.show().unwrap();
         c.set_mode(OverlayMode::Interactive).unwrap();
         assert_eq!(c.mode(), OverlayMode::Interactive);
+    }
+
+    #[test]
+    fn showing_a_visible_overlay_touches_nothing() {
+        let (c, fb, _) = setup();
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        let before = fb.calls();
+        c.show().unwrap();
+        assert_eq!(fb.calls(), before, "typing mode would take the keyboard again");
+        assert_eq!(c.mode(), OverlayMode::Interactive);
+        c.hide();
+        c.show().unwrap();
+        assert!(fb.0.lock().visible);
     }
 
     #[test]
