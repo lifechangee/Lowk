@@ -180,6 +180,11 @@ impl FileSettingsStore {
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => defaults(false),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                writable = back_up(&path).is_ok();
+                warning = Some(format!("settings file is not text: {e}"));
+                defaults(true)
+            }
             Err(e) => {
                 writable = false;
                 warning = Some(format!("settings file cannot be read: {e}"));

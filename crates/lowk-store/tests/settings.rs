@@ -555,23 +555,44 @@ fn cleared_options_stay_cleared_and_unknown_keys_stay() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_file_is_never_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let text = "[ui]\nfont_px = 20\n";
+    fs::write(&p, text).unwrap();
+    let mode = |m| fs::set_permissions(&p, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    mode(0o600);
+    assert!(s.load_warning().is_some());
+    assert!(s
+        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), text);
+    s.reload().unwrap();
+    s.patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .unwrap();
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get().ui.font_px, 18);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_backed_up_and_can_be_changed() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("settings.toml");
     let bytes: &[u8] = b"[ui]\nfont_px = 20\n# \xff\xfe\n";
     fs::write(&p, bytes).unwrap();
     let s = FileSettingsStore::open(d.path()).unwrap();
-    assert!(s.load_warning().is_some());
-    assert!(s
-        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
-        .is_err());
-    assert_eq!(fs::read(&p).unwrap(), bytes);
-    fs::write(&p, "[ui]\nfont_px = 20\n").unwrap();
-    s.reload().unwrap();
-    s.patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+    assert_eq!(s.get().llm.provider, LlmProvider::Ollama);
+    assert_eq!(fs::read(d.path().join("settings.toml.bad")).unwrap(), bytes);
+    s.patch(SettingsPatch(serde_json::json!({"onboarding": {"step": 3}})))
         .unwrap();
-    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get().ui.font_px, 18);
+    assert_eq!(
+        FileSettingsStore::open(d.path()).unwrap().get().onboarding.step,
+        3
+    );
 }
 
 #[test]
