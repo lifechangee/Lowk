@@ -44,7 +44,7 @@ impl AiIssue {
         let status = e.params.get("status").and_then(|s| s.parse::<u16>().ok());
         Some(match (e.code, status) {
             (ErrorCode::Network, _) => Self::Offline,
-            (ErrorCode::ApiKeyMissing, _) => Self::Key,
+            (ErrorCode::ApiKeyMissing | ErrorCode::ApiKeyRejected, _) => Self::Key,
             (ErrorCode::ProviderBlocked, _) => Self::Unavailable,
             (ErrorCode::LlmProvider, Some(402)) => Self::Credit,
             (ErrorCode::LlmProvider, Some(429)) => Self::Busy,

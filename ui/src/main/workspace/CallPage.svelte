@@ -374,7 +374,7 @@
             {:else}
               {#if sum.phase === 'error' && sum.error}
                 <div class="err" role="alert" data-testid="summary-error"><Icon name="alert" size={16} /><span>{appErrorText(sum.error)}</span>
-                  {#if sum.error.code === 'api_key_missing' || sum.error.code === 'llm_provider'}<a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a>{/if}
+                  {#if sum.error.code === 'api_key_missing' || sum.error.code === 'api_key_rejected' || sum.error.code === 'llm_provider'}<a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a>{/if}
                   <Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('common.retry')}</Button></div>
               {/if}
               {#if detail.summary}

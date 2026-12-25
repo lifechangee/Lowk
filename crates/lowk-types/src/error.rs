@@ -63,6 +63,8 @@ pub enum ErrorCode {
     LlmCancelled,
     #[error("api key missing")]
     ApiKeyMissing,
+    #[error("api key rejected")]
+    ApiKeyRejected,
     #[error("model has no vision support")]
     NoVision,
     #[error("stealth could not be verified")]

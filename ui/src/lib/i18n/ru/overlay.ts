@@ -32,6 +32,7 @@ export const overlay = {
   'overlay.answer.error': 'Не удалось получить ответ',
   'overlay.answer.blocked': 'OpenRouter отклонил запрос: нужен VPN или прокси',
   'overlay.answer.noKey': 'Не задан ключ OpenRouter',
+  'overlay.answer.badKey': 'Провайдер не принял ключ',
   'overlay.answer.openSettings': 'Открыть настройки',
   'overlay.answer.localOnly': 'Папка только локальная, а локальная модель не подключена',
   'overlay.answer.noVision': 'Модель не читает изображения. Скриншоты ждут в очереди',

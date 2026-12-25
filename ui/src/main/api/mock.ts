@@ -814,6 +814,7 @@ export class MockBackend implements Backend {
     if (!this.#secrets.has(providerId as SecretProvider)) throw appErr('api_key_missing');
     if (providerId === 'stt-cloud') return 'saved';
     if (qp('key') === 'bad') throw appErr('llm_provider');
+    if (qp('key') === 'rejected') throw appErr('api_key_rejected');
     return 'works';
   }
 

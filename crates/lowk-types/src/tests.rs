@@ -671,6 +671,7 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
     let of = |e: AppError| AiIssue::of(&e);
     assert_eq!(of(AppError::new(ErrorCode::Network)), Some(AiIssue::Offline));
     assert_eq!(of(AppError::new(ErrorCode::ApiKeyMissing)), Some(AiIssue::Key));
+    assert_eq!(of(AppError::new(ErrorCode::ApiKeyRejected)), Some(AiIssue::Key));
     assert_eq!(of(http(402)), Some(AiIssue::Credit));
     assert_eq!(of(http(404)), Some(AiIssue::Unavailable));
     assert_eq!(of(http(503)), Some(AiIssue::Unavailable));

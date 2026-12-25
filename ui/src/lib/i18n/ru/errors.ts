@@ -30,6 +30,7 @@ export const errors = {
   'error.my_answer_empty': 'Сначала скажите ответ — дополнять пока нечего',
   'error.llm_cancelled': 'Остановлено',
   'error.api_key_missing': 'Не задан ключ выбранного облачного провайдера. Добавьте его в настройках',
+  'error.api_key_rejected': 'Провайдер не принял ключ. Проверьте его в настройках',
   'error.no_vision': 'Выбранная модель не умеет читать изображения',
   'error.stealth_unavailable': 'Скрытие окна недоступно на этой системе',
   'error.session_busy': 'Запись уже идёт',

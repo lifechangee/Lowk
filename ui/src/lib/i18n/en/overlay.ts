@@ -32,6 +32,7 @@ export const overlay = {
   'overlay.answer.error': 'Could not get an answer',
   'overlay.answer.blocked': 'OpenRouter refused the request: a VPN or proxy is needed',
   'overlay.answer.noKey': 'The OpenRouter key is not set',
+  'overlay.answer.badKey': 'The provider rejected the key',
   'overlay.answer.openSettings': 'Open settings',
   'overlay.answer.localOnly': 'This folder is local only and no local model is connected',
   'overlay.answer.noVision': 'The model cannot read images. Screenshots are waiting in the queue',
