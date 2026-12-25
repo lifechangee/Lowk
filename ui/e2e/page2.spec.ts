@@ -49,12 +49,26 @@ test('settings that cannot be saved stay announced until a save works', async ({
   await expect(bar).toHaveCount(0);
 });
 
-test('settings that were not read are announced and lead to settings', async ({ page }) => {
+test('settings that were not read are announced with what may have changed', async ({ page }) => {
   await open(page, '#/', '&settings=reset');
   const bar = page.getByTestId('settings-reset');
-  await expect(bar).toContainText('could not be read');
+  await expect(bar).toContainText('AI provider');
+  await expect(bar).toContainText('sound source');
+  await expect(bar).toContainText('microphone may be off');
   await bar.getByRole('button', { name: 'Open settings' }).click();
-  await expect(page).toHaveURL(/#\/settings\/providers/);
+  await expect(page).toHaveURL(/#\/settings\/general/);
+  await bar.getByRole('button', { name: 'Close' }).click();
+  await expect(bar).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.side')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
+
+test('lost settings are announced during onboarding too', async ({ page }) => {
+  await page.goto('/main.html?lang=en&settings=reset#/onboarding/0');
+  const bar = page.getByTestId('settings-reset');
+  await expect(bar).toContainText('microphone may be off');
+  await expect(bar.getByRole('button', { name: 'Open settings' })).toHaveCount(0);
   await bar.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toHaveCount(0);
 });

@@ -8,6 +8,7 @@ export const commands = {
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
 	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
 	settingsWarning: () => __TAURI_INVOKE<boolean>("settings_warning"),
+	settingsWarningDismiss: () => __TAURI_INVOKE<void>("settings_warning_dismiss"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),

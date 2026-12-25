@@ -88,7 +88,8 @@ export class MockBackend implements Backend {
     if (!value) return null;
     return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
   }
-  async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset'; }
+  async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }
+  async settingsWarningDismiss(): Promise<void> { sessionStorage.setItem('mock.warningDismissed', '1'); }
   async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {

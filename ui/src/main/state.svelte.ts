@@ -143,6 +143,10 @@ class Prefs {
   unsaved = $state(false);
   reset = $state(false);
 
+  dismissReset(): void {
+    this.reset = false;
+    void api.settingsWarningDismiss().catch(() => undefined);
+  }
   async load(): Promise<void> {
     this.reset = await api.settingsWarning().catch(() => false);
     this.value = await api.settingsGet();

@@ -97,8 +97,15 @@
 
 <svelte:window {onmouseup} {onkeydown} />
 
+{#snippet resetBar(canOpen: boolean)}
+  {#if prefs.reset}
+    <div class="lostbar" role="alert" data-testid="settings-reset"><span>{tm('m.settingsReset')}</span>{#if canOpen}<button type="button" onclick={() => router.go(hrefs.settings('general'))}>{tm('m.openSettings')}</button>{/if}<button type="button" onclick={() => prefs.dismissReset()}>{tm('common.close')}</button></div>
+  {/if}
+{/snippet}
+
 {#if ready}
   {#if route.name === 'onboarding'}
+    {@render resetBar(false)}
     <Lazy load={views.onboarding} step={route.step} />
   {:else}
     <div class="app">
@@ -115,9 +122,7 @@
         {#if prefs.unsaved}
           <div class="lostbar" role="alert" data-testid="settings-unsaved">{tm('m.settingsUnsaved')}</div>
         {/if}
-        {#if prefs.reset}
-          <div class="lostbar" role="alert" data-testid="settings-reset"><span>{tm('m.settingsReset')}</span><button type="button" onclick={() => router.go(hrefs.settings('providers'))}>{tm('m.openSettings')}</button><button type="button" onclick={() => (prefs.reset = false)}>{tm('common.close')}</button></div>
-        {/if}
+        {@render resetBar(true)}
         {#if session.phase === 'recording' && session.sttLoading}
           <div class="loadbar lbl" role="status" data-testid="stt-loading"><i class="spin"></i>{tm('main.sttLoading')}</div>
         {/if}

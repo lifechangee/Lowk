@@ -190,6 +190,7 @@ export interface Backend {
   llmModels(): Promise<string[]>;
   folderCardUnreadable(key: FolderKey): Promise<boolean>;
   settingsWarning(): Promise<boolean>;
+  settingsWarningDismiss(): Promise<void>;
   navTake(): Promise<NavRoute | null>;
 
   retxStatus(call: string): Promise<RetxStatus>;
