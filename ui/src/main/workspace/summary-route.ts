@@ -21,12 +21,15 @@ export function summaryRoute(llm: Settings['llm'] | undefined, allowCloud: boole
   const baseUrl = llm?.base_url ?? '';
   const localModel = (llm?.local_model ?? '').trim();
   const localBase = llm?.local_base_url ?? '';
-  const providerLocal = provider === 'ollama' || provider === 'lmstudio' || provider === 'llama_server'
-    || (provider === 'custom' && localUrl(baseUrl));
+  const program = provider === 'ollama' || provider === 'lmstudio' || provider === 'llama_server';
+  const ownAddress = localBase.trim();
+  const providerLocal = program
+    ? ownAddress === '' || localUrl(ownAddress)
+    : provider === 'custom' && localUrl(baseUrl);
   if (providerLocal) return { kind: 'local', model };
   if (!allowCloud) {
     if (!localModel || !localUrl(localBase)) return { kind: 'blocked' };
     return { kind: 'local', model: localModel };
   }
-  return { kind: 'cloud', model: llm?.summary_model ?? model, provider: provider === 'openrouter' ? (pinnedProvider || 'OpenRouter') : provider === 'deepseek' ? 'DeepSeek' : 'custom' };
+  return { kind: 'cloud', model: program ? model : (llm?.summary_model ?? model), provider: provider === 'openrouter' ? (pinnedProvider || 'OpenRouter') : provider === 'deepseek' ? 'DeepSeek' : 'custom' };
 }

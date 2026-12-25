@@ -1,6 +1,8 @@
 use lowk_llm::mock::{content_event, sse_answer, MockServer, Reply};
-use lowk_llm::{ChatClient, ChatLedger, ChatOptions, LlmConfig, OpenAiClient, ProviderKind, FALLBACK_MODEL};
-use lowk_types::ErrorCode;
+use lowk_llm::{
+    ChatClient, ChatLedger, ChatOptions, CloudLlm, LlmConfig, OpenAiClient, ProviderKind, FALLBACK_MODEL,
+};
+use lowk_types::{AppError, ErrorCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -467,4 +469,19 @@ fn warm_up_sends_only_an_authenticated_get_without_user_data() {
     let mut c = cfg(&s);
     c.base_url = url;
     assert!(OpenAiClient::new(c).warm().is_err());
+}
+
+#[test]
+fn a_local_only_config_never_sends_to_a_remote_address() {
+    let mut c = LlmConfig::new(ProviderKind::Custom, "http://remote.invalid/v1", "m");
+    c.local_only = true;
+    c.max_retries = 0;
+    let blocked = |r: Result<(), AppError>| assert_eq!(r.unwrap_err().code, ErrorCode::LocalOnlyBlocked);
+    let client = OpenAiClient::new(c.clone());
+    blocked(run(&client, &ledger()).0.map(drop));
+    blocked(client.warm().map(drop));
+    blocked(client.models().map(drop));
+    blocked(CloudLlm::new(c.clone()).test_key());
+    blocked(CloudLlm::new(c.clone()).tidy_instructions("notes").map(drop));
+    blocked(CloudLlm::new(c).readable_text("[00:00:01] **Me:** hi").map(drop));
 }

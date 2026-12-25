@@ -102,7 +102,8 @@ impl LlmHints {
 
     fn client_for(&self, cfg: &lowk_llm::LlmConfig) -> Arc<OpenAiClient> {
         let sig = format!(
-            "{:?}|{}|{}|{:?}|{}|{}|{}",
+            "{}|{:?}|{}|{}|{:?}|{}|{}|{}",
+            cfg.local_only,
             cfg.kind,
             cfg.base_url,
             cfg.model,

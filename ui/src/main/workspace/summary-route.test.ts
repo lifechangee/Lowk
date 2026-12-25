@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Settings } from '../../lib/ipc';
 import { summaryRoute } from './summary-route';
+import cases from './route-cases.json';
 
 const cloud = {
   provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', summary_model: 'model-x',
@@ -27,5 +28,11 @@ describe('summaryRoute', () => {
 
   it('keeps a configured local provider local even for cloud-enabled folders', () => {
     expect(summaryRoute({ ...cloud, provider: 'ollama', model: 'llama' }, true)).toEqual({ kind: 'local', model: 'llama' });
+  });
+
+  it('agrees with the program on every shared case', () => {
+    for (const c of cases) {
+      expect(summaryRoute(c.llm as Parameters<typeof summaryRoute>[0], c.allow_cloud).kind, JSON.stringify(c)).toBe(c.expect);
+    }
   });
 });

@@ -1,3 +1,5 @@
+use crate::local::LocalTarget;
+use lowk_types::LocalServerKind;
 use lowk_types::{LlmProvider, LlmSettings};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -32,6 +34,52 @@ impl From<LlmProvider> for ProviderKind {
     }
 }
 
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split("://").nth(1)?;
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let auth = auth.rsplit('@').next()?;
+    let host = if let Some(v6) = auth.strip_prefix('[') {
+        v6.split(']').next()?.to_string()
+    } else {
+        auth.split(':').next()?.to_string()
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+pub fn is_local_url(url: &str) -> bool {
+    let Some(h) = host_of(url) else { return false };
+    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h == "::1" {
+        return true;
+    }
+    let p: Vec<u8> = h.split('.').filter_map(|x| x.parse().ok()).collect();
+    if p.len() != 4 || h.split('.').count() != 4 {
+        return false;
+    }
+    p[0] == 127 || p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16..=31).contains(&p[1]))
+}
+
+pub fn provider_url(s: &LlmSettings) -> String {
+    let program = match s.provider {
+        LlmProvider::Openrouter | LlmProvider::Custom => return s.base_url.clone(),
+        LlmProvider::Deepseek => return lowk_types::DEFAULT_DEEPSEEK_URL.into(),
+        LlmProvider::Ollama => LocalServerKind::Ollama,
+        LlmProvider::Lmstudio => LocalServerKind::Lmstudio,
+        LlmProvider::LlamaServer => LocalServerKind::LlamaServer,
+    };
+    let own = s.local_base_url.trim();
+    if !own.is_empty() {
+        return own.into();
+    }
+    if is_local_url(&s.base_url) {
+        return s.base_url.clone();
+    }
+    LocalTarget::defaults()
+        .iter()
+        .find(|t| t.kind == program)
+        .map(LocalTarget::base_url)
+        .unwrap_or_default()
+}
+
 #[derive(Clone)]
 pub struct LlmConfig {
     pub kind: ProviderKind,
@@ -53,6 +101,7 @@ pub struct LlmConfig {
     pub summary_part_chars: usize,
     pub summary_part_secs: u64,
     pub summary_notes_chars: usize,
+    pub local_only: bool,
 }
 
 impl std::fmt::Debug for LlmConfig {
@@ -89,6 +138,7 @@ impl LlmConfig {
             summary_part_chars: 60_000,
             summary_part_secs: 1200,
             summary_notes_chars: 30_000,
+            local_only: false,
         }
     }
 
@@ -99,12 +149,7 @@ impl LlmConfig {
 
     pub fn for_ask(s: &LlmSettings, key: Option<String>, session_id: Option<String>) -> Self {
         let kind = ProviderKind::from(s.provider);
-        let url = if kind == ProviderKind::Deepseek {
-            lowk_types::DEFAULT_DEEPSEEK_URL
-        } else {
-            &s.base_url
-        };
-        let mut c = Self::new(kind, url, s.model.clone()).with_key(key);
+        let mut c = Self::new(kind, provider_url(s), s.model.clone()).with_key(key);
         if c.needs_key() {
             c.connect_timeout = ASK_CONNECT_TIMEOUT;
             c.max_retries = ASK_RETRIES;
@@ -121,12 +166,7 @@ impl LlmConfig {
 
     pub fn for_summary(s: &LlmSettings, key: Option<String>) -> Self {
         let kind = ProviderKind::from(s.provider);
-        let url = if kind == ProviderKind::Deepseek {
-            lowk_types::DEFAULT_DEEPSEEK_URL
-        } else {
-            &s.base_url
-        };
-        let mut c = Self::new(kind, url, s.summary_model.clone()).with_key(key);
+        let mut c = Self::new(kind, provider_url(s), s.summary_model.clone()).with_key(key);
         c.data_collection_deny = s.data_collection_deny;
         c.pinned_provider = (kind == ProviderKind::OpenRouter)
             .then(|| s.pin_for(&s.summary_model))
