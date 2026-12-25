@@ -486,10 +486,10 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             .iter()
             .map(|h| h.chunk_id.clone())
             .collect();
-        (!a.is_empty()).then_some(a)
+        (a == before).then_some(())
     });
     r.add(
-        after.as_ref() == Some(&before) && !before.is_empty(),
+        after.is_some() && !before.is_empty(),
         "index rebuilds from the vault (deleted index.db, same chunk ids)",
         format!("{} chunks", before.len()),
     );
