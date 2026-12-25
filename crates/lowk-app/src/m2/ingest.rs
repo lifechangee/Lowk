@@ -127,7 +127,7 @@ impl Services {
                     out.push(d);
                 }
                 Err(e) => {
-                    tracing::warn!(?e, file = %n.source_path, "document not imported");
+                    tracing::warn!(code = ?e.code, "document not imported");
                     first_err.get_or_insert(e);
                 }
             }
@@ -191,7 +191,7 @@ impl Services {
                 }
             }
             Err(e) => {
-                tracing::warn!(?e, doc = %id, "conversion failed");
+                tracing::warn!(code = ?e.code, doc = %id, "conversion failed");
                 if let Ok(d) = self
                     .vault
                     .set_doc_status(&id, IngestStatus::Failed, Some(e.clone()))

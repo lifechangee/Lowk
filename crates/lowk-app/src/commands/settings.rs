@@ -260,6 +260,28 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    use lowk_audio::AudioBackend as _;
+    let mics = lowk_audio::default_backend().list_mics().unwrap_or_default();
+    let apps = lowk_audio::list_sources().unwrap_or_default();
+    let proxy = lowk_platform::proxy::current()
+        .into_iter()
+        .flat_map(|c| [c.https, c.http])
+        .flatten()
+        .flat_map(|p| crate::diagnostics::proxy_values(&p));
+    let private = mics
+        .into_iter()
+        .flat_map(|m| [m.id, m.name])
+        .chain(apps.into_iter().flat_map(|a| [a.id, a.name, a.bundle_id]))
+        .chain(proxy)
+        .collect();
+    let roots = [
+        crate::state::resolve_vault_path(&settings.vault.path).ok(),
+        lowk_platform::dirs::data_root(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|p| p.display().to_string())
+    .collect();
     let r = crate::diagnostics::Report {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("LOWK_GIT_COMMIT").into(),
@@ -274,12 +296,8 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
         prev_log: read("lowk.prev.log"),
         home,
         secrets: lowk_platform::secrets::cached_values(),
-        private: lowk_platform::proxy::current()
-            .into_iter()
-            .flat_map(|c| [c.https, c.http])
-            .flatten()
-            .flat_map(|p| crate::diagnostics::proxy_values(&p))
-            .collect(),
+        private,
+        roots,
         created,
     };
     let bytes = crate::diagnostics::write_zip(&path, &r)?;

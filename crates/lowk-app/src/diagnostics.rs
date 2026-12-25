@@ -21,6 +21,7 @@ pub struct Report {
     pub home: String,
     pub secrets: Vec<String>,
     pub private: Vec<String>,
+    pub roots: Vec<String>,
     pub created: u64,
 }
 
@@ -87,19 +88,179 @@ fn looks_like_path(s: &str) -> bool {
         || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
 }
 
-fn secret_key(k: &str) -> bool {
-    let k = k.to_ascii_lowercase();
-    [
-        "key",
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "authorization",
-        "credential",
-    ]
-    .iter()
-    .any(|w| k.contains(w))
+const SHOWN: &[&str] = &[
+    "schema_version",
+    "ui.language",
+    "ui.font_px",
+    "onboarding.step",
+    "onboarding.done",
+    "onboarding.recording_notice_ack",
+    "onboarding.tour_done",
+    "vault.path",
+    "audio.default_source.kind",
+    "audio.last_source.kind",
+    "audio.last_scenario",
+    "audio.aec",
+    "audio.keep_audio",
+    "audio.record_mic",
+    "audio.stop_after_lost_min",
+    "stt.engine",
+    "stt.languages",
+    "stt.last_languages",
+    "stt.cloud_vendor",
+    "stt.background_correction",
+    "stt.retranscribe_after",
+    "stt.retranscribe_cloud",
+    "stt.benchmark.engine",
+    "stt.benchmark.rtf",
+    "stt.benchmark.p95_final_ms",
+    "stt.benchmark.app_version",
+    "llm.provider",
+    "llm.base_url",
+    "llm.model",
+    "llm.reasoning",
+    "llm.data_collection_deny",
+    "llm.default_template",
+    "llm.summary_model",
+    "llm.pinned_provider",
+    "llm.pinned_model",
+    "llm.local_base_url",
+    "llm.local_model",
+    "llm.vision_model",
+    "llm.local_vision_model",
+    "llm.ask_context_tokens",
+    "llm.presend",
+    "embedder.mode",
+    "embedder.model",
+    "embedder.cloud_model",
+    "docs.pinned_budget_tokens",
+    "docs.warn_slow_mb",
+    "docs.max_file_mb",
+    "docs.ocr",
+    "docs.retrieved_budget_tokens",
+    "overlay.opacity",
+    "overlay.font_px",
+    "overlay.size.w",
+    "overlay.size.h",
+    "overlay.visibility",
+    "overlay.pill_edge",
+    "overlay.tone_mode",
+    "overlay.accent",
+    "overlay.adaptive_scrim",
+    "capture.monitors",
+    "capture.default_source",
+    "binds.action",
+    "binds.swallow",
+    "binds.trigger.kind",
+    "binds.trigger.key",
+    "binds.trigger.button",
+    "binds.trigger.mods.ctrl",
+    "binds.trigger.mods.alt",
+    "binds.trigger.mods.shift",
+    "binds.trigger.mods.meta",
+    "hold_delay_ms",
+    "stealth.hide_main",
+    "stealth.overlay_capture_visible",
+    "stealth.verify_interval_ms",
+    "updates.check_daily",
+    "updates.last_checked",
+    "updates.skipped_version",
+    "updates.auto_install",
+    "network.proxy",
+];
+
+pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
+    fn walk(path: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
+        let shown = SHOWN.contains(&path);
+        let holds_shown = path.is_empty()
+            || SHOWN
+                .iter()
+                .any(|s| s.strip_prefix(path).is_some_and(|rest| rest.starts_with('.')));
+        let collapsed = |n: usize| json!({ "count": n, "content": REDACTED });
+        match v {
+            Value::Null => Value::Null,
+            Value::Object(m) if holds_shown => Value::Object(
+                m.iter()
+                    .map(|(k, v)| {
+                        let below = if path.is_empty() {
+                            k.clone()
+                        } else {
+                            format!("{path}.{k}")
+                        };
+                        (k.clone(), walk(&below, v, home, secrets))
+                    })
+                    .collect(),
+            ),
+            Value::Object(m) => collapsed(m.len()),
+            Value::Array(a) if shown || holds_shown => {
+                Value::Array(a.iter().map(|x| walk(path, x, home, secrets)).collect())
+            }
+            Value::Array(a) => collapsed(a.len()),
+            Value::String(s) if s.is_empty() => v.clone(),
+            _ if !shown => json!(REDACTED),
+            Value::String(s) => {
+                if path == "network.proxy" {
+                    return json!("[proxy]");
+                }
+                if path.ends_with("base_url")
+                    && s != DEFAULT_OPENROUTER_URL
+                    && !(s.contains("localhost") || s.contains("127.0.0.1"))
+                {
+                    return json!("[custom url]");
+                }
+                if s != DEFAULT_VAULT_PATH && (path == "vault.path" || looks_like_path(s)) {
+                    return json!("[path]");
+                }
+                json!(redact_text(s, home, secrets))
+            }
+            _ => v.clone(),
+        }
+    }
+    walk("", v, home, secrets)
+}
+
+fn unquoted(message: &str) -> String {
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    QUOTED
+        .get_or_init(|| Regex::new(r#"(?s)`.*`|"[^"]*"|'[^']*'"#).expect("regex"))
+        .replace_all(message, "[quoted]")
+        .into_owned()
+}
+
+fn scrub_private_lines(log: &str) -> String {
+    static LINES: OnceLock<[Regex; 3]> = OnceLock::new();
+    let [tail, target, panic] = LINES.get_or_init(|| {
+        [
+            r"(converter panicked|stderr_tail=|document not imported|mic started|capture target re-acquired|data root decided|data root moved|data folder is missing|moving the data root failed|data migration skipped|ignored malformed settings field|settings\.toml was unreadable)[^\n]*",
+            r"target=App\([^)]*\)",
+            r"(?s)(PANIC in thread '[^']*' at [^\n]*?: )(.*?)(\nbacktrace:)",
+        ]
+        .map(|p| Regex::new(p).expect("regex"))
+    });
+    let out = tail.replace_all(log, "$1 [redacted]");
+    let out = target.replace_all(&out, "target=App([redacted])");
+    panic
+        .replace_all(&out, |c: &Captures| {
+            format!("{}{}{}", &c[1], unquoted(&c[2]), &c[3])
+        })
+        .into_owned()
+}
+
+fn under_roots(roots: &[String]) -> Option<Regex> {
+    let spellings: Vec<String> = roots
+        .iter()
+        .map(|r| r.trim_end_matches(['/', '\\']))
+        .filter(|r| r.len() > 3)
+        .flat_map(|r| [r.to_string(), r.replace('\\', "/"), r.replace('\\', "\\\\")])
+        .map(|r| regex::escape(&r))
+        .collect();
+    if spellings.is_empty() {
+        return None;
+    }
+    RegexBuilder::new(&format!(r"(?:{})[^\n]*", spellings.join("|")))
+        .case_insensitive(true)
+        .build()
+        .ok()
 }
 
 pub fn proxy_values(p: &ProxyUrl) -> Vec<String> {
@@ -117,10 +278,26 @@ pub fn proxy_values(p: &ProxyUrl) -> Vec<String> {
         .collect()
 }
 
-fn hider(mut values: Vec<String>) -> Option<Regex> {
-    values.retain(|v| !v.trim().is_empty());
-    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
-    let patterns: Vec<String> = values.iter().map(|v| regex::escape(v.trim())).collect();
+fn pattern(value: &str, inside_words: bool) -> String {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let escaped = regex::escape(value);
+    if inside_words && value.chars().count() >= 4 {
+        return escaped;
+    }
+    let start = if word(value.chars().next()) { r"\b" } else { "" };
+    let end = if word(value.chars().last()) { r"\b" } else { "" };
+    format!("{start}{escaped}{end}")
+}
+
+fn hider(words: &[String], names: &[String]) -> Option<Regex> {
+    let mut values: Vec<(&str, bool)> = words
+        .iter()
+        .map(|v| (v.trim(), true))
+        .chain(names.iter().map(|v| (v.trim(), false)))
+        .filter(|(v, _)| !v.is_empty())
+        .collect();
+    values.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+    let patterns: Vec<String> = values.iter().map(|(v, inside)| pattern(v, *inside)).collect();
     if patterns.is_empty() {
         return None;
     }
@@ -129,43 +306,6 @@ fn hider(mut values: Vec<String>) -> Option<Regex> {
         .size_limit(1 << 26)
         .build()
         .ok()
-}
-
-pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
-    fn walk(k: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
-        match v {
-            Value::Object(m) => Value::Object(
-                m.iter()
-                    .map(|(k2, v2)| {
-                        if k2 == "templates" || USER_WORDS.contains(&k2.as_str()) {
-                            let n = v2.as_array().map_or(0, Vec::len);
-                            return (k2.clone(), json!({ "count": n, "content": REDACTED }));
-                        }
-                        (k2.clone(), walk(k2, v2, home, secrets))
-                    })
-                    .collect(),
-            ),
-            Value::Array(a) => Value::Array(a.iter().map(|x| walk(k, x, home, secrets)).collect()),
-            Value::String(s) if s.is_empty() => v.clone(),
-            Value::String(s) => {
-                if secret_key(k) {
-                    return json!(REDACTED);
-                }
-                if k == "proxy" {
-                    return json!("[proxy]");
-                }
-                if k.ends_with("base_url") && !(s.contains("localhost") || s.contains("127.0.0.1")) {
-                    return json!("[custom url]");
-                }
-                if s != DEFAULT_VAULT_PATH && looks_like_path(s) {
-                    return json!("[path]");
-                }
-                json!(redact_text(s, home, secrets))
-            }
-            _ => v.clone(),
-        }
-    }
-    walk("", v, home, secrets)
 }
 
 pub fn write_zip(dest: &Path, r: &Report) -> Result<u64> {
@@ -218,23 +358,38 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     put("hardware.json", &pretty(&hardware))?;
     put("engines.json", &pretty(&r.engines))?;
     put("settings.json", &pretty(&settings))?;
-    let user_words = USER_WORDS
+    let stt = &r.settings["stt"];
+    let words: Vec<String> = USER_WORDS
         .iter()
-        .filter_map(|k| r.settings["stt"][k].as_array())
+        .filter_map(|k| stt[k].as_array())
         .flatten()
-        .filter_map(Value::as_str);
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let audio = &r.settings["audio"];
     let proxy = r.settings["network"]["proxy"].as_str().and_then(ProxyUrl::parse);
-    let known = hider(
-        r.private
-            .iter()
-            .cloned()
-            .chain(user_words.map(str::to_string))
-            .chain(proxy.iter().flat_map(proxy_values))
-            .collect(),
-    );
-    let clean_log = |s: &str| match &known {
-        Some(k) => clean(&k.replace_all(s, REDACTED)),
-        None => clean(s),
+    let names: Vec<String> = [
+        &audio["mic_device"],
+        &audio["default_source"]["id"],
+        &audio["last_source"]["id"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .map(str::to_string)
+    .chain(proxy.iter().flat_map(proxy_values))
+    .chain(r.private.iter().cloned())
+    .collect();
+    let known = hider(&words, &names);
+    let roots = under_roots(&r.roots);
+    let clean_log = |s: &str| {
+        let mut out = scrub_private_lines(s);
+        if let Some(under) = &roots {
+            out = under.replace_all(&out, "[path]").into_owned();
+        }
+        if let Some(k) = &known {
+            out = k.replace_all(&out, REDACTED).into_owned();
+        }
+        clean(&out)
     };
     if let Some(l) = &r.log {
         put("lowk.log", &clean_log(l))?;
@@ -247,7 +402,10 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
 }
 
 pub fn panic_report(thread: &str, message: &str, location: &str, backtrace: &str) -> String {
-    format!("PANIC in thread '{thread}' at {location}: {message}\nbacktrace:\n{backtrace}\n")
+    format!(
+        "PANIC in thread '{thread}' at {location}: {}\nbacktrace:\n{backtrace}\n",
+        unquoted(message)
+    )
 }
 
 pub fn install_panic_hook() {
@@ -351,6 +509,7 @@ mod tests {
             home: home.display().to_string(),
             secrets: vec![FAKE_OR_KEY.into(), FAKE_STORE.into()],
             private: vec![],
+            roots: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -411,6 +570,7 @@ mod tests {
             home: String::new(),
             secrets: vec![],
             private: vec![],
+            roots: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -435,6 +595,7 @@ mod tests {
             home: String::new(),
             secrets: vec![],
             private: vec![],
+            roots: vec![],
             created: 1,
         }
     }
@@ -466,6 +627,111 @@ mod tests {
              WARN other url=socks5://petrov:zz1@10.9.8.7:1080\n",
         );
         assert_absent(&r, &["gate.corp", "3128", "ivanov", "pw9secret", "petrov", "zz1"]);
+    }
+
+    #[test]
+    fn a_setting_nobody_listed_is_hidden() {
+        let mut s = serde_json::to_value(Settings::default()).unwrap();
+        s["audio"]["mic_device"] = json!("Ivan's AirPods");
+        s["audio"]["last_source"] = json!({ "kind": "app", "id": "com.acme.secretapp" });
+        s["audio"]["brand_new_field"] = json!("Zarubina");
+        s["brand_new_section"] = json!({ "who": "Vasilek", "n": 424242 });
+        s["overlay"]["positions"] = json!({ "Ivan display": { "x": 1.0, "y": 2.0 } });
+        s["vault"]["unsorted_dir"] = json!("Petrov inbox");
+        s["llm"]["model"] = json!("acme/some-model");
+        let out = redact_settings(&s, "", &[]).to_string();
+        for bad in [
+            "AirPods",
+            "secretapp",
+            "Zarubina",
+            "Vasilek",
+            "424242",
+            "Ivan display",
+            "Petrov",
+        ] {
+            assert!(!out.contains(bad), "{bad:?} in {out}");
+        }
+        for good in [
+            "acme/some-model",
+            "\"kind\":\"app\"",
+            "\"provider\":\"openrouter\"",
+            "keep_audio",
+        ] {
+            assert!(out.contains(good), "{good:?} missing in {out}");
+        }
+    }
+
+    #[test]
+    fn the_logs_carry_no_names_titles_or_quoted_text() {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["stt"]["vocab_hints"] = json!(["Ян", "Zarubina"]);
+        settings["audio"]["mic_device"] = json!("mic-uid-Petrov");
+        settings["audio"]["last_source"] = json!({ "kind": "app", "id": "com.acme.secretapp" });
+        let mut r = report(
+            settings,
+            "WARN keyterm=ян, keyterm=ZARUBINA rejected\n\
+             INFO capture tap target=App(\"org.other.app\") then mic-uid-Petrov and com.acme.secretapp\n\
+             INFO mic started name=Old Headset rate=48000\n\
+             INFO capture target re-acquired name=Old Messenger\n\
+             INFO Kitchen Buds connected, Chatter App quit\n\
+             WARN document not imported e=Io file=/Volumes/x/Salary Ivanov.pdf\n\
+             INFO data root moved to=/Volumes/Old Disk/Smith bytes=1\n\
+             WARN call not indexed e=io: /Volumes/Work Disk/Vault/Talk with Sidorov.md\n\
+             WARN call not indexed e=io: D:\\\\Work\\\\Vault\\\\Kuznetsov.md\n\
+             ERROR converter panicked on Pdf: bad text `salary table`\n\
+             WARN embed worker not ready in time stderr_tail=prompt: my transcript line\n\
+             PANIC in thread 'x' at a.rs:1:1: it is inside `whole document text`\nbacktrace:\n0: frame\n\
+             WARN ignored malformed settings field warning=string \"old phrase\"\n",
+        );
+        r.private = vec!["Kitchen Buds".into(), "Chatter App".into()];
+        r.roots = vec!["/Volumes/Work Disk/Vault".into(), "D:\\Work\\Vault".into()];
+        assert_absent(
+            &r,
+            &[
+                "ян",
+                "zarubina",
+                "petrov",
+                "secretapp",
+                "org.other",
+                "Headset",
+                "Messenger",
+                "Kitchen Buds",
+                "Chatter",
+                "Ivanov",
+                "Smith",
+                "Sidorov",
+                "Kuznetsov",
+                "salary",
+                "transcript line",
+                "document text",
+                "old phrase",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_short_dictionary_word_does_not_eat_other_words() {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["stt"]["vocab_hints"] = json!(["an"]);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, &report(settings, "INFO an instant scan\n")).unwrap();
+        let log = zip_text(&dest).into_iter().find(|f| f.0 == "lowk.log").unwrap().1;
+        assert_eq!(log, "INFO [redacted] instant scan\n");
+    }
+
+    #[test]
+    fn a_panic_message_is_written_without_the_text_it_quotes() {
+        let t = panic_report(
+            "w",
+            "byte index 1 is not a char boundary; it is inside 'й' of `we fire Petrov` and \"Ivanov\"",
+            "a.rs:1",
+            "0: frame",
+        );
+        for bad in ["Petrov", "Ivanov", "й"] {
+            assert!(!t.contains(bad), "{t}");
+        }
+        assert!(t.contains("not a char boundary"), "{t}");
     }
 
     #[test]
