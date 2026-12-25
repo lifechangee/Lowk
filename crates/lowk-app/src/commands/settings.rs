@@ -342,7 +342,7 @@ mod relaunch_tests {
     fn the_new_copy_starts_only_after_the_old_process_is_gone() {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("O'Brien started");
-        let mut old = std::process::Command::new("/bin/sleep")
+        let mut old = lowk_platform::process::command("/bin/sleep")
             .arg("30")
             .spawn()
             .unwrap();
