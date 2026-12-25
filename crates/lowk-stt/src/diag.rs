@@ -44,6 +44,7 @@ pub struct StreamStats {
     pub acked_ns: AtomicU64,
     pub restarts: AtomicU32,
     pub dropped_frames: AtomicU64,
+    pub doubtful_frames: AtomicU64,
 }
 
 impl StreamStats {
@@ -74,6 +75,7 @@ impl StreamStats {
             backlog_ms: self.backlog_ms(),
             restarts: self.restarts.load(Ordering::Relaxed),
             dropped_frames: self.dropped_frames.load(Ordering::Relaxed),
+            doubtful_frames: self.doubtful_frames.load(Ordering::Relaxed),
         }
     }
 }

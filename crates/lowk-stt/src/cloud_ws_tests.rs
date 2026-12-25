@@ -707,3 +707,57 @@ fn a_link_that_only_talks_back_does_not_live_for_ever() {
     wait_until("a new connection", || connections.load(Ordering::SeqCst) >= 2);
     assert!(rig.stop(ms(10_000)));
 }
+
+fn pong_then_die(ws: &mut Peer, frames: usize, mark: Option<Value>) {
+    read_audio(ws, frames * 1600);
+    if let Some(mark) = mark {
+        say(ws, mark);
+    }
+    let mut pongs = 0;
+    while pongs < 4 {
+        let Ok(Message::Text(t)) = ws.read() else { continue };
+        let v: Value = serde_json::from_str(&t).unwrap_or_default();
+        if v["type"] == "ping" {
+            say(ws, json!({"type": "pong", "id": v["id"]}));
+            pongs += 1;
+        }
+    }
+    std::thread::sleep(ms(60_000));
+}
+
+#[test]
+fn audio_the_server_never_processed_is_counted_as_doubtful_over_two_reconnects() {
+    let (url, connections) = mock(|i, mut ws| {
+        let processed = |ms: u64| json!({"tokens": [], "total_audio_proc_ms": ms});
+        match i {
+            0 => pong_then_die(&mut ws, 10, Some(processed(500))),
+            1 => pong_then_die(&mut ws, 10, Some(processed(300))),
+            _ => drain(ws),
+        }
+    });
+    let mut rig = start(silent_link(url));
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the second connection", || {
+        connections.load(Ordering::SeqCst) >= 2
+    });
+    for i in 0..10 {
+        rig.audio(20_000 + i * 100, 1600);
+    }
+    wait_until("the third connection", || connections.load(Ordering::SeqCst) >= 3);
+    assert_eq!(rig.stats.doubtful_frames.load(Ordering::Relaxed), 5 + 7);
+    assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), 0);
+    assert!(rig.stop(ms(10_000)));
+}
+
+#[test]
+fn deepgram_results_without_words_move_the_processed_mark() {
+    let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+    p.sent(1_000_000_000, 16_000);
+    p.on_message(
+        r#"{"type":"Results","is_final":false,"start":0.0,"duration":0.5}"#,
+        1,
+    );
+    assert_eq!(p.processed(), 1_500_000_000);
+}

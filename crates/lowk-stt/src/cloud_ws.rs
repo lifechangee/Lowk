@@ -293,7 +293,7 @@ impl Conn {
                 break;
             }
             self.pings.pop_front();
-            queue.confirm(self.ponged_to);
+            queue.release(self.ponged_to);
             self.ponged_to = mark;
         }
     }
@@ -328,6 +328,7 @@ fn pump(
                 let v = serde_json::from_str::<Value>(&t).unwrap_or_default();
                 if v["type"] == "pong" {
                     c.ponged(v["id"].as_u64().unwrap_or(0) as u32, queue);
+                    queue.settle(c.parser.heard(), c.parser.processed());
                     continue;
                 }
                 if v["error_code"].is_number() {
@@ -346,7 +347,7 @@ fn pump(
                     stats.note_event(&ev);
                     sink.emit(ev);
                 }
-                queue.confirm(c.parser.heard());
+                queue.settle(c.parser.heard(), c.parser.processed());
                 if c.parser.finished {
                     return false;
                 }
@@ -354,6 +355,7 @@ fn pump(
             Ok(Message::Pong(p)) => {
                 if let Ok(id) = p.as_ref().try_into() {
                     c.ponged(u32::from_be_bytes(id), queue);
+                    queue.settle(c.parser.heard(), c.parser.processed());
                 }
             }
             Ok(Message::Close(frame)) => {
@@ -378,6 +380,7 @@ fn pump(
 struct Queue {
     frames: VecDeque<(MonoNs, Vec<f32>)>,
     unconfirmed: VecDeque<(MonoNs, Vec<f32>)>,
+    doubt: VecDeque<(MonoNs, usize)>,
     samples: usize,
 }
 
@@ -410,13 +413,19 @@ impl Queue {
         (frames, bytes)
     }
 
-    fn sent(&mut self, frames: usize, parser: &mut Parser) -> MonoNs {
+    fn sent(&mut self, frames: usize, cap: usize, parser: &mut Parser) -> MonoNs {
         let mut end = 0;
         for (t, pcm) in self.frames.drain(..frames) {
             self.samples -= pcm.len();
             parser.sent(t, pcm.len());
             end = t + pcm.len() as u64 * SAMPLE_NS;
             self.unconfirmed.push_back((t, pcm));
+        }
+        while self.unconfirmed.iter().map(|f| f.1.len()).sum::<usize>() > cap {
+            let Some((t, pcm)) = self.unconfirmed.pop_front() else {
+                break;
+            };
+            self.doubt.push_back((t, pcm.len()));
         }
         end
     }
@@ -431,6 +440,34 @@ impl Queue {
             }
             self.unconfirmed.pop_front();
         }
+    }
+
+    fn release(&mut self, upto: MonoNs) {
+        while let Some((t, pcm)) = self.unconfirmed.front() {
+            if t + pcm.len() as u64 * SAMPLE_NS > upto {
+                break;
+            }
+            self.doubt.push_back((*t, pcm.len()));
+            self.unconfirmed.pop_front();
+        }
+    }
+
+    fn settle(&mut self, heard: MonoNs, processed: MonoNs) {
+        self.confirm(heard);
+        let done = heard.max(processed);
+        self.doubt.retain(|&(t, len)| t + len as u64 * SAMPLE_NS > done);
+    }
+
+    fn lose_doubt(&mut self, cap: usize, stats: &StreamStats) {
+        let mut samples = 0;
+        let recent = self.doubt.iter().rev().take_while(|f| {
+            samples += f.1;
+            samples <= cap
+        });
+        stats
+            .doubtful_frames
+            .fetch_add(recent.count() as u64, Ordering::Relaxed);
+        self.doubt.clear();
     }
 
     fn requeue(&mut self, cap: usize, stats: &StreamStats) {
@@ -557,7 +594,7 @@ fn serve(
                 if let Err(e) = conn.ws.send(Message::binary(bytes)) {
                     return lost(conn, &mut feed.queue, sink, stats, e);
                 }
-                conn.sent_to = feed.queue.sent(frames, &mut conn.parser);
+                conn.sent_to = feed.queue.sent(frames, link.gap_samples, &mut conn.parser);
                 conn.last_tx = Instant::now();
             }
         } else if feed.stop {
@@ -630,7 +667,9 @@ fn finalize(
     }
     if conn.complete() {
         queue.unconfirmed.clear();
+        queue.doubt.clear();
     }
+    queue.lose_doubt(link.gap_samples, stats);
     queue.abandon(stats);
     let _ = conn.ws.close(None);
 }
@@ -672,7 +711,9 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                 }
                 if conn.parser.finished {
                     feed.queue.unconfirmed.clear();
+                    feed.queue.doubt.clear();
                 }
+                feed.queue.lose_doubt(link.gap_samples, &stats);
                 feed.queue.requeue(link.gap_samples, &stats);
                 failure.unwrap_or_else(|| "connection closed".into())
             }

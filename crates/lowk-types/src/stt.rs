@@ -214,6 +214,7 @@ pub struct StreamDiag {
     pub backlog_ms: u32,
     pub restarts: u32,
     pub dropped_frames: u64,
+    pub doubtful_frames: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
