@@ -1,6 +1,6 @@
 use crate::follow_code::Seen;
 use crate::state::{AppState, Shared};
-use lowk_stealth::StealthGuard;
+use lowk_stealth::{CaptureSwitch, StealthGuard};
 use lowk_types::*;
 use std::sync::mpsc::Receiver;
 use tauri::Manager;
@@ -202,6 +202,17 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
 }
 
 pub fn phase(st: &AppState, phase: SessionPhase) {
+    let was = st.want.lock().phase;
+    if call_boundary(was, phase) && st.settings.get().stealth.overlay_capture_visible {
+        let source = if phase == SessionPhase::Idle {
+            "call ended"
+        } else {
+            "call started"
+        };
+        if let Err(e) = show_to_others(st, false, source) {
+            tracing::warn!(%e, "overlay is still visible to others after the call");
+        }
+    }
     st.want.lock().phase(phase);
     settle(st);
 }
@@ -243,13 +254,33 @@ pub fn released(st: &AppState) -> Option<Released> {
 }
 
 pub fn show_to_others(st: &AppState, on: bool, source: &str) -> Result<()> {
-    st.stealth()?.capture.change(on, source, &|v| {
-        st.settings
-            .patch(SettingsPatch(
-                serde_json::json!({ "stealth": { "overlay_capture_visible": v } }),
-            ))
-            .map(|_| ())
-    })
+    share(
+        &st.stealth()?.capture,
+        on,
+        &|| st.session.state().phase,
+        source,
+        &|v| {
+            st.settings
+                .patch(SettingsPatch(
+                    serde_json::json!({ "stealth": { "overlay_capture_visible": v } }),
+                ))
+                .map(|_| ())
+        },
+    )
+}
+
+fn share(
+    capture: &CaptureSwitch,
+    on: bool,
+    phase: &dyn Fn() -> SessionPhase,
+    source: &str,
+    persist: &dyn Fn(bool) -> Result<()>,
+) -> Result<()> {
+    capture.change(on, &|| live(phase()), source, persist)
+}
+
+fn call_boundary(was: SessionPhase, next: SessionPhase) -> bool {
+    (was == SessionPhase::Idle) != (next == SessionPhase::Idle)
 }
 
 pub fn follow_code(st: &AppState, lines: &[String]) {
@@ -604,6 +635,42 @@ mod tests {
     }
 
     #[test]
+    fn others_can_be_shown_the_overlay_only_during_a_call() {
+        let rig = Rig::new(V::Pill);
+        let capture = CaptureSwitch::new(rig.guard.clone(), true);
+        let saved = std::cell::Cell::new(false);
+        let ask = |phase| {
+            share(&capture, true, &|| phase, "bind", &|v| {
+                saved.set(v);
+                Ok(())
+            })
+            .unwrap();
+            (capture.applied(), saved.get())
+        };
+        for p in [P::Idle, P::Stopping] {
+            assert_eq!(ask(p), (false, false), "{p:?}");
+        }
+        for p in [P::Starting, P::Recording, P::Paused] {
+            assert_eq!(ask(p), (true, true), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn sharing_ends_where_a_call_begins_and_ends() {
+        assert!(call_boundary(P::Idle, P::Starting));
+        assert!(call_boundary(P::Stopping, P::Idle));
+        assert!(call_boundary(P::Starting, P::Idle));
+        for (a, b) in [
+            (P::Idle, P::Idle),
+            (P::Starting, P::Recording),
+            (P::Recording, P::Paused),
+            (P::Recording, P::Stopping),
+        ] {
+            assert!(!call_boundary(a, b), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
     fn every_change_of_the_want_reaches_the_screen() {
         let source = |f: &str| {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -615,6 +682,10 @@ mod tests {
             ("boot.rs", "visibility::phase(&st2,s.phase)"),
             ("boot.rs", "visibility::setting(st,new.overlay.visibility)"),
             ("boot.rs", "visibility::settle(&state)"),
+            (
+                "boot.rs",
+                "overlay_capture_visible&&visibility::live(st.session.state().phase)",
+            ),
             (
                 "actions.rs",
                 "ActionId::ToggleOverlay=>crate::visibility::toggle(st)?",

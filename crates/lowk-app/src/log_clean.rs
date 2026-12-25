@@ -8,6 +8,7 @@ const UNLISTED: &str = "[unlisted message]";
 const FIXED_PHRASES: &[&str] = &[
     "overlay button",
     "call ended",
+    "call started",
     "output device or rate changed",
     "process set of target changed",
     "own process set changed",

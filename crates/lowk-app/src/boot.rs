@@ -57,11 +57,6 @@ impl EventSink for PhaseWatcher {
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
                 if ended {
                     visibility::follow_code(&st2, &[]);
-                    if st2.stealth().is_ok_and(|s| s.capture.applied()) {
-                        if let Err(e) = visibility::show_to_others(&st2, false, "call ended") {
-                            tracing::warn!(%e, "overlay is still visible to others after the call");
-                        }
-                    }
                     visibility::session_ended(&st2);
                 }
             });
@@ -430,9 +425,16 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
                 tracing::warn!(%e, "hide_main not applied");
             }
         }
-        let cur = || st.settings.get().stealth.overlay_capture_visible;
+        let cur = || {
+            st.settings.get().stealth.overlay_capture_visible && visibility::live(st.session.state().phase)
+        };
         if let Some(Err(e)) = stealth.capture.reconcile(&cur, "settings") {
             tracing::warn!(%e, "overlay capture visibility not applied; saving it as hidden");
+            let _ = st.settings.patch(SettingsPatch(
+                serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
+            ));
+        }
+        if new.stealth.overlay_capture_visible && !visibility::live(st.session.state().phase) {
             let _ = st.settings.patch(SettingsPatch(
                 serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
             ));
