@@ -1,3 +1,4 @@
+use crate::commands::vault;
 use crate::state::Shared;
 use lowk_types::*;
 use tauri::State;
@@ -51,7 +52,8 @@ pub fn doc_save_md(st: State<'_, Shared>, id: DocId, md: String) -> Result<Docum
 #[tauri::command(async)]
 #[specta::specta]
 pub fn doc_patch(st: State<'_, Shared>, id: DocId, patch: DocPatch) -> Result<Document> {
-    let d = st.svc()?.vault.patch_doc(&id, &patch)?;
+    let v = vault::vault(&st)?;
+    let d = vault::patch_doc(st.m2.read().clone(), &v, &id, &patch)?;
     changed(
         &st,
         if patch.folder.is_some() {
