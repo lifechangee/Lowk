@@ -111,7 +111,7 @@ export type FolderDetail = { meta: FolderMeta; instructions: string };
 
 export type LibrarySnapshot = { folders: FolderMeta[]; calls: CallMeta[]; summarized: string[] };
 
-export type NavRoute = { kind: 'source'; source: SourceRef } | { kind: 'settings'; page: string };
+export type NavRoute = { kind: 'source'; source: SourceRef } | { kind: 'settings'; page: string } | { kind: 'notice'; code: string };
 export type PickedFile = { name: string; path: string; size_bytes: number };
 
 export class CommandError extends Error {

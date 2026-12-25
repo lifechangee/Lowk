@@ -202,6 +202,7 @@ class Sources {
 export const sources = new Sources();
 
 const sourceAction = (code: string | null) => (code === 'no_audio_source' ? { label: tm('m.chooseSource'), run: () => { ui.newCallOpen = true; } } : null);
+export const showNotice = (code: string) => ui.notify(tm(`error.${code}` as Key), sourceAction(code));
 
 class Session {
   phase = $state<'idle' | 'recording' | 'stopping'>('idle');
@@ -440,7 +441,7 @@ export function attachEvents(): void {
     ui.notify(tm(`error.${code}` as Key));
   });
   void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);
-  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key), sourceAction(e.code)));
+  void on<{ code: string }>(EVENTS.appNotice, (e) => showNotice(e.code));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });
 }

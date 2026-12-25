@@ -99,3 +99,10 @@ test('a failing sound device says what to do and keeps Retry', async ({ page }) 
   await expect(page.locator('.toast')).toContainText('check that it is connected');
   await expect(page.locator('.toast').getByRole('button', { name: 'Retry' })).toBeVisible();
 });
+
+test('a failed hotkey start is announced by a window that opened after it', async ({ page }) => {
+  await open(page, '#/', '&nav=notice:no_audio_source');
+  await expect(page.locator('.toast')).toContainText('choose what to record');
+  await page.locator('.toast').getByRole('button', { name: 'Choose a source' }).click();
+  await expect(page.locator('.np')).toBeVisible();
+});

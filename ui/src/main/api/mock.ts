@@ -83,9 +83,10 @@ export class MockBackend implements Backend {
 
   #nav = qp('nav');
   async navTake(): Promise<NavRoute | null> {
-    const page = this.#nav?.split(':')[1];
+    const [kind, value] = this.#nav?.split(':') ?? [];
     this.#nav = null;
-    return page ? { kind: 'settings', page } : null;
+    if (!value) return null;
+    return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
   }
   async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset'; }
   async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }

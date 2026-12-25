@@ -47,6 +47,7 @@ pub fn embedder_install_cancel(st: State<'_, Shared>) -> Result<()> {
 pub enum NavRoute {
     Source { source: SourceRef },
     Settings { page: String },
+    Notice { code: lowk_types::ErrorCode },
 }
 
 static PENDING: parking_lot::Mutex<Option<NavRoute>> = parking_lot::Mutex::new(None);
@@ -55,9 +56,14 @@ fn request(route: NavRoute) -> (&'static str, serde_json::Value) {
     let event = match &route {
         NavRoute::Source { source } => ("nav://source", serde_json::to_value(source).unwrap_or_default()),
         NavRoute::Settings { page } => ("nav://settings", serde_json::json!({ "page": page })),
+        NavRoute::Notice { code } => (lowk_types::events::APP_NOTICE, serde_json::json!({ "code": code })),
     };
     *PENDING.lock() = Some(route);
     event
+}
+
+pub fn hold_notice(code: lowk_types::ErrorCode) {
+    request(NavRoute::Notice { code });
 }
 
 #[tauri::command(async)]
@@ -87,6 +93,18 @@ pub fn settings_open(st: State<'_, Shared>, page: String) -> Result<()> {
 #[cfg(test)]
 mod nav_tests {
     use super::*;
+
+    #[test]
+    fn a_notice_for_a_window_not_yet_open_is_handed_over_once() {
+        hold_notice(lowk_types::ErrorCode::NoAudioSource);
+        assert_eq!(
+            nav_take(),
+            Some(NavRoute::Notice {
+                code: lowk_types::ErrorCode::NoAudioSource
+            })
+        );
+        assert_eq!(nav_take(), None);
+    }
 
     #[test]
     fn a_route_asked_for_before_the_window_is_ready_is_handed_over_once() {
