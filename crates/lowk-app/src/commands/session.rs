@@ -311,8 +311,14 @@ mod install_dispatch_tests {
         assert!(told_in_main(pill, &refused(ErrorCode::NoAudioSource)));
         assert!(told_in_main(pill, &refused(ErrorCode::PermMicrophone)));
         assert!(!told_in_main(pill, &refused(ErrorCode::EngineNotReady)));
-        assert!(!told_in_main(lowk_stealth::MAIN, &refused(ErrorCode::NoAudioSource)));
-        assert!(!told_in_main(lowk_stealth::OVERLAY, &refused(ErrorCode::NoAudioSource)));
+        assert!(!told_in_main(
+            lowk_stealth::MAIN,
+            &refused(ErrorCode::NoAudioSource)
+        ));
+        assert!(!told_in_main(
+            lowk_stealth::OVERLAY,
+            &refused(ErrorCode::NoAudioSource)
+        ));
     }
 
     #[test]
