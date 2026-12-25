@@ -82,26 +82,21 @@ pub fn spawn_worker(spec: &SidecarSpec) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
-pub fn backend_note(backend: &str) -> (bool, String) {
-    if backend_is_cpu(backend) {
-        (
-            true,
-            format!(
-                "STT worker runs on the CPU (backend '{backend}'): no GPU backend available (no Vulkan/CUDA driver, \
-                 or a CPU-only worker build). Live text may lag; the Deepgram cloud engine is the fallback."
-            ),
-        )
-    } else {
-        (false, format!("STT worker runs on the GPU backend '{backend}'"))
-    }
-}
-
 fn log_backend(stream: Stream, backend: &str) {
-    let (cpu, msg) = backend_note(backend);
-    if cpu && cfg!(windows) {
-        tracing::warn!(?stream, "{msg}");
+    if !backend_is_cpu(backend) {
+        tracing::info!(?stream, backend, "STT worker runs on the GPU");
+    } else if cfg!(windows) {
+        tracing::warn!(
+            ?stream,
+            backend,
+            "STT worker runs on the CPU: no GPU backend available"
+        );
     } else {
-        tracing::info!(?stream, "{msg}");
+        tracing::info!(
+            ?stream,
+            backend,
+            "STT worker runs on the CPU: no GPU backend available"
+        );
     }
 }
 
@@ -130,7 +125,7 @@ impl<R: BufRead> std::io::Read for LogLines<R> {
         let n = self.inner.read(buf)?;
         if n > 0 {
             for l in String::from_utf8_lossy(&buf[..n]).lines() {
-                tracing::debug!(target: "lowk_stt::worker", "{}: {l}", self.tag);
+                tracing::debug!(target: "lowk_stt::worker", worker = self.tag, line = %l, "worker stderr");
             }
         }
         Ok(n)
@@ -496,7 +491,7 @@ fn supervise(
         tracing::warn!(
             ?stream,
             ?cause,
-            exit = ?exit.map(|s| s.to_string()),
+            exit_code = ?exit.and_then(|s| s.code()), exit = ?exit.map(|s| s.to_string()),
             stderr_tail = %tail_text(&tail),
             "stt worker failed"
         );
@@ -540,15 +535,6 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use lowk_types::test_support::arc_sink;
-
-    #[test]
-    fn backend_note_flags_cpu() {
-        assert!(backend_note("cpu").0);
-        assert!(backend_note("").0);
-        assert!(backend_note("CPU").1.contains("CPU"));
-        assert!(!backend_note("vulkan").0);
-        assert!(!backend_note("metal").0);
-    }
 
     #[test]
     fn framing_roundtrip() {

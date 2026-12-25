@@ -19,6 +19,10 @@ const FIXED_PHRASES: &[&str] = &[
     "tap stays disabled after re-enable",
     "modifier state diverged from the OS",
     "retry after a failed create",
+    "output device or rate changed",
+    "process set of target changed",
+    "own process set changed",
+    "silent tap",
 ];
 
 pub fn known_model(model: &str) -> bool {
@@ -29,6 +33,7 @@ pub fn known_model(model: &str) -> bool {
         DEFAULT_VISION_MODEL,
         DEFAULT_EMBEDDER_ID,
         "google/gemini-embedding-001",
+        DEFAULT_DEEPSEEK_MODEL,
         "deepseek-chat",
         "deepseek-reasoner",
     ]
@@ -230,15 +235,6 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    const EXCEPT_UNTIL_MERGE: &[&str] = &[
-        "lowk-platform/src/migrate.rs",
-        "lowk-platform/src/purge.rs",
-        "lowk-stealth/src/lib.rs",
-        "lowk-store/src/vault.rs",
-        "lowk-store/src/watch.rs",
-        "lowk-stt/src/sidecar.rs",
-    ];
-
     fn literal(chars: &[char], mut i: usize) -> (String, usize) {
         let mut text = String::new();
         i += 1;
@@ -258,9 +254,11 @@ mod tests {
         (text, i + 1)
     }
 
-    fn message_of(chars: &[char], mut i: usize) -> Option<String> {
+    fn message_of(chars: &[char], mut i: usize) -> Option<(String, Vec<String>)> {
         let mut depth = 1;
         let mut at_start = true;
+        let mut start = i;
+        let mut fields = vec![];
         while i < chars.len() && depth > 0 {
             let c = chars[i];
             if c == '/' && chars.get(i + 1) == Some(&'/') {
@@ -272,7 +270,7 @@ mod tests {
             if c == '"' {
                 let (text, next) = literal(chars, i);
                 if at_start && depth == 1 {
-                    return Some(text);
+                    return Some((text, fields));
                 }
                 i = next;
                 at_start = false;
@@ -284,6 +282,8 @@ mod tests {
                 _ => {}
             }
             if c == ',' && depth == 1 {
+                fields.push(field_name(&chars[start..i]));
+                start = i + 1;
                 at_start = true;
             } else if !c.is_whitespace() {
                 at_start = false;
@@ -293,7 +293,15 @@ mod tests {
         None
     }
 
-    fn calls(source: &str) -> Vec<(usize, Option<String>)> {
+    fn field_name(arg: &[char]) -> String {
+        let text: String = arg.iter().collect();
+        let code: Vec<&str> = text.lines().filter(|l| !l.trim().starts_with("//")).collect();
+        let code = code.join(" ");
+        let name = code.split('=').next().unwrap_or_default();
+        name.trim().trim_start_matches(['?', '%']).to_string()
+    }
+
+    fn calls(source: &str) -> Vec<(usize, Option<(String, Vec<String>)>)> {
         let open = Regex::new(r"\b(?:tracing|log)::(?:trace|debug|info|warn|error|event)!\s*[(\[{]").unwrap();
         open.find_iter(source)
             .map(|m| {
@@ -318,7 +326,6 @@ mod tests {
     }
 
     fn violations(file: &str, source: &str) -> Vec<String> {
-        let unfinished = EXCEPT_UNTIL_MERGE.contains(&file);
         let mut out = vec![];
         if source.contains("use tracing::") || source.contains("tracing::instrument") {
             out.push(format!(
@@ -326,17 +333,24 @@ mod tests {
             ));
         }
         for (line, message) in calls(source) {
-            match message {
-                None => out.push(format!("{file}:{line}: the message must be a string literal")),
-                Some(m) if m.contains('{') => {
-                    if !unfinished {
-                        out.push(format!("{file}:{line}: put the values into fields: {m:?}"));
-                    }
-                }
-                Some(m) if !TABLE.iter().any(|(listed, _)| *listed == m) => {
-                    out.push(format!("{file}:{line}: add to log_table.rs: {m:?}"));
-                }
-                Some(_) => {}
+            let Some((m, fields)) = message else {
+                out.push(format!("{file}:{line}: the message must be a string literal"));
+                continue;
+            };
+            if m.contains('{') {
+                out.push(format!("{file}:{line}: put the values into fields: {m:?}"));
+                continue;
+            }
+            let Some((_, row)) = TABLE.iter().find(|(listed, _)| *listed == m) else {
+                out.push(format!("{file}:{line}: add to log_table.rs: {m:?}"));
+                continue;
+            };
+            let listed = |name: &String| row.split(' ').any(|field| field == name);
+            let mut fields = fields.iter().filter(|f| !f.starts_with("target:"));
+            if fields.any(|f| !listed(f)) && fields.any(listed) {
+                out.push(format!(
+                    "{file}:{line}: listed fields go before unlisted ones: {m:?}"
+                ));
             }
         }
         out
@@ -359,14 +373,6 @@ mod tests {
             let source = std::fs::read_to_string(&f).unwrap();
             seen += calls(&source).len();
             unused.retain(|phrase| !source.contains(&format!("\"{phrase}\"")));
-            if EXCEPT_UNTIL_MERGE.contains(&name.as_str()) {
-                assert!(
-                    calls(&source)
-                        .iter()
-                        .any(|(_, m)| m.as_ref().is_some_and(|m| m.contains('{'))),
-                    "{name} is done: take it off EXCEPT_UNTIL_MERGE"
-                );
-            }
             bad.extend(violations(&name, &source));
         }
         assert!(seen > 200, "the scan found only {seen} calls");
@@ -384,7 +390,10 @@ mod tests {
             "tracing",
             "::info!(MESSAGE);\n",
         );
-        let found: Vec<_> = calls(source).into_iter().map(|(_, m)| m).collect();
+        let found: Vec<_> = calls(source)
+            .into_iter()
+            .map(|(_, m)| m.map(|(m, _)| m))
+            .collect();
         assert_eq!(
             found,
             [Some("new {x} message".into()), Some("never listed".into()), None]

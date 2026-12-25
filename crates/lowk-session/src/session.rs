@@ -1601,7 +1601,7 @@ impl Inner {
                     let now = t0.elapsed().as_millis() as u64;
                     if let Some(on) = deb.update(now, raw) {
                         if let Err(e) = inner.change_mic(MicReq::Detected { on, gen }) {
-                            tracing::warn!(?e, on, "auto microphone switch failed");
+                            tracing::warn!(on, ?e, "auto microphone switch failed");
                             let actual = inner.core().state.mic_on;
                             deb =
                                 lowk_audio::mic_use::Debounce::new(actual, cfg.on_after_ms, cfg.off_after_ms);

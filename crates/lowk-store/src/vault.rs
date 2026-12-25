@@ -434,7 +434,7 @@ impl VaultInner {
     pub fn rescan(&self) -> Result<Vec<StoreChange>> {
         let _g = self.op.lock();
         if let Err(e) = self.adopt_external_docs_locked() {
-            tracing::warn!("adopting external documents failed: {e}");
+            tracing::warn!(%e, "adopting external documents failed");
         }
         let sc = self.scan()?;
         let now = Self::snapshot(&sc);

@@ -220,8 +220,9 @@ pub fn first_run(
         }
         Err(e) => {
             tracing::warn!(
-                "data migration skipped, models stay in {}: {e}",
-                app_data.display()
+                models_dir = %app_data.display(),
+                %e,
+                "data migration skipped, models stay in place"
             );
             let _ = crate::dirs::write_pointer(app_data, app_data);
             (FirstRun::KeptInPlace, app_data.to_path_buf())
