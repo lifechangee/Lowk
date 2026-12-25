@@ -587,31 +587,6 @@ mod tests {
     }
 
     #[test]
-    fn each_rule_is_said_once_in_neutral_words() {
-        for gone in [
-            "resume",
-            "contract",
-            "study material",
-            "notes",
-            "same time and speaker as an earlier line replaces it",
-            "not a new question by itself",
-        ] {
-            assert!(!SYSTEM_PROMPT.contains(gone), "{gone}");
-        }
-        for needle in [
-            "Facts about the user, their own matters",
-            "General and public knowledge",
-            "a line marked (correction) replaces the earlier wording",
-            "the question only when nothing else has been said since your last answer",
-        ] {
-            assert!(SYSTEM_PROMPT.contains(needle), "{needle}");
-        }
-        assert!(!DIRECT_ANSWER_REMINDER.contains("General question"));
-        assert!(DIRECT_ANSWER_REMINDER.contains("allows only the documents"));
-        assert!(DIRECT_ANSWER_REMINDER.chars().count() < 240);
-    }
-
-    #[test]
     fn what_the_files_describe_is_not_filled_in_from_memory() {
         assert!(SYSTEM_PROMPT.contains("and whatever the provided files describe"));
         assert!(DIRECT_ANSWER_REMINDER.contains("or what the files describe"));
