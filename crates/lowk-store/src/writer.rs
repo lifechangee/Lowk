@@ -1114,4 +1114,17 @@ mod tests {
         assert!(journal(kept_id).exists());
         assert!(journal(unfinished_id).exists());
     }
+
+    #[test]
+    fn an_owed_rename_never_touches_a_deleted_call() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let w = renamed_during_a_call(&v);
+        let id = w.id();
+        finish_while_an_export_runs(&v, w);
+        v.delete(&id).unwrap();
+        let before = v.read_call(&id).unwrap().meta.path;
+        v.arc().rename_finished_locked(&id).unwrap();
+        assert_eq!(v.read_call(&id).unwrap().meta.path, before);
+    }
 }

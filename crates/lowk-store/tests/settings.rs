@@ -568,6 +568,7 @@ fn an_unreadable_file_is_never_overwritten() {
     let s = FileSettingsStore::open(d.path()).unwrap();
     mode(0o600);
     assert!(s.load_warning().is_some());
+    nothing_leaves_unasked(&s.get());
     assert!(s
         .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
         .is_err());
@@ -731,6 +732,18 @@ fn an_unreadable_section_is_dropped_whole_but_what_was_made_by_hand_stays() {
         "stt": {"vocab_hints": ["Lowk"], "hallucination_phrases": ["invented"], "cloud_vendor": "deepgram", "background_correction": false},
         "ui": {"font_px": 19},
     })))
+    .unwrap();
+    let mut own = s.get();
+    own.binds[0].swallow = !own.binds[0].swallow;
+    let mut template = own.templates[0].clone();
+    template.id = "mine".into();
+    template.names.ru = "Мой".into();
+    template.names.en = "Mine".into();
+    template.instruction = "invented".into();
+    own.templates.push(template);
+    s.patch(SettingsPatch(
+        serde_json::json!({"binds": own.binds, "templates": own.templates}),
+    ))
     .unwrap();
     let saved = s.get();
     let text = fs::read_to_string(s.path())
