@@ -75,6 +75,86 @@ fn back_up(path: &Path) -> std::io::Result<()> {
     fs::copy(path, free).map(drop)
 }
 
+fn reads(v: &Value) -> bool {
+    serde_json::from_value::<Settings>(v.clone()).is_ok()
+}
+
+fn node<'a>(v: &'a mut Value, path: &[String]) -> &'a mut Value {
+    path.iter().fold(v, |v, key| &mut v[key.as_str()])
+}
+
+fn put(doc: &mut Value, path: &[String], value: Option<Value>) {
+    let (key, parent) = path.split_last().expect("a key path");
+    let parent = node(doc, parent);
+    match (value, parent) {
+        (Some(value), parent) => parent[key.as_str()] = value,
+        (None, Value::Object(parent)) => {
+            parent.remove(key);
+        }
+        (None, _) => {}
+    }
+}
+
+fn salvage(doc: &mut Value, path: &mut Vec<String>, raw: &Value, dropped: &mut Vec<String>) {
+    let Value::Object(raw) = raw else { return };
+    for (key, value) in raw {
+        let before = node(doc, path).get(key).cloned();
+        path.push(key.clone());
+        put(doc, path, Some(value.clone()));
+        if !reads(doc) {
+            put(doc, path, before.clone());
+            match (&before, value) {
+                (Some(Value::Object(_)), Value::Object(_)) => salvage(doc, path, value, dropped),
+                (Some(Value::Array(_)), Value::Array(items)) => {
+                    let mut kept = vec![];
+                    for item in items {
+                        kept.push(item.clone());
+                        put(doc, path, Some(Value::Array(kept.clone())));
+                        if !reads(doc) {
+                            kept.pop();
+                            dropped.push(path.join("."));
+                        }
+                    }
+                    put(doc, path, Some(Value::Array(kept)));
+                }
+                _ => dropped.push(path.join(".")),
+            }
+        }
+        path.pop();
+    }
+}
+
+fn keep_private(doc: &mut Value, dropped: &[String]) {
+    let lost = |name: &str| {
+        dropped
+            .iter()
+            .any(|d| d == name || name.strip_prefix(d.as_str()).is_some_and(|k| k.starts_with('.')))
+    };
+    if lost("llm.provider") || lost("llm.base_url") {
+        doc["llm"]["provider"] = Value::from("ollama");
+    }
+    if lost("llm.presend") {
+        doc["llm"]["presend"] = Value::from(false);
+    }
+    if lost("stealth.hide_main") {
+        doc["stealth"]["hide_main"] = Value::from(true);
+    }
+    if lost("audio.record_mic") {
+        doc["audio"]["record_mic"] = Value::from("off");
+    }
+}
+
+fn read_what_can_be_read(raw: &Value) -> Result<(Settings, String)> {
+    let bad = |e: serde_json::Error| err(ErrorCode::SettingsInvalid, e.to_string());
+    let mut doc = serde_json::to_value(Settings::default()).map_err(bad)?;
+    let mut dropped = vec![];
+    salvage(&mut doc, &mut vec![], raw, &mut dropped);
+    keep_private(&mut doc, &dropped);
+    let settings = serde_json::from_value(doc).map_err(bad)?;
+    let warning = dropped.iter().map(|d| format!("{d} ignored")).collect::<Vec<_>>();
+    Ok((settings, warning.join("; ")))
+}
+
 fn migrate_hold_delay(settings: &mut Settings) -> bool {
     if settings.schema_version < 3 && settings.hold_delay_ms == 500 {
         settings.hold_delay_ms = 250;
@@ -110,6 +190,7 @@ impl FileSettingsStore {
         if let Some(w) = parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
             warning = Some(w);
+            writable = back_up(&path).is_ok();
         }
         let recovered_field = warning.is_some();
         let mut settings = settings;
@@ -153,22 +234,9 @@ impl FileSettingsStore {
         });
         match serde_json::from_value::<Settings>(raw.clone()) {
             Ok(s) => Ok((s, raw, None, visibility_migrated)),
-            Err(original) => {
-                let source = raw
-                    .get_mut("audio")
-                    .and_then(Value::as_object_mut)
-                    .and_then(|audio| audio.remove("last_source"));
-                let Some(source) = source else {
-                    return Err(bad(original.to_string()));
-                };
-                let s =
-                    serde_json::from_value::<Settings>(raw.clone()).map_err(|_| bad(original.to_string()))?;
-                Ok((
-                    s,
-                    raw,
-                    Some(format!("audio.last_source ignored: {source}")),
-                    visibility_migrated,
-                ))
+            Err(_) => {
+                let (s, warning) = read_what_can_be_read(&raw)?;
+                Ok((s, raw, Some(warning), visibility_migrated))
             }
         }
     }
@@ -208,11 +276,13 @@ impl FileSettingsStore {
         let mut cur = self.cur.lock();
         let text = fs::read_to_string(&self.path)?;
         let (mut s, raw, parse_warning, visibility_migrated) = Self::parse(&text)?;
+        let mut writable = true;
         if let Some(w) = &parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
             *self.warning.lock() = Some(w.clone());
+            writable = back_up(&self.path).is_ok();
         }
-        *self.unknown.lock() = Some(unknown_in(&raw, &s)?);
+        *self.unknown.lock() = writable.then(|| unknown_in(&raw, &s)).transpose()?;
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
@@ -221,7 +291,7 @@ impl FileSettingsStore {
         }
         let changed = *cur != s;
         *cur = s.clone();
-        if migrated || old_schema || parse_warning.is_some() {
+        if writable && (migrated || old_schema || parse_warning.is_some()) {
             self.write(&s)?;
         }
         if changed {

@@ -637,3 +637,67 @@ fn a_broken_file_that_cannot_be_copied_is_not_overwritten() {
         .is_err());
     assert_eq!(fs::read_to_string(&p).unwrap(), "this is = not [toml");
 }
+
+fn from_a_newer_version() -> String {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    s.patch(SettingsPatch(serde_json::json!({
+        "llm": {"provider": "lmstudio", "local_model": "invented", "data_collection_deny": true},
+        "stt": {"vocab_hints": ["Lowk"]},
+        "stealth": {"hide_main": true},
+        "audio": {"record_mic": "off"},
+    })))
+    .unwrap();
+    let text = fs::read_to_string(s.path()).unwrap();
+    let text = text
+        .replace("provider = \"lmstudio\"", "provider = \"mlx\"")
+        .replace("data_collection_deny = true", "data_collection_deny = \"strict\"")
+        .replace("hide_main = true", "hide_main = \"always\"")
+        .replace("record_mic = \"off\"", "record_mic = \"push_to_talk\"");
+    format!("{text}\n[[binds]]\naction = \"teleport\"\ntrigger = {{ kind = \"none\" }}\n")
+}
+
+#[test]
+fn values_from_a_newer_version_cost_only_themselves_and_stay_private() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let text = from_a_newer_version();
+    fs::write(&p, &text).unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let got = s.get();
+    assert_eq!(got.stt.vocab_hints, ["Lowk"]);
+    assert_eq!(got.llm.local_model, "invented");
+    assert_eq!(got.binds, Settings::default().binds);
+    assert_eq!(got.templates.len(), 7);
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+    assert!(got.llm.data_collection_deny);
+    assert!(got.stealth.hide_main);
+    assert_eq!(got.audio.record_mic, MicMode::Off);
+    assert!(s.load_warning().unwrap().contains("llm.provider ignored"));
+    assert_eq!(
+        fs::read_to_string(d.path().join("settings.toml.bad")).unwrap(),
+        text
+    );
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), got);
+
+    fs::write(&p, &text).unwrap();
+    assert_eq!(s.reload().unwrap().llm.provider, LlmProvider::Ollama);
+    assert_eq!(
+        fs::read_to_string(d.path().join("settings.toml.bad2")).unwrap(),
+        text
+    );
+}
+
+#[test]
+fn only_an_unreadable_privacy_value_is_replaced() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("settings.toml"),
+        "schema_version = 3\n[llm]\npresend = \"smart\"\n[audio]\nrecord_mic = true\n[ui]\nlanguage = \"eo\"\n",
+    )
+    .unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    assert!(!got.llm.presend);
+    assert_eq!(got.audio.record_mic, MicMode::On);
+    assert_eq!(got.llm.provider, LlmProvider::Openrouter);
+}
