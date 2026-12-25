@@ -1,7 +1,41 @@
-import { describe, expect, it } from 'vitest';
-import { boldParts, reviewText } from '../main/workspace/review';
+import { render } from 'svelte/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EVENTS } from '../lib/ipc';
+import { reviewText, boldParts } from '../main/workspace/review';
+import Answer from './Answer.svelte';
 import { answerBlocks, inlineCode } from './blocks';
 import { plainAnswer } from './cite';
+import { ot } from './i18n';
+import { problems } from './problem';
+import { OverlayStore } from './store.svelte';
+import { TauriSource } from './tauri';
+
+const ipc = vi.hoisted(() => ({ handlers: new Map<string, (e: never) => void>(), results: {} as Record<string, unknown> }));
+vi.mock('../lib/ipc', async (real) => ({
+  ...(await real<typeof import('../lib/ipc')>()),
+  on: (name: string, cb: (e: never) => void) => (ipc.handlers.set(name, cb), Promise.resolve(() => {})),
+  commands: new Proxy({}, { get: (_, name: string) => async () => ipc.results[name] ?? { status: 'error', error: { code: 'unknown', params: {} } } }),
+}));
+
+const emit = (name: string, payload: unknown) => ipc.handlers.get(name)!(payload as never);
+function live() {
+  vi.stubGlobal('location', { hash: '' });
+  const store = new OverlayStore();
+  store.lang = 'ru';
+  const source = new TauriSource();
+  source.start(store);
+  return { store, source };
+}
+beforeEach(() => {
+  ipc.handlers.clear();
+  ipc.results = {};
+});
+
+const answer = (s: OverlayStore, req: string, text: string) => {
+  s.applyLlm({ type: 'start', req_id: req, qa_id: `q-${req}` });
+  s.applyLlm({ type: 'delta', req_id: req, text });
+};
+const fail = (s: OverlayStore, req: string, code: string) => s.applyLlm({ type: 'error', req_id: req, error: { code: code as never, params: {}, detail: null } });
 
 const FENCED = '```py\nx = nums[0]\n\n\tdef f(**kwargs):\n        return 2 ** 3 ** 2  [1]\n```';
 
@@ -42,5 +76,107 @@ describe('J1: copying never touches code', () => {
     expect(out).toContain(`   H:\nТак:\n${FENCED}\n`);
     expect(boldParts('`**a**` and **b**')).toEqual([{ b: false, t: '`**a**` and ' }, { b: true, t: 'b' }]);
     expect(boldParts(FENCED).filter((p) => p.b)).toEqual([]);
+  });
+});
+
+describe('J6: the ticked style is the one the core uses', () => {
+  it('goes back to the scenario default in the next call, as the core does', () => {
+    const { store } = live();
+    const session = (phase: string) => emit(EVENTS.sessionState, { phase, scenario: 'assist' });
+    session('recording');
+    store.selectTemplate('factcheck');
+    session('paused');
+    session('recording');
+    expect(store.templateId).toBe('factcheck');
+    session('idle');
+    session('recording');
+    expect(store.templateId).toBe('brief');
+  });
+});
+
+describe('J8: a typed question is kept until the core takes it', () => {
+  it('stays when the command is refused and goes when it is accepted', async () => {
+    const { store, source } = live();
+    store.draft = 'вопрос';
+    await store.submitDraft(source.submitText);
+    expect(store.draft).toBe('вопрос');
+    ipc.results.overlayInputSubmit = { status: 'ok', data: 'qa' };
+    await store.submitDraft(source.submitText);
+    expect(store.draft).toBe('');
+  });
+  it('comes back when the request is refused before any answer, even before the command returns', async () => {
+    const s = new OverlayStore();
+    s.draft = 'вопрос';
+    await s.submitDraft(async () => true);
+    s.applyLlm({ type: 'start', req_id: 'a', qa_id: 'q' });
+    fail(s, 'a', 'api_key_missing');
+    expect(s.draft).toBe('вопрос');
+    await s.submitDraft(async () => {
+      s.applyLlm({ type: 'start', req_id: 'b', qa_id: 'q' });
+      fail(s, 'b', 'provider_blocked');
+      return true;
+    });
+    expect(s.draft).toBe('вопрос');
+    await s.submitDraft(async () => true);
+    answer(s, 'c', 'ответ');
+    fail(s, 'c', 'network');
+    expect(s.draft).toBe('');
+  });
+});
+
+describe('F5: a speech error belongs to its stream', () => {
+  const text = (stream: 'me' | 'system') => ({ stream, utt: 1, rev: 0, kind: 'final', text: 't' });
+  it('is cleared only by that stream', () => {
+    const { store } = live();
+    emit(EVENTS.sttError, { stream: 'system', recoverable: false });
+    emit(EVENTS.sttSegment, text('me'));
+    expect(problems(store).map((p) => p.id)).toEqual(['stt-failed']);
+    emit(EVENTS.sttError, { stream: 'me', recoverable: true });
+    expect(problems(store).map((p) => p.id)).toEqual(['stt-failed']);
+    emit(EVENTS.sttSegment, text('system'));
+    expect(problems(store).map((p) => p.id)).toEqual(['stt-restarting']);
+    emit(EVENTS.sttSegment, { ...text('me'), utt: 2 });
+    expect(problems(store)).toEqual([]);
+  });
+});
+
+describe('UI follow-ups', () => {
+  it('says when the call sound is not recorded', () => {
+    const { store } = live();
+    for (const [issue, key, settings] of [['no_permission', 'overlay.sys.denied', 'permissions'], ['failed', 'overlay.sys.failed', undefined], ['silent', 'overlay.sys.silent', undefined]] as const) {
+      emit(EVENTS.sessionState, { phase: 'recording', scenario: 'assist', system_issue: issue });
+      expect(problems(store)).toEqual([{ id: 'system-sound', text: ot(key, 'ru'), ...(settings ? { settings } : {}) }]);
+    }
+    emit(EVENTS.sessionState, { phase: 'recording', scenario: 'assist' });
+    expect(problems(store)).toEqual([]);
+  });
+
+  const marked = (s: OverlayStore) => render(Answer, { props: { store: s } }).body.includes(ot('overlay.answer.cut', 'ru'));
+  it('marks an answer cut by the length limit, failed, or dropped for a new question', () => {
+    const s = new OverlayStore();
+    s.lang = 'ru';
+    answer(s, 'a', 'часть');
+    s.applyLlm({ type: 'done', req_id: 'a', truncated: true, usage: null });
+    expect(marked(s)).toBe(true);
+    answer(s, 'b', 'целиком');
+    s.applyLlm({ type: 'done', req_id: 'b', truncated: false, usage: null });
+    expect(marked(s)).toBe(false);
+    answer(s, 'c', 'часть');
+    fail(s, 'c', 'network');
+    expect(marked(s)).toBe(true);
+    answer(s, 'd', 'часть');
+    s.applyLlm({ type: 'start', req_id: 'e', qa_id: 'q' });
+    fail(s, 'e', 'api_key_missing');
+    expect(s.answer).toBe('часть');
+    expect(marked(s)).toBe(true);
+  });
+  it('does not mark a whole answer when the next question is refused', () => {
+    const s = new OverlayStore();
+    s.lang = 'ru';
+    answer(s, 'a', 'целиком');
+    s.applyLlm({ type: 'done', req_id: 'a', truncated: false, usage: null });
+    s.applyLlm({ type: 'start', req_id: 'b', qa_id: 'q' });
+    fail(s, 'b', 'api_key_missing');
+    expect(marked(s)).toBe(false);
   });
 });

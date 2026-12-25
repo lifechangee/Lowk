@@ -1,4 +1,4 @@
-import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, MicIssue, OverlayLayout, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
+import type { AiIssue, Scenario, SourceRef, LlmEvent, OverlayMode, OverlayVisibility, PillEdge, MicIssue, SystemIssue, OverlayLayout, SessionPhase, SttEvent, Template, ToneKind } from '../lib/ipc/bindings';
 import type { Lang } from '../lib/i18n';
 import { ot } from './i18n';
 import { keyLabels, type KeyLabels } from './keys';
@@ -81,7 +81,9 @@ export class OverlayStore {
 
   lines = $state<SubLine[]>([]);
   sub = $derived<SubLine | null>(this.lines.length ? this.lines[this.lines.length - 1]! : null);
-  sttError = $state<{ recoverable: boolean } | null>(null);
+  sttErrors = $state<Partial<Record<SubLine['stream'], { recoverable: boolean }>>>({});
+  sttError = $derived(Object.values(this.sttErrors).find((e) => !e.recoverable) ?? Object.values(this.sttErrors)[0] ?? null);
+  systemIssue = $state<SystemIssue | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
   cloudCut = $state(false);
@@ -96,6 +98,8 @@ export class OverlayStore {
   copied = $state(false);
   answerError = $state(false);
   errorCode = $state<string | null>(null);
+  cut = $state(false);
+  draft = $state('');
   sources = $state<SourceRef[]>([]);
   withheld = $state(0);
   citeRefs = $state<Record<number, SourceRef>>({});
@@ -129,6 +133,9 @@ export class OverlayStore {
   #before = new Map<number, number>();
   #copyTimer: ReturnType<typeof setTimeout> | undefined;
   #req: string | null = null;
+  #unanswered = '';
+  #refusals = 0;
+  #submitting = false;
   #started = new Set<string>();
   #seq = -1;
   #slowTimer: ReturnType<typeof setInterval> | undefined;
@@ -136,10 +143,14 @@ export class OverlayStore {
   slowSeconds = $state(0);
   askSeq = $state(0);
 
+  applySttError(e: { stream: SubLine['stream']; recoverable: boolean }): void {
+    this.sttErrors[e.stream] = { recoverable: e.recoverable };
+  }
+
   applyStt(e: SttEvent): void {
     const stream = e.stream;
     const partial = e.kind === 'partial';
-    this.sttError = null;
+    if (this.sttErrors[stream]) delete this.sttErrors[stream];
     let i = -1;
     let whole = !partial;
     for (let k = this.lines.length - 1; k >= 0; k--) {
@@ -179,6 +190,8 @@ export class OverlayStore {
     this.hasAnswered = true;
     this.answer = '';
     this.cancelled = false;
+    this.cut = false;
+    this.#unanswered = '';
     this.copied = false;
     this.sources = this.#next.sources;
     this.withheld = this.#next.withheld;
@@ -211,6 +224,7 @@ export class OverlayStore {
       this.#req = e.req_id;
       this.#started.add(e.req_id);
       this.#seq = -1;
+      if (this.streaming && this.fresh) this.cut = true;
       this.#next = { sources: [], withheld: 0, images: 0 };
       this.answerError = false;
       this.errorCode = null;
@@ -244,11 +258,13 @@ export class OverlayStore {
     } else if (e.type === 'done') {
       if (!this.streaming || this.#req !== e.req_id) return;
       if (!this.fresh) this.#show();
+      this.cut = e.truncated;
       this.#finish();
     } else {
       if (this.#req !== null && this.#req !== e.req_id) {
         if (this.#started.has(e.req_id)) return;
       } else {
+        if (this.streaming && this.fresh && e.error.code !== 'llm_cancelled') this.cut = true;
         this.#finish();
         if (e.error.code === 'llm_cancelled') {
           this.cancelled = this.fresh;
@@ -257,7 +273,22 @@ export class OverlayStore {
       }
       this.answerError = true;
       this.errorCode = e.error.code;
+      if (!this.fresh && this.#unanswered) {
+        this.draft ||= this.#unanswered;
+        this.#unanswered = '';
+        this.#refusals++;
+      }
     }
+  }
+
+  async submitDraft(send: (text: string) => Promise<boolean>): Promise<void> {
+    const text = this.draft;
+    if (!text.trim() || this.#submitting) return;
+    this.#submitting = true;
+    this.#unanswered = text;
+    const refusals = this.#refusals;
+    const accepted = await send(text).finally(() => (this.#submitting = false));
+    if (accepted && refusals === this.#refusals && this.draft === text) this.draft = '';
   }
 
   setCodeLine(n: number | null): void {
@@ -329,7 +360,10 @@ export class OverlayStore {
 
   reset(): void {
     this.lines = [];
-    this.sttError = null;
+    this.sttErrors = {};
+    this.systemIssue = null;
+    this.cut = false;
+    this.#unanswered = '';
     this.aiIssue = null;
     this.answer = '';
     this.streaming = false;

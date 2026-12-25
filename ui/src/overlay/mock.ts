@@ -169,14 +169,14 @@ export class MockSource implements OverlaySource {
     this.#store.setQueue(0);
   }
 
-  submitText(text: string): void {
+  submitText(text: string): Promise<boolean> {
     const t = text.trim();
-    if (!t) return;
     const cyr = /[Ѐ-ӿ]/.test(t);
     const reply = cyr
       ? `По вашему вопросу «${t}»: коротко, **главное**: цифры по кварталу совпадают с отчётом.`
       : `On "${t}": in short, the **key point** is that the quarterly numbers match the report.`;
     void this.#answer(reply, ++this.#gen);
+    return Promise.resolve(true);
   }
 
   setTemplate(id: string): void {
