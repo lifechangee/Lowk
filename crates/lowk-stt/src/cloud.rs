@@ -153,7 +153,9 @@ impl Parser {
     fn partial(&mut self, interim: &str, out: &mut Vec<SttEvent>, now: MonoNs) {
         let full = format!("{}{}", self.text, interim);
         let full = full.trim().to_owned();
-        if !full.is_empty() && full != self.last_partial {
+        if full.is_empty() {
+            self.last_partial.clear();
+        } else if full != self.last_partial {
             self.last_partial = full.clone();
             out.push(self.mk(SttKind::Partial, full, now));
             self.rev += 1;
@@ -241,8 +243,12 @@ impl Parser {
                     if v["speech_final"] == true {
                         self.close_utt(&mut out, now);
                     }
-                } else if !tr.is_empty() {
-                    let sep = if self.text.is_empty() { "" } else { " " };
+                } else {
+                    let sep = if self.text.is_empty() || tr.is_empty() {
+                        ""
+                    } else {
+                        " "
+                    };
                     self.partial(&format!("{sep}{tr}"), &mut out, now);
                 }
             }
@@ -391,6 +397,24 @@ mod tests {
         assert_eq!(d[1].t_audio_end_ns, T0 + 2_300_000_000);
         let e = p.on_message(&m(false, false, "ok", 3.0, 0.2), 5);
         assert_eq!(texts(&e), vec![(SttKind::Partial, 2, 0, "ok")]);
+    }
+
+    #[test]
+    fn a_retracted_interim_is_not_saved() {
+        let mut p = Parser::new(Vendor::Soniox, Stream::Me, 0);
+        p.on_message(r#"{"tokens":[{"text":"um","is_final":false}]}"#, 1);
+        p.on_message(r#"{"tokens":[]}"#, 2);
+        assert_eq!(texts(&p.flush(3)), vec![]);
+
+        let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+        let interim = |t: &str| {
+            format!(
+                r#"{{"type":"Results","is_final":false,"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#
+            )
+        };
+        p.on_message(&interim("um"), 1);
+        p.on_message(&interim(""), 2);
+        assert_eq!(texts(&p.flush(3)), vec![]);
     }
 
     #[test]
