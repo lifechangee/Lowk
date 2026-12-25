@@ -207,7 +207,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("saving call audio failed; dropping the stream's audio from here", ""),
     ("saving call audio stopped", ""),
     ("selected mic unavailable, using default input", ""),
-    ("settings.toml was unreadable and reset", ""),
+    ("settings.toml was not loaded as written", ""),
     ("show blocked by panic hide", "label"),
     ("silent tap while target produces output", "zero_ms trips"),
     ("slow bind dispatch (blocks all binds meanwhile)", "action phase took"),

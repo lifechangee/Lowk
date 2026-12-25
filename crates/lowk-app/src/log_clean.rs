@@ -19,10 +19,6 @@ const FIXED_PHRASES: &[&str] = &[
     "tap stays disabled after re-enable",
     "modifier state diverged from the OS",
     "retry after a failed create",
-    "output device or rate changed",
-    "process set of target changed",
-    "own process set changed",
-    "silent tap",
 ];
 
 pub fn known_model(model: &str) -> bool {

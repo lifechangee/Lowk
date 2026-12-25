@@ -79,10 +79,7 @@ pub fn startup() {
         }
         return;
     }
-    let legacy: u64 = migrate::MOVED_SUBDIRS
-        .iter()
-        .map(|s| migrate::dir_size(&app.join(s)))
-        .sum();
+    let legacy = migrate::movable_size(&app);
     if legacy == 0 || default == app {
         let (_, root) = migrate::first_run(&app, &default, &mut |_, _| {});
         dirs::use_root_for_now(&root);
@@ -105,10 +102,7 @@ fn io(detail: impl std::fmt::Display) -> AppError {
 pub fn info() -> Result<DataDirInfo> {
     let l = dirs::layout().ok_or_else(|| io("no data dir"))?;
     let default = dirs::default_data_root().unwrap_or_else(|| l.data_root.clone());
-    let used = migrate::MOVED_SUBDIRS
-        .iter()
-        .map(|s| migrate::dir_size(&l.data_root.join(s)))
-        .sum();
+    let used = migrate::movable_size(&l.data_root);
     let st = status();
     Ok(DataDirInfo {
         path: l.data_root.display().to_string(),
@@ -158,7 +152,7 @@ pub fn start_move(path: Option<String>) -> Result<()> {
     }
     std::thread::spawn(move || {
         let cancel = AtomicBool::new(false);
-        let r = migrate::move_root(&from, &to, &migrate::MOVED_SUBDIRS, &cancel, &mut set_progress);
+        let r = migrate::move_root(&from, &to, &cancel, &mut set_progress);
         let mut st = status();
         st.moving = None;
         match r {
@@ -221,6 +215,17 @@ mod tests {
         assert!(check_target(&from, &from).is_err());
         assert!(check_target(&from, &from.join("sub")).is_err());
         assert!(check_target(&from, &t.path().join("other")).is_ok());
+    }
+
+    #[test]
+    fn every_model_folder_lowk_writes_is_one_it_may_move_and_remove() {
+        for id in [
+            lowk_stt::local::NEMOTRON_ID,
+            lowk_stt::local::WHISPER_ID,
+            lowk_index::embedder::GEMMA_ENGINE_ID,
+        ] {
+            assert!(dirs::MODEL_DIRS.contains(&id), "{id}");
+        }
     }
 
     #[test]

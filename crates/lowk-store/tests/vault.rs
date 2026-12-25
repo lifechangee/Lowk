@@ -356,12 +356,17 @@ fn obsidian_plain_folder_is_adopted() {
 }
 
 #[test]
-fn export_import_is_folder_copy() {
+fn an_exported_vault_imports_as_a_folder() {
     let (_d, v) = open();
     let meta = record(&v, FolderRef::Unsorted);
     let out = tempfile::tempdir().unwrap();
+    let zipped = out.path().join("export.zip");
+    v.export_vault_zip(&zipped, false).unwrap();
     let dest = out.path().join("export");
-    v.export_vault(&dest, false).unwrap();
+    zip::ZipArchive::new(fs::File::open(&zipped).unwrap())
+        .unwrap()
+        .extract(&dest)
+        .unwrap();
     assert!(dest.join("Unsorted/Calls").is_dir());
     assert!(!dest.join(".lowk").exists());
 
@@ -377,7 +382,7 @@ fn export_import_is_folder_copy() {
     let rep = v2.import_vault(&dest).unwrap();
     assert_eq!(rep.ids_reassigned, 1);
     assert_eq!(v2.calls(None).unwrap().len(), 2);
-    assert!(v.export_vault(&dest, false).is_err());
+    assert!(v.export_vault_zip(&zipped, false).is_err());
 }
 
 #[test]

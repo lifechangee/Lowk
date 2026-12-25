@@ -509,6 +509,9 @@ impl Session {
             if c.state.phase != SessionPhase::Idle {
                 return Err(AppError::new(ErrorCode::SessionBusy));
             }
+            if !o.demo && settings.audio.start_source(o.system.as_ref()) == no_source() {
+                return Err(AppError::new(ErrorCode::NoAudioSource));
+            }
             *c = Core {
                 last_meta: None,
                 last_materialize: t0_mono,

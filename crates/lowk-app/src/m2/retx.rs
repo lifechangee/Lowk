@@ -341,11 +341,14 @@ impl Services {
                 })
                 .collect(),
         };
-        if changed == 0 {
-            let rev = lowk_store::retx::transcript_rev(&self.vault.read_call_doc(&id)?);
-            return Ok(Some((rev, 0)));
+        let doc = self.vault.read_call_doc(&id)?;
+        if cancelled() {
+            return Ok(None);
         }
-        let started = self.vault.read_call_doc(&id)?.fm.started;
+        if changed == 0 {
+            return Ok(Some((lowk_store::retx::transcript_rev(&doc), 0)));
+        }
+        let started = doc.fm.started;
         let rev = self
             .vault
             .apply_retranscript(&id, &res, &lowk_store::now_in_offset_of(&started))?;
@@ -360,19 +363,18 @@ mod tests {
     use lowk_store::{FileSettingsStore, Vault};
     use lowk_types::test_support::CollectEventSink;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::Barrier;
 
     struct FakeEngines {
         text: &'static str,
         made: AtomicUsize,
-        delay: Duration,
     }
-    struct FakeTr(&'static str, Duration);
+    struct FakeTr(&'static str);
     impl Transcriber for FakeTr {
         fn name(&self) -> String {
             "fake-whisper".into()
         }
         fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
-            std::thread::sleep(self.1);
             Ok(self.0.into())
         }
     }
@@ -385,7 +387,7 @@ mod tests {
         ) -> Result<Box<dyn Transcriber + Send>> {
             assert_eq!(backend, RetxBackend::Local, "no test here may reach the cloud");
             self.made.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(FakeTr(self.text, self.delay)))
+            Ok(Box::new(FakeTr(self.text)))
         }
     }
 
@@ -393,17 +395,12 @@ mod tests {
         svc: Arc<Services>,
         sink: Arc<CollectEventSink>,
         settings: Arc<FileSettingsStore>,
-        dir: std::path::PathBuf,
-    }
-    impl Drop for Rig {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
+        _dir: tempfile::TempDir,
     }
 
-    fn rig(name: &str) -> Rig {
-        let dir = std::env::temp_dir().join(format!("lowk-retx-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn rig() -> Rig {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let settings = Arc::new(FileSettingsStore::open(&dir.join("data")).unwrap());
         let sink = Arc::new(CollectEventSink::default());
@@ -419,7 +416,7 @@ mod tests {
             svc: Services::start(env, vault).unwrap(),
             sink,
             settings,
-            dir,
+            _dir: tmp,
         }
     }
 
@@ -500,19 +497,18 @@ mod tests {
             .collect()
     }
 
-    fn engines(delay_ms: u64) -> Arc<FakeEngines> {
+    fn engines() -> Arc<FakeEngines> {
         Arc::new(FakeEngines {
             text: "Новый текст лекции.",
             made: AtomicUsize::new(0),
-            delay: Duration::from_millis(delay_ms),
         })
     }
 
     #[test]
     fn a_pass_writes_a_new_revision_keeps_the_live_one_and_reindexes() {
-        let r = rig("write");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         let st = r.svc.retx_status(&id).unwrap();
         assert!(st.has_audio && !st.running && st.rev == 1 && st.revisions.is_empty());
         r.svc.retx_start(id, false).unwrap();
@@ -570,13 +566,32 @@ mod tests {
         assert!(live.contains("живой текст") && !live.contains("Новый текст"));
     }
 
+    struct Gated(Arc<Barrier>);
+    impl Transcriber for Gated {
+        fn name(&self) -> String {
+            "fake-whisper".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            self.0.wait();
+            self.0.wait();
+            Ok("replaced".into())
+        }
+    }
+    impl RetxEngines for Gated {
+        fn make(&self, _b: RetxBackend, _l: &[String], _v: &[String]) -> Result<Box<dyn Transcriber + Send>> {
+            Ok(Box::new(Gated(self.0.clone())))
+        }
+    }
+
     #[test]
     fn cancel_leaves_the_call_untouched() {
-        let r = rig("cancel");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
-        r.svc.retx_set_engines(engines(300));
+        let gate = Arc::new(Barrier::new(2));
+        r.svc.retx_set_engines(Arc::new(Gated(gate.clone())));
         let before = r.svc.vault.read_call(&id).unwrap().md;
         r.svc.retx_start(id, false).unwrap();
+        gate.wait();
         assert!(r.svc.retx_status(&id).unwrap().running);
         assert!(r.svc.busy(), "a running re-transcription counts as busy");
         assert_eq!(
@@ -585,6 +600,7 @@ mod tests {
             "one pass at a time"
         );
         r.svc.retx_cancel(&id);
+        gate.wait();
         wait_for(&r, |e| {
             retx_events(e)
                 .iter()
@@ -597,10 +613,10 @@ mod tests {
 
     #[test]
     fn a_recording_pauses_the_pass_and_the_end_of_it_resumes() {
-        let r = rig("pause");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
         r.svc.retx_set_recording(true);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         r.svc.retx_start(id, false).unwrap();
         wait_for(&r, |e| {
             retx_events(e)
@@ -624,18 +640,49 @@ mod tests {
             .any(|x| matches!(x, RetxEvent::Resumed { .. })));
     }
 
+    struct CancelAfterRun(Arc<AtomicBool>);
+    impl Transcriber for CancelAfterRun {
+        fn name(&self) -> String {
+            self.0.store(true, Ordering::SeqCst);
+            "fake-whisper".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            Ok("replaced".into())
+        }
+    }
+
+    #[test]
+    fn a_cancel_after_the_last_chunk_still_writes_nothing() {
+        let r = rig();
+        let id = call_with_audio(&r, FolderRef::Unsorted, true);
+        let before = r.svc.vault.read_call(&id).unwrap().md;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = Job {
+            call: id,
+            cancel: cancel.clone(),
+            progress: Arc::new(Mutex::new((false, 0, 0))),
+        };
+        let audio = r.svc.vault.call_audio(&id);
+        let out = r
+            .svc
+            .retx_run(&job, &audio, &mut CancelAfterRun(cancel), &[])
+            .unwrap();
+        assert_eq!(out, None);
+        assert_eq!(r.svc.vault.read_call(&id).unwrap().md, before);
+    }
+
     #[test]
     fn no_saved_audio_means_no_action() {
-        let r = rig("noaudio");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, false);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         assert!(!r.svc.retx_status(&id).unwrap().has_audio);
         assert_eq!(r.svc.retx_start(id, false).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]
     fn cloud_option_never_reaches_a_local_only_folder() {
-        let r = rig("localonly");
+        let r = rig();
         let f = r
             .svc
             .vault
@@ -651,7 +698,7 @@ mod tests {
                 serde_json::json!({ "stt": { "retranscribe_cloud": true } }),
             ))
             .unwrap();
-        let fake = engines(0);
+        let fake = engines();
         r.svc.retx_set_engines(fake.clone());
         let e = r.svc.retx_start(id, false).unwrap_err();
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
@@ -691,7 +738,7 @@ mod tests {
 
     #[test]
     fn automatic_pass_follows_the_setting_and_the_folder_preset() {
-        let r = rig("auto");
+        let r = rig();
         let on = r
             .svc
             .vault
@@ -714,7 +761,7 @@ mod tests {
                 },
             )
             .unwrap();
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         let plain = call_with_audio(&r, FolderRef::Unsorted, true);
         r.svc.retx_after_recording(plain);
         std::thread::sleep(Duration::from_millis(500));

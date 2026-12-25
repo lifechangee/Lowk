@@ -16,6 +16,7 @@ export const errors = {
   'error.vault_invalid': 'Папка хранилища повреждена или не является хранилищем Lowk',
   'error.format_invalid': 'Файл в неожиданном формате',
   'error.settings_invalid': 'Некорректные настройки',
+  'error.trash_files_missing': 'Удалённых файлов нет там, где Lowk их оставил, поэтому запись осталась в корзине. Поищите их в скрытой папке {path}',
   'error.secret_store': 'Не удалось обратиться к связке ключей системы',
   'error.no_audio_source': 'Нет звука: выберите, что записывать, в «Новом созвоне»',
   'error.audio_device': 'Ошибка аудиоустройства',
