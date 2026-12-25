@@ -222,3 +222,20 @@ fn restoring_follows_a_renamed_folder_and_old_records_keep_their_place() {
     v.restore(&call).unwrap();
     assert_eq!(folder_of(&v, call).id, secret);
 }
+
+#[test]
+fn a_card_that_is_still_in_icloud_keeps_the_folder_local_only() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir_all(d.path().join("Away")).unwrap();
+    fs::write(d.path().join("Away/._folder.md.icloud"), b"placeholder").unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    assert!(!meta(&v, "Away").allow_cloud);
+    assert!(!d.path().join("Away/_folder.md").exists());
+    fs::remove_file(d.path().join("Away/._folder.md.icloud")).unwrap();
+    fs::write(
+        d.path().join("Away/_folder.md"),
+        "---\nid: 01J00000000000000000000000\ntitle: Away\nallow_cloud: true\n---\n",
+    )
+    .unwrap();
+    assert!(meta(&v, "Away").allow_cloud);
+}

@@ -391,7 +391,12 @@ impl VaultInner {
         let hash = || hash_bytes(&fs::read(&f).unwrap_or_default());
         let mut doc = match fs::read_to_string(&f) {
             Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FolderDoc::new("", name),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && !dir.join(format!(".{FOLDER_FILE}.icloud")).exists() =>
+            {
+                FolderDoc::new("", name)
+            }
             _ => return Ok((stand_in_id(name), None, hash())),
         };
         let id = match doc.id.parse::<Ulid>() {
