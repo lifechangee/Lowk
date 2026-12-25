@@ -69,7 +69,7 @@ for (const lang of ['en', 'ru'] as const) {
       await page.goto(`/overlay.html?still=1&expose=1&bare=1&bg=dark&t=25&lang=${lang}`);
       await page.waitForSelector('.ans .body');
       await page.evaluate(() => {
-        const s = (window as unknown as { __ovStore: { cloudCut: boolean; fontPx: number } }).__ovStore;
+        const s = (window as Window & { __ovStore?: { cloudCut: boolean; fontPx: number } }).__ovStore!;
         s.fontPx = 18;
         s.cloudCut = true;
       });
