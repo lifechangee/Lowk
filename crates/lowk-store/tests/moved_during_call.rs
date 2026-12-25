@@ -311,3 +311,62 @@ fn purging_the_cut_copy_keeps_the_audio_of_the_one_still_in_the_trash() {
     v.delete_forever(&id).unwrap();
     assert!(!audio.exists());
 }
+
+fn copy_call(v: &Vault, w: &CallWriter, to: &str) -> PathBuf {
+    let dst = v.root().join(to);
+    fs::create_dir_all(dst.parent().unwrap()).unwrap();
+    fs::copy(v.root().join(w.rel_path()), &dst).unwrap();
+    dst
+}
+
+#[test]
+fn a_copy_in_the_trash_is_never_taken() {
+    let (d, v, _f, mut w) = setup();
+    let id = w.id();
+    let FolderRef::User(spare) = folder(&v, "Zzz", true) else {
+        panic!()
+    };
+    copy_call(&v, &w, "Zzz/Calls/copy.md");
+    v.delete(&spare).unwrap();
+    fs::rename(v.root().join("Secret"), d.path().join("outside")).unwrap();
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    v.empty_trash().unwrap();
+    only_copy(&v, id, "Secret");
+}
+
+#[test]
+fn a_longer_copy_the_user_made_is_not_overwritten() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    let copy = copy_call(&v, &w, "Secret/Calls/0 copy.md");
+    let mut mine = fs::read_to_string(&copy).unwrap();
+    mine.push_str("\n[00:00:05] **Me:** a long note that exists nowhere else at all\n");
+    fs::write(&copy, &mine).unwrap();
+    rename(&v, "Secret", "Renamed");
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    let kept = v.root().join("Renamed/Calls/0 copy.md");
+    assert_eq!(fs::read_to_string(&kept).unwrap(), mine);
+    assert!(copies(v.root(), id).iter().any(|p| {
+        let text = fs::read_to_string(p).unwrap();
+        text.contains("first words") && text.contains("last words")
+    }));
+}
+
+#[test]
+fn a_local_only_call_never_goes_on_in_a_cloud_copy() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    folder(&v, "Aaa", true);
+    let copy = copy_call(&v, &w, "Aaa/Calls/copy.md");
+    let before = fs::read_to_string(&copy).unwrap();
+    rename(&v, "Secret", "Zed");
+    say(&mut w, "last words");
+    let meta = w.finish().unwrap();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), before);
+    let shown = v.read_call(&id).unwrap();
+    assert_eq!(shown.meta.path, meta.path);
+    assert!(shown.meta.path.starts_with("Zed/"), "{}", shown.meta.path);
+    assert!(shown.md.contains("last words"));
+}

@@ -404,6 +404,24 @@ impl VaultInner {
         Ok(sc)
     }
 
+    pub(crate) fn active_copies(&self, id: &Ulid) -> Result<Vec<(PathBuf, String)>> {
+        let mut files = vec![];
+        for e in fs::read_dir(&self.root)?.flatten() {
+            if !is_hidden(&e.file_name().to_string_lossy()) {
+                walk_md(&e.path(), &mut files);
+            }
+        }
+        let id = id.to_string();
+        Ok(files
+            .into_iter()
+            .filter_map(|f| {
+                let bytes = fs::read(&f).ok()?;
+                (call_codec::parse(&String::from_utf8_lossy(&bytes)).fm.id == id)
+                    .then(|| (f, hash_bytes(&bytes)))
+            })
+            .collect())
+    }
+
     fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<(Ulid, Option<FolderDoc>, String)> {
         let f = dir.join(FOLDER_FILE);
         let hash = || hash_bytes(&fs::read(&f).unwrap_or_default());

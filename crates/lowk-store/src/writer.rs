@@ -429,9 +429,13 @@ impl CallWriter {
     }
 
     fn follow(&mut self) -> Result<()> {
-        self.path = self
-            .v
-            .place(&self.id, &self.path, &self.folder, &self.rel_at_start)?;
+        self.path = self.v.place(
+            &self.id,
+            &self.path,
+            self.written_hash.as_deref(),
+            &self.folder,
+            &self.rel_at_start,
+        )?;
         Ok(())
     }
 
@@ -597,21 +601,26 @@ pub struct Recoverable {
 type JournalRead = (Line, Vec<CallEntry>, Option<String>, Option<u32>);
 
 impl VaultInner {
-    fn place(&self, id: &Ulid, last: &Path, folder: &FolderRef, rel_at_start: &str) -> Result<PathBuf> {
-        if !self.root.is_dir() {
-            return Err(err(ErrorCode::VaultInvalid, "the vault folder is gone"));
-        }
+    fn place(
+        &self,
+        id: &Ulid,
+        last: &Path,
+        written: Option<&str>,
+        folder: &FolderRef,
+        rel_at_start: &str,
+    ) -> Result<PathBuf> {
+        let ours = |hash: &str| written == Some(hash);
         match fs::read(last) {
-            Ok(b) if call_codec::parse(&String::from_utf8_lossy(&b)).fm.id == id.to_string() => {
-                return Ok(last.to_path_buf())
-            }
+            Ok(b) if ours(&hash_bytes(&b)) => return Ok(last.to_path_buf()),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Ok(last.to_path_buf()),
             _ => {}
         }
-        match self.find(id) {
-            Ok(found) => return Ok(self.root.join(found.rel)),
-            Err(e) if e.code != ErrorCode::NotFound => return Err(e),
-            Err(_) => {}
+        let mut copies = self.active_copies(id)?;
+        if copies.len() > 1 {
+            copies.retain(|(_, hash)| ours(hash));
+        }
+        if let [(path, _)] = copies.as_slice() {
+            return Ok(path.clone());
         }
         let home = match folder {
             FolderRef::User(fid) => match self.find_folder(fid) {
@@ -736,7 +745,7 @@ impl Vault {
         let ended = add_secs(&new.started, duration as u64);
         m.doc.fm.duration_s = Some(duration as u64);
         m.doc.fm.ended = Some(ended);
-        let path = self.place(&jid, &self.root.join(&rel), &new.folder, &rel)?;
+        let path = self.place(&jid, &self.root.join(&rel), None, &new.folder, &rel)?;
         if let Ok(cur) = fs::read_to_string(&path) {
             let ext = call_codec::parse(&cur);
             if ext.fm.id == jid.to_string() {
