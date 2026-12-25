@@ -64,6 +64,17 @@ fn unknown_in(raw: &Value, typed: &Settings) -> Result<Value> {
     Ok(unknown_keys(raw, &known))
 }
 
+fn back_up(path: &Path) -> std::io::Result<()> {
+    let free = (1..)
+        .map(|n| match n {
+            1 => path.with_extension("toml.bad"),
+            _ => path.with_extension(format!("toml.bad{n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("unbounded range");
+    fs::copy(path, free).map(drop)
+}
+
 fn migrate_hold_delay(settings: &mut Settings) -> bool {
     if settings.schema_version < 3 && settings.hold_delay_ms == 500 {
         settings.hold_delay_ms = 250;
@@ -84,7 +95,7 @@ impl FileSettingsStore {
             Ok(t) => match Self::parse(&t) {
                 Ok((s, raw, parse_warning, migrated)) => (s, raw, false, parse_warning, migrated),
                 Err(e) => {
-                    writable = fs::copy(&path, config_dir.join("settings.toml.bad")).is_ok();
+                    writable = back_up(&path).is_ok();
                     warning = e.detail.clone();
                     defaults(true)
                 }

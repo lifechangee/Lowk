@@ -601,3 +601,39 @@ fn concurrent_patches_never_leave_a_stale_file() {
         );
     }
 }
+
+#[test]
+fn a_second_broken_file_keeps_the_first_copy() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    for text in ["first = [broken", "second = [broken"] {
+        fs::write(&p, text).unwrap();
+        FileSettingsStore::open(d.path()).unwrap();
+    }
+    let mut copies: Vec<String> = fs::read_dir(d.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("settings.toml.bad"))
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect();
+    copies.sort();
+    assert_eq!(copies, ["first = [broken", "second = [broken"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_file_that_cannot_be_copied_is_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(&p, "this is = not [toml").unwrap();
+    let mode = |m| fs::set_permissions(d.path(), fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let opened = FileSettingsStore::open(d.path());
+    mode(0o700);
+    let s = opened.unwrap();
+    assert!(s
+        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), "this is = not [toml");
+}
