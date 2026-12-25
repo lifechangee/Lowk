@@ -205,9 +205,9 @@ impl Vault {
             } else {
                 unique_path(&self.root, &sanitize_name(&name), "")
             };
-            fs::create_dir_all(&target)?;
             let mut files = vec![];
             files_in(&top.path(), false, &mut files)?;
+            files.sort_by_key(|f| *f != top.path().join(FOLDER_FILE));
             let mut renamed = rename_clashing(&top.path(), &target, &files)?;
             for f in files {
                 let rel = f.strip_prefix(top.path()).unwrap_or(&f).to_path_buf();
@@ -263,6 +263,7 @@ impl Vault {
                 atomic_write(&dst, &out)?;
                 rep.files_copied += 1;
             }
+            fs::create_dir_all(&target)?;
         }
         self.resync()?;
         self.repair_doc_sources()?;

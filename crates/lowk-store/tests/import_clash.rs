@@ -153,3 +153,25 @@ fn a_clashing_import_changes_nothing_but_what_must_point_elsewhere() {
             .replace("![[n.assets/", "![[n (2).assets/")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_import_that_fails_halfway_leaves_no_folder_open_to_the_cloud() {
+    use std::os::unix::fs::PermissionsExt;
+    for broken in ["Calls/a.bin", "Calls/a.md", "_folder.md"] {
+        let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        put(
+            &source.path().join("Private/_folder.md"),
+            b"---\nid: 01J00000000000000000000003\nallow_cloud: false\n---\n",
+        );
+        put(&source.path().join("Private/Calls/a.bin"), b"x");
+        put(&source.path().join("Private/Calls/a.md"), b"x");
+        let locked = source.path().join("Private").join(broken);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let v = Vault::open(target.path()).unwrap();
+        assert!(v.import_vault(source.path()).is_err(), "{broken}");
+        let folders = v.folders().unwrap();
+        let got = folders.iter().find(|f| f.path == "Private");
+        assert!(got.is_none_or(|f| !f.allow_cloud), "{broken}");
+    }
+}
