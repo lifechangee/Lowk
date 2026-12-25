@@ -58,3 +58,15 @@ test('settings that were not read are announced and lead to settings', async ({ 
   await bar.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toHaveCount(0);
 });
+
+test('a start without a sound source leads to choosing one', async ({ page }) => {
+  await open(page, '#/');
+  await patchApi(page, "api.sessionStart = () => Promise.reject(new CommandError({ code: 'no_audio_source', params: {} }));");
+  await page.locator('.side .nc button.btn.primary').click();
+  await page.getByTestId('start-listen').click();
+  await page.locator('.np button.btn.primary').click();
+  await expect(page.locator('.toast')).toContainText('choose what to record');
+  await expect(page.locator('.np')).toHaveCount(0);
+  await page.locator('.toast').getByRole('button', { name: 'Choose a source' }).click();
+  await expect(page.locator('.np')).toBeVisible();
+});

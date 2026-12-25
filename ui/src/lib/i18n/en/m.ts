@@ -578,4 +578,5 @@ export const m = {
   'm.settingsUnsaved': 'Settings are not saved. Check free disk space and access to the Lowk data folder',
   'm.settingsReset': 'Some settings could not be read and were replaced. Check the model and the sound source',
   'm.openSettings': 'Open settings',
+  'm.chooseSource': 'Choose a source',
 } as const;

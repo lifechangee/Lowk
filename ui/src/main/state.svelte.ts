@@ -201,6 +201,8 @@ class Sources {
 }
 export const sources = new Sources();
 
+const sourceAction = (code: string | null) => (code === 'no_audio_source' ? { label: tm('m.chooseSource'), run: () => { ui.newCallOpen = true; } } : null);
+
 class Session {
   phase = $state<'idle' | 'recording' | 'stopping'>('idle');
   startedAt = $state(0);
@@ -235,7 +237,7 @@ class Session {
         this.#pendingStart = { folder, target, sourceLabel, languages, scenario };
         return;
       }
-      this.#retry = { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
+      this.#retry = sourceAction(errCode(e)) ?? { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
       ui.notify(errText(e), this.#retry, 12000);
       return;
     }
@@ -438,7 +440,7 @@ export function attachEvents(): void {
     ui.notify(tm(`error.${code}` as Key));
   });
   void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);
-  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key)));
+  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key), sourceAction(e.code)));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });
 }
