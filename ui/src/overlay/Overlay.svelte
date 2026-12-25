@@ -210,21 +210,21 @@
     };
   });
 
-  let drag: { x: number; y: number } | null = null;
+  let drag = false;
   function down(e: PointerEvent) {
     const t = e.target as HTMLElement;
     if ((store.mode !== 'interactive' && store.mode !== 'hover') || e.button !== 0 || !t.closest('[data-drag]') || t.closest('button, .menu')) return;
-    drag = { x: e.screenX, y: e.screenY };
+    drag = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     source.dragStart?.();
   }
   function move(e: PointerEvent) {
     if (!(e.buttons & 1)) return dragStop();
-    if (drag) source.dragTo?.(e.screenX - drag.x, e.screenY - drag.y);
+    if (drag) source.dragTo?.();
   }
   function dragStop() {
     if (drag) source.dragEnd?.();
-    drag = null;
+    drag = false;
   }
   let pressBtn: HTMLElement | null = null;
   let nativeClick = false;
@@ -236,7 +236,8 @@
     acted = true;
     nativeClick = true;
   }
-  function up() {
+  function up(e: PointerEvent) {
+    if (drag && e.type === 'pointerup') source.dragTo?.();
     dragStop();
     const b = pressBtn;
     pressBtn = null;

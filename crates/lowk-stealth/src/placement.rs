@@ -13,10 +13,11 @@ pub enum Intent {
         above: f64,
         held: bool,
     },
-    DragStart,
+    DragStart {
+        cursor: (f64, f64),
+    },
     DragTo {
-        dx: f64,
-        dy: f64,
+        cursor: (f64, f64),
     },
     DragEnd,
     ResizeStart {
@@ -34,7 +35,10 @@ pub enum Intent {
     Displays {
         held: bool,
     },
-    Scale(f64),
+    Scale {
+        scale: f64,
+        held: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,8 +65,14 @@ fn within(r: Rect, d: Rect) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
-    Drag { start: Rect },
-    Resize { start: Rect },
+    Drag {
+        start: Rect,
+        grab: (f64, f64),
+        at: (f64, f64),
+    },
+    Resize {
+        start: Rect,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,12 +124,17 @@ impl Placement {
                 self.pending = None;
                 self.fit(height, above, displays)
             }
-            Intent::DragStart => {
+            Intent::DragStart { cursor } => {
                 let step = self.finish(displays);
-                self.gesture = Some(Gesture::Drag { start: self.frame });
+                let start = self.frame;
+                self.gesture = Some(Gesture::Drag {
+                    start,
+                    grab: (start.x - cursor.0, start.y - cursor.1),
+                    at: cursor,
+                });
                 step
             }
-            Intent::DragTo { dx, dy } => self.drag_to(dx, dy, displays),
+            Intent::DragTo { cursor } => self.drag_to(cursor, displays),
             Intent::ResizeStart { height } => {
                 self.finish(displays);
                 let panel = self.panel();
@@ -136,6 +151,11 @@ impl Placement {
             Intent::ResizeTo { dw, dh } => self.resize_to(dw, dh, displays),
             Intent::DragEnd | Intent::ResizeEnd => self.finish(displays),
             Intent::Moved { frame } => {
+                let frame = Rect {
+                    x: frame.x,
+                    y: frame.y,
+                    ..self.frame
+                };
                 if (frame.x - self.frame.x).abs() < 1.0 && (frame.y - self.frame.y).abs() < 1.0 {
                     return self.catch_up(Step::default(), displays);
                 }
@@ -153,7 +173,7 @@ impl Placement {
                 }
                 self.refit(displays)
             }
-            Intent::Scale(scale) => {
+            Intent::Scale { scale, held } => {
                 let ratio = scale / self.scale;
                 self.scale = scale;
                 self.home.rect.w = (self.home.rect.w * ratio).round();
@@ -161,7 +181,14 @@ impl Placement {
                 self.frame.w = (self.frame.w * ratio).round();
                 self.frame.h = (self.frame.h * ratio).round();
                 self.above = (self.above * ratio).round();
-                if self.gesture.is_some() {
+                if let Some(Gesture::Drag { grab, at, .. }) = &mut self.gesture {
+                    *grab = (grab.0 * ratio, grab.1 * ratio);
+                    let at = *at;
+                    self.drag_to(at, displays);
+                    self.window = None;
+                    return self.set(self.frame, self.above, true, displays);
+                }
+                if held || self.gesture.is_some() {
                     self.stale = true;
                     return Step::default();
                 }
@@ -252,11 +279,12 @@ impl Placement {
         self.set(frame, 0.0, true, displays)
     }
 
-    fn drag_to(&mut self, dx: f64, dy: f64, displays: &[Rect]) -> Step {
-        let Some(Gesture::Drag { start }) = self.gesture else {
+    fn drag_to(&mut self, cursor: (f64, f64), displays: &[Rect]) -> Step {
+        let Some(Gesture::Drag { grab, at, .. }) = &mut self.gesture else {
             return Step::default();
         };
-        let want = (start.x + dx * self.scale, start.y + dy * self.scale);
+        *at = cursor;
+        let want = (cursor.0 + grab.0, cursor.1 + grab.1);
         let centre = (want.0 + self.frame.w / 2.0, want.1 + self.frame.h / 2.0);
         let (x, y) = magnet::clamp_origin(want, (self.frame.w, self.frame.h), centre, displays);
         if let Some(w) = &mut self.window {
@@ -320,7 +348,7 @@ impl Placement {
     fn finish(&mut self, displays: &[Rect]) -> Step {
         let step = match self.gesture.take() {
             None => return Step::default(),
-            Some(Gesture::Drag { start }) => {
+            Some(Gesture::Drag { start, .. }) => {
                 if (self.frame.x - start.x).abs() < 1.0 && (self.frame.y - start.y).abs() < 1.0 {
                     Step::default()
                 } else {
@@ -396,8 +424,10 @@ mod tests {
     fn commands_in_any_order_keep_the_panel_on_screen_and_number_every_layout() {
         let intents = [
             fit(640.0),
-            Intent::DragStart,
-            Intent::DragTo { dx: 900.0, dy: 900.0 },
+            Intent::DragStart { cursor: (0.0, 0.0) },
+            Intent::DragTo {
+                cursor: (900.0, 900.0),
+            },
             Intent::DragEnd,
             Intent::ResizeStart { height: 300.0 },
             Intent::ResizeTo { dw: 90.0, dh: 2000.0 },
@@ -449,10 +479,10 @@ mod tests {
             &[SCREEN],
         );
         assert_eq!(p.panel(), r(100.0, 60.0, 600.0, 600.0));
-        p.apply(Intent::DragStart, &[SCREEN]);
+        p.apply(Intent::DragStart { cursor: (0.0, 0.0) }, &[SCREEN]);
         assert_eq!(p.apply(fit(200.0), &[SCREEN]), Step::default());
         assert_eq!(p.panel().h, 600.0);
-        p.apply(Intent::DragTo { dx: 10.0, dy: 10.0 }, &[SCREEN]);
+        p.apply(Intent::DragTo { cursor: (10.0, 10.0) }, &[SCREEN]);
         p.apply(Intent::DragEnd, &[SCREEN]);
         assert_eq!(p.panel().h, 200.0);
     }
@@ -460,12 +490,17 @@ mod tests {
     #[test]
     fn hiding_ends_a_gesture_and_keeps_what_the_user_did() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        p.apply(Intent::DragStart, &[SCREEN]);
-        p.apply(Intent::DragTo { dx: -100.0, dy: 0.0 }, &[SCREEN]);
+        p.apply(Intent::DragStart { cursor: (0.0, 0.0) }, &[SCREEN]);
+        p.apply(
+            Intent::DragTo {
+                cursor: (-100.0, 0.0),
+            },
+            &[SCREEN],
+        );
         let step = p.apply(Intent::Hidden, &[SCREEN]);
         assert_eq!(step.save.map(|s| s.home.rect.x), Some(320.0));
         assert_eq!(
-            p.apply(Intent::DragTo { dx: 50.0, dy: 0.0 }, &[SCREEN]),
+            p.apply(Intent::DragTo { cursor: (50.0, 0.0) }, &[SCREEN]),
             Step::default()
         );
     }
@@ -548,7 +583,7 @@ mod tests {
         let (main, second) = (SCREEN, r(1440.0, 0.0, 1920.0, 1080.0));
         let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
         let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
-        p.apply(Intent::DragStart, &[main, second]);
+        p.apply(Intent::DragStart { cursor: (0.0, 0.0) }, &[main, second]);
         assert_eq!(
             p.apply(Intent::Displays { held: false }, &[main]),
             Step::default()
@@ -572,9 +607,18 @@ mod tests {
     #[test]
     fn a_new_scale_during_a_gesture_is_applied_when_it_ends() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        p.apply(Intent::DragStart, &[SCREEN]);
-        assert_eq!(p.apply(Intent::Scale(1.5), &[SCREEN]), Step::default());
-        let step = p.apply(Intent::DragEnd, &[SCREEN]);
+        p.apply(Intent::ResizeStart { height: 384.0 }, &[SCREEN]);
+        assert_eq!(
+            p.apply(
+                Intent::Scale {
+                    scale: 1.5,
+                    held: false
+                },
+                &[SCREEN]
+            ),
+            Step::default()
+        );
+        let step = p.apply(Intent::ResizeEnd, &[SCREEN]);
         assert!(
             matches!(step.native, Some(Native::Frame { panel, .. }) if panel.w == 900.0),
             "{step:?}"
@@ -584,17 +628,83 @@ mod tests {
     #[test]
     fn a_press_or_a_move_report_that_changes_nothing_saves_nothing() {
         let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
-        p.apply(Intent::DragStart, &[SCREEN]);
+        p.apply(Intent::DragStart { cursor: (0.0, 0.0) }, &[SCREEN]);
         assert_eq!(p.apply(Intent::DragEnd, &[SCREEN]), Step::default());
         let frame = p.panel();
         assert_eq!(p.apply(Intent::Moved { frame }, &[SCREEN]), Step::default());
+    }
+
+    const WIDE: [Rect; 2] = [
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        },
+        Rect {
+            x: 1920.0,
+            y: 0.0,
+            w: 2880.0,
+            h: 1620.0,
+        },
+    ];
+
+    #[test]
+    fn a_new_scale_under_hold_to_move_does_not_pull_the_panel_back() {
+        let home = Home::place(r(420.0, 48.0, 600.0, 384.0), &WIDE);
+        let mut p = Placement::new(home, None, 1.0, &WIDE).0;
+        let scale = Intent::Scale {
+            scale: 1.5,
+            held: true,
+        };
+        assert_eq!(p.apply(scale, &WIDE), Step::default());
+        p.apply(
+            Intent::Moved {
+                frame: r(2400.0, 100.0, 600.0, 2000.0),
+            },
+            &WIDE,
+        );
+        assert_eq!(p.panel(), r(2400.0, 100.0, 900.0, 576.0));
+    }
+
+    #[test]
+    fn a_new_scale_during_a_drag_keeps_the_panel_under_the_cursor() {
+        let home = Home::place(r(420.0, 48.0, 600.0, 384.0), &WIDE);
+        let mut p = Placement::new(home, None, 1.0, &WIDE).0;
+        p.apply(
+            Intent::DragStart {
+                cursor: (500.0, 60.0),
+            },
+            &WIDE,
+        );
+        let drag = Intent::DragTo {
+            cursor: (2100.0, 160.0),
+        };
+        p.apply(drag, &WIDE);
+        let scale = Intent::Scale {
+            scale: 1.5,
+            held: false,
+        };
+        let step = p.apply(scale, &WIDE);
+        assert!(
+            matches!(step.native, Some(Native::Frame { panel, .. }) if panel == r(1980.0, 142.0, 900.0, 576.0)),
+            "{step:?}"
+        );
+        p.apply(drag, &WIDE);
+        assert_eq!(p.panel(), r(1980.0, 142.0, 900.0, 576.0));
     }
 
     #[test]
     fn a_new_scale_recomputes_size_window_and_layout() {
         let screen = r(0.0, 0.0, 2160.0, 1350.0);
         let mut p = at(r(630.0, 72.0, 600.0, 384.0), None, screen);
-        let step = p.apply(Intent::Scale(1.5), &[screen]);
+        let step = p.apply(
+            Intent::Scale {
+                scale: 1.5,
+                held: false,
+            },
+            &[screen],
+        );
         let Some(Native::Frame { panel, window, clip }) = step.native else {
             panic!("{step:?}")
         };

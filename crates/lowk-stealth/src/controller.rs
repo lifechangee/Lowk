@@ -378,6 +378,7 @@ pub struct PillCtl {
     main: Arc<dyn MainThread>,
     backend: Arc<dyn WindowBackend>,
     follow: Mutex<Option<Follow>>,
+    drag: Mutex<Option<Magnet>>,
 }
 
 impl PillCtl {
@@ -391,6 +392,7 @@ impl PillCtl {
             main,
             backend,
             follow: Mutex::new(None),
+            drag: Mutex::new(None),
         }
     }
     pub fn show(&self, edge: PillEdge) -> Result<()> {
@@ -432,6 +434,23 @@ impl PillCtl {
     pub fn set_origin(&self, x: f64, y: f64) {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || place_inside(&*b, x, y));
+    }
+    pub fn drag_start(&self, cursor: (f64, f64)) {
+        let f = self.frame();
+        *self.drag.lock() = Some(Magnet::begin((f.x, f.y), (f.w, f.h), cursor));
+    }
+    pub fn drag_to(&self, cursor: (f64, f64)) {
+        let Some(magnet) = *self.drag.lock() else {
+            return;
+        };
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || {
+            let (x, y) = magnet.target(cursor, &b.display_frames());
+            b.set_origin(x, y);
+        });
+    }
+    pub fn drag_end(&self) -> bool {
+        self.drag.lock().take().is_some()
     }
     fn stop_follow(&self) {
         if let Some(f) = self.follow.lock().take() {
@@ -560,7 +579,13 @@ mod tests {
             (s.window.map(|w| w.h), s.clip)
         };
         assert_eq!(shape, (Some(1800.0), true));
-        run(p.apply(crate::placement::Intent::Scale(1.5), &[screen]));
+        run(p.apply(
+            crate::placement::Intent::Scale {
+                scale: 1.5,
+                held: false,
+            },
+            &[screen],
+        ));
         let scaled = {
             let s = fb.0.lock();
             (s.size, s.window.map(|w| (w.w, w.h)), s.clip)
@@ -801,6 +826,15 @@ mod tests {
         p.move_hold(Phase::Up, Arc::new(FixedCursor(0.0, 0.0)));
         assert_eq!(fb.0.lock().origin, (493.0, 390.0));
         assert!(fb.0.lock().excluded && fb.0.lock().visible);
+    }
+
+    #[test]
+    fn a_dragged_pill_moves_as_far_as_the_native_cursor() {
+        let (p, fb) = pill_setup();
+        p.show_with(PillEdge::Right, |_| Some((300.0, 200.0))).unwrap();
+        p.drag_start((310.0, 210.0));
+        p.drag_to((460.0, 240.0));
+        assert_eq!(fb.0.lock().origin, (450.0, 230.0));
     }
 
     #[test]

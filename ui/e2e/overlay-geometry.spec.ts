@@ -64,6 +64,15 @@ test('a resize starts from the panel height on screen', async ({ page }) => {
   await page.mouse.up();
 });
 
+test('a release moves the window to where the pointer is before the drag ends', async ({ page }) => {
+  await open(page, 'scenario=assist');
+  const b = (await page.locator('.head .rec').boundingBox())!;
+  await page.mouse.move(b.x + 5, b.y + 5);
+  await page.mouse.down();
+  await page.mouse.up();
+  expect(await page.evaluate(() => Reflect.get(window, '__ovDrag'))).toEqual(['start', 'to', 'end']);
+});
+
 test('a header drag ends when the button is no longer held, even if its release was lost', async ({ page }) => {
   await open(page, 'scenario=assist');
   const b = (await page.locator('.head .rec').boundingBox())!;

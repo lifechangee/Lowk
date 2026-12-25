@@ -1,6 +1,7 @@
 use crate::state::{AppState, Shared};
 use lowk_stealth::magnet;
 use lowk_stealth::placement::{Intent, Native, Placement, Step};
+use lowk_types::traits::CursorSource as _;
 use lowk_types::*;
 use std::io::Write;
 use std::sync::Arc;
@@ -120,19 +121,31 @@ pub fn overlay_escape(st: State<'_, Shared>) -> Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_start(st: State<'_, Shared>) -> Result<()> {
-    geometry(&st, Intent::DragStart).map(drop)
+    geometry(&st, Intent::DragStart { cursor: cursor() }).map(drop)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn overlay_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
-    geometry(&st, Intent::DragTo { dx, dy }).map(drop)
+pub fn overlay_drag_to(st: State<'_, Shared>) -> Result<()> {
+    geometry(&st, Intent::DragTo { cursor: cursor() }).map(drop)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_end(st: State<'_, Shared>) -> Result<()> {
     geometry(&st, Intent::DragEnd).map(drop)
+}
+
+fn cursor() -> (f64, f64) {
+    lowk_input::SystemCursor.position()
+}
+
+#[cfg(any(debug_assertions, feature = "qa"))]
+pub fn drag_by(st: &Arc<AppState>, dx: f64, dy: f64) {
+    on_main(st, move |st| {
+        let _ = geometry(st, Intent::DragStart { cursor: (0.0, 0.0) });
+        let _ = geometry(st, Intent::DragTo { cursor: (dx, dy) });
+    });
 }
 
 fn native_scale(st: &AppState) -> f64 {
@@ -260,18 +273,17 @@ fn save_place(st: &AppState, home: magnet::Home, size: Option<serde_json::Value>
 #[tauri::command]
 #[specta::specta]
 pub fn pill_drag_start(st: State<'_, Shared>) -> Result<()> {
-    let f = st.stealth()?.pill.as_ref().map(|p| p.frame());
-    *st.pill_drag_origin.lock() = f.map(|f| (f.x, f.y));
+    if let Some(p) = &st.stealth()?.pill {
+        p.drag_start(cursor());
+    }
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn pill_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
-    if let Some((x, y)) = *st.pill_drag_origin.lock() {
-        if let Some(p) = &st.stealth()?.pill {
-            p.set_origin(x + dx, y + dy);
-        }
+pub fn pill_drag_to(st: State<'_, Shared>) -> Result<()> {
+    if let Some(p) = &st.stealth()?.pill {
+        p.drag_to(cursor());
     }
     Ok(())
 }
@@ -279,7 +291,7 @@ pub fn pill_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn pill_drag_end(st: State<'_, Shared>) -> Result<()> {
-    if st.pill_drag_origin.lock().take().is_some() {
+    if st.stealth()?.pill.as_ref().is_some_and(|p| p.drag_end()) {
         remember_pill_position(&st);
     }
     Ok(())
@@ -342,7 +354,8 @@ impl AppState {
 
     pub fn rescale(self: &Arc<Self>, scale: f64) {
         self.after_this_event(move |st| {
-            let _ = geometry(st, Intent::Scale(scale));
+            let held = held(st);
+            let _ = geometry(st, Intent::Scale { scale, held });
         });
     }
 

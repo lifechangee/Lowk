@@ -21,12 +21,12 @@ export interface OverlaySource {
   setMic?(on: boolean): void;
   escape?(): void;
   dragStart?(): void;
-  dragTo?(dx: number, dy: number): void;
+  dragTo?(): void;
   dragEnd?(): void;
   resizeStart?(height: number): void;
   resizeTo?(dw: number, dh: number): void;
   resizeEnd?(): void;
   pillDragStart?(): void;
-  pillDragTo?(dx: number, dy: number): void;
+  pillDragTo?(): void;
   pillDragEnd?(): void;
 }
