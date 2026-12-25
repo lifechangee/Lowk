@@ -6,6 +6,7 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
+	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),

@@ -1,4 +1,4 @@
-import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
@@ -9,6 +9,14 @@ const qp = (name: string): string | null => (typeof location === 'undefined' ? n
 const appErr = (code: AppError['code']): CommandError => new CommandError({ code, params: {}, detail: null });
 type Searchable = { kind: ChunkKind; text: string; source: SourceRef; folder: FolderMeta | null; when: string; tags: string[]; id: string };
 const docUlid = (n: number): string => `01JC8Z3K6Q9X2M4N7R5T0V${String(n).padStart(4, '0')}`;
+
+const BUILTINS: Template[] = [
+  { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
+  { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+];
 
 export class MockBackend implements Backend {
   readonly isMock: boolean = true;
@@ -63,11 +71,7 @@ export class MockBackend implements Backend {
       network: { proxy: '' },
       updates: { check_daily: true, last_checked: new Date(this.#now - 3 * 3600_000).toISOString(), skipped_version: null, auto_install: false },
       templates: [
-        { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
-        { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+        ...structuredClone(BUILTINS),
         { id: 'objection', names: { ru: 'Возражение клиента', en: 'Client objection' }, instruction: 'Предложи вежливый ответ на возражение клиента: признай сомнение, приведи один аргумент и задай уточняющий вопрос.', needs_my_answer: false, vision: false, reasoning: true },
       ],
     };
@@ -130,6 +134,7 @@ export class MockBackend implements Backend {
     if (u.available?.version === version) Object.assign(u, { phase: 'idle', available: null, error: null });
     return structuredClone(u);
   }
+  async templateDefaults(): Promise<Template[]> { return structuredClone(BUILTINS); }
   async settingsPatch(patch: unknown): Promise<Settings> {
     this.#settings = mergePatch(this.#settings, JSON.parse(JSON.stringify(patch)));
     return structuredClone(this.#settings);

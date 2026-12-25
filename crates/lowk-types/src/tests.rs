@@ -679,3 +679,20 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
     assert_eq!(of(AppError::new(ErrorCode::LocalOnlyBlocked)), None);
     assert_eq!(of(AppError::new(ErrorCode::ImageTooLarge)), None);
 }
+
+#[test]
+fn built_in_templates_the_app_puts_back_cannot_be_deleted() {
+    for id in [
+        "brief",
+        "complement",
+        "summary",
+        "say",
+        "recap",
+        "explain",
+        TEMPLATE_LIVE_CODE,
+    ] {
+        let mut s = Settings::default();
+        s.templates.retain(|t| t.id != id);
+        assert!(s.validate_templates().is_err(), "{id} was deleted");
+    }
+}

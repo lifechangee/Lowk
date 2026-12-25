@@ -130,6 +130,7 @@ impl Settings {
             TEMPLATE_SAY,
             TEMPLATE_RECAP,
             "explain",
+            TEMPLATE_LIVE_CODE,
         ] {
             if !ids.contains(id) {
                 return Err(bad(format!("built-in template {id:?} cannot be deleted")));

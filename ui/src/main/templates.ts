@@ -2,17 +2,7 @@ import type { Template } from '../lib/ipc';
 import { HIDDEN_TEMPLATES, TEMPLATE_ACTIONS, type Slot } from './binds';
 
 export type Lang = 'ru' | 'en';
-export const BUILTIN_TEMPLATES: Template[] = [
-  { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'livecode', names: { ru: 'Лайвкодинг', en: 'Live coding' }, instruction: 'Я пишу код руками на живом собеседовании или на работе и повторяю его за тобой. Сначала два-три коротких предложения, которые я произнесу вслух: как решаю и почему так. Без заголовка и без кода. Потом решение по шагам. Каждый шаг: одна короткая фраза от первого лица, которую можно сказать вслух, отдельной строкой жирным, и сразу под ней блок кода в тройных обратных кавычках. Блоки идут в том порядке, в каком код пишут сверху вниз, начиная с импортов и объявления функции, и вместе дают полное рабочее решение без пропусков и повторов: код не дописывают выше уже показанного. Язык и стиль кода бери из задачи и с экрана. Не пиши комментарии в коде и ничего после последнего блока. Все фразы на языке вопроса: if the question is in English, write every spoken phrase in English.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
-  { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'explain', names: { ru: 'Объясни', en: 'Explain' }, instruction: 'Кратко объясни последнюю мысль или термин простыми словами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-  { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-];
-
-export const isBuiltin = (id: string): boolean => BUILTIN_TEMPLATES.some((t) => t.id === id);
+export const isBuiltin = (id: string, builtins: Template[]): boolean => builtins.some((t) => t.id === id);
 
 export const visible = (all: Template[]): Template[] => all.filter((t) => !HIDDEN_TEMPLATES.has(t.id));
 
@@ -82,8 +72,8 @@ export function move(all: Template[], id: string, dir: -1 | 1): Template[] {
   return out;
 }
 
-export function restoreBuiltins(all: Template[]): Template[] {
-  const out = all.map((t) => BUILTIN_TEMPLATES.find((b) => b.id === t.id) ?? t);
-  for (const b of BUILTIN_TEMPLATES) if (!out.some((t) => t.id === b.id)) out.push(b);
+export function restoreBuiltins(all: Template[], builtins: Template[]): Template[] {
+  const out = all.map((t) => builtins.find((b) => b.id === t.id) ?? t);
+  for (const b of builtins) if (!out.some((t) => t.id === b.id)) out.push(b);
   return out;
 }
