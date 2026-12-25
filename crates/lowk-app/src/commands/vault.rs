@@ -1,9 +1,11 @@
+use crate::m2::Services;
 use crate::state::{AppState, Shared};
 use lowk_store::call_codec::{self, Block, Speaker};
 use lowk_store::{FolderPatch, Vault};
 use lowk_types::*;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::State;
 
 fn vault(st: &AppState) -> Result<Vault> {
@@ -12,6 +14,13 @@ fn vault(st: &AppState) -> Result<Vault> {
     }
     st.open_vault(None)?;
     st.vault()
+}
+
+fn update_folder(svc: Option<Arc<Services>>, v: &Vault, id: &Ulid, patch: FolderPatch) -> Result<FolderMeta> {
+    match svc {
+        Some(s) => s.update_folder(id, patch),
+        None => v.update_folder(id, patch),
+    }
 }
 
 fn changed(st: &AppState, kind: StoreChangeKind, id: Ulid, is_folder: bool) {
@@ -90,8 +99,10 @@ pub struct FolderUpdate {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
-    vault(&st)?;
-    let meta = st.svc()?.update_folder(
+    let v = vault(&st)?;
+    let meta = update_folder(
+        st.m2.read().clone(),
+        &v,
         &id,
         FolderPatch {
             title: patch.title,
@@ -549,5 +560,32 @@ mod detail_tests {
         assert_eq!(d.scenario, Some(Scenario::Assist));
         let o: Vec<_> = d.qa.iter().map(|q| q.origin).collect();
         assert_eq!(o, [Some(QaOrigin::System), Some(QaOrigin::Typed), None]);
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_can_be_marked_local_only_when_the_index_services_did_not_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        let folder = v
+            .create_folder(NewFolder {
+                title: "Client".into(),
+                allow_cloud: true,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        let FolderRef::User(id) = folder else {
+            panic!("a user folder")
+        };
+        let patch = FolderPatch {
+            allow_cloud: Some(false),
+            ..FolderPatch::default()
+        };
+        assert!(!update_folder(None, &v, &id, patch).unwrap().allow_cloud);
     }
 }
