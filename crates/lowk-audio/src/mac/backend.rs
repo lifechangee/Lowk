@@ -283,7 +283,7 @@ impl Supervisor {
         };
         match res {
             Ok(m) => {
-                tracing::info!(name = %m.name, rate = m.rate, "mic started");
+                tracing::info!(rate = m.rate, name = %m.name, "mic started");
                 self.mic = Some(m);
                 self.mic_zero_checked = false;
                 Ok(())
@@ -327,7 +327,7 @@ impl Supervisor {
             }
             Err(e) => {
                 self.tap_fail_count += 1;
-                tracing::warn!(?e, n = self.tap_fail_count, "tap start failed");
+                tracing::warn!(n = self.tap_fail_count, ?e, "tap start failed");
                 if self.tap_fail_count == 3 {
                     lowk_platform::perm::report_system_audio_probe(
                         lowk_platform::perm::SystemAudioProbe::Failed,

@@ -166,6 +166,13 @@ const SHOWN: &[&str] = &[
     "network.proxy",
 ];
 
+fn local_origin(address: &str) -> String {
+    url::Url::parse(address)
+        .ok()
+        .filter(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+        .map_or_else(|| "[custom url]".into(), |u| u.origin().ascii_serialization())
+}
+
 pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
     fn walk(path: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
         let shown = SHOWN.contains(&path);
@@ -205,11 +212,8 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
                 if path == "llm.default_template" && !known_template(s) {
                     return json!("[custom template]");
                 }
-                if path.ends_with("base_url")
-                    && s != DEFAULT_OPENROUTER_URL
-                    && !(s.contains("localhost") || s.contains("127.0.0.1"))
-                {
-                    return json!("[custom url]");
+                if path.ends_with("base_url") && s != DEFAULT_OPENROUTER_URL {
+                    return json!(local_origin(s));
                 }
                 if s != DEFAULT_VAULT_PATH && (path == "vault.path" || looks_like_path(s)) {
                     return json!("[path]");
@@ -263,9 +267,7 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
         .into_iter()
         .filter_map(|(name, read)| {
             let cleaned = match read.as_ref()? {
-                Ok(bytes) => std::panic::catch_unwind(|| clean_log(&String::from_utf8_lossy(bytes)))
-                    .map(|text| clean(&text))
-                    .map_err(|_| "left out: cleaning failed".to_string()),
+                Ok(bytes) => Ok(clean(&clean_log(&String::from_utf8_lossy(bytes)))),
                 Err(e) => Err(format!("left out: {:?}", e.kind())),
             };
             match cleaned {
@@ -304,7 +306,8 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
 }
 
 pub fn panic_report(thread: &str, message: &str, location: &str, backtrace: &str) -> String {
-    format!("PANIC in thread '{thread}' at {location}: {message}\nbacktrace:\n{backtrace}\n")
+    let header = format!("PANIC in thread '{thread}' at {location}: {message}").replace('\n', "\\n");
+    format!("{header}\nbacktrace:\n{backtrace}\n")
 }
 
 pub fn install_panic_hook() {
@@ -578,6 +581,26 @@ mod tests {
             .unwrap()
             .contains("left out: PermissionDenied"));
         assert!(!file("engines.json").unwrap().contains("Petrov"));
+    }
+
+    #[test]
+    fn a_server_address_shows_only_when_its_host_is_this_computer() {
+        for (address, shown) in [
+            ("https://llm.petrov.internal/v1?via=127.0.0.1", "[custom url]"),
+            ("http://localhost.petrov-corp.ru/v1", "[custom url]"),
+            ("http://petrov@10.0.0.1/localhost", "[custom url]"),
+            ("localhost:4000/teams/petrov", "[custom url]"),
+            ("http://localhost:4000/teams/petrov/v1", "http://localhost:4000"),
+            ("http://petrov:pw@127.0.0.1:11434/v1", "http://127.0.0.1:11434"),
+            ("http://[::1]:8080/petrov", "http://[::1]:8080"),
+        ] {
+            let mut s = serde_json::to_value(Settings::default()).unwrap();
+            s["llm"]["local_base_url"] = json!(address);
+            s["llm"]["base_url"] = json!(address);
+            let out = redact_settings(&s, "", &[]);
+            assert_eq!(out["llm"]["local_base_url"], shown, "{address}");
+            assert_eq!(out["llm"]["base_url"], shown, "{address}");
+        }
     }
 
     #[test]

@@ -177,7 +177,7 @@ pub fn start_move(path: Option<String>) -> Result<()> {
                             .join(", "),
                     );
                 }
-                tracing::info!(to = %to.display(), bytes = m.bytes, "data root moved");
+                tracing::info!(bytes = m.bytes, to = %to.display(), "data root moved");
             }
             Err(e) => {
                 tracing::warn!(error = %e, "moving the data root failed");

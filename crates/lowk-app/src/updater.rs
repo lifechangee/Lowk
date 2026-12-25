@@ -157,6 +157,7 @@ struct Inner {
     total: Option<u64>,
     error: Option<UpdateErrorKind>,
     restart_pending: bool,
+    installed: bool,
     blocked_by_recording: bool,
     failed_at: Option<OffsetDateTime>,
 }
@@ -179,6 +180,7 @@ impl Updates {
                 total: None,
                 error: None,
                 restart_pending: false,
+                installed: false,
                 blocked_by_recording: false,
                 failed_at: None,
             }),
@@ -228,6 +230,7 @@ impl Updates {
         i.bytes = None;
         i.error = None;
         i.restart_pending = false;
+        i.installed = false;
         i.downloaded = 0;
         i.total = None;
     }
@@ -253,7 +256,15 @@ impl Updates {
         automatic
     }
 
-    fn take_install(&self, phase: SessionPhase, services: Option<&Services>) -> Option<(Update, Vec<u8>)> {
+    fn set_installed(&self) {
+        self.inner.lock().installed = true;
+    }
+
+    fn take_install(
+        &self,
+        phase: SessionPhase,
+        services: Option<&Services>,
+    ) -> Option<Option<(Update, Vec<u8>)>> {
         let mut i = self.inner.lock();
         if i.phase != UpdatePhase::Ready {
             return None;
@@ -262,8 +273,11 @@ impl Updates {
             i.restart_pending = true;
             return None;
         }
+        if i.installed {
+            return Some(None);
+        }
         match (i.update.clone(), i.bytes.take()) {
-            (Some(u), Some(b)) => Some((u, b)),
+            (Some(u), Some(b)) => Some(Some((u, b))),
             _ => None,
         }
     }
@@ -372,24 +386,35 @@ pub async fn download(ups: &Updates) {
 }
 
 pub fn apply(st: &Shared, ups: &Updates) {
-    let services = st.m2.read().clone();
-    let Some((update, bytes)) = ups.take_install(st.session.state().phase, services.as_deref()) else {
+    let take = || {
+        let services = st.m2.read().clone();
+        ups.take_install(st.session.state().phase, services.as_deref())
+    };
+    let Some(job) = take() else {
         return;
     };
-    lowk_index::embedder::local::stop_workers();
-    match update.install(&bytes) {
-        Ok(()) => {
-            tracing::info!("update installed; relaunching");
-            crate::commands::settings::relaunch(&st.app);
-        }
-        Err(e) => {
+    if let Some((update, bytes)) = job {
+        lowk_index::embedder::local::stop_workers();
+        if let Err(e) = update.install(&bytes) {
             tracing::warn!(%e, "update install failed");
-            lowk_index::embedder::local::allow_workers();
-            if let Ok(svc) = st.svc() {
-                svc.apply_embedder();
-            }
+            restore_workers(st);
             ups.fail(classify(&e));
+            return;
         }
+        ups.set_installed();
+        if take().is_none() {
+            restore_workers(st);
+            return;
+        }
+    }
+    tracing::info!("update installed; relaunching");
+    crate::commands::settings::relaunch(&st.app);
+}
+
+fn restore_workers(st: &Shared) {
+    lowk_index::embedder::local::allow_workers();
+    if let Ok(svc) = st.svc() {
+        svc.apply_embedder();
     }
 }
 
@@ -858,6 +883,17 @@ mod tests {
         assert!(ups.restart_due(), "it is installed later");
         drop(work);
         assert!(ups.take_install(SessionPhase::Idle, None).is_some());
+    }
+
+    #[test]
+    fn an_installed_update_waits_for_the_call_that_began_meanwhile_and_only_relaunches() {
+        let _one = HOLDING.lock();
+        let ups = Updates::new(true);
+        ups.inner.lock().phase = UpdatePhase::Ready;
+        ups.set_installed();
+        assert!(ups.take_install(SessionPhase::Recording, None).is_none());
+        assert!(ups.restart_due(), "the restart stays pending");
+        assert!(matches!(ups.take_install(SessionPhase::Idle, None), Some(None)));
     }
 
     #[test]

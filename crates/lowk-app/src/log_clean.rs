@@ -5,6 +5,21 @@ use std::sync::OnceLock;
 
 pub const HIDDEN: &str = "[hidden]";
 const UNLISTED: &str = "[unlisted message]";
+const FIXED_PHRASES: &[&str] = &[
+    "overlay button",
+    "call ended",
+    "output device or rate changed",
+    "process set of target changed",
+    "own process set changed",
+    "silent tap",
+    "mods changed",
+    "run loop ended (tap port invalidated)",
+    "tap mach port invalid",
+    "wake from sleep",
+    "tap stays disabled after re-enable",
+    "modifier state diverged from the OS",
+    "retry after a failed create",
+];
 
 pub fn known_model(model: &str) -> bool {
     [
@@ -88,7 +103,7 @@ fn shown(field: &str, value: &str) -> String {
     let ok = match field {
         "model" | "fallback" if inner != "true" && inner != "false" => known_model(inner),
         "template" => known_template(inner),
-        _ => shapes().token.is_match(inner),
+        _ => shapes().token.is_match(inner) || FIXED_PHRASES.contains(&inner),
     };
     if ok {
         value.to_string()
@@ -334,6 +349,7 @@ mod tests {
         sources(crates, &mut files);
         let mut bad = vec![];
         let mut seen = 0;
+        let mut unused = FIXED_PHRASES.to_vec();
         for f in files {
             let name = f
                 .strip_prefix(crates)
@@ -342,6 +358,7 @@ mod tests {
                 .replace('\\', "/");
             let source = std::fs::read_to_string(&f).unwrap();
             seen += calls(&source).len();
+            unused.retain(|phrase| !source.contains(&format!("\"{phrase}\"")));
             if EXCEPT_UNTIL_MERGE.contains(&name.as_str()) {
                 assert!(
                     calls(&source)
@@ -353,6 +370,7 @@ mod tests {
             bad.extend(violations(&name, &source));
         }
         assert!(seen > 200, "the scan found only {seen} calls");
+        assert!(unused.is_empty(), "no longer in the sources: {unused:?}");
         assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
 
@@ -478,6 +496,28 @@ mod tests {
             !out.to_lowercase().contains("petrov") && !out.contains("host.corp"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn fixed_reasons_with_spaces_stay() {
+        let out = clean_log(&format!(
+            "{STAMP}overlay capture visibility changed old=false new=true source=\"overlay button\"\n\
+             {STAMP}overlay capture visibility changed old=true new=false source=\"call ended\"\n\
+             {STAMP}rebuilding tap reason=\"output device or rate changed\"\n\
+             {STAMP}input: event tap could not be created, will retry reason=\"run loop ended (tap port invalidated)\" retry_in_s=4\n\
+             {STAMP}input: modifier-only bind pending cancelled reason=\"mods changed\"\n\
+             {STAMP}rebuilding tap reason=\"call Petrov\"\n"
+        ));
+        for good in [
+            "source=\"overlay button\"",
+            "source=\"call ended\"",
+            "reason=\"output device or rate changed\"",
+            "reason=\"run loop ended (tap port invalidated)\" retry_in_s=4",
+            "reason=\"mods changed\"",
+            "rebuilding tap reason=[hidden]",
+        ] {
+            assert!(out.contains(good), "{good:?} is missing:\n{out}");
+        }
     }
 
     #[test]

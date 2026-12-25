@@ -191,7 +191,7 @@ impl Services {
                 }
             }
             Err(e) => {
-                tracing::warn!(?e, doc = %id, "conversion failed");
+                tracing::warn!(doc = %id, ?e, "conversion failed");
                 if let Ok(d) = self
                     .vault
                     .set_doc_status(&id, IngestStatus::Failed, Some(e.clone()))

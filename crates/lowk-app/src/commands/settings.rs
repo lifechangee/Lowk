@@ -111,11 +111,15 @@ pub fn app_relaunch(st: State<'_, Shared>) {
 }
 
 #[cfg(target_os = "macos")]
-fn wait_then(pid: u32, then: &str) -> std::process::Command {
+fn wait_then(pid: u32, program: &str, target: &std::path::Path) -> std::process::Command {
     let mut shell = lowk_platform::process::command("/bin/sh");
-    shell.arg("-c").arg(format!(
-        "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {then}"
-    ));
+    shell
+        .arg("-c")
+        .arg(format!(
+            "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {program} \"$1\""
+        ))
+        .arg("sh")
+        .arg(target);
     shell
 }
 
@@ -127,11 +131,7 @@ pub fn relaunch(app: &tauri::AppHandle) {
             .nth(3)
             .filter(|p| p.extension().is_some_and(|e| e == "app"))
         {
-            let open = format!(
-                "/usr/bin/open -n '{}'",
-                bundle.display().to_string().replace('\'', "")
-            );
-            let _ = wait_then(std::process::id(), &open).spawn();
+            let _ = wait_then(std::process::id(), "/usr/bin/open -n", bundle).spawn();
             app.exit(0);
             return;
         }
@@ -341,13 +341,14 @@ mod relaunch_tests {
     #[test]
     fn the_new_copy_starts_only_after_the_old_process_is_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("started");
+        let marker = dir.path().join("O'Brien started");
         let mut old = std::process::Command::new("/bin/sleep")
             .arg("30")
             .spawn()
             .unwrap();
-        let then = format!("/usr/bin/touch '{}'", marker.display());
-        let mut waiter = super::wait_then(old.id(), &then).spawn().unwrap();
+        let mut waiter = super::wait_then(old.id(), "/usr/bin/touch", &marker)
+            .spawn()
+            .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(500));
         let early = marker.exists();
         old.kill().unwrap();
