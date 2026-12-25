@@ -666,14 +666,14 @@ fn values_from_a_newer_version_cost_only_themselves_and_stay_private() {
     let s = FileSettingsStore::open(d.path()).unwrap();
     let got = s.get();
     assert_eq!(got.stt.vocab_hints, ["Lowk"]);
-    assert_eq!(got.llm.local_model, "invented");
+    assert_eq!(got.llm.local_model, "");
     assert_eq!(got.binds, Settings::default().binds);
     assert_eq!(got.templates.len(), 7);
     assert_eq!(got.llm.provider, LlmProvider::Ollama);
     assert!(got.llm.data_collection_deny);
     assert!(got.stealth.hide_main);
     assert_eq!(got.audio.record_mic, MicMode::Off);
-    assert!(s.load_warning().unwrap().contains("llm.provider ignored"));
+    assert!(s.load_warning().unwrap().contains("llm ignored"));
     assert_eq!(
         fs::read_to_string(d.path().join("settings.toml.bad")).unwrap(),
         text
@@ -699,5 +699,32 @@ fn only_an_unreadable_privacy_value_is_replaced() {
     let got = FileSettingsStore::open(d.path()).unwrap().get();
     assert!(!got.llm.presend);
     assert_eq!(got.audio.record_mic, MicMode::On);
-    assert_eq!(got.llm.provider, LlmProvider::Openrouter);
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+}
+
+#[test]
+fn an_unreadable_section_is_dropped_whole_but_what_was_made_by_hand_stays() {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    s.patch(SettingsPatch(serde_json::json!({
+        "stt": {"vocab_hints": ["Lowk"], "hallucination_phrases": ["invented"], "cloud_vendor": "deepgram", "background_correction": false},
+        "ui": {"font_px": 19},
+    })))
+    .unwrap();
+    let saved = s.get();
+    let text = fs::read_to_string(s.path())
+        .unwrap()
+        .replace("cloud_vendor = \"deepgram\"", "cloud_vendor = 7");
+    let text = format!(
+        "{text}\n[[binds]]\naction = \"teleport\"\ntrigger = {{ kind = \"none\" }}\n\n[[templates]]\nid = 5\n"
+    );
+    fs::write(s.path(), text).unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    assert_eq!(got.stt.vocab_hints, ["Lowk"]);
+    assert_eq!(got.stt.hallucination_phrases, ["invented"]);
+    assert_eq!(got.stt.cloud_vendor, Settings::default().stt.cloud_vendor);
+    assert!(got.stt.background_correction);
+    assert_eq!(got.binds, saved.binds);
+    assert_eq!(got.templates, saved.templates);
+    assert_eq!(got.ui.font_px, 19);
 }

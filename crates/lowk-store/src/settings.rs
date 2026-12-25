@@ -76,84 +76,67 @@ fn back_up(path: &Path) -> std::io::Result<()> {
     fs::copy(path, free).map(drop)
 }
 
-fn reads(v: &Value) -> bool {
-    serde_json::from_value::<Settings>(v.clone()).is_ok()
-}
-
-fn node<'a>(v: &'a mut Value, path: &[String]) -> &'a mut Value {
-    path.iter().fold(v, |v, key| &mut v[key.as_str()])
-}
-
-fn put(doc: &mut Value, path: &[String], value: Option<Value>) {
-    let (key, parent) = path.split_last().expect("a key path");
-    let parent = node(doc, parent);
-    match (value, parent) {
-        (Some(value), parent) => parent[key.as_str()] = value,
-        (None, Value::Object(parent)) => {
-            parent.remove(key);
-        }
-        (None, _) => {}
-    }
-}
-
-fn salvage(doc: &mut Value, path: &mut Vec<String>, raw: &Value, dropped: &mut Vec<String>) {
-    let Value::Object(raw) = raw else { return };
-    for (key, value) in raw {
-        let before = node(doc, path).get(key).cloned();
-        path.push(key.clone());
-        put(doc, path, Some(value.clone()));
-        if !reads(doc) {
-            put(doc, path, before.clone());
-            match (&before, value) {
-                (Some(Value::Object(_)), Value::Object(_)) => salvage(doc, path, value, dropped),
-                (Some(Value::Array(_)), Value::Array(items)) => {
-                    let mut kept = vec![];
-                    for item in items {
-                        kept.push(item.clone());
-                        put(doc, path, Some(Value::Array(kept.clone())));
-                        if !reads(doc) {
-                            kept.pop();
-                            dropped.push(path.join("."));
-                        }
-                    }
-                    put(doc, path, Some(Value::Array(kept)));
-                }
-                _ => dropped.push(path.join(".")),
-            }
-        }
-        path.pop();
-    }
-}
-
-fn keep_private(doc: &mut Value, dropped: &[String]) {
-    let lost = |name: &str| {
-        dropped
-            .iter()
-            .any(|d| d == name || name.strip_prefix(d.as_str()).is_some_and(|k| k.starts_with('.')))
+fn take(doc: &mut Value, at: &str, value: Value) -> bool {
+    let Some(slot) = doc.pointer_mut(at) else {
+        return true;
     };
-    if lost("llm.provider") || lost("llm.base_url") {
-        doc["llm"]["provider"] = Value::from("ollama");
-        doc["llm"]["base_url"] = Value::from(OLLAMA_URL);
+    let before = std::mem::replace(slot, value);
+    let read = serde_json::from_value::<Settings>(doc.clone()).is_ok();
+    if let (false, Some(slot)) = (read, doc.pointer_mut(at)) {
+        *slot = before;
     }
-    if lost("llm.presend") {
-        doc["llm"]["presend"] = Value::from(false);
+    read
+}
+
+fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
+    if unread("llm") {
+        s.llm.provider = LlmProvider::Ollama;
+        s.llm.base_url = OLLAMA_URL.into();
+        s.llm.presend = false;
     }
-    if lost("stealth.hide_main") {
-        doc["stealth"]["hide_main"] = Value::from(true);
+    if unread("stealth") {
+        s.stealth.hide_main = true;
     }
-    if lost("audio.record_mic") {
-        doc["audio"]["record_mic"] = Value::from("off");
+    if unread("audio") {
+        s.audio.record_mic = MicMode::Off;
     }
 }
 
 fn read_what_can_be_read(raw: &Value) -> Result<(Settings, String)> {
     let bad = |e: serde_json::Error| err(ErrorCode::SettingsInvalid, e.to_string());
     let mut doc = serde_json::to_value(Settings::default()).map_err(bad)?;
-    let mut dropped = vec![];
-    salvage(&mut doc, &mut vec![], raw, &mut dropped);
-    keep_private(&mut doc, &dropped);
-    let settings = serde_json::from_value(doc).map_err(bad)?;
-    let warning = dropped.iter().map(|d| format!("{d} ignored")).collect::<Vec<_>>();
+    let mut raw = raw.clone();
+    let mut unread = vec![];
+    if let Some(audio) = raw.get_mut("audio").and_then(Value::as_object_mut) {
+        let source = audio.get("last_source");
+        if source.is_some_and(|v| serde_json::from_value::<Option<Target>>(v.clone()).is_err()) {
+            audio.remove("last_source");
+            unread.push("audio.last_source".to_string());
+        }
+    }
+    for (name, section) in raw.as_object().into_iter().flatten() {
+        if take(&mut doc, &format!("/{name}"), section.clone()) {
+            continue;
+        }
+        unread.push(name.clone());
+        for words in ["vocab_hints", "hallucination_phrases"] {
+            if let (true, Some(v)) = (name == "stt", section.get(words)) {
+                take(&mut doc, &format!("/stt/{words}"), v.clone());
+            }
+        }
+        if name == "binds" || name == "templates" {
+            let mut kept = vec![];
+            for item in section.as_array().into_iter().flatten() {
+                kept.push(item.clone());
+                if !take(&mut doc, &format!("/{name}"), Value::Array(kept.clone())) {
+                    kept.pop();
+                }
+            }
+        }
+    }
+    let mut settings: Settings = serde_json::from_value(doc).map_err(bad)?;
+    private_where_unread(&mut settings, |name| unread.iter().any(|u| u == name));
+    let warning = unread.iter().map(|u| format!("{u} ignored")).collect::<Vec<_>>();
     Ok((settings, warning.join("; ")))
 }
 
