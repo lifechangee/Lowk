@@ -5,6 +5,8 @@ pub mod hints;
 pub mod ingest;
 pub mod retx;
 pub mod route;
+#[cfg(test)]
+mod route_after_load_tests;
 pub mod selfcheck;
 pub mod summary;
 

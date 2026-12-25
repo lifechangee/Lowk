@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub const SETTINGS_FILE: &str = "settings.toml";
+const OLLAMA_URL: &str = "http://127.0.0.1:11434/v1";
 
 pub struct FileSettingsStore {
     path: PathBuf,
@@ -132,6 +133,7 @@ fn keep_private(doc: &mut Value, dropped: &[String]) {
     };
     if lost("llm.provider") || lost("llm.base_url") {
         doc["llm"]["provider"] = Value::from("ollama");
+        doc["llm"]["base_url"] = Value::from(OLLAMA_URL);
     }
     if lost("llm.presend") {
         doc["llm"]["presend"] = Value::from(false);
