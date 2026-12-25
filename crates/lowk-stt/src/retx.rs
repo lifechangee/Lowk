@@ -248,6 +248,9 @@ pub fn run(
         done += e - s;
         (h.progress)(done, total);
     }
+    if (h.cancelled)() {
+        return Ok(Outcome::Cancelled);
+    }
     Ok(Outcome::Done(pieces))
 }
 
@@ -474,6 +477,45 @@ mod tests {
         runs.iter()
             .flat_map(|(s, l)| std::iter::repeat_n(*l, (s * 50.0) as usize))
             .collect()
+    }
+
+    struct CancelMidChunk<'a>(&'a AtomicBool);
+    impl Transcriber for CancelMidChunk<'_> {
+        fn name(&self) -> String {
+            "fake".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok("invented".into())
+        }
+    }
+
+    #[test]
+    fn a_cancel_during_the_only_chunk_is_not_lost() {
+        let mut samples = vec![0.0; 16_000];
+        samples.extend((0..48_000).map(|i| if i % 2 == 0 { 0.2 } else { -0.2 }));
+        samples.extend(vec![0.0; 16_000]);
+        let mut src = MemSource(samples);
+        let asked = AtomicBool::new(false);
+        let cancelled = || asked.load(Ordering::SeqCst);
+        let mut hooks = Hooks {
+            cancelled: &cancelled,
+            paused: &|| false,
+            progress: &mut |_, _| {},
+            pause_changed: &mut |_| {},
+            poll: Duration::ZERO,
+        };
+        let out = run(
+            &mut [(Stream::Me, &mut src as &mut dyn PcmSource)],
+            &mut CancelMidChunk(&asked),
+            &[],
+            &mut hooks,
+        );
+        assert!(
+            matches!(out, Ok(Outcome::Cancelled)),
+            "{}",
+            asked.load(Ordering::SeqCst)
+        );
     }
 
     #[test]

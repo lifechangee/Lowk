@@ -482,14 +482,7 @@ pub fn trash_delete_forever(st: State<'_, Shared>, id: Ulid) -> Result<()> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn export_vault(st: State<'_, Shared>, dest: String, include_service: bool) -> Result<u32> {
-    let v = vault(&st)?;
-    let dest = PathBuf::from(dest);
-    let n = if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-        v.export_vault_zip(&dest, include_service)?
-    } else {
-        v.export_vault(&dest, include_service)?
-    };
-    Ok(n as u32)
+    crate::commands::transfer::everything_to(|| vault(&st), &dest, include_service)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -501,12 +494,14 @@ pub struct ImportSummary {
 }
 
 pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportSummary> {
-    let v = vault(st)?;
-    let r = if src.is_file() {
-        v.import_zip(src)?
-    } else {
-        v.import_vault(src)?
-    };
+    let r = crate::commands::transfer::transfer(|| {
+        let v = vault(st)?;
+        if src.is_file() {
+            v.import_zip(src)
+        } else {
+            v.import_vault(src)
+        }
+    })?;
     if let Ok(svc) = st.svc() {
         svc.request_reconcile();
     }

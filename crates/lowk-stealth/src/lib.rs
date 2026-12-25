@@ -199,12 +199,7 @@ pub fn create_stealth(
 
     tracing::info!(
         overlay_capture_visible = cfg.overlay_capture_visible,
-        "overlay capture exclusion at startup: {}",
-        if cfg.overlay_capture_visible {
-            "VISIBLE to capture (user setting)"
-        } else {
-            "excluded from capture"
-        }
+        "overlay capture exclusion at startup"
     );
     let ctl = OverlayCtl::new(guard.clone(), main_thread.clone(), ob);
     if let Some(b) = main_be {

@@ -340,10 +340,14 @@ pub struct AudioSettings {
     pub record_mic: MicMode,
     pub stop_after_lost_min: u32,
 }
+pub fn no_source() -> Target {
+    Target::App("choose a source".into())
+}
+
 impl AudioSettings {
     pub fn start_source(&self, explicit: Option<&Target>) -> Target {
         explicit
-            .or(self.last_source.as_ref())
+            .or(self.last_source.as_ref().filter(|t| **t != no_source()))
             .or(self.default_source.as_ref())
             .cloned()
             .unwrap_or(Target::WholeSystem)
