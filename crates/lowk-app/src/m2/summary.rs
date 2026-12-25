@@ -52,7 +52,7 @@ fn key_probe(
     };
     if provider == LlmProvider::Deepseek {
         if s.model.contains('/') {
-            s.model = "deepseek-chat".into();
+            s.model = lowk_types::DEFAULT_DEEPSEEK_MODEL.into();
         }
         s.summary_model = s.model.clone();
     }
@@ -524,7 +524,8 @@ mod key_tests {
         let ds = key_probe(current, LlmProvider::Deepseek, Some("ds-key".into())).unwrap();
         assert_eq!(ds.base_url, lowk_types::DEFAULT_DEEPSEEK_URL);
         assert_eq!(ds.api_key.as_deref(), Some("ds-key"));
-        assert_eq!(ds.model, "deepseek-chat");
+        assert_eq!(ds.model, lowk_types::DEFAULT_DEEPSEEK_MODEL);
+        assert!(crate::log_clean::known_model(&ds.model));
     }
 
     #[test]
