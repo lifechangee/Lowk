@@ -536,6 +536,25 @@ mod tests {
         let tall_dock = r(0.0, 25.0, 1440.0, 600.0);
         p.apply(Intent::Displays { held: false }, &[tall_dock]);
         assert!(inside(&p, tall_dock), "{:?}", p.panel());
+        let mut p = at(r(400.0, 60.0, 600.0, 700.0), None, work);
+        p.apply(fit(200.0), &[work]);
+        let short = p.panel();
+        p.apply(Intent::Displays { held: false }, &[tall_dock]);
+        assert_eq!(p.panel(), short);
+    }
+
+    #[test]
+    fn a_display_change_during_a_gesture_is_applied_when_it_ends() {
+        let (main, second) = (SCREEN, r(1440.0, 0.0, 1920.0, 1080.0));
+        let home = Home::place(r(2000.0, 100.0, 600.0, 384.0), &[main, second]);
+        let mut p = Placement::new(home, None, 1.0, &[main, second]).0;
+        p.apply(Intent::DragStart, &[main, second]);
+        assert_eq!(
+            p.apply(Intent::Displays { held: false }, &[main]),
+            Step::default()
+        );
+        p.apply(Intent::DragEnd, &[main]);
+        assert!(inside(&p, main), "{:?}", p.panel());
     }
 
     #[test]
