@@ -909,3 +909,26 @@ fn abort_returns_at_once_while_a_write_is_blocked_and_ends_the_stream() {
     );
     assert!(sink.recoverable().is_empty());
 }
+
+#[test]
+fn an_aborted_stream_still_hands_over_what_it_had_recognised() {
+    let (url, _) = mock(|_, mut ws| {
+        say(
+            &mut ws,
+            json!({"tokens": [{"text": "half a sentence", "start_ms": 0, "end_ms": 100, "is_final": false}]}),
+        );
+        while hear(&mut ws).is_ok() {}
+    });
+    let link = link(Vendor::Soniox, url);
+    let caller = link.caller.clone();
+    let mut rig = start(link);
+    wait_until("the partial", || !rig.sink.texts().is_empty());
+    caller.abort();
+    assert!(rig.stop(ms(3000)));
+    let events = rig.sink.events.lock().unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(
+        (last.kind, last.text.as_str()),
+        (SttKind::Final, "half a sentence")
+    );
+}

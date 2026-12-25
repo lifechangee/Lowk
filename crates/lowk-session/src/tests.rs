@@ -3259,3 +3259,112 @@ fn a_cloud_call_that_never_started_leaves_no_cloud_folder_behind() {
         .is_err());
     assert_eq!(r.session.state().cloud_folder, None);
 }
+
+#[test]
+fn a_call_does_not_start_in_the_cloud_when_the_folder_cannot_be_read() {
+    let t = local_only_rig(false);
+    t.r.store.unreadable.lock().unwrap().push(t.folder.clone());
+    assert_eq!(
+        t.start(Some(t.folder.clone())).unwrap_err().code,
+        ErrorCode::LocalSpeechNeeded
+    );
+}
+
+#[test]
+fn one_bad_read_does_not_cut_a_call_but_a_folder_that_stays_unreadable_does() {
+    let t = local_only_rig(true);
+    t.start(Some(t.folder.clone())).unwrap();
+    let unreadable = |yes: bool| {
+        let mut u = t.r.store.unreadable.lock().unwrap();
+        u.clear();
+        u.extend(yes.then(|| t.folder.clone()));
+    };
+    unreadable(true);
+    t.r.session.folder_privacy_changed();
+    t.r.session.watch_cloud();
+    t.r.session.watch_cloud();
+    assert_eq!(t.speak().len(), 2);
+    unreadable(false);
+    t.r.session.watch_cloud();
+    unreadable(true);
+    t.r.session.watch_cloud();
+    t.r.session.watch_cloud();
+    assert_eq!(t.speak().len(), 2);
+    t.r.session.watch_cloud();
+    assert!(t.speak().is_empty());
+    assert!(t.r.session.state().cloud_cut);
+}
+
+struct SwitchedWhileStarting {
+    engine: SpyFactory,
+    store: Arc<std::sync::OnceLock<(Arc<MemCallStore>, FolderRef)>>,
+}
+
+impl lowk_stt::SttEngineFactory for SwitchedWhileStarting {
+    fn descriptor(&self) -> EngineDescriptor {
+        self.engine.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        self.engine.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        let (store, folder) = self.store.get().expect("set before the call");
+        store.local_only.lock().unwrap().push(folder.clone());
+        self.engine.create(stream)
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+}
+
+fn switched_while_starting(capture_fails: bool) -> (Rig, FolderRef, Heard) {
+    let heard = Heard::default();
+    let switch = Arc::new(std::sync::OnceLock::new());
+    let (h, sw) = (heard.clone(), switch.clone());
+    let r = rig(move |d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(SwitchedWhileStarting {
+            engine: SpyFactory {
+                id: "vendor",
+                kind: EngineKind::Cloud,
+                installed: true,
+                heard: h,
+                stopped: Heard::default(),
+                made: Default::default(),
+            },
+            store: sw,
+        }));
+        d.stt = Arc::new(reg);
+        if capture_fails {
+            d.audio = Arc::new(Mutex::new(NoCapture));
+        }
+    });
+    let folder = FolderRef::User(Ulid::new());
+    assert!(switch.set((r.store.clone(), folder.clone())).is_ok());
+    (r, folder, heard)
+}
+
+#[test]
+fn a_folder_switched_while_the_call_is_starting_gets_no_sound_into_the_cloud() {
+    let (r, folder, heard) = switched_while_starting(false);
+    r.session
+        .start(StartOpts {
+            folder: Some(folder),
+            ..opts(false)
+        })
+        .unwrap();
+    r.audio.push_frame(frame(Stream::System, 1_000));
+    assert!(heard.lock().unwrap().is_empty());
+    assert!(r.session.state().cloud_cut);
+}
+
+#[test]
+fn a_cut_during_a_start_that_then_fails_is_not_left_on_screen() {
+    let (r, folder, _) = switched_while_starting(true);
+    let started = r.session.start(StartOpts {
+        folder: Some(folder),
+        ..opts(false)
+    });
+    assert!(started.is_err());
+    assert!(!r.session.state().cloud_cut);
+}

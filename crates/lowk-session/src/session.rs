@@ -21,6 +21,8 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
 pub const PIN_WINDOW_S: u32 = 60;
 
+const UNREADABLE_CHECKS_BEFORE_CUT: u8 = 3;
+
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     match (lang, on) {
         (UiLanguage::En, true) => "Microphone on",
@@ -72,6 +74,7 @@ struct Core {
     capture: Option<Box<dyn CaptureHandle>>,
     engines: Option<Engines>,
     cloud_cut: Option<Arc<AtomicBool>>,
+    unreadable_checks: u8,
     rings: Option<Rings>,
     corrector: Option<Arc<dyn Corrector>>,
     corr_lang: Option<String>,
@@ -142,6 +145,7 @@ impl Core {
             capture: None,
             engines: None,
             cloud_cut: None,
+            unreadable_checks: 0,
             rings: None,
             corrector: None,
             corr_lang: None,
@@ -525,7 +529,6 @@ impl Session {
             };
             c.state.demo = o.demo;
             c.state.audio_lost = false;
-            c.state.cloud_cut = false;
             c.state.mic_issue = None;
             c.state.system_issue = None;
             c.state.auto_stop = None;
@@ -571,6 +574,7 @@ impl Session {
                 {
                     let mut c = inner.core();
                     c.state.cloud_folder = None;
+                    c.state.cloud_cut = false;
                     c.set_phase(SessionPhase::Idle, &mut out);
                 }
                 inner.flush(out);
@@ -609,7 +613,7 @@ impl Session {
                     if inner.cancel.load(Ordering::SeqCst) {
                         return;
                     }
-                    inner.cut_cloud_if_local_only();
+                    inner.cut_cloud_if_local_only(true);
                     let mut c = inner.core();
                     if matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
                         if let (Some(clock), Some(recorder)) = (c.clock, c.recorder.as_mut()) {
@@ -647,7 +651,12 @@ impl Session {
     }
 
     pub fn folder_privacy_changed(&self) {
-        self.inner.cut_cloud_if_local_only();
+        self.inner.cut_cloud_if_local_only(false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watch_cloud(&self) {
+        self.inner.cut_cloud_if_local_only(true);
     }
 
     pub fn set_mic_enabled(&self, on: bool) -> Result<()> {
@@ -1212,7 +1221,7 @@ impl Inner {
         res.map(|_| ())
     }
 
-    fn cut_cloud_if_local_only(&self) {
+    fn cut_cloud_if_local_only(&self, watching: bool) {
         let (folder, engines, cut) = {
             let c = self.core();
             let (Some(engines), Some(cut)) = (c.engines.clone(), c.cloud_cut.clone()) else {
@@ -1220,7 +1229,22 @@ impl Inner {
             };
             (c.folder.clone(), engines, cut)
         };
-        if self.deps.store.folder_allows_cloud(&folder) || cut.swap(true, Ordering::SeqCst) {
+        match self.deps.store.folder_allows_cloud(&folder) {
+            Some(true) => {
+                self.core().unreadable_checks = 0;
+                return;
+            }
+            Some(false) => {}
+            None if !watching => return,
+            None => {
+                let mut c = self.core();
+                c.unreadable_checks = c.unreadable_checks.saturating_add(1);
+                if c.unreadable_checks < UNREADABLE_CHECKS_BEFORE_CUT {
+                    return;
+                }
+            }
+        }
+        if cut.swap(true, Ordering::SeqCst) {
             return;
         }
         for e in engines.values() {
@@ -1348,7 +1372,7 @@ impl Inner {
             settings.stt.engine.clone()
         };
         let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
-        let engine_id = if o.demo || self.deps.store.folder_allows_cloud(&folder) {
+        let engine_id = if o.demo || self.deps.store.folder_allows_cloud(&folder) == Some(true) {
             engine_id
         } else {
             self.deps
@@ -1447,6 +1471,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
+        self.cut_cloud_if_local_only(false);
         engine_watch::spawn(self, &engines);
 
         let local = self

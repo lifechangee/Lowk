@@ -207,14 +207,19 @@ impl Retriever for DynRetriever {
     }
 }
 
-pub fn folder_allows_cloud(vault: &Vault, folder: &FolderRef) -> bool {
+pub fn folder_cloud(vault: &Vault, folder: &FolderRef) -> Option<bool> {
     match folder {
         FolderRef::User(_) => vault
             .folders()
-            .ok()
-            .and_then(|fs| fs.into_iter().find(|f| f.id == *folder))
-            .is_some_and(|f| f.allow_cloud),
-        FolderRef::Unsorted => true,
-        FolderRef::Trash => false,
+            .ok()?
+            .into_iter()
+            .find(|f| f.id == *folder)
+            .map(|f| f.allow_cloud),
+        FolderRef::Unsorted => Some(true),
+        FolderRef::Trash => Some(false),
     }
+}
+
+pub fn folder_allows_cloud(vault: &Vault, folder: &FolderRef) -> bool {
+    folder_cloud(vault, folder) == Some(true)
 }

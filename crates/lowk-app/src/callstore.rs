@@ -93,10 +93,10 @@ fn audio_tap(
 }
 
 impl CallStore for VaultCallStore {
-    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> Option<bool> {
         match self.vault.read().as_ref() {
-            Some(v) => crate::m2::folder_allows_cloud(v, folder),
-            None => matches!(folder, FolderRef::Unsorted),
+            Some(v) => crate::m2::folder_cloud(v, folder),
+            None => (*folder == FolderRef::Unsorted).then_some(true),
         }
     }
 
@@ -275,5 +275,23 @@ mod tests {
             seen.lock().as_slice(),
             [AppEvent::Notice(ErrorCode::Io)]
         ));
+    }
+
+    #[test]
+    fn a_folder_nobody_can_read_is_never_reported_as_allowing_the_cloud() {
+        let user = FolderRef::User(Ulid::new());
+        let closed = VaultCallStore {
+            vault: Arc::new(RwLock::new(None)),
+            emitter: Arc::new(Silent),
+        };
+        assert_eq!(closed.folder_allows_cloud(&user), None);
+        assert_eq!(closed.folder_allows_cloud(&FolderRef::Unsorted), Some(true));
+        let d = tempfile::tempdir().unwrap();
+        let open = VaultCallStore {
+            vault: Arc::new(RwLock::new(Some(Vault::open(d.path()).unwrap()))),
+            emitter: Arc::new(Silent),
+        };
+        assert_eq!(open.folder_allows_cloud(&user), None);
+        assert_eq!(open.folder_allows_cloud(&FolderRef::Trash), Some(false));
     }
 }

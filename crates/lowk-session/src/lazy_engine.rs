@@ -72,16 +72,9 @@ impl SttEngine for LazyEngine {
         }
     }
     fn abort(&mut self) -> Result<()> {
-        match std::mem::replace(&mut self.state, State::Idle) {
-            State::Open(mut e) => {
-                let aborted = e.abort();
-                self.state = State::Stopped(e);
-                aborted
-            }
-            other => {
-                self.state = other;
-                self.stop()
-            }
+        match &mut self.state {
+            State::Open(e) => e.abort(),
+            _ => self.stop(),
         }
     }
     fn stop(&mut self) -> Result<()> {
@@ -133,6 +126,7 @@ mod tests {
     struct Calls {
         pushes: AtomicUsize,
         stops: AtomicUsize,
+        aborts: AtomicUsize,
     }
 
     struct Fake(Arc<Calls>);
@@ -153,6 +147,10 @@ mod tests {
         }
         fn stop(&mut self) -> Result<()> {
             self.0.stops.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn abort(&mut self) -> Result<()> {
+            self.0.aborts.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         fn backlog_ms(&self) -> u32 {
@@ -213,5 +211,42 @@ mod tests {
         assert_eq!(lazy.stats().map(|s| s.dropped_frames), Some(7));
         assert_eq!(calls.stops.load(Ordering::SeqCst), 1);
         assert_eq!(calls.pushes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_abort_reaches_the_open_engine_and_the_later_stop_still_waits_for_it() {
+        let calls = Arc::new(Calls::default());
+        let made = calls.clone();
+        let desc = EngineDescriptor {
+            id: "fake".into(),
+            name: "fake".into(),
+            kind: EngineKind::Cloud,
+            languages: vec![],
+            streaming: StreamingMode::Native,
+            size_mb: 0,
+            license: String::new(),
+        };
+        let mut lazy = LazyEngine::new(
+            desc,
+            Stream::Me,
+            Box::new(move || Ok(Box::new(Fake(made.clone())) as Box<dyn SttEngine>)),
+        );
+        let config = SttConfig {
+            stream: Stream::Me,
+            langs: vec![],
+            vocab_hints: vec![],
+        };
+        lazy.start(&config, Arc::new(Quiet)).unwrap();
+        let frame = Frame16k {
+            stream: Stream::Me,
+            t_mono_ns: 0,
+            pcm: vec![0.0; 160],
+        };
+        lazy.push(&frame).unwrap();
+        lazy.abort().unwrap();
+        assert_eq!(calls.aborts.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.stops.load(Ordering::SeqCst), 0);
+        lazy.stop().unwrap();
+        assert_eq!(calls.stops.load(Ordering::SeqCst), 1);
     }
 }

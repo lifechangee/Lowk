@@ -396,4 +396,50 @@ mod tests {
         assert_eq!(r.recommended(&weak, "deepgram").as_deref(), Some("deepgram"));
         assert!(r.infos(&m4, "soniox").iter().all(|i| i.descriptor.id != "fake"));
     }
+
+    struct OnDisk {
+        id: &'static str,
+        installed: bool,
+        runs: bool,
+    }
+    impl SttEngineFactory for OnDisk {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: self.id.into(),
+                kind: EngineKind::Local,
+                ..fake_descriptor()
+            }
+        }
+        fn fitness(&self, _: &HwInfo) -> Fitness {
+            Fitness::Possible
+        }
+        fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
+            Err(AppError::new(ErrorCode::NotImplemented))
+        }
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+            vec![]
+        }
+        fn installed(&self) -> bool {
+            self.installed
+        }
+        fn runtime_available(&self) -> bool {
+            self.runs
+        }
+    }
+
+    #[test]
+    fn a_usable_local_engine_is_installed_can_run_and_prefers_the_selected_one() {
+        let mut r = EngineRegistry::default();
+        for (id, installed, runs) in [
+            ("missing", false, true),
+            ("no-worker", true, false),
+            ("first", true, true),
+            ("second", true, true),
+        ] {
+            r.register(Box::new(OnDisk { id, installed, runs }));
+        }
+        assert_eq!(r.usable_local("second").as_deref(), Some("second"));
+        assert_eq!(r.usable_local("no-worker").as_deref(), Some("first"));
+        assert_eq!(r.usable_local("").as_deref(), Some("first"));
+    }
 }

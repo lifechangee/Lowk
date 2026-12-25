@@ -590,6 +590,7 @@ fn serve(
         };
         feed.take(wait, link.gap_samples, stats);
         if link.caller.aborted() {
+            hand_over(conn, sink, stats);
             return Ended::Stopped;
         }
         if let Some(end) = feed.deadline {
@@ -656,6 +657,13 @@ fn lost(
     Ended::Lost(said.filter(|f| f.fatal).or_else(|| Some(e.into())))
 }
 
+fn hand_over(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+    for ev in conn.parser.flush(now_mono_ns()) {
+        stats.note_event(&ev);
+        sink.emit(ev);
+    }
+}
+
 fn finalize(
     link: &Link,
     conn: &mut Conn,
@@ -672,10 +680,7 @@ fn finalize(
         let mut failure = None;
         while Instant::now() < until && pump(conn, queue, sink, stats, &mut failure) {}
     }
-    for ev in conn.parser.flush(now_mono_ns()) {
-        stats.note_event(&ev);
-        sink.emit(ev);
-    }
+    hand_over(conn, sink, stats);
     if conn.complete() {
         queue.unconfirmed.clear();
     }
@@ -713,17 +718,14 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                 let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
                 *link.caller.socket.lock().unwrap() = None;
                 let Ended::Lost(failure) = ended else { return };
-                if link.caller.aborted() {
-                    feed.queue.abandon(&stats);
-                    return;
-                }
                 if conn.answered || conn.opened.elapsed() >= link.healthy {
                     attempts = 0;
                 }
                 utt_base += 1_000_000;
-                for ev in conn.parser.flush(now_mono_ns()) {
-                    stats.note_event(&ev);
-                    sink.emit(ev);
+                hand_over(&mut conn, &sink, &stats);
+                if link.caller.aborted() {
+                    feed.queue.abandon(&stats);
+                    return;
                 }
                 if conn.parser.finished {
                     feed.queue.unconfirmed.clear();

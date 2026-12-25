@@ -173,8 +173,8 @@ impl CallRecorder for SoakRec {
     }
 }
 impl CallStore for SoakStore {
-    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool {
-        crate::m2::folder_allows_cloud(&self.vault, folder)
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> Option<bool> {
+        crate::m2::folder_cloud(&self.vault, folder)
     }
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         let w = self.vault.begin_call(new)?;
