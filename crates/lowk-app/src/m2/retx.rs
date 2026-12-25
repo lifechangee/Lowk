@@ -335,11 +335,14 @@ impl Services {
                 })
                 .collect(),
         };
-        if changed == 0 {
-            let rev = lowk_store::retx::transcript_rev(&self.vault.read_call_doc(&id)?);
-            return Ok(Some((rev, 0)));
+        let doc = self.vault.read_call_doc(&id)?;
+        if cancelled() {
+            return Ok(None);
         }
-        let started = self.vault.read_call_doc(&id)?.fm.started;
+        if changed == 0 {
+            return Ok(Some((lowk_store::retx::transcript_rev(&doc), 0)));
+        }
+        let started = doc.fm.started;
         let rev = self
             .vault
             .apply_retranscript(&id, &res, &lowk_store::now_in_offset_of(&started))?;
@@ -615,6 +618,37 @@ mod tests {
         assert!(retx_events(&evs)
             .iter()
             .any(|x| matches!(x, RetxEvent::Resumed { .. })));
+    }
+
+    struct CancelAfterRun(Arc<AtomicBool>);
+    impl Transcriber for CancelAfterRun {
+        fn name(&self) -> String {
+            self.0.store(true, Ordering::SeqCst);
+            "fake-whisper".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            Ok("replaced".into())
+        }
+    }
+
+    #[test]
+    fn a_cancel_after_the_last_chunk_still_writes_nothing() {
+        let r = rig("latecancel");
+        let id = call_with_audio(&r, FolderRef::Unsorted, true);
+        let before = r.svc.vault.read_call(&id).unwrap().md;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = Job {
+            call: id,
+            cancel: cancel.clone(),
+            progress: Arc::new(Mutex::new((false, 0, 0))),
+        };
+        let audio = r.svc.vault.call_audio(&id);
+        let out = r
+            .svc
+            .retx_run(&job, &audio, &mut CancelAfterRun(cancel), &[])
+            .unwrap();
+        assert_eq!(out, None);
+        assert_eq!(r.svc.vault.read_call(&id).unwrap().md, before);
     }
 
     #[test]
