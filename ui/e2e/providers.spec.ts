@@ -1,9 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
 
-test('a typed model is saved on leaving the field and a draft survives another setting', async ({ page }) => {
+const open = async (page: Page) => {
   await page.goto('/main.html?lang=en#/settings/providers');
+  await expect(page.getByRole('heading', { name: 'LLM (answers)' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Model', exact: true })).not.toHaveValue('');
+};
+
+test('a typed model is saved on leaving the field and a draft survives another setting', async ({ page }) => {
+  await open(page);
   const local = page.getByRole('textbox', { name: 'Local model name', exact: true });
   const model = page.getByRole('textbox', { name: 'Model', exact: true });
   await model.fill('vendor/typed');
@@ -17,7 +23,7 @@ test('a typed model is saved on leaving the field and a draft survives another s
 });
 
 test('a cleared model field takes the saved name back instead of saving nothing', async ({ page }) => {
-  await page.goto('/main.html?lang=en#/settings/providers');
+  await open(page);
   const heading = page.getByRole('heading', { name: 'LLM (answers)' });
   for (const name of ['Model', 'Model for summaries']) {
     const field = page.getByRole('textbox', { name, exact: true });
