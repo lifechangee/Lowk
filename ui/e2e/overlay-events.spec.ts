@@ -115,3 +115,58 @@ test('with reduced motion the window shrinks without waiting for any easing', as
   await answer(page, 'b', 'Да.');
   await expect.poll(async () => (await fits(page)).at(-1), { timeout: 1000 }).toBe(240);
 });
+
+test('a click that changed nothing does not let a later answer resize under Ctrl', async ({ page }) => {
+  await open(page, 'mode=hover');
+  const small = await height(page);
+  await page.locator('.head .rec').click();
+  await page.waitForTimeout(100);
+  await answer(page, 'a', LONG);
+  expect(await height(page)).toBe(small);
+});
+
+test('a code block is one tab stop, and arrows walk and scroll its lines', async ({ page }) => {
+  await open(page, 'mode=hover');
+  await answer(page, 'c', CODE, 'livecode');
+  const lines = page.locator('.ans button.cl');
+  await expect(page.locator('.ans button.cl[tabindex="0"]')).toHaveCount(1);
+  await lines.first().focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(lines.nth(1)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(lines.nth(23)).toBeFocused();
+  await expect(lines.nth(23)).toBeInViewport();
+  await page.keyboard.press('Space');
+  await expect(lines.nth(23)).toHaveAttribute('tabindex', '0');
+  await expect(lines.first()).toHaveAttribute('tabindex', '-1');
+});
+
+test('losing the window ends a header drag', async ({ page }) => {
+  await open(page, 'mode=interactive');
+  const b = (await page.locator('.head .rec').boundingBox())!;
+  await page.mouse.move(b.x + 5, b.y + 5);
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await page.evaluate(() => Reflect.get(window, '__ovDrag'))).toEqual(['start', 'end']);
+  await page.mouse.up();
+});
+
+test('Escape in the question field closes the style menu and leaves the input open', async ({ page }) => {
+  await open(page, 'mode=interactive');
+  await page.locator('.head .tpl').click();
+  await page.locator('.inp input').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.locator('.ov')).toHaveAttribute('data-mode', 'interactive');
+});
+
+test('a menu closed while a question is typed gives its room back', async ({ page }) => {
+  await open(page, 'mode=interactive');
+  await page.locator('.inp input').fill('а что с маржой');
+  await page.waitForTimeout(400);
+  const before = await height(page);
+  await store(page, (s) => (s.menuOpen = true));
+  await expect.poll(() => height(page)).toBeGreaterThan(before);
+  await store(page, (s) => (s.menuOpen = false));
+  await expect.poll(() => height(page)).toBe(before);
+});

@@ -100,8 +100,7 @@
     }
     if (typing(e) && e.key !== 'Escape') return;
     if (e.key === 'Escape') {
-      if (store.menuOpen) store.menuOpen = false;
-      else store.setMode('passive');
+      if (!store.menuOpen) store.setMode('passive');
     } else if (e.key.toLowerCase() === 'i') store.setMode(store.mode === 'interactive' ? 'passive' : 'interactive');
     else if (e.key === 'Enter') source.ask();
     else if (e.key.toLowerCase() === 's') source.screenshot();

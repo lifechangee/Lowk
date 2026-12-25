@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { arrowFocus } from './focus';
   import { tick, untrack } from 'svelte';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
@@ -122,9 +123,10 @@
       {#if store.hasAnswered}
         {#each blocks as b, i (i)}
           {#if b.kind === 'code'}
+            {@const stop = b.lines.find((l) => l.n === store.codeLine && l.n !== undefined) ?? b.lines.find((l) => l.n !== undefined)}
             <div class="cb" class:steps={store.codeLine !== null}>
               {#each b.lines as l, k (k)}
-                <svelte:element this={store.codeLine !== null && l.n !== undefined ? 'button' : 'div'} class="cl" type={store.codeLine !== null && l.n !== undefined ? 'button' : undefined} role={store.codeLine !== null && l.n !== undefined ? undefined : 'presentation'} class:ok={store.codeLine !== null && l.n !== undefined && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n !== undefined && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</svelte:element>
+                <svelte:element this={store.codeLine !== null && l.n !== undefined ? 'button' : 'div'} class="cl" type={store.codeLine !== null && l.n !== undefined ? 'button' : undefined} role={store.codeLine !== null && l.n !== undefined ? undefined : 'presentation'} class:ok={store.codeLine !== null && l.n !== undefined && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} tabindex={store.codeLine !== null && l.n !== undefined ? (l === stop ? 0 : -1) : undefined} onkeydown={(e: KeyboardEvent) => arrowFocus(e, (e.currentTarget as HTMLElement).parentElement!)} onclick={() => l.n !== undefined && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</svelte:element>
               {/each}
             </div>
           {:else if b.kind === 'table' && b.head.length > 4}

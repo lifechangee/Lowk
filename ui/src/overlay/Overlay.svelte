@@ -232,8 +232,12 @@
     pressBtn = store.mode === 'hover' && e.ctrlKey ? (e.target as HTMLElement).closest('button') : null;
     nativeClick = false;
   }
-  function seen() {
+  function act() {
     acted = true;
+    setTimeout(() => (acted = false));
+  }
+  function seen() {
+    act();
     nativeClick = true;
   }
   function up(e: PointerEvent) {
@@ -268,7 +272,7 @@
     rz = null;
     resized = store.askSeq;
     store.panel = root?.offsetHeight ?? store.panel;
-    acted = true;
+    act();
     resizing = false;
     source.resizeEnd?.();
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { arrowFocus } from './focus';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import { formatElapsed } from './store.svelte';
@@ -66,12 +67,7 @@
       store.menuOpen = false;
       return;
     }
-    const items = [...(e.currentTarget as HTMLElement).querySelectorAll('button')];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    const to = { Home: 0, End: items.length - 1, ArrowDown: at + 1, ArrowUp: at - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    items[(to + items.length) % items.length]?.focus();
+    arrowFocus(e, e.currentTarget as HTMLElement);
   }
   function outside(e: PointerEvent) {
     if (store.menuOpen && !(e.target as HTMLElement).closest('.tpl-wrap')) store.menuOpen = false;
