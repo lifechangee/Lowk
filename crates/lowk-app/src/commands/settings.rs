@@ -110,6 +110,15 @@ pub fn app_relaunch(st: State<'_, Shared>) {
     relaunch(&st.app);
 }
 
+#[cfg(target_os = "macos")]
+fn wait_then(pid: u32, then: &str) -> std::process::Command {
+    let mut shell = lowk_platform::process::command("/bin/sh");
+    shell.arg("-c").arg(format!(
+        "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {then}"
+    ));
+    shell
+}
+
 pub fn relaunch(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(exe) = std::env::current_exe() {
@@ -118,14 +127,11 @@ pub fn relaunch(app: &tauri::AppHandle) {
             .nth(3)
             .filter(|p| p.extension().is_some_and(|e| e == "app"))
         {
-            let _ = lowk_platform::process::command("/bin/sh")
-                .arg("-c")
-                .arg(format!(
-                    "while /bin/kill -0 {} 2>/dev/null; do sleep 0.1; done; /usr/bin/open -n '{}'",
-                    std::process::id(),
-                    bundle.display().to_string().replace('\'', "")
-                ))
-                .spawn();
+            let open = format!(
+                "/usr/bin/open -n '{}'",
+                bundle.display().to_string().replace('\'', "")
+            );
+            let _ = wait_then(std::process::id(), &open).spawn();
             app.exit(0);
             return;
         }
@@ -347,5 +353,27 @@ mod tests {
     #[test]
     fn reveal_of_a_missing_path_is_an_error() {
         assert!(reveal(std::path::Path::new("/definitely/not/here/lowk")).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod relaunch_tests {
+    #[test]
+    fn the_new_copy_starts_only_after_the_old_process_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        let mut old = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let then = format!("/usr/bin/touch '{}'", marker.display());
+        let mut waiter = super::wait_then(old.id(), &then).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let early = marker.exists();
+        old.kill().unwrap();
+        old.wait().unwrap();
+        waiter.wait().unwrap();
+        assert!(!early, "started beside the old process");
+        assert!(marker.exists(), "never started");
     }
 }

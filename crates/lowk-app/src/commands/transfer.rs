@@ -1,5 +1,6 @@
 use crate::commands::vault::ImportSummary;
 use crate::state::Shared;
+use lowk_store::Vault;
 use lowk_types::*;
 use std::path::PathBuf;
 use tauri::State;
@@ -9,16 +10,41 @@ pub(crate) fn transfer<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     work()
 }
 
+fn call_to(vault: impl FnOnce() -> Result<Vault>, id: &CallId, dest: &str) -> Result<()> {
+    transfer(|| lowk_store::atomic_write(&PathBuf::from(dest), vault()?.read_call(id)?.md.as_bytes()))
+}
+
+fn folder_to(vault: impl FnOnce() -> Result<Vault>, id: &FolderId, dest: &str) -> Result<u32> {
+    transfer(|| Ok(vault()?.export_folder_zip(id, &PathBuf::from(dest))? as u32))
+}
+
+pub(crate) fn everything_to(
+    vault: impl FnOnce() -> Result<Vault>,
+    dest: &str,
+    include_service: bool,
+) -> Result<u32> {
+    transfer(|| {
+        let v = vault()?;
+        let dest = PathBuf::from(dest);
+        let n = if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            v.export_vault_zip(&dest, include_service)?
+        } else {
+            v.export_vault(&dest, include_service)?
+        };
+        Ok(n as u32)
+    })
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn call_export(st: State<'_, Shared>, id: CallId, dest: String) -> Result<()> {
-    transfer(|| lowk_store::atomic_write(&PathBuf::from(dest), st.vault()?.read_call(&id)?.md.as_bytes()))
+    call_to(|| st.vault(), &id, &dest)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn folder_export(st: State<'_, Shared>, id: FolderId, dest: String) -> Result<u32> {
-    transfer(|| Ok(st.vault()?.export_folder_zip(&id, &PathBuf::from(dest))? as u32))
+    folder_to(|| st.vault(), &id, &dest)
 }
 
 #[tauri::command(async)]
@@ -29,8 +55,19 @@ pub fn folder_import(st: State<'_, Shared>, src: String) -> Result<ImportSummary
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn an_update_is_held_while_a_transfer_runs() {
-        assert!(super::transfer(|| Ok(crate::updater::held())).unwrap());
+    fn every_export_holds_the_update_while_it_works() {
+        let _one = crate::updater::HOLDING.lock();
+        let probe = |name: &str| -> Result<Vault> {
+            assert!(crate::updater::held(), "{name} does not hold the update");
+            Err(AppError::new(ErrorCode::VaultNotOpen))
+        };
+        let id = Ulid::new();
+        call_to(|| probe("call export"), &id, "x").unwrap_err();
+        folder_to(|| probe("folder export"), &id, "x").unwrap_err();
+        everything_to(|| probe("vault export"), "x", false).unwrap_err();
+        assert!(!crate::updater::held(), "the hold outlived the export");
     }
 }

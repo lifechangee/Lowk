@@ -244,7 +244,9 @@ mod busy_tests {
         };
         let svc = Services::start(env, Vault::open(&dir.path().join("vault")).unwrap()).unwrap();
         let id = Ulid::new();
+        let _one = crate::updater::HOLDING.lock();
         assert!(!svc.busy());
+        assert!(!crate::updater::background_busy(Some(&svc)));
         svc.summaries.lock().insert(id, Arc::default());
         assert!(svc.busy(), "summary");
         svc.summaries.lock().clear();
@@ -253,5 +255,6 @@ mod busy_tests {
         svc.readable_runs.lock().clear();
         svc.ingest.hold_for_test(id);
         assert!(svc.busy(), "document import");
+        assert!(crate::updater::background_busy(Some(&svc)), "the updater sees it");
     }
 }

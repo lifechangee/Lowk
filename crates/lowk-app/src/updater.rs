@@ -1,3 +1,4 @@
+use crate::m2::Services;
 use crate::state::Shared;
 use lowk_types::{SessionPhase, SettingsPatch, SettingsStore, UpdateSettings};
 use parking_lot::Mutex;
@@ -239,8 +240,32 @@ impl Updates {
         self.inner.lock().restart_pending = true;
     }
 
-    pub fn restart_pending(&self) -> bool {
-        self.inner.lock().restart_pending
+    pub fn restart_due(&self) -> bool {
+        let i = self.inner.lock();
+        i.restart_pending && i.phase == UpdatePhase::Ready
+    }
+
+    fn restart_if_automatic(&self, manual: bool, auto_install: bool) -> bool {
+        let automatic = !manual && auto_install && self.phase() == UpdatePhase::Available;
+        if automatic {
+            self.request_restart();
+        }
+        automatic
+    }
+
+    fn take_install(&self, phase: SessionPhase, services: Option<&Services>) -> Option<(Update, Vec<u8>)> {
+        let mut i = self.inner.lock();
+        if i.phase != UpdatePhase::Ready {
+            return None;
+        }
+        if !may_install(phase, background_busy(services)) {
+            i.restart_pending = true;
+            return None;
+        }
+        match (i.update.clone(), i.bytes.take()) {
+            (Some(u), Some(b)) => Some((u, b)),
+            _ => None,
+        }
     }
 }
 
@@ -347,19 +372,9 @@ pub async fn download(ups: &Updates) {
 }
 
 pub fn apply(st: &Shared, ups: &Updates) {
-    let (update, bytes) = {
-        let mut i = ups.inner.lock();
-        if i.phase != UpdatePhase::Ready {
-            return;
-        }
-        if !may_install(st.session.state().phase, background_busy(st)) {
-            i.restart_pending = true;
-            return;
-        }
-        match (i.update.clone(), i.bytes.take()) {
-            (Some(u), Some(b)) => (u, b),
-            _ => return,
-        }
+    let services = st.m2.read().clone();
+    let Some((update, bytes)) = ups.take_install(st.session.state().phase, services.as_deref()) else {
+        return;
     };
     lowk_index::embedder::local::stop_workers();
     match update.install(&bytes) {
@@ -401,9 +416,12 @@ pub(crate) fn held() -> bool {
     HOLDS.load(Ordering::SeqCst) > 0
 }
 
-fn background_busy(st: &Shared) -> bool {
-    held() || crate::datadir::moving() || st.m2.read().as_ref().is_some_and(|svc| svc.busy())
+pub(crate) fn background_busy(services: Option<&Services>) -> bool {
+    held() || crate::datadir::moving() || services.is_some_and(Services::busy)
 }
+
+#[cfg(test)]
+pub(crate) static HOLDING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
@@ -431,8 +449,7 @@ pub async fn run_check(st: &Shared, ups: &Updates, manual: bool) -> CheckOutcome
         let _ = st.settings.patch(SettingsPatch(
             serde_json::json!({ "updates": { "last_checked": now_rfc3339() } }),
         ));
-        if !manual && settings.auto_install && ups.phase() == UpdatePhase::Available {
-            ups.request_restart();
+        if ups.restart_if_automatic(manual, settings.auto_install) {
             download(ups).await;
         }
     }
@@ -448,7 +465,7 @@ pub fn spawn(st: Shared, ups: std::sync::Arc<Updates>) {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         loop {
             run_check(&st, &ups, false).await;
-            if ups.restart_pending() && ups.phase() == UpdatePhase::Ready {
+            if ups.restart_due() {
                 apply(&st, &ups);
             }
             tokio::time::sleep(TICK).await;
@@ -808,6 +825,39 @@ mod tests {
             "an unverified package is dropped"
         );
         assert_ne!(ups.phase(), UpdatePhase::Ready);
+    }
+
+    #[test]
+    fn only_an_automatic_check_with_auto_install_asks_for_a_restart() {
+        for (manual, auto_install, asked) in [(false, true, true), (true, true, false), (false, false, false)]
+        {
+            let ups = Updates::new(true);
+            ups.inner.lock().phase = UpdatePhase::Available;
+            assert_eq!(ups.restart_if_automatic(manual, auto_install), asked);
+            assert_eq!(ups.status(None).restart_pending, asked);
+            assert!(!ups.restart_due(), "nothing is downloaded yet");
+            ups.inner.lock().phase = UpdatePhase::Ready;
+            assert_eq!(ups.restart_due(), asked);
+        }
+    }
+
+    #[test]
+    fn a_ready_update_waits_for_background_work() {
+        let _one = HOLDING.lock();
+        let m = serve("sig");
+        let app = app();
+        let ups = Updates::new(true);
+        run(&app, &ups, &UpdateSettings::default(), false, true, &m.url());
+        {
+            let mut i = ups.inner.lock();
+            i.bytes = Some(vec![1]);
+            i.phase = UpdatePhase::Ready;
+        }
+        let work = hold();
+        assert!(ups.take_install(SessionPhase::Idle, None).is_none());
+        assert!(ups.restart_due(), "it is installed later");
+        drop(work);
+        assert!(ups.take_install(SessionPhase::Idle, None).is_some());
     }
 
     #[test]

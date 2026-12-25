@@ -470,16 +470,7 @@ pub fn trash_delete_forever(st: State<'_, Shared>, id: Ulid) -> Result<()> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn export_vault(st: State<'_, Shared>, dest: String, include_service: bool) -> Result<u32> {
-    crate::commands::transfer::transfer(|| {
-        let v = vault(&st)?;
-        let dest = PathBuf::from(dest);
-        let n = if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-            v.export_vault_zip(&dest, include_service)?
-        } else {
-            v.export_vault(&dest, include_service)?
-        };
-        Ok(n as u32)
-    })
+    crate::commands::transfer::everything_to(|| vault(&st), &dest, include_service)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
