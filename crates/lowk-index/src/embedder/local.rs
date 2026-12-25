@@ -582,6 +582,22 @@ mod tests {
         }
         assert!(e.embed_query("slow").is_err());
         assert!(!alive());
+
+        let refused = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let child = start_worker(lowk_platform::process::command("sleep").arg("60")).unwrap();
+        *e.proc.lock() = Some(Proc {
+            child: child.clone(),
+            port: refused,
+        });
+        assert!(e.embed_query("next").is_err());
+        assert!(
+            child.lock().try_wait().unwrap().is_some(),
+            "any other error restarts at once"
+        );
     }
 
     #[cfg(unix)]

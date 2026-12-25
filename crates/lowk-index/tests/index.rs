@@ -597,6 +597,9 @@ fn unrelated_notes(ix: &Index, n: u64) {
 }
 
 const TALK_RU: &[(&str, &str)] = &[
+    ("System", "Добрый день всем, спасибо, что нашли время, у нас сегодня насыщенная повестка."),
+    ("Me", "Давайте начнём, все уже подключились, звук нормальный, меня хорошо слышно, можно переходить к делам."),
+    ("System", "Слышно отлично. Сначала коротко про прошлую неделю: отчёт отправили, клиент ответил, замечаний почти нет."),
     ("System", "Так, мы с вами сегодня обсуждаем, как будем работать в следующем квартале, и что нужно решить до конца недели."),
     ("Me", "Да, давайте по порядку, у меня несколько вопросов по бюджету и по срокам, потом про команду."),
     ("System", "Хорошо. Ещё мы думали перенести склад, потому что старое помещение нам уже не подходит по размеру."),
@@ -607,6 +610,9 @@ const TALK_RU: &[(&str, &str)] = &[
 ];
 
 const TALK_EN: &[(&str, &str)] = &[
+    ("System", "Good afternoon everyone, thank you for making the time, the agenda is full today."),
+    ("Me", "Let us get started, everyone has joined, the sound is fine, you can hear me well, so on to business."),
+    ("System", "Loud and clear. First a short word on last week: the report went out, the client replied, few remarks."),
     ("System", "So today we are going through how we want to work next quarter and what has to be settled this week."),
     ("Me", "Sure, let us take it in order, I have a few questions about the budget and the dates, then the team."),
     ("System", "Fine. We were also thinking of moving the warehouse, because the old building is too small for us now."),
@@ -681,6 +687,7 @@ fn a_file_without_a_vector_reaches_the_context_from_a_natural_question_during_a_
         "Подскажите, пожалуйста, во сколько нам обойдётся ангар?".into(),
         "Could you tell me what the hangar would cost us?".into(),
     ] {
+        assert!(asked.chars().count() < 100 || asked.chars().count() > 900);
         let mut ask = rq(None, &asked);
         ask.scope.call = Some(uid(77));
         let context = ix.retrieve_pack(&ask).unwrap().relevant;
