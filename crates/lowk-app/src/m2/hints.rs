@@ -949,6 +949,16 @@ mod tests {
     }
 
     #[test]
+    fn a_local_only_ask_never_reuses_a_client_that_was_not_local_only() {
+        let r = rig("cache", "http://127.0.0.1:9/v1".into());
+        let open = lowk_llm::LlmConfig::new(lowk_llm::ProviderKind::Custom, "http://127.0.0.1:9/v1", "m");
+        let mut closed = open.clone();
+        closed.local_only = true;
+        assert!(!r.hints.client_for(&open).config().local_only);
+        assert!(r.hints.client_for(&closed).config().local_only);
+    }
+
+    #[test]
     fn a_failed_summary_falls_back_to_truncation_and_the_ask_still_works() {
         let srv = mock_with_summary(true);
         let r = rig("cmp-fail", srv.base_url());
