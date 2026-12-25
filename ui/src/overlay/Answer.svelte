@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { arrowFocus } from './focus';
   import { tick, untrack } from 'svelte';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
@@ -118,13 +119,14 @@
 
 <div class="ans" data-blk>
   <div class="body" role="presentation" bind:this={body} onscroll={look} onwheel={stop} onpointerdown={stop} data-more={below || undefined} data-testid="ans-body">
-    <div class="bt" data-gt data-testid="ans-text">
+    <div class="bt" data-blk data-gt data-testid="ans-text">
       {#if store.hasAnswered}
         {#each blocks as b, i (i)}
           {#if b.kind === 'code'}
+            {@const stop = b.lines.find((l) => l.n === store.codeLine && l.n !== undefined) ?? b.lines.find((l) => l.n !== undefined)}
             <div class="cb" class:steps={store.codeLine !== null}>
               {#each b.lines as l, k (k)}
-                <div class="cl" role="presentation" class:ok={store.codeLine !== null && l.n !== undefined && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} onclick={() => l.n !== undefined && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</div>
+                <svelte:element this={store.codeLine !== null && l.n !== undefined ? 'button' : 'div'} class="cl" type={store.codeLine !== null && l.n !== undefined ? 'button' : undefined} role={store.codeLine !== null && l.n !== undefined ? undefined : 'presentation'} class:ok={store.codeLine !== null && l.n !== undefined && l.n < store.codeLine} class:now={store.codeLine !== null && l.n === store.codeLine} tabindex={store.codeLine !== null && l.n !== undefined ? (l === stop ? 0 : -1) : undefined} onkeydown={(e: KeyboardEvent) => arrowFocus(e, (e.currentTarget as HTMLElement).parentElement!)} onclick={() => l.n !== undefined && store.codeLine !== null && source?.codeAt?.(l.n)}>{l.text.match(/^\s*/)![0]}<span>{l.text.trimStart()}</span>{#if writing && i === lastBlock && k === b.lines.length - 1}<span class="caret"></span>{/if}{#if !l.text}&nbsp;{/if}</svelte:element>
               {/each}
             </div>
           {:else if b.kind === 'table' && b.head.length > 4}
@@ -137,7 +139,7 @@
               <tbody>{#each b.rows as r, k (k)}<tr>{#each r as c, n (n)}<td class:n={b.right[n]}>{@render pieces(c.parts)}</td>{/each}</tr>{/each}</tbody>
             </table>
           {:else if b.kind === 'item'}
-            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark}>{@render said(b.sentences, writing && i === lastBlock)}</div>
+            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark} style:margin-left={b.depth ? `${b.depth * 16}px` : undefined}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {:else}
             <div class="p" class:gap={b.gap} class:ok={over(i)}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {/if}

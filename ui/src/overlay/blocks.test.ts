@@ -63,3 +63,87 @@ describe('tables', () => {
     expect(t.kind === 'table' && t.rows[0]!.map((c) => c.text)).toEqual(['a | b', '']);
   });
 });
+
+const kinds = (text: string, streaming = false) => answerBlocks(text, all, streaming).map((b) => b.kind);
+const flat = (text: string, streaming = false) =>
+  answerBlocks(text, all, streaming).flatMap((b) => blockParts(b).map((p) => (p.bold ? `<${p.text}>` : p.text)));
+
+describe('nested lists', () => {
+  it('keeps the depth of every item and starts again with the next list', () => {
+    const b = answerBlocks('- A\n  - B\n      1. C\n  - D\n- E\nтекст\n  - F', all);
+    expect(b.flatMap((x) => (x.kind === 'item' ? [x.depth] : []))).toEqual([0, 1, 2, 1, 0, 0]);
+  });
+});
+
+describe('bold across lines', () => {
+  it('stays bold on both lines and shows no stars', () => {
+    expect(flat('Это **очень\nважно** сейчас.')).toEqual(['Это ', '<очень>', '<важно>', ' сейчас.']);
+    expect(flat('- **начало\nконец** всё')).toEqual(['<начало>', '<конец>', ' всё']);
+  });
+  it('leaves stars that are never closed, and code, as written', () => {
+    expect(flat('2 ** 8\n\nдальше**')).toEqual(['2 ** 8', 'дальше**']);
+    expect(flat('`a**b`\nc')).toEqual(['`a**b`', 'c']);
+  });
+});
+
+describe('tables need their rule row', () => {
+  it('reads a table without outer pipes', () => {
+    const t = answerBlocks('A | B\n---|--:\n1 | 2\nx | 3\n\nпосле', all)[0]!;
+    if (t.kind !== 'table') throw new Error('no table');
+    expect(t.head.map((c) => c.text)).toEqual(['A', 'B']);
+    expect(t.rows.map((r) => r.map((c) => c.text))).toEqual([['1', '2'], ['x', '3']]);
+  });
+  it('ends a table without outer pipes before prose that has a pipe of its own', () => {
+    const b = answerBlocks('Plan | Price | Seats\n--- | --- | ---\nPro | 10 | 5\nUse `a | b` or x | y here.\nДальше.', all);
+    expect(b.map((x) => x.kind)).toEqual(['table', 'text', 'text']);
+    expect(b[0]).toMatchObject({ rows: [expect.any(Array)] });
+    expect(answerBlocks('Plan | Price | Seats\n--- | --- | ---\nPro | 10', all, true).map((x) => x.kind)).toEqual(['table']);
+  });
+  it('shows a heading with bold words inside it without stars', () => {
+    const b = answerBlocks('## Head **with bold** and more', all);
+    expect(blockSentences(b[0]!).map((s) => s.parts.map((p) => p.text).join(''))).toEqual(['Head with bold and more']);
+    expect(blockSentences(b[0]!)[0]!.parts.every((p) => p.bold)).toBe(true);
+  });
+  it('does not carry bold across a blank line', () => {
+    const b = answerBlocks('**раз\n\nдва**', all);
+    expect(blockParts(b[0]!).concat(blockParts(b[1]!)).some((p) => p.bold)).toBe(false);
+  });
+  it.each([true, false])('survives thousands of lines after stars that are never closed (streaming %s)', (streaming) => {
+    const text = `**начало\n${'строка\n'.repeat(20000)}конец`;
+    const started = performance.now();
+    expect(answerBlocks(text, all, streaming)).toHaveLength(20002);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+  const grid = (text: string) => {
+    const b = answerBlocks(text, all);
+    return b.map((x) => (x.kind === 'table' ? [x.head, ...x.rows].map((r) => r.map((c) => c.text)) : x.kind));
+  };
+  it('keeps rows with an empty first or last cell in a table without outer pipes', () => {
+    expect(grid('A | B | C\n--|--|--\n1 | 2 |\n | 2 | 3\n4 | 5 | 6')).toEqual([[['A', 'B', 'C'], ['1', '2', ''], ['', '2', '3'], ['4', '5', '6']]]);
+    expect(grid(' | Price | Seats\n--|--|--\nPro | 10 | 5')).toEqual([[['', 'Price', 'Seats'], ['Pro', '10', '5']]]);
+  });
+  it('does not cut a cell at a pipe inside inline code', () => {
+    expect(grid('| Команда | Что |\n|---|---|\n| `a|b` | x \\| y |')).toEqual([[['Команда', 'Что'], ['`a|b`', 'x | y']]]);
+    expect(grid('Команда | Что\n--|--\n`a \\| b` | c')).toEqual([[['Команда', 'Что'], ['`a | b`', 'c']]]);
+  });
+  it('leaves piped lines without a rule row as text', () => {
+    expect(kinds('| a | b |\n| c | d |')).toEqual(['text', 'text']);
+    expect(kinds('a | b\nc | d')).toEqual(['text', 'text']);
+    expect(kinds('| a | b |\nпросто текст', true)).toEqual(['text', 'text']);
+  });
+});
+
+describe('half-streamed input', () => {
+  const FULL = 'Итог **по кварталам\nв целом** такой:\n\n- первый\n  - вложенный\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nconst a = 1;\n```\n## Дальше\nконец.';
+  it('never throws, never shows stars or half a marker, and a block keeps its kind', () => {
+    let before: string[] = [];
+    for (let n = 1; n <= FULL.length; n++) {
+      const part = FULL.slice(0, n);
+      const now = kinds(part, true);
+      expect(now.slice(0, Math.min(before.length, now.length) - 1), JSON.stringify(part)).toEqual(before.slice(0, Math.min(before.length, now.length) - 1));
+      const shown = answerBlocks(part, all, true).flatMap((b) => blockParts(b).map((p) => p.text));
+      expect(shown.join('|'), JSON.stringify(part)).not.toMatch(/\*\*|^[-#`|]|\|[-#`|]/);
+      before = now;
+    }
+  });
+});

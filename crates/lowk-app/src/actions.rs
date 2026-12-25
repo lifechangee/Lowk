@@ -35,6 +35,9 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 let to_pill = st.pill_moving.load(Ordering::SeqCst) == 1
                     || (!stealth.guard.is_visible(lowk_stealth::OVERLAY) && pill_up(stealth));
                 if !to_pill {
+                    if down {
+                        crate::commands::stealth::hold_started(st);
+                    }
                     stealth.controller.move_hold(ev.phase, cursor);
                     if !down {
                         crate::commands::stealth::remember_position(st);

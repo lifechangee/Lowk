@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 pub struct VaultCallStore {
     pub vault: Arc<RwLock<Option<Vault>>>,
-    pub emitter: Arc<crate::emitter::UiEmitter>,
+    pub emitter: Arc<dyn EventSink>,
 }
 
 struct Recorder {
     w: CallWriter,
-    emitter: Arc<crate::emitter::UiEmitter>,
+    emitter: Arc<dyn EventSink>,
     vault: Vault,
     keeper: Option<Arc<lowk_store::audio::AudioKeeper>>,
 }
@@ -37,7 +37,6 @@ impl CallRecorder for Recorder {
                 self.keeper = Some(k.clone());
                 let emitter = self.emitter.clone();
                 Some(audio_tap(k, move |notice| {
-                    use lowk_types::EventSink;
                     emitter.emit(notice);
                 }))
             }
@@ -57,7 +56,6 @@ impl CallRecorder for Recorder {
                 Err(e) => tracing::warn!(?e, "cannot mark the call as having audio"),
             }
         }
-        use lowk_types::EventSink;
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Updated,
             id,
@@ -66,7 +64,6 @@ impl CallRecorder for Recorder {
         Ok(Some(meta))
     }
     fn discard(self: Box<Self>) {
-        use lowk_types::EventSink;
         let (id, vault, emitter) = (self.w.id(), self.vault.clone(), self.emitter.clone());
         let removed = self
             .w
@@ -96,6 +93,13 @@ fn audio_tap(
 }
 
 impl CallStore for VaultCallStore {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> Option<bool> {
+        match self.vault.read().as_ref() {
+            Some(v) => crate::m2::folder_cloud(v, folder),
+            None => (*folder == FolderRef::Unsorted).then_some(true),
+        }
+    }
+
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         let vault = self
             .vault
@@ -104,7 +108,6 @@ impl CallStore for VaultCallStore {
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))?;
         let w = vault.begin_call(new)?;
         let id = w.id();
-        use lowk_types::EventSink;
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Created,
             id,
@@ -125,7 +128,134 @@ impl CallStore for VaultCallStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lowk_session::{Session, SessionDeps};
+    use lowk_stt::{EngineRegistry, SttConfig, SttEngine, SttEngineFactory};
+    use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
     use parking_lot::Mutex;
+
+    struct Silent;
+    impl EventSink for Silent {
+        fn emit(&self, _: AppEvent) {}
+    }
+
+    struct CloudSpy(Arc<Mutex<u32>>);
+    impl SttEngineFactory for CloudSpy {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "vendor".into(),
+                name: "vendor".into(),
+                kind: EngineKind::Cloud,
+                languages: vec![],
+                streaming: StreamingMode::Native,
+                size_mb: 0,
+                license: String::new(),
+            }
+        }
+        fn fitness(&self, _: &HwInfo) -> Fitness {
+            Fitness::Possible
+        }
+        fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
+            *self.0.lock() += 1;
+            Ok(Box::new(Deaf(self.descriptor())))
+        }
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+            vec![]
+        }
+    }
+
+    struct Deaf(EngineDescriptor);
+    impl SttEngine for Deaf {
+        fn descriptor(&self) -> &EngineDescriptor {
+            &self.0
+        }
+        fn start(&mut self, _: &SttConfig, _: Arc<dyn SttSink>) -> Result<()> {
+            Ok(())
+        }
+        fn push(&mut self, _: &Frame16k) -> Result<()> {
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn backlog_ms(&self) -> u32 {
+            0
+        }
+    }
+
+    #[test]
+    fn the_folder_card_in_the_vault_keeps_live_sound_out_of_the_cloud() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&d.path().join("vault")).unwrap();
+        let folder = |title: &str, allow_cloud| {
+            vault
+                .create_folder(NewFolder {
+                    title: title.into(),
+                    allow_cloud,
+                    instructions: String::new(),
+                })
+                .unwrap()
+        };
+        let open = folder("Open", true);
+        let private = folder("Private", false);
+        let broken = folder("Broken", true);
+        std::fs::write(
+            d.path().join("vault").join(&broken.path).join("_folder.md"),
+            "\u{0}not a card",
+        )
+        .unwrap();
+        let cloud = Arc::new(Mutex::new(0));
+        let mut registry = EngineRegistry::default();
+        registry.register(Box::new(CloudSpy(cloud.clone())));
+        let mut settings = Settings::default();
+        settings.stt.engine = "vendor".into();
+        let mut deps = SessionDeps::new(
+            Arc::new(InlineMainThread),
+            Arc::new(NoopRetriever),
+            Arc::new(MemSettingsStore::new(settings)),
+        );
+        deps.stt = Arc::new(registry);
+        deps.audio = Arc::new(std::sync::Mutex::new(lowk_audio::FakeAudioBackend::new().0));
+        deps.store = Arc::new(VaultCallStore {
+            vault: Arc::new(RwLock::new(Some(vault.clone()))),
+            emitter: Arc::new(Silent),
+        });
+        let session = Session::new(deps);
+        let start = |folder: &FolderRef| {
+            session.start(StartOpts {
+                scenario: None,
+                title: None,
+                folder: Some(folder.clone()),
+                system: None,
+                mic: None,
+                demo: false,
+                languages: None,
+            })
+        };
+        for f in [&private, &broken] {
+            assert_eq!(start(&f.id).unwrap_err().code, ErrorCode::LocalSpeechNeeded);
+        }
+        assert_eq!(*cloud.lock(), 0);
+        assert_eq!(crate::m2::folder_cloud(&vault, &broken.id), None);
+        let call = start(&open.id).unwrap();
+        assert_eq!(*cloud.lock(), 2);
+        assert_eq!(
+            vault.move_call(&call, &private.id).unwrap_err().code,
+            ErrorCode::SessionBusy
+        );
+        let FolderRef::User(open_id) = open.id else {
+            panic!("a created folder is a user folder");
+        };
+        let local_only = crate::commands::vault::FolderUpdate {
+            allow_cloud: Some(false),
+            ..Default::default()
+        };
+        crate::commands::vault::save_folder(None, &vault, &session, &open_id, local_only).unwrap();
+        assert!(session.state().cloud_cut);
+        session.stop().unwrap();
+    }
 
     #[test]
     fn audio_that_cannot_be_saved_raises_one_notice() {
@@ -146,5 +276,23 @@ mod tests {
             seen.lock().as_slice(),
             [AppEvent::Notice(ErrorCode::Io)]
         ));
+    }
+
+    #[test]
+    fn a_folder_nobody_can_read_is_never_reported_as_allowing_the_cloud() {
+        let user = FolderRef::User(Ulid::new());
+        let closed = VaultCallStore {
+            vault: Arc::new(RwLock::new(None)),
+            emitter: Arc::new(Silent),
+        };
+        assert_eq!(closed.folder_allows_cloud(&user), None);
+        assert_eq!(closed.folder_allows_cloud(&FolderRef::Unsorted), Some(true));
+        let d = tempfile::tempdir().unwrap();
+        let open = VaultCallStore {
+            vault: Arc::new(RwLock::new(Some(Vault::open(d.path()).unwrap()))),
+            emitter: Arc::new(Silent),
+        };
+        assert_eq!(open.folder_allows_cloud(&user), None);
+        assert_eq!(open.folder_allows_cloud(&FolderRef::Trash), Some(false));
     }
 }

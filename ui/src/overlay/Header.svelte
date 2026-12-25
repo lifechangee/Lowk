@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { arrowFocus } from './focus';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import { formatElapsed } from './store.svelte';
@@ -56,6 +57,18 @@
     if (micMissing) store.micWarning();
     else source.setMic?.(!store.micOn);
   }
+  function choose(node: HTMLElement) {
+    node.querySelector<HTMLElement>('.sel')?.focus();
+  }
+  function arrows(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>('.tpl')?.focus();
+      store.menuOpen = false;
+      return;
+    }
+    arrowFocus(e, e.currentTarget as HTMLElement);
+  }
   function outside(e: PointerEvent) {
     if (store.menuOpen && !(e.target as HTMLElement).closest('.tpl-wrap')) store.menuOpen = false;
   }
@@ -80,7 +93,7 @@
       <svg class="caret-d" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
     </button>
     {#if store.menuOpen}
-      <div class="menu" class:above={store.menuAbove} role="menu">
+      <div class="menu" class:above={store.menuAbove} role="menu" tabindex="-1" use:choose onkeydown={arrows}>
         {#each store.templates as tpl (tpl.id)}
           <button type="button" role="menuitemradio" aria-checked={tpl.id === store.templateId} class:sel={tpl.id === store.templateId} onclick={() => pick(tpl.id)}>
             <span class="ck">{tpl.id === store.templateId ? '✓' : ''}</span>
@@ -96,7 +109,7 @@
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg><span class="cv">{ot('overlay.captureVisible', lang)}</span>
       </button>
     {/if}
-    {#if store.sttBehind > 0}
+    {#if store.sttBehind > 0 && !store.cloudCut}
       <span class="evt" data-blk data-testid="stt-ping" role="status" aria-label={ot('overlay.pingTitle', lang, { n: store.sttBehind })} title={ot('overlay.pingTitle', lang, { n: store.sttBehind })}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg><span class="w">{ot('overlay.pingLate', lang)}</span>{ot('overlay.pingShort', lang, { n: store.sttBehind })}</span>
     {/if}
   </span>

@@ -90,8 +90,8 @@ test('only the LEFT column dark: a long text line is light-on-dark at the left a
   }
 });
 
-test('only the last cell dark: rows are independent', async ({ page }) => {
-  await open(page, grid((c, r) => c === 11 && r === 7));
+test('only one cell under the text dark: rows are independent', async ({ page }) => {
+  await open(page, grid((c, r) => c === 0 && r === 3));
   const layers = await page.evaluate(() => {
     const root = document.querySelector('.ov') as HTMLElement;
     const rr = root.getBoundingClientRect();
@@ -108,8 +108,8 @@ test('only the last cell dark: rows are independent', async ({ page }) => {
   expect(layers.length).toBeGreaterThan(0);
   for (const { row, img } of layers) {
     const red = hard(img);
-    expect(red.slice(0, 11), `row ${row}`).toEqual(Array(11).fill(12));
-    expect(red[11], `row ${row}`).toBe(row === 7 ? 247 : 12);
+    expect(red.slice(1), `row ${row}`).toEqual(Array(11).fill(12));
+    expect(red[0], `row ${row}`).toBe(row === 3 ? 247 : 12);
   }
 });
 

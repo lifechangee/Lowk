@@ -8,6 +8,7 @@
   import { recoveryNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
+  import LocalOnlyDialog from './LocalOnlyDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
   import { dnd } from './dnd.svelte';
   import NewFolderDialog from './shell/NewFolderDialog.svelte';
@@ -127,6 +128,9 @@
         {:else if session.phase === 'idle' && session.autoStop}
           <div class="lostbar" role="status" data-testid="auto-stopped"><span>{tm(session.autoStop === 'saved' ? 'm.autoStopped' : 'm.autoStopFailed')}</span><button type="button" onclick={() => (session.autoStop = null)}>{tm('common.close')}</button></div>
         {/if}
+        {#if session.phase !== 'idle' && session.cloudCut}
+          <div class="lostbar" role="alert" data-testid="cloud-cut">{tm('m.cloudCut')}</div>
+        {/if}
         {#if session.phase === 'recording' && session.aiIssue}
           <div class="lostbar" role="alert" data-testid="ai-down">{tm(`ai.down.${session.aiIssue}`)}</div>
         {/if}
@@ -148,6 +152,7 @@
   {/if}
   {#if paletteSeen}<Lazy load={views.palette} silent />{/if}
   <EngineNeededDialog />
+  <LocalOnlyDialog />
   <MoveMenu />
   <NewFolderDialog />
   <DeleteFolderDialog />

@@ -136,6 +136,9 @@ mod tests {
             }
             Ok((CallId::new(), Box::new(self.0.lock().unwrap().take().unwrap())))
         }
+        fn folder_allows_cloud(&self, _: &lowk_types::FolderRef) -> Option<bool> {
+            Some(true)
+        }
     }
 
     struct Rig {

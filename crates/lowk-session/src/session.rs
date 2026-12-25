@@ -21,6 +21,8 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
 pub const PIN_WINDOW_S: u32 = 60;
 
+const UNREADABLE_CHECKS_BEFORE_CUT: u8 = 3;
+
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     match (lang, on) {
         (UiLanguage::En, true) => "Microphone on",
@@ -71,6 +73,8 @@ struct Core {
     saved_shots: HashMap<u64, String>,
     capture: Option<Box<dyn CaptureHandle>>,
     engines: Option<Engines>,
+    cloud_cut: Option<Arc<AtomicBool>>,
+    unreadable_checks: u8,
     rings: Option<Rings>,
     corrector: Option<Arc<dyn Corrector>>,
     corr_lang: Option<String>,
@@ -127,6 +131,8 @@ impl Core {
                 mic_issue: None,
                 system_issue: None,
                 audio_lost: false,
+                cloud_cut: false,
+                cloud_folder: None,
                 auto_stop: None,
             },
             clock: None,
@@ -137,6 +143,8 @@ impl Core {
             saved_shots: HashMap::new(),
             capture: None,
             engines: None,
+            cloud_cut: None,
+            unreadable_checks: 0,
             rings: None,
             corrector: None,
             corr_lang: None,
@@ -174,6 +182,7 @@ impl Core {
                 self.state.audio_lost = false;
                 self.state.mic_issue = None;
                 self.state.system_issue = None;
+                self.state.cloud_folder = None;
                 self.set_phase(SessionPhase::Stopping, out);
                 Ok(())
             }
@@ -563,7 +572,12 @@ impl Session {
                 if let Some(r) = rec {
                     r.discard();
                 }
-                inner.core().set_phase(SessionPhase::Idle, &mut out);
+                {
+                    let mut c = inner.core();
+                    c.state.cloud_folder = None;
+                    c.state.cloud_cut = false;
+                    c.set_phase(SessionPhase::Idle, &mut out);
+                }
                 inner.flush(out);
                 return Err(e);
             }
@@ -600,6 +614,7 @@ impl Session {
                     if inner.cancel.load(Ordering::SeqCst) {
                         return;
                     }
+                    inner.cut_cloud_if_local_only(true);
                     let mut c = inner.core();
                     if matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
                         if let (Some(clock), Some(recorder)) = (c.clock, c.recorder.as_mut()) {
@@ -634,6 +649,15 @@ impl Session {
             inner.core().demo_thread = Some(h);
         }
         Ok(call_id)
+    }
+
+    pub fn folder_privacy_changed(&self) {
+        self.inner.cut_cloud_if_local_only(false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watch_cloud(&self) {
+        self.inner.cut_cloud_if_local_only(true);
     }
 
     pub fn set_mic_enabled(&self, on: bool) -> Result<()> {
@@ -1172,6 +1196,7 @@ impl Inner {
             }
             c.state.call = None;
             c.state.demo = false;
+            c.state.cloud_cut = false;
             if std::mem::take(&mut c.ai).shown.is_some() {
                 out.events.push(AppEvent::AiHealth(None));
             }
@@ -1187,6 +1212,50 @@ impl Inner {
         self.flush(out);
         tracing::info!(ms = ms(t0), "call stop: done (Idle)");
         res.map(|_| ())
+    }
+
+    fn cut_cloud_if_local_only(&self, watching: bool) {
+        let (folder, engines, cut) = {
+            let c = self.core();
+            let (Some(engines), Some(cut)) = (c.engines.clone(), c.cloud_cut.clone()) else {
+                return;
+            };
+            (c.folder.clone(), engines, cut)
+        };
+        match self.deps.store.folder_allows_cloud(&folder) {
+            Some(true) => {
+                self.core().unreadable_checks = 0;
+                return;
+            }
+            Some(false) => {}
+            None if !watching => return,
+            None => {
+                let mut c = self.core();
+                c.unreadable_checks = c.unreadable_checks.saturating_add(1);
+                if c.unreadable_checks < UNREADABLE_CHECKS_BEFORE_CUT {
+                    return;
+                }
+            }
+        }
+        if cut.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for e in engines.values() {
+            if let Err(err) = e.lock().unwrap().abort() {
+                tracing::warn!(?err, "could not stop the cloud speech stream");
+            }
+        }
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping) {
+                return;
+            }
+            c.state.cloud_cut = true;
+            c.state.cloud_folder = None;
+            out.events.push(AppEvent::Session(c.state.clone()));
+        }
+        self.flush(out);
     }
 
     fn set_audio_lost(&self, lost: bool) {
@@ -1295,6 +1364,15 @@ impl Inner {
         } else {
             settings.stt.engine.clone()
         };
+        let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
+        let engine_id = if o.demo || self.deps.store.folder_allows_cloud(&folder) == Some(true) {
+            engine_id
+        } else {
+            self.deps
+                .stt
+                .usable_local(&engine_id)
+                .ok_or_else(|| AppError::new(ErrorCode::LocalSpeechNeeded))?
+        };
         let engine_langs: Vec<String> = if o.demo {
             vec![]
         } else {
@@ -1313,7 +1391,7 @@ impl Inner {
         self.core().allowed_langs = langs.clone();
         let new_call = NewCall {
             title: o.title.clone().unwrap_or_else(|| default_title(wall, o.demo)),
-            folder: o.folder.clone().unwrap_or(FolderRef::Unsorted),
+            folder,
             started: rfc3339(wall),
             sources: CallSources {
                 me: mic.clone(),
@@ -1346,6 +1424,17 @@ impl Inner {
             None
         };
 
+        let cloud_cut = self
+            .deps
+            .stt
+            .factory(&engine_id)
+            .is_some_and(|f| f.descriptor().kind != EngineKind::Local)
+            .then(|| Arc::new(AtomicBool::new(false)));
+        {
+            let mut c = self.core();
+            c.cloud_cut = cloud_cut.clone();
+            c.state.cloud_folder = cloud_cut.is_some().then(|| c.folder.clone());
+        }
         let mut engines = HashMap::new();
         for stream in [Stream::Me, Stream::System] {
             let mut eng = if stream == Stream::Me && !self.mic_on.load(Ordering::SeqCst) {
@@ -1375,6 +1464,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
+        self.cut_cloud_if_local_only(false);
         engine_watch::spawn(self, &engines);
 
         let local = self
@@ -1421,6 +1511,9 @@ impl Inner {
             }
             if let Some(r) = rings.as_ref().and_then(|r| r.get(&f.stream)) {
                 r.lock().unwrap().push(&f);
+            }
+            if cloud_cut.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+                return;
             }
             if let Some(e) = engines.get(&f.stream) {
                 if let Err(err) = e.lock().unwrap().push(&f) {
