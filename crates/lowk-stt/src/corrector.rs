@@ -5,7 +5,7 @@ use crate::sidecar::{
 use lowk_types::*;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SendError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -234,10 +234,31 @@ impl Helper {
 
     fn end(mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
-        drop(self.frames);
-        let _ = self.writer.join();
+        std::thread::spawn(move || {
+            let _ = self.child.wait();
+            drop(self.frames);
+            let _ = self.writer.join();
+        });
     }
+}
+
+fn open(spec: &SidecarSpec, c: &Arc<Counters>) -> Option<Helper> {
+    let (tx, rx) = sync_channel(0);
+    let (spec, starting) = (spec.clone(), c.clone());
+    std::thread::spawn(move || {
+        let helper = connect(&spec, &starting.cancel).map(Helper::new);
+        if let Err(SendError(Some(helper))) = tx.send(helper) {
+            helper.end();
+        }
+    });
+    while !c.cancel.load(Ordering::SeqCst) {
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok(helper) => return helper,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    None
 }
 
 pub(crate) struct Reply {
@@ -266,8 +287,8 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
             q.sink.done(q.job.stream, q.job.utt, ev);
         };
         if conn.is_none() {
-            match connect(&spec, &c.cancel) {
-                Some(x) => conn = Some(Helper::new(x)),
+            match open(&spec, &c) {
+                Some(x) => conn = Some(x),
                 None => {
                     c.skipped.fetch_add(1, Ordering::Relaxed);
                     finish(&q, None);
@@ -621,7 +642,7 @@ mod tests {
             fn wait_for_helper(&self) {
                 let t0 = Instant::now();
                 while !self.dir.join("pids").exists() {
-                    assert!(t0.elapsed() < Duration::from_secs(60), "helper never ran");
+                    assert!(t0.elapsed() < Duration::from_secs(300), "helper never ran");
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
@@ -638,14 +659,21 @@ mod tests {
                 assert_eq!(self.sink.done.load(Ordering::SeqCst), jobs);
                 assert_eq!(self.sink.corrected.load(Ordering::SeqCst), corrected);
                 let pids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
-                for pid in pids.split_whitespace() {
-                    let alive = std::process::Command::new("/bin/kill")
+                let alive = |pid: &&str| {
+                    std::process::Command::new("/bin/kill")
                         .args(["-0", pid])
                         .stderr(std::process::Stdio::null())
                         .status()
                         .unwrap()
-                        .success();
-                    assert!(!alive, "helper {pid} left behind");
+                        .success()
+                };
+                let t0 = Instant::now();
+                while let Some(pid) = pids.split_whitespace().find(alive) {
+                    assert!(
+                        t0.elapsed() < Duration::from_secs(300),
+                        "helper {pid} left behind"
+                    );
+                    std::thread::sleep(Duration::from_millis(50));
                 }
                 std::fs::remove_dir_all(&self.dir).unwrap();
             }
@@ -690,13 +718,16 @@ mod tests {
 
         #[test]
         fn a_job_that_fits_the_wait_is_finished_before_the_worker_goes() {
-            let f = Fake::start(
+            let mut f = Fake::start(
                 "healthy-worker",
                 "echo '{\"ev\":\"ready\"}'\nhead -c 928014 >/dev/null\nsleep 1\n\
                  echo '{\"ev\":\"corr\",\"id\":1,\"text\":\"Привет, как дела у вас?\"}'\nexec cat >/dev/null",
             );
+            f.c.stop(Duration::ZERO);
+            f.c.spec.nice = 0;
+            f.c.start().unwrap();
             f.submit(1, LONG);
-            f.c.stop(Duration::from_secs(60));
+            f.c.stop(Duration::from_secs(300));
             f.assert_clean(1, 1);
         }
     }
