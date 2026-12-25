@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
+declare global {
+  var sent: string[];
+  var done: () => void;
+  var progress: (event: { doc: string; status: string; error: null; done: number; total: number }) => void;
+}
+
 const CALL = '01JC8Z3K6Q9X2M4N7R5T0V0101';
 
 const open = async (page: Page, hash: string, query = '') => {
@@ -175,10 +181,10 @@ test('instructions typed while a save runs are sent afterwards', async ({ page }
   await expect(box).toBeEnabled();
   await patchApi(page, `globalThis.sent = []; api.folderUpdate = (id, p) => new Promise((done) => { globalThis.sent.push(p.instructions); globalThis.done = done; });`);
   await box.fill('first');
-  await page.waitForFunction(() => (globalThis as unknown as { sent: string[] }).sent.length === 1);
+  await page.waitForFunction(() => globalThis.sent.length === 1);
   await box.fill('first and more');
-  await page.evaluate(() => (globalThis as unknown as { done: () => void }).done());
-  await page.waitForFunction(() => (globalThis as unknown as { sent: string[] }).sent.includes('first and more'), undefined, { timeout: 5000 });
+  await page.evaluate(() => globalThis.done());
+  await page.waitForFunction(() => globalThis.sent.includes('first and more'), undefined, { timeout: 5000 });
 });
 
 test('text typed while a document saves stays unsaved and is not reloaded over', async ({ page }) => {
@@ -198,10 +204,10 @@ test('text typed while a document saves stays unsaved and is not reloaded over',
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.click();
   await page.keyboard.type('omega ');
-  await page.evaluate(() => (globalThis as unknown as { done: () => Promise<void> }).done());
+  await page.evaluate(() => globalThis.done());
   await expect(page.getByText('Saved. The document')).toBeVisible();
   await expect(page.locator('.dirty')).toBeVisible();
-  await page.evaluate((id) => (globalThis as unknown as { progress: (p: unknown) => void }).progress({ doc: id, status: 'ready', error: null, done: 0, total: 0 }), doc);
+  await page.evaluate((id) => globalThis.progress({ doc: id, status: 'ready', error: null, done: 0, total: 0 }), doc);
   await page.waitForTimeout(500);
   await expect(editor).toContainText('omega');
   await expect(page.locator('.dirty')).toBeVisible();
