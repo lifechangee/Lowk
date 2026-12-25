@@ -190,6 +190,8 @@ export class MockBackend implements Backend {
     }
     if (patch.instructions !== undefined) this.#instructions.set(id, patch.instructions);
     if (patch.allow_cloud !== undefined) f.allow_cloud = patch.allow_cloud;
+    const cloud = this.#session.cloud_folder;
+    if (patch.allow_cloud === false && cloud && folderKey(cloud) === id) this.#session = { ...this.#session, cloud_folder: null, cloud_cut: true };
     if (patch.mic !== undefined) f.mic = patch.mic;
     if (patch.retx !== undefined) f.retx = patch.retx;
   }
@@ -837,6 +839,7 @@ export class MockBackend implements Backend {
     const g = this.#settings.audio?.record_mic as unknown;
     const globalMode: MicMode = g === false || g === 'off' ? 'off' : g === 'auto' ? 'auto' : 'on';
     this.#session = this.#micState(preset === 'inherit' ? globalMode : preset, (globalThis as { __lowkMockAutoApp?: boolean }).__lowkMockAutoApp ?? opts.system?.kind === 'app', { phase: 'recording', call: id, demo: true, scenario: opts.scenario ?? null });
+    if (qp('stt') === 'cloud' && opts.folder?.kind === 'user') this.#session.cloud_folder = opts.folder;
     let i = 0;
     this.#liveTimer = setInterval(() => { const l = LIVE_LINES[i++ % LIVE_LINES.length]!; this.#live.forEach((cb) => cb(l)); }, 2600);
     return this.#session;

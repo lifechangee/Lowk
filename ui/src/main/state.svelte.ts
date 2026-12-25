@@ -375,6 +375,7 @@ class Ui {
   newFolderOpen = $state(false);
   deleteFolderKey = $state<string | null>(null);
   engineNeeded = $state<EngineNeeded | null>(null);
+  localOnlyAsk = $state<string | null>(null);
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void; dismissLabel?: string } | null>(null);
   #timer: ReturnType<typeof setTimeout> | null = null;

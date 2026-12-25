@@ -8,6 +8,7 @@
   import { recoveryNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
+  import LocalOnlyDialog from './LocalOnlyDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
   import { dnd } from './dnd.svelte';
   import NewFolderDialog from './shell/NewFolderDialog.svelte';
@@ -151,6 +152,7 @@
   {/if}
   {#if paletteSeen}<Lazy load={views.palette} silent />{/if}
   <EngineNeededDialog />
+  <LocalOnlyDialog />
   <MoveMenu />
   <NewFolderDialog />
   <DeleteFolderDialog />

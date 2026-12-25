@@ -1007,6 +1007,7 @@ export type SessionState = {
 	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
 	cloud_cut?: boolean,
+	cloud_folder?: FolderRef | null,
 	auto_stop?: AutoStop | null,
 };
 
