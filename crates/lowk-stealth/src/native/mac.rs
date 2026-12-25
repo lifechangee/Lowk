@@ -390,10 +390,15 @@ impl WindowBackend for Win {
     }
 }
 
-pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
+pub fn install_observers(
+    _overlay: &RawWindow,
+    on_change: Arc<dyn Fn() + Send + Sync>,
+    on_displays: Arc<dyn Fn() + Send + Sync>,
+) {
     let add = |center: &objc2_foundation::NSNotificationCenter,
-               name: &objc2_foundation::NSNotificationName| {
-        let cb = on_change.clone();
+               name: &objc2_foundation::NSNotificationName,
+               then: &Arc<dyn Fn() + Send + Sync>| {
+        let cb = then.clone();
         let block = RcBlock::new(move |_n: NonNull<NSNotification>| cb());
         // SAFETY: block is valid for the observer's life (leaked: observers live for the process).
         unsafe {
@@ -411,12 +416,12 @@ pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
     // SAFETY: notification-name statics are valid for the process lifetime.
     unsafe {
         let ws = NSWorkspace::sharedWorkspace().notificationCenter();
-        add(&ws, NSWorkspaceActiveSpaceDidChangeNotification);
-        add(&ws, NSWorkspaceDidWakeNotification);
-        add(
-            &objc2_foundation::NSNotificationCenter::defaultCenter(),
-            NSApplicationDidChangeScreenParametersNotification,
-        );
+        add(&ws, NSWorkspaceActiveSpaceDidChangeNotification, &on_change);
+        add(&ws, NSWorkspaceDidWakeNotification, &on_change);
+        let app = objc2_foundation::NSNotificationCenter::defaultCenter();
+        for then in [&on_change, &on_displays] {
+            add(&app, NSApplicationDidChangeScreenParametersNotification, then);
+        }
     }
 }
 

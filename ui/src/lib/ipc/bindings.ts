@@ -56,7 +56,7 @@ export const commands = {
 	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
-	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
+	overlayDragTo: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to")),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
 	overlayCaptureVisible: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("overlay_capture_visible", { on })),
 	overlayCodeAt: (line: number) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_at", { line })),
@@ -65,11 +65,11 @@ export const commands = {
 	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
 	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
 	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),
-	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
+	overlayResizeStart: (height: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_start", { height })),
 	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
 	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
 	pillDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_start")),
-	pillDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to", { dx, dy })),
+	pillDragTo: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to")),
 	pillDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_end")),
 	overlayInputSubmit: (text: string) => typedError<Ulid, AppError>(__TAURI_INVOKE("overlay_input_submit", { text })),
 	overlayTone: () => typedError<Tone, AppError>(__TAURI_INVOKE("overlay_tone")),
@@ -483,7 +483,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "trash_files_missing" | "call_folder_gone";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing" | "call_folder_gone";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -763,6 +763,7 @@ export type OverlayLayout = {
 	limit: number | null,
 	own: number | null,
 	inset: number | null,
+	revision: number,
 };
 
 export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
@@ -1018,6 +1019,8 @@ export type SessionState = {
 	mic_issue?: MicIssue | null,
 	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
+	cloud_cut?: boolean,
+	cloud_folder?: FolderRef | null,
 	auto_stop?: AutoStop | null,
 };
 

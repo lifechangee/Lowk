@@ -6,8 +6,8 @@
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import { GRID_ROWS, SCRIM_TRANSITION, blockTone, cellsToStyle, registerCellProps, scrimRowStyle, textGradient, varsToStyle } from './tone';
-  import { tick } from 'svelte';
-  import { PAINT_MS, SHRINK_MS, panelHeight } from './fit';
+  import { tick, untrack } from 'svelte';
+  import { panelHeight } from './fit';
   import Header from './Header.svelte';
   import Subtitle from './Subtitle.svelte';
   import Answer from './Answer.svelte';
@@ -58,8 +58,9 @@
   function measureText() {
     if (!root) return;
     const r = root.getBoundingClientRect();
-    for (const el of root.querySelectorAll<HTMLElement>('[data-gt], [data-blk][data-mixed] .lbl, [data-blk][data-mixed]:not(:has(*), .chip, .cite)')) {
-      if (!store.grid || !r.width || !r.height) {
+    const mixed = '[data-gt][data-mixed], [data-blk][data-mixed] .lbl, [data-blk][data-mixed]:not(:has(*), .chip, .cite)';
+    for (const el of root.querySelectorAll<HTMLElement>(`[data-grad], ${mixed}`)) {
+      if (!store.grid || !r.width || !r.height || !el.matches(mixed)) {
         el.removeAttribute('data-grad');
         el.style.removeProperty('background-image');
         el.style.removeProperty('background-size');
@@ -75,18 +76,20 @@
     }
   }
 
-  const HOLD_GRACE_MS = 400;
   const MENU_GAP = 8;
-  let acted = 0;
+  let acted = false;
+  let menuWas = false;
   let grown = false;
   let resized = -1;
   let turn = 0;
-  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+  let shrinking = false;
   let easing = $state(false);
   let resizing = $state(false);
-  const height = $derived.by(() => {
+  let resizeFrom = 0;
+  const height = $derived(store.layout && (store.panel || store.layout.height));
+  $effect(() => {
     const l = store.layout;
-    return resizing || !store.panel ? l?.height : l && store.panel;
+    if (resizing && l && l.revision > resizeFrom) store.panel = l.height ?? store.panel;
   });
 
   function contentHeights(el: HTMLElement): { rest: number; text: number } {
@@ -101,7 +104,9 @@
     const layout = store.layout;
     if (!root || !layout || resizing) return;
     const limit = layout.limit ?? 664;
-    const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && performance.now() - acted > HOLD_GRACE_MS;
+    const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && !acted && store.menuOpen === menuWas;
+    acted = false;
+    menuWas = store.menuOpen;
     let height = store.panel;
     if (!held || !height) {
       const { rest, text } = contentHeights(root);
@@ -112,38 +117,44 @@
     let above = 0;
     const menu = root.querySelector<HTMLElement>('.menu');
     if (menu) {
-      const top = menu.parentElement!.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      if (store.menuAbove) above = Math.max(0, Math.ceil(menu.offsetHeight + 2 * MENU_GAP - top));
-      else height = Math.max(height, top + menu.parentElement!.offsetHeight + MENU_GAP + menu.offsetHeight + 12);
+      const button = menu.parentElement!;
+      const top = button.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      const below = top + button.offsetHeight + MENU_GAP;
+      const full = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+      if (store.menuAbove) above = Math.max(0, Math.ceil(full + 2 * MENU_GAP - top));
+      else height = Math.max(height, below + full + 12);
+      const room = store.menuAbove ? top + (layout.above ?? 0) - 2 * MENU_GAP : Math.min(height, limit) - below - 12;
+      menu.style.maxHeight = `${Math.max(0, Math.floor(room))}px`;
     }
     void apply(Math.round(Math.min(height, limit)), above);
+  }
+  const frame = () => new Promise(requestAnimationFrame);
+  async function painted() {
+    await tick();
+    const easing = root?.getAnimations().find((a) => 'transitionProperty' in a && a.transitionProperty === 'height');
+    await easing?.finished.catch(() => {});
+    await frame();
+    await frame();
   }
   async function apply(height: number, above: number) {
     const have = store.layout;
     if (!have || !source.fit) return;
-    if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinkTimer)) return;
+    if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinking)) return;
     const me = ++turn;
-    clearTimeout(shrinkTimer);
-    shrinkTimer = undefined;
+    shrinking = false;
     const tall = have.height ?? height;
     if (height > tall || above !== (have.above ?? 0)) await source.fit(Math.max(height, tall), above);
     if (me !== turn) return;
     const got = store.layout!;
-    if (above && (got.above ?? 0) + 1 < above) {
-      store.menuAbove = false;
-      later();
-      return;
-    }
     const target = Math.min(height, got.height ?? height);
     easing = target < store.panel;
     store.panel = target;
     if (target >= (got.height ?? target)) return;
-    const still = store.mode === 'hover' || store.mode === 'moving' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const wait = still ? PAINT_MS : SHRINK_MS + 40;
-    shrinkTimer = setTimeout(() => {
-      shrinkTimer = undefined;
-      if (me === turn) void source.fit?.(target, above);
-    }, wait);
+    shrinking = true;
+    await painted();
+    if (me !== turn) return;
+    shrinking = false;
+    void source.fit(target, above);
   }
   let raf = 0;
   const later = () => {
@@ -155,19 +166,21 @@
       measureText();
     });
   };
-  const layoutKey = $derived(JSON.stringify([store.layout?.height, store.layout?.limit, store.layout?.own, store.layout?.bottom]));
+  const layoutKey = $derived(JSON.stringify([store.layout?.height, store.layout?.above, store.layout?.limit, store.layout?.own, store.layout?.bottom]));
   $effect(() => {
     void layoutKey;
     void store.typing;
+    void store.mode;
+    void store.full;
+    void store.menuOpen;
     void store.hasAnswered;
     void store.streaming;
     void store.short;
     void store.menuAbove;
-    if (store.mode === 'interactive') acted = performance.now();
     void tick().then(settle);
   });
   $effect(() => {
-    store.menuAbove = store.menuOpen && !!store.layout?.bottom;
+    store.menuAbove = store.menuOpen && !!untrack(() => store.layout?.bottom);
   });
   $effect(() => {
     store.grid;
@@ -197,16 +210,21 @@
     };
   });
 
-  let drag: { x: number; y: number } | null = null;
+  let drag = false;
   function down(e: PointerEvent) {
     const t = e.target as HTMLElement;
     if ((store.mode !== 'interactive' && store.mode !== 'hover') || e.button !== 0 || !t.closest('[data-drag]') || t.closest('button, .menu')) return;
-    drag = { x: e.screenX, y: e.screenY };
+    drag = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     source.dragStart?.();
   }
   function move(e: PointerEvent) {
-    if (drag) source.dragTo?.(e.screenX - drag.x, e.screenY - drag.y);
+    if (!(e.buttons & 1)) return dragStop();
+    if (drag) source.dragTo?.();
+  }
+  function dragStop() {
+    if (drag) source.dragEnd?.();
+    drag = false;
   }
   let pressBtn: HTMLElement | null = null;
   let nativeClick = false;
@@ -214,13 +232,17 @@
     pressBtn = store.mode === 'hover' && e.ctrlKey ? (e.target as HTMLElement).closest('button') : null;
     nativeClick = false;
   }
+  function act() {
+    acted = true;
+    setTimeout(() => (acted = false));
+  }
   function seen() {
-    acted = performance.now();
+    act();
     nativeClick = true;
   }
-  function up() {
-    if (drag) source.dragEnd?.();
-    drag = null;
+  function up(e: PointerEvent) {
+    if (drag && e.type === 'pointerup') source.dragTo?.();
+    dragStop();
     const b = pressBtn;
     pressBtn = null;
     if (b) setTimeout(() => nativeClick || b.click(), 40);
@@ -236,10 +258,10 @@
     e.preventDefault();
     e.stopPropagation();
     turn++;
-    clearTimeout(shrinkTimer);
-    shrinkTimer = undefined;
+    shrinking = false;
+    resizeFrom = store.layout?.revision ?? 0;
     resizing = true;
-    source.resizeStart?.();
+    source.resizeStart?.(root?.offsetHeight ?? 0);
   }
   function rzMove(e: PointerEvent) {
     if (!(e.buttons & 1)) return rzUp();
@@ -250,22 +272,24 @@
     rz = null;
     resized = store.askSeq;
     store.panel = root?.offsetHeight ?? store.panel;
-    acted = performance.now();
+    act();
     resizing = false;
     source.resizeEnd?.();
   }
   const canResize = $derived((store.mode === 'interactive' || store.mode === 'hover') && !!source.resizeStart);
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && store.mode === 'interactive') source.escape?.();
+    if (e.key !== 'Escape') return;
+    if (store.menuOpen) store.menuOpen = false;
+    else if (store.mode === 'interactive') source.escape?.();
   }
 </script>
 
-<svelte:window onkeydown={key} onblur={rzUp} onpointerup={rzUp} />
+<svelte:window onkeydown={key} onblur={() => { rzUp(); dragStop(); }} onpointerup={rzUp} />
 
 {#if store.showPill}
   <div class="ovp" {style} style:width="100%" style:height="100%"><Pill {store} {source} /></div>
 {:else}
-  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} class:easing class:sizing={resizing} class:bottom={store.layout?.bottom} class:idle={store.phase === 'idle'} {style} style:--inset={`${store.layout?.inset ?? 0}px`} style:height={height ? `${height}px` : '100%'} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
+  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={dragStop} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} class:easing class:sizing={resizing} class:bottom={store.layout?.bottom} class:idle={store.phase === 'idle'} {style} style:--inset={`${store.layout?.inset ?? 0}px`} style:height={height ? `${height}px` : '100%'} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
     <div class="scrim" style={scrimStyle} aria-hidden="true">{#each rowStyles as rs}<i style={rs}></i>{/each}</div>
     <Header {store} {source} />
     <Subtitle {store} />

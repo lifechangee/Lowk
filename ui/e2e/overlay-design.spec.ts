@@ -254,7 +254,7 @@ test('resize handles: bottom edge and corner exist while clickable, never while 
   await page.mouse.move(eb.x + eb.width / 2 + 30, eb.y + 44, { steps: 3 });
   await page.mouse.up();
   const calls = await page.evaluate(() => (Reflect.get(window, '__ovResize') as string[]));
-  expect(calls[0]).toBe('start');
+  expect(calls[0]).toMatch(/^start [0-9]+$/);
   expect(calls.at(-1)).toBe('end');
   const last = calls.filter((c) => c.startsWith('to')).at(-1)!.split(' ').map(Number);
   expect(last[1]).toBe(0);
@@ -509,7 +509,7 @@ for (const bottom of [false, true]) {
     await page.mouse.down();
     await page.evaluate(() => {
       const s = Reflect.get(window, '__ovStore') as OverlayStore;
-      s.layout = { ...s.layout!, height: 500 };
+      s.layout = { ...s.layout!, height: 500, revision: s.layout!.revision + 1 };
     });
     await expect.poll(async () => (await box()).height).toBe(500);
     expect(await edge()).toBe(at);

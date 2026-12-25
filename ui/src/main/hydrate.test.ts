@@ -27,7 +27,8 @@ describe('Session.hydrate', () => {
 describe('forgotten recording', () => {
   it('mirrors the lost app while recording and keeps the auto-stop message until the next call', async () => {
     const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
-    session.sync({ ...running, audio_lost: true });
+    session.sync({ ...running, audio_lost: true, cloud_cut: true });
+    expect(session.cloudCut).toBe(true);
     expect(session.audioLost).toBe(true);
     session.sync({ ...running, phase: 'idle', call: null, audio_lost: false, auto_stop: 'saved' });
     expect([session.phase, session.audioLost, session.autoStop]).toEqual(['idle', false, 'saved']);

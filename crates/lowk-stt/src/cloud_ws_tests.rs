@@ -691,6 +691,7 @@ fn a_late_pong_is_not_death_while_results_still_arrive() {
         pong_wait: ms(500),
         ..link(Vendor::Soniox, url)
     });
+    wait_until("the first words", || !rig.sink.texts().is_empty());
     std::thread::sleep(ms(1800));
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert_eq!(rig.sink.recoverable(), Vec::<bool>::new());
@@ -735,7 +736,7 @@ fn stop_keeps_the_last_third_for_the_final_words() {
 fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration, Vec<String>) {
     let asked_to_stop = Arc::new(AtomicBool::new(false));
     let stopping = asked_to_stop.clone();
-    let (url, _) = listen(move |_, c| {
+    let (url, connections) = listen(move |_, c| {
         std::thread::sleep(ms(300));
         if let Ok(mut ws) = tungstenite::accept(c) {
             while !stopping.load(Ordering::SeqCst) {
@@ -759,6 +760,7 @@ fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration,
         let at = 1_000_000_000 + i * 25_000_000_000;
         tx.send(Out::Audio(at, vec![0.5; 400_000])).unwrap();
     }
+    wait_until("the connect", || connections.load(Ordering::SeqCst) == 1);
     std::thread::sleep(ms(1000));
     let asked = Instant::now();
     asked_to_stop.store(true, Ordering::SeqCst);
@@ -823,4 +825,110 @@ fn count_without_finishing(mut ws: Peer, samples: &AtomicUsize) {
             samples.fetch_add(b.len() / 2, Ordering::SeqCst);
         }
     }
+}
+
+#[test]
+fn an_aborted_stream_never_sends_what_it_was_holding() {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let samples = Arc::new(AtomicUsize::new(0));
+    let (online, got) = (up.clone(), samples.clone());
+    let (url, connections) = listen(move |_, c| {
+        if !online.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(ws) = tungstenite::accept(c) {
+            count_audio(ws, &got);
+        }
+    });
+    let link = Link {
+        backoff: ms(30_000),
+        backoff_cap: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    };
+    let caller = link.caller.clone();
+    let mut rig = start(link);
+    wait_until("a failed attempt", || connections.load(Ordering::SeqCst) == 1);
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    std::thread::sleep(ms(200));
+    up.store(true, Ordering::SeqCst);
+    caller.aborted.store(true, Ordering::SeqCst);
+    assert!(rig.stop(ms(4000)));
+    std::thread::sleep(ms(200));
+    assert_eq!(samples.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn abort_returns_at_once_while_a_write_is_blocked_and_ends_the_stream() {
+    let (url, connections) = listen(|_, c| {
+        if let Ok(_ws) = tungstenite::accept(c) {
+            std::thread::sleep(ms(60_000));
+        }
+    });
+    let (write, ends_within) = if cfg!(windows) {
+        (WRITE, WRITE + ms(2000))
+    } else {
+        (ms(30_000), ms(2000))
+    };
+    let link = Link {
+        gap_samples: usize::MAX,
+        write,
+        ..link(Vendor::Soniox, url)
+    };
+    let caller = link.caller.clone();
+    let (tx, rx) = sync_channel(1000);
+    let sink = Arc::new(Rec::default());
+    let heard = sink.clone();
+    let (done_tx, done) = channel();
+    let th = std::thread::spawn(move || {
+        run(link, heard, rx, Arc::default());
+        let _ = done_tx.send(());
+    });
+    for i in 0..40 {
+        let at = 1_000_000_000 + i * 25_000_000_000;
+        tx.send(Out::Audio(at, vec![0.5; 400_000])).unwrap();
+    }
+    wait_until("the connect", || connections.load(Ordering::SeqCst) == 1);
+    std::thread::sleep(ms(1000));
+    let mut engine = CloudEngine {
+        desc: descriptor(Vendor::Soniox),
+        vendor: Vendor::Soniox,
+        stream: Stream::Me,
+        stats: Arc::default(),
+        tx: Some(tx),
+        th: Some(th),
+        caller,
+    };
+    let asked = Instant::now();
+    engine.abort().unwrap();
+    assert!(asked.elapsed() < ms(500), "abort took {:?}", asked.elapsed());
+    assert!(
+        done.recv_timeout(ends_within).is_ok(),
+        "the stream is still alive"
+    );
+    assert!(sink.recoverable().is_empty());
+}
+
+#[test]
+fn an_aborted_stream_still_hands_over_what_it_had_recognised() {
+    let (url, _) = mock(|_, mut ws| {
+        say(
+            &mut ws,
+            json!({"tokens": [{"text": "half a sentence", "start_ms": 0, "end_ms": 100, "is_final": false}]}),
+        );
+        while hear(&mut ws).is_ok() {}
+    });
+    let link = link(Vendor::Soniox, url);
+    let caller = link.caller.clone();
+    let mut rig = start(link);
+    wait_until("the partial", || !rig.sink.texts().is_empty());
+    caller.abort();
+    assert!(rig.stop(ms(3000)));
+    let events = rig.sink.events.lock().unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(
+        (last.kind, last.text.as_str()),
+        (SttKind::Final, "half a sentence")
+    );
 }

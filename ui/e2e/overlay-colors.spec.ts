@@ -50,7 +50,10 @@ test.describe('real overlay over the mapped tones', () => {
       await page.addInitScript((sw) => ((window as unknown as { __swatch: unknown }).__swatch = sw), { tone, color: s.mean });
       await page.goto('/overlay.html?still=1&bg=swatch&t=60&lang=ru&bare=1');
       await page.waitForSelector('.scrim');
-      await page.waitForTimeout(500);
+      await page.waitForFunction(async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return document.getAnimations().every((a) => !(a instanceof CSSTransition) || a.playState === 'finished');
+      });
       const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < 4.5).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
       expect(bad, name).toEqual([]);
       const scrim = await page.evaluate(() => getComputedStyle(document.querySelector('.scrim i:nth-child(4)')!).backgroundImage);

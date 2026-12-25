@@ -58,7 +58,14 @@ export class OverlayStore {
   keysOverride = $state<Partial<KeyLabels> | null>(null);
   keys = $derived<KeyLabels>({ ...keyLabels(this.isMac), ...this.keysOverride });
   pillWindow = $state<boolean | null>(null);
-  layout = $state<OverlayLayout | null>(null);
+  #layout = $state<OverlayLayout | null>(null);
+  get layout(): OverlayLayout | null {
+    return this.#layout;
+  }
+  set layout(next: OverlayLayout | null) {
+    if (next && this.#layout && next.revision < this.#layout.revision) return;
+    this.#layout = next;
+  }
   typing = $state(false);
   panel = $state(0);
   menuAbove = $state(false);
@@ -76,6 +83,7 @@ export class OverlayStore {
   sttError = $state<{ recoverable: boolean } | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
+  cloudCut = $state(false);
   stopAfterLostMin = $state(60);
   aiIssue = $state<AiIssue | null>(null);
   sttBehind = $state(0);
@@ -109,7 +117,7 @@ export class OverlayStore {
   template = $derived(this.templates.find((x) => x.id === this.templateId) ?? this.templates[0]);
   recording = $derived(this.phase === 'recording');
   waiting = $derived(this.streaming && !this.fresh);
-  short = $derived<'reading' | 'code' | null>(this.full || this.streaming ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
+  short = $derived<'reading' | 'code' | null>(this.full || (this.streaming && this.fresh) ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
   #noteTimer: ReturnType<typeof setTimeout> | undefined;

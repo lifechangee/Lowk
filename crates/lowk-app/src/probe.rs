@@ -74,6 +74,10 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             crate::commands::stealth::remember_position(st);
             "ok".into()
         }
+        ["overlay-drag", ..] => {
+            crate::commands::stealth::drag_by(st, f(1), f(2));
+            "ok".into()
+        }
         ["mode", m] => {
             let mode = if *m == "interactive" {
                 OverlayMode::Interactive

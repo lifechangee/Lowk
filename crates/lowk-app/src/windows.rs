@@ -206,6 +206,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 }
             }
         }
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } if label == OVERLAY && cfg!(windows) => {
+            if let Some(st) = app.try_state::<Shared>() {
+                st.rescale(*scale_factor);
+            }
+        }
         _ => {}
     }
     if label == MAIN && matches!(event, WindowEvent::Focused(_) | WindowEvent::Destroyed) {
