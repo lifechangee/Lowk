@@ -40,7 +40,7 @@ import type {
   SearchResults,
   SelfTestReport,
   SessionState,
-  StealthStatus,
+  StealthStatus, Template,
   SttDiagnostics,
   UpdateStatus,
   Settings,
@@ -235,6 +235,7 @@ export interface Backend {
   diagnosticsSave(dest: string): Promise<DiagnosticsSaved>;
   bindReport(): Promise<BindReport>;
 
+  templateDefaults(): Promise<Template[]>;
   sessionStart(opts: StartOpts): Promise<SessionState>;
   sessionStop(): Promise<void>;
   sessionState(): Promise<SessionState>;

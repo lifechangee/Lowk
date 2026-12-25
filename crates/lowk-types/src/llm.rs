@@ -100,6 +100,8 @@ pub struct TranscriptLine {
     pub offset_s: u32,
     pub text: String,
     pub is_final: bool,
+    #[serde(skip)]
+    pub correction: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

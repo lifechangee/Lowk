@@ -60,7 +60,59 @@ pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_forei
 
 pub fn strip_citations(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut rest = s;
+    let mut open: Option<(char, usize, usize)> = None;
+    for line in s.split_inclusive('\n') {
+        let (depth, rest) = unquoted(line);
+        let run = fence_run(rest);
+        if let Some((mark, len, quote)) = open.filter(|&(_, _, quote)| depth >= quote) {
+            let closes = depth == quote
+                && run.is_some_and(|(m, n, tail)| m == mark && n >= len && tail.trim().is_empty());
+            open = (!closes).then_some((mark, len, quote));
+            out.push_str(line);
+            continue;
+        }
+        open = fence_run(unlisted(rest))
+            .filter(|&(mark, _, info)| mark == '~' || !info.contains('`'))
+            .map(|(mark, len, _)| (mark, len, depth));
+        if open.is_some() {
+            out.push_str(line);
+        } else {
+            strip_line_citations(line, &mut out);
+        }
+    }
+    out
+}
+
+fn unquoted(line: &str) -> (usize, &str) {
+    let mut rest = line.trim_start();
+    let mut depth = 0;
+    while let Some(inner) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = inner.trim_start();
+    }
+    (depth, rest)
+}
+
+fn unlisted(line: &str) -> &str {
+    let after = match line.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        t if t.len() < line.len() => t.strip_prefix(['.', ')']),
+        _ => line.strip_prefix(['-', '*', '+', '•']),
+    };
+    match after {
+        Some(a) if a.starts_with([' ', '\t']) => a.trim_start(),
+        _ => line,
+    }
+}
+
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let tail = line.trim_start_matches(mark);
+    let len = line.len() - tail.len();
+    (len >= 3).then_some((mark, len, tail))
+}
+
+fn strip_line_citations(line: &str, out: &mut String) {
+    let mut rest = line;
     while let Some(c) = rest.chars().next() {
         if c == '`' {
             let close = rest[1..]
@@ -82,7 +134,6 @@ pub fn strip_citations(s: &str) -> String {
             rest = &rest[c.len_utf8()..];
         }
     }
-    out
 }
 
 fn marker_len(s: &str) -> Option<usize> {
@@ -219,5 +270,50 @@ mod tests {
         assert_eq!(strip_citations("до квартала [1] [3] , а"), "до квартала, а");
         assert_eq!(strip_citations("квартала [1][3], а"), "квартала, а");
         assert_eq!(strip_citations("`открытый [1]"), "`открытый");
+    }
+
+    #[test]
+    fn strip_citations_leaves_fenced_code_untouched() {
+        assert_eq!(
+            strip_citations("Код [1]:\n```py\na = xs[0]  [1]\n```\nИтог [2]."),
+            "Код:\n```py\na = xs[0]  [1]\n```\nИтог."
+        );
+        assert_eq!(
+            strip_citations("1. Шаг [1]\n   ```\n   m[0][1]\n   ```"),
+            "1. Шаг\n   ```\n   m[0][1]\n   ```"
+        );
+        assert_eq!(strip_citations("```\nxs[0]\n[1]"), "```\nxs[0]\n[1]");
+    }
+
+    #[test]
+    fn strip_citations_follows_the_commonmark_fence_rule() {
+        for code in [
+            "~~~py\nxs[0]\n~~~",
+            "````md\n```\nxs[0]\n```\nys[1]\n````",
+            "> ```\n> xs[0]\n> ```",
+            "```\nxs[0]\n~~~\nys[1]\n```",
+            "```\n``` not a close [1]\n```",
+            "- ```py\n  a[0]\n  ```",
+            "* ~~~\n  a[0]\n  ~~~",
+            "+ ```\n  a[0]\n  ```",
+            "• ```\n  a[0]\n  ```",
+            "1. ```py\n   a[0]\n   ```",
+            "12) ```\n    a[0]\n    ```",
+            "> - ```\n>   a[0]\n>   ```",
+            "```\n- ```\nys[1]\n```",
+        ] {
+            assert_eq!(
+                strip_citations(&format!("{code}\nИтог [2].")),
+                format!("{code}\nИтог.")
+            );
+        }
+        assert_eq!(
+            strip_citations("```js``` done [1].\nи [2]."),
+            "```js``` done.\nи."
+        );
+        assert_eq!(
+            strip_citations("> ```\n> xs[0]\nИтог [2]."),
+            "> ```\n> xs[0]\nИтог."
+        );
     }
 }

@@ -5,7 +5,7 @@ use crate::sidecar::{
 use lowk_types::*;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SendError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -207,6 +207,60 @@ impl Corrector for WhisperCorrector {
     }
 }
 
+struct Helper {
+    child: std::process::Child,
+    frames: Sender<Vec<u8>>,
+    writer: std::thread::JoinHandle<()>,
+    replies: Receiver<Reply>,
+}
+
+impl Helper {
+    fn new((child, mut stdin, replies): Conn) -> Self {
+        let (frames, rx) = channel::<Vec<u8>>();
+        let writer = std::thread::spawn(move || {
+            for frame in rx {
+                if stdin.write_all(&frame).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            frames,
+            writer,
+            replies,
+        }
+    }
+
+    fn end(mut self) {
+        let _ = self.child.kill();
+        std::thread::spawn(move || {
+            let _ = self.child.wait();
+            drop(self.frames);
+            let _ = self.writer.join();
+        });
+    }
+}
+
+fn open(spec: &SidecarSpec, c: &Arc<Counters>) -> Option<Helper> {
+    let (tx, rx) = sync_channel(0);
+    let (spec, starting) = (spec.clone(), c.clone());
+    std::thread::spawn(move || {
+        let helper = connect(&spec, &starting.cancel).map(Helper::new);
+        if let Err(SendError(Some(helper))) = tx.send(helper) {
+            helper.end();
+        }
+    });
+    while !c.cancel.load(Ordering::SeqCst) {
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok(helper) => return helper,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    None
+}
+
 pub(crate) struct Reply {
     pub id: u64,
     pub text: String,
@@ -216,7 +270,7 @@ pub(crate) struct Reply {
 fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
     let mut next_id = 0u64;
     let mut abandoned = 0u32;
-    let mut conn: Option<(std::process::Child, std::process::ChildStdin, Receiver<Reply>)> = None;
+    let mut conn: Option<Helper> = None;
     loop {
         let q = match rx.recv() {
             Ok(Some(q)) => q,
@@ -233,7 +287,7 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
             q.sink.done(q.job.stream, q.job.utt, ev);
         };
         if conn.is_none() {
-            match connect(&spec, &c.cancel) {
+            match open(&spec, &c) {
                 Some(x) => conn = Some(x),
                 None => {
                     c.skipped.fetch_add(1, Ordering::Relaxed);
@@ -242,7 +296,7 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
                 }
             }
         }
-        let (child, stdin, replies) = conn.as_mut().unwrap();
+        let helper = conn.as_ref().unwrap();
         next_id += 1;
         let lang = q.job.lang.clone().unwrap_or_default();
         let mut p = Vec::with_capacity(9 + lang.len() + q.job.pcm.len() * 2);
@@ -251,11 +305,11 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         p.extend_from_slice(lang.as_bytes());
         pcm_i16(&q.job.pcm, &mut p);
         let mut reply = None;
-        if stdin.write_all(&frame_bytes(KIND_UTTERANCE, &p)).is_ok() {
+        if helper.frames.send(frame_bytes(KIND_UTTERANCE, &p)).is_ok() {
             let t0 = Instant::now();
             while !c.cancel.load(Ordering::SeqCst) {
                 let left = JOB_TIMEOUT.saturating_sub(t0.elapsed()).min(CANCEL_POLL);
-                match replies.recv_timeout(left) {
+                match helper.replies.recv_timeout(left) {
                     Ok(r) if r.id == next_id => {
                         reply = Some(r);
                         break;
@@ -272,9 +326,9 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
             } else {
                 tracing::warn!("correction worker failed or timed out; restarting it");
             }
-            let _ = child.kill();
-            let _ = child.wait();
-            conn = None;
+            if let Some(helper) = conn.take() {
+                helper.end();
+            }
             c.skipped.fetch_add(1, Ordering::Relaxed);
             finish(&q, None);
             continue;
@@ -305,12 +359,10 @@ fn run_loop(spec: SidecarSpec, rx: Receiver<Option<Queued>>, c: Arc<Counters>) {
         q.sink
             .decision(q.job.stream, q.job.utt, q.job.rev + 1, detected_lang, reason, ev);
     }
-    if let Some((mut child, mut stdin, _)) = conn {
-        let _ = stdin.write_all(&frame_bytes(KIND_CONTROL, br#"{"op":"stop"}"#));
-        drop(stdin);
+    if let Some(helper) = conn {
+        let _ = helper.frames.send(frame_bytes(KIND_CONTROL, br#"{"op":"stop"}"#));
         std::thread::sleep(Duration::from_millis(100));
-        let _ = child.kill();
-        let _ = child.wait();
+        helper.end();
     }
     while let Ok(Some(q)) = rx.try_recv() {
         abandoned += 1;
@@ -526,56 +578,157 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn stop_abandons_queued_jobs_and_a_silent_worker_within_the_grace() {
+    mod helper {
+        use super::*;
         use std::os::unix::fs::PermissionsExt;
-        struct Sink(AtomicU32);
+        use std::path::PathBuf;
+
+        #[derive(Default)]
+        struct Sink {
+            done: AtomicU32,
+            corrected: AtomicU32,
+        }
         impl CorrectionSink for Sink {
             fn done(&self, _: Stream, _: UttId, result: Option<SttEvent>) {
+                self.done.fetch_add(1, Ordering::SeqCst);
                 if result.is_some() {
-                    self.0.fetch_add(1, Ordering::SeqCst);
+                    self.corrected.fetch_add(1, Ordering::SeqCst);
                 }
             }
         }
-        let dir = std::env::temp_dir().join(format!("lowk-silent-worker-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("worker.sh");
-        std::fs::write(&exe, "#!/bin/sh\necho '{\"ev\":\"ready\"}'\nexec sleep 60\n").unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let c = WhisperCorrector::new(SidecarSpec {
-            exe,
-            args: vec![],
-            nice: 0,
-        });
-        c.start().unwrap();
-        let sink = Arc::new(Sink(AtomicU32::new(0)));
-        for utt in 0..MAX_PENDING as u64 {
-            let job = CorrectionJob {
-                stream: Stream::Me,
-                utt,
-                rev: 1,
-                t_start_ns: 0,
-                t_audio_end_ns: 1,
-                pcm: vec![0.0; 32000],
-                original: "привет как дела у вас".into(),
-                lang: None,
-                allowed: vec![],
-            };
-            assert!(c.submit(job, sink.clone(), 0));
+
+        struct Fake {
+            dir: PathBuf,
+            c: WhisperCorrector,
+            sink: Arc<Sink>,
         }
-        let grace = Duration::from_millis(300);
-        let t0 = Instant::now();
-        c.stop(grace);
-        let took = t0.elapsed();
-        assert!(took < grace + Duration::from_secs(2), "stop took {took:?}");
-        c.start().unwrap();
-        assert!(
-            !c.c.cancel.load(Ordering::SeqCst),
-            "the next call must not inherit the cancel"
-        );
-        c.stop(Duration::ZERO);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(c.pending(), 0);
-        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
+
+        impl Fake {
+            fn start(name: &str, body: &str) -> Self {
+                let dir = std::env::temp_dir().join(format!("lowk-{name}-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let exe = dir.join("worker.sh");
+                let script = format!("#!/bin/sh\necho $$ >> '{}/pids'\n{body}\n", dir.display());
+                std::fs::write(&exe, script).unwrap();
+                std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+                let c = WhisperCorrector::new(SidecarSpec {
+                    exe,
+                    args: vec![],
+                    nice: 0,
+                });
+                c.start().unwrap();
+                Self {
+                    dir,
+                    c,
+                    sink: Arc::default(),
+                }
+            }
+
+            fn submit(&self, utt: UttId, samples: usize) {
+                let job = CorrectionJob {
+                    stream: Stream::Me,
+                    utt,
+                    rev: 1,
+                    t_start_ns: 0,
+                    t_audio_end_ns: 1,
+                    pcm: vec![0.0; samples],
+                    original: "привет как дела у вас".into(),
+                    lang: None,
+                    allowed: vec![],
+                };
+                assert!(self.c.submit(job, self.sink.clone(), 0));
+            }
+
+            fn wait_for_helper(&self) {
+                let t0 = Instant::now();
+                while !self.dir.join("pids").exists() {
+                    assert!(t0.elapsed() < Duration::from_secs(300), "helper never ran");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+
+            fn stop_within(&self, wait: Duration) {
+                let t0 = Instant::now();
+                self.c.stop(wait);
+                let took = t0.elapsed();
+                assert!(took < wait + Duration::from_secs(2), "stop took {took:?}");
+            }
+
+            fn assert_clean(self, jobs: u32, corrected: u32) {
+                assert_eq!(self.c.pending(), 0);
+                assert_eq!(self.sink.done.load(Ordering::SeqCst), jobs);
+                assert_eq!(self.sink.corrected.load(Ordering::SeqCst), corrected);
+                let pids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
+                let alive = |pid: &&str| {
+                    std::process::Command::new("/bin/kill")
+                        .args(["-0", pid])
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .unwrap()
+                        .success()
+                };
+                let t0 = Instant::now();
+                while let Some(pid) = pids.split_whitespace().find(alive) {
+                    assert!(
+                        t0.elapsed() < Duration::from_secs(300),
+                        "helper {pid} left behind"
+                    );
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                std::fs::remove_dir_all(&self.dir).unwrap();
+            }
+        }
+
+        const LONG: usize = MAX_AUDIO_MS * 16;
+
+        #[test]
+        fn stop_abandons_queued_jobs_and_a_silent_worker_within_the_grace() {
+            let f = Fake::start("silent-worker", "echo '{\"ev\":\"ready\"}'\nexec sleep 20");
+            for utt in 0..MAX_PENDING as u64 {
+                f.submit(utt, 32000);
+            }
+            f.stop_within(Duration::from_millis(300));
+            f.c.start().unwrap();
+            assert!(
+                !f.c.c.cancel.load(Ordering::SeqCst),
+                "the next call must not inherit the cancel"
+            );
+            f.c.stop(Duration::ZERO);
+            f.assert_clean(MAX_PENDING as u32, 0);
+        }
+
+        #[test]
+        fn stop_is_not_held_by_a_worker_that_reads_nothing() {
+            let f = Fake::start("deaf-worker", "echo '{\"ev\":\"ready\"}'\nexec sleep 20");
+            f.submit(1, LONG);
+            f.submit(2, LONG);
+            f.wait_for_helper();
+            f.stop_within(Duration::from_millis(300));
+            f.assert_clean(2, 0);
+        }
+
+        #[test]
+        fn stop_is_not_held_by_a_worker_that_is_still_starting() {
+            let f = Fake::start("starting-worker", "exec sleep 20");
+            f.submit(1, 32000);
+            f.wait_for_helper();
+            f.stop_within(Duration::from_millis(300));
+            f.assert_clean(1, 0);
+        }
+
+        #[test]
+        fn a_job_that_fits_the_wait_is_finished_before_the_worker_goes() {
+            let mut f = Fake::start(
+                "healthy-worker",
+                "echo '{\"ev\":\"ready\"}'\nhead -c 928014 >/dev/null\nsleep 1\n\
+                 echo '{\"ev\":\"corr\",\"id\":1,\"text\":\"Привет, как дела у вас?\"}'\nexec cat >/dev/null",
+            );
+            f.c.stop(Duration::ZERO);
+            f.c.spec.nice = 0;
+            f.c.start().unwrap();
+            f.submit(1, LONG);
+            f.c.stop(Duration::from_secs(300));
+            f.assert_clean(1, 1);
+        }
     }
 }

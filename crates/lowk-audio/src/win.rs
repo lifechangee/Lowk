@@ -1,14 +1,17 @@
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
-use crate::target_watch::TargetWatch;
-use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
+use crate::target_watch::{SystemFaults, TargetWatch};
+use crate::{
+    start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
+    MIC_NONE,
+};
 use lowk_types::{
     now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, Result, SourceInfo, SourceKind, Stream,
-    Target,
+    SystemIssue, Target,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -359,46 +362,42 @@ impl AudioBackend for Wasapi {
         aec.set_enabled(aec_for(cfg.mic_on));
 
         let mut joins: Vec<JoinHandle<()>> = vec![];
-        let (ready_tx, ready_rx) = channel::<Result<()>>();
-        let mut expected = 0;
-        if let (Some(w), Some(t)) = (sys_w.as_ref(), cfg.system.clone()) {
-            expected += 1;
+        let sys_ready = sys_w.as_ref().zip(cfg.system.clone()).map(|(w, t)| {
+            let (tx, rx) = channel();
             joins.push(spawn_capture(
                 "audio-win-sys",
                 w,
                 stop.clone(),
                 None,
-                matches!(t, Target::App(_)).then(|| ev.clone()),
-                ready_tx.clone(),
+                ev.clone(),
+                tx,
                 move || open_system(&t),
             ));
-        }
-        if let Some(w) = me_w.as_ref() {
-            expected += 1;
+            rx
+        });
+        let mic_ready = me_w.as_ref().map(|w| {
+            let (tx, rx) = channel();
             let dev = cfg.mic.clone().filter(|m| !m.is_empty() && m != "default");
             joins.push(spawn_capture(
                 "audio-win-mic",
                 w,
                 stop.clone(),
                 Some(mic_on.clone()),
-                Some(ev.clone()),
-                ready_tx.clone(),
+                ev.clone(),
+                tx,
                 move || open_mic(dev.as_deref()),
             ));
-        }
-        drop(ready_tx);
-        let mut errs = vec![];
-        for _ in 0..expected {
-            if let Ok(Err(e)) = ready_rx.recv_timeout(Duration::from_secs(20)) {
-                errs.push(e);
-            }
-        }
-        if expected > 0 && errs.len() == expected {
+            rx
+        });
+        let answer = |rx: Receiver<Result<()>>| rx.recv_timeout(Duration::from_secs(20)).ok();
+        let sys_res = sys_ready.and_then(answer);
+        let mic_res = mic_ready.and_then(answer);
+        if let Some(e) = start_failure(cfg.mic_on, mic_res, sys_res) {
             stop.store(true, Ordering::Relaxed);
             for j in joins {
                 let _ = j.join();
             }
-            return Err(errs.remove(0));
+            return Err(e);
         }
         let (m_me, m_sys) = (
             me_w.as_ref().map(|w| w.shared.clone()),
@@ -520,7 +519,7 @@ fn spawn_capture(
     w: &WorkerHandle,
     stop: Arc<AtomicBool>,
     gate: Option<Arc<AtomicBool>>,
-    events: Option<AudioEventSink>,
+    events: AudioEventSink,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
@@ -536,17 +535,16 @@ fn spawn_capture(
             let _ = &shared;
             let mut first = true;
             let mut target = TargetWatch::default();
+            let mut faults = SystemFaults::default();
             let tell = |e: Option<AudioEvent>| {
-                if let (Some(sink), Some(e)) = (&events, e) {
-                    sink(e);
+                if let Some(e) = e {
+                    events(e);
                 }
             };
             let failing = std::cell::Cell::new(None);
             let report = |issue: Option<MicIssue>| {
-                if failing.replace(issue) != issue {
-                    if let (Some(sink), true) = (&events, gate.is_some()) {
-                        sink(AudioEvent::Mic(issue));
-                    }
+                if failing.replace(issue) != issue && gate.is_some() {
+                    events(AudioEvent::Mic(issue));
                 }
             };
             let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
@@ -576,6 +574,7 @@ fn spawn_capture(
                     };
                     let r = capture_loop(c, attach(), &stop, &keep, || {
                         tell(target.present());
+                        tell(faults.working());
                         report(None);
                         if first {
                             first = false;
@@ -599,6 +598,9 @@ fn spawn_capture(
                     }
                     report(issue);
                     let gone = e.code == ErrorCode::AudioTargetLost;
+                    if gate.is_none() && !gone {
+                        tell(faults.failed(system_issue(&e)));
+                    }
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) {
                             return;
@@ -616,8 +618,20 @@ fn spawn_capture(
 
 const ACCESS_DENIED: &str = "0x80070005";
 
+fn access_denied(e: &AppError) -> bool {
+    e.detail.as_deref().is_some_and(|d| d.contains(ACCESS_DENIED))
+}
+
+fn system_issue(e: &AppError) -> SystemIssue {
+    if access_denied(e) {
+        SystemIssue::NoPermission
+    } else {
+        SystemIssue::Failed
+    }
+}
+
 fn mic_issue(e: &AppError) -> MicIssue {
-    if e.detail.as_deref().is_some_and(|d| d.contains(ACCESS_DENIED)) {
+    if access_denied(e) {
         MicIssue::NoPermission
     } else {
         MicIssue::NotFound

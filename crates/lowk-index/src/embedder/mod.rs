@@ -9,6 +9,8 @@ pub use cloud::CloudEmbedder;
 pub use fake::HashEmbedder;
 pub use local::{find_worker, gemma_assets, gemma_info, LocalEmbedder, GEMMA_ENGINE_ID};
 
+const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub trait Embedder: Send + Sync {
     fn id(&self) -> &str;
     fn dim(&self) -> usize;

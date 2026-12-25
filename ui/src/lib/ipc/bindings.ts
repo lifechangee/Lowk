@@ -6,6 +6,7 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
+	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),
@@ -480,7 +481,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -641,6 +642,7 @@ export type LlmSettings = {
 	local_vision_model?: string,
 	ask_context_tokens?: number,
 	presend?: boolean,
+	saved_models?: Partial<{ [key in LlmProvider]: ModelNames }>,
 };
 
 export type LlmUsage = {
@@ -672,6 +674,11 @@ export type MicIssue = "not_found" | "no_permission";
 export type MicMode = "on" | "off" | "auto";
 
 export type MicPreset = "inherit" | "on" | "off" | "auto";
+
+export type ModelNames = {
+	model: string,
+	summary_model: string,
+};
 
 export type Mods = {
 	ctrl?: boolean,
@@ -1004,6 +1011,7 @@ export type SessionState = {
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
 	mic_issue?: MicIssue | null,
+	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
 	auto_stop?: AutoStop | null,
 };
@@ -1212,6 +1220,8 @@ export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
+
+export type SystemIssue = "no_permission" | "silent" | "failed";
 
 export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 

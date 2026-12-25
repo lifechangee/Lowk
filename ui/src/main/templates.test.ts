@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { en, ru } from '../lib/i18n';
-import { BUILTIN_TEMPLATES, bindSlot, defaultId, draftOf, duplicate, fillNames, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
+import { bindSlot, defaultId, draftOf, duplicate, fillNames, keepDraft, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
 
-const base = () => [...BUILTIN_TEMPLATES, { id: 'obj', names: { ru: 'Возражение', en: 'Objection' }, instruction: 'Ответь', vision: false, reasoning: null }];
+const t = (id: string, ru: string, en: string) => ({ id, names: { ru, en }, instruction: `do ${id}`, needs_my_answer: false, vision: false, reasoning: null });
+const BUILTINS = [t('brief', 'Кратко', 'Brief'), t('complement', 'Дополни', 'Complement'), t('summary', 'Резюме', 'Summary'), t('say', 'Что сказать?', 'What to say?'), t('recap', 'Рекап', 'Recap')];
+const base = () => [...BUILTINS, { id: 'obj', names: { ru: 'Возражение', en: 'Objection' }, instruction: 'Ответь', vision: false, reasoning: null }];
 const ids = (l: { id: string }[]) => l.map((t) => t.id);
 
 describe('templates page logic', () => {
@@ -10,14 +12,6 @@ describe('templates page logic', () => {
     expect(ids(visible(base()))).toEqual(['brief', 'complement', 'say', 'recap', 'obj']);
     expect(defaultId(base(), 'obj')).toBe('obj');
     expect(defaultId(base(), 'gone')).toBe('brief');
-  });
-  it('provides real short «What to say?» and «Recap» built-ins without phantom templates', () => {
-    expect(ids(BUILTIN_TEMPLATES)).toContain('say');
-    expect(ids(BUILTIN_TEMPLATES)).toContain('recap');
-    expect(ids(BUILTIN_TEMPLATES)).not.toContain('factcheck');
-    expect(ids(BUILTIN_TEMPLATES)).not.toContain('followup');
-    expect(BUILTIN_TEMPLATES.find((t) => t.id === 'say')!.instruction).toMatch(/Кратко/);
-    expect(BUILTIN_TEMPLATES.find((t) => t.id === 'recap')!.instruction).toMatch(/не более чем в трёх/);
   });
   it('the default template owns the ask_brief bind; brief gets ask_template when not default', () => {
     expect(bindSlot('brief', 'brief')).toEqual({ action: 'ask_brief' });
@@ -44,12 +38,22 @@ describe('templates page logic', () => {
     expect(ids(move(base(), 'obj', -1))).toEqual(['brief', 'complement', 'summary', 'say', 'obj', 'recap']);
     expect(ids(move(base(), 'brief', -1))).toEqual(ids(base()));
     const edited = base().map((t) => (t.id === 'brief' ? { ...t, instruction: 'x' } : t)).filter((t) => t.id !== 'complement');
-    const r = restoreBuiltins(edited);
-    expect(r.find((t) => t.id === 'brief')!.instruction).toBe(BUILTIN_TEMPLATES[0]!.instruction);
+    const r = restoreBuiltins(edited, BUILTINS);
+    expect(r.find((t) => t.id === 'brief')!.instruction).toBe(BUILTINS[0]!.instruction);
     expect(ids(r)).toContain('complement');
     expect(ids(r)).toContain('obj');
   });
   it('has RU and EN strings for every template key', () => {
     for (const k of Object.keys(ru).filter((x) => x.startsWith('m.tpl.'))) expect(en[k as keyof typeof en], k).toBeTruthy();
+  });
+});
+
+describe('reset when a style of the user has a built-in name', () => {
+  const style = (id: string, ru: string, en: string, instruction = 'x') => ({ id, names: { ru, en }, instruction, needs_my_answer: false, vision: false, reasoning: null });
+  it('restores the text and keeps the name the built-in was given instead', () => {
+    const builtins = [style('livecode', 'Лайвкодинг', 'Live coding', 'original')];
+    const own = style('mine', 'Мой', 'live coding');
+    const renamed = style('livecode', 'Лайвкодинг 2', 'Live coding 2', 'edited');
+    expect(restoreBuiltins([renamed, own], builtins)).toEqual([{ ...builtins[0], names: renamed.names }, own]);
   });
 });

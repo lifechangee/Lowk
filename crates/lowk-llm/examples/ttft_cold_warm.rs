@@ -14,6 +14,7 @@ fn ask(client: &OpenAiClient, model: &str, tag: usize) -> Option<u128> {
             Ulid::new()
         ),
         is_final: true,
+        correction: false,
     };
     let t = b.build(&BuildInput {
         instruction: "Кратко ответь на вопрос.",

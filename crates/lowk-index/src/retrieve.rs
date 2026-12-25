@@ -5,6 +5,7 @@ use lowk_types::{
     ChunkKind, ContextChunk, ContextPack, FolderRef, RefKind, Result, RetrievalQuery, Retriever,
     SearchFilters, SearchMode, SourceRef,
 };
+use rusqlite::types::Value;
 use std::collections::{HashMap, HashSet};
 
 pub const DEFAULT_PINNED_BUDGET: u32 = 6000;
@@ -91,14 +92,21 @@ impl Index {
             },
             ..SearchFilters::default()
         };
+        let current = q.scope.call.map(|c| c.to_string());
+        let docs_only = if q.include_previous_calls {
+            ""
+        } else {
+            " AND f.kind='doc'"
+        };
+        let never_shown = format!(" AND c.kind<>'qa' AND f.id<>?{docs_only}");
         let (mut cands, _) = self.inner.candidates(
             tail(&q.text),
             &filters,
             SearchMode::Hybrid,
             50,
             scope_local_only(q, folders),
+            (&never_shown, &[Value::Text(current.clone().unwrap_or_default())]),
         )?;
-        let current = q.scope.call.map(|c| c.to_string());
         let exclude: HashSet<&str> = q.exclude.iter().map(String::as_str).collect();
         let mut withheld = 0u32;
         cands.retain(|c| {
@@ -186,7 +194,6 @@ impl Index {
                 _ => by_doc.push((r.fid, vec![r])),
             }
         }
-        let exclude: HashSet<&str> = q.exclude.iter().map(String::as_str).collect();
         let mut used = 0u32;
         let mut out = vec![];
         let mut dropped = 0u32;
@@ -197,12 +204,7 @@ impl Index {
                 continue;
             }
             used += tk;
-            out.extend(
-                chunks
-                    .iter()
-                    .filter(|c| !exclude.contains(c.cid.as_str()))
-                    .map(|c| to_chunk(c, 1.0, true)),
-            );
+            out.extend(chunks.iter().map(|c| to_chunk(c, 1.0, true)));
         }
         Ok((out, dropped, 0))
     }

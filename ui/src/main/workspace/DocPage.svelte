@@ -67,7 +67,7 @@
       if (p.doc !== id) return;
       progress = p;
       if (doc) doc = { ...doc, status: p.status, error: p.error };
-      if (p.status === 'ready') void load();
+      if (p.status === 'ready' && !dirty) void load();
     }),
   );
 
@@ -75,8 +75,9 @@
     if (!doc || saving || md === saved) return;
     saving = true;
     try {
-      doc = await api.docSaveMd(id, md);
-      saved = md;
+      const sent = md;
+      doc = await api.docSaveMd(id, sent);
+      saved = sent;
       ui.notify(tm('docs.saved'));
     } catch (e) { ui.notify(errText(e)); }
     saving = false;

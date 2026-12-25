@@ -1,6 +1,8 @@
 use lowk_llm::mock::{content_event, sse_answer, MockServer, Reply};
-use lowk_llm::{ChatClient, ChatLedger, ChatOptions, LlmConfig, OpenAiClient, ProviderKind, FALLBACK_MODEL};
-use lowk_types::ErrorCode;
+use lowk_llm::{
+    ChatClient, ChatLedger, ChatOptions, CloudLlm, LlmConfig, OpenAiClient, ProviderKind, FALLBACK_MODEL,
+};
+use lowk_types::{AppError, ErrorCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -78,8 +80,8 @@ fn streams_deltas_usage_and_request_shape() {
 #[test]
 fn deepseek_streams_with_direct_auth_and_no_openrouter_profile() {
     let s = MockServer::scripted(vec![Reply::answer(&["Прямой", " ответ"])]);
-    let c =
-        LlmConfig::new(ProviderKind::Deepseek, s.base_url(), "deepseek-chat").with_key(Some("ds-key".into()));
+    let c = LlmConfig::new(ProviderKind::Deepseek, s.base_url(), "deepseek-flash")
+        .with_key(Some("ds-key".into()));
     let client = OpenAiClient::new(c);
     let (r, deltas) = run(&client, &ledger());
     assert_eq!(r.unwrap().text, "Прямой ответ");
@@ -87,11 +89,12 @@ fn deepseek_streams_with_direct_auth_and_no_openrouter_profile() {
     let req = &s.chat_requests()[0];
     assert_eq!(req.header("authorization"), Some("Bearer ds-key"));
     let body = req.json();
-    assert_eq!(body["model"], "deepseek-chat");
+    assert_eq!(body["model"], "deepseek-flash");
     assert_eq!(body["stream"], true);
     assert!(body.get("provider").is_none());
     assert!(body.get("reasoning").is_none());
     assert!(body.get("session_id").is_none());
+    assert_eq!(body["thinking"]["type"], "disabled");
 }
 
 #[test]
@@ -99,23 +102,23 @@ fn deepseek_lists_models_from_models_endpoint_or_falls_back() {
     let server = MockServer::start(|_, _| {
         Reply::json(
             200,
-            r#"{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"#,
+            r#"{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4-pro"}]}"#,
         )
     });
-    let cfg = LlmConfig::new(ProviderKind::Deepseek, server.base_url(), "deepseek-chat")
+    let cfg = LlmConfig::new(ProviderKind::Deepseek, server.base_url(), "deepseek-flash")
         .with_key(Some("ds-key".into()));
     let models = OpenAiClient::new(cfg).models().unwrap();
-    assert_eq!(models, ["deepseek-chat", "deepseek-reasoner"]);
+    assert_eq!(models, ["deepseek-flash", "deepseek-v4-pro"]);
     let req = &server.requests()[0];
     assert_eq!(req.method, "GET");
     assert_eq!(req.path, "/api/v1/models");
     assert_eq!(req.header("authorization"), Some("Bearer ds-key"));
 
     let unavailable = MockServer::start(|_, _| Reply::json(403, "blocked"));
-    let cfg = LlmConfig::new(ProviderKind::Deepseek, unavailable.base_url(), "deepseek-chat");
+    let cfg = LlmConfig::new(ProviderKind::Deepseek, unavailable.base_url(), "deepseek-flash");
     assert_eq!(
         OpenAiClient::new(cfg).models().unwrap(),
-        ["deepseek-chat", "deepseek-reasoner"]
+        ["deepseek-flash", "deepseek-v4-pro"]
     );
 }
 
@@ -381,6 +384,47 @@ fn cancel_mid_stream_returns_quickly() {
 }
 
 #[test]
+fn cancel_while_the_provider_is_still_silent_returns_quickly() {
+    let s = MockServer::scripted(vec![Reply::Hang]);
+    let mut c = cfg(&s);
+    c.first_token_timeout = Duration::from_secs(30);
+    let client = OpenAiClient::new(c);
+    let t = Instant::now();
+    let r = client.stream_ex(&ledger(), &ChatOptions::default(), &mut |_| {}, &|| {
+        t.elapsed() < Duration::from_millis(300)
+    });
+    assert_eq!(r.unwrap_err().code, ErrorCode::LlmCancelled);
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert_eq!(s.chat_requests().len(), 1, "a cancelled request is not retried");
+}
+
+#[test]
+fn an_empty_model_name_is_refused_only_where_the_server_needs_one() {
+    for kind in [
+        ProviderKind::OpenRouter,
+        ProviderKind::Deepseek,
+        ProviderKind::Ollama,
+    ] {
+        let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
+        let cfg = LlmConfig::new(kind, s.base_url(), " ").with_key(Some(KEY.into()));
+        let client = OpenAiClient::new(cfg);
+        let (r, _) = run(&client, &ledger());
+        assert_eq!(r.unwrap_err().code, ErrorCode::LlmModelMissing, "{kind:?}");
+        assert!(s.requests().is_empty());
+    }
+    for kind in [
+        ProviderKind::LmStudio,
+        ProviderKind::LlamaServer,
+        ProviderKind::Custom,
+    ] {
+        let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
+        let client = OpenAiClient::new(LlmConfig::new(kind, s.base_url(), ""));
+        run(&client, &ledger()).0.unwrap();
+        assert_eq!(s.chat_requests()[0].json()["model"], "", "{kind:?}");
+    }
+}
+
+#[test]
 fn cancel_before_start_sends_nothing() {
     let s = MockServer::scripted(vec![Reply::answer(&["x"])]);
     let client = OpenAiClient::new(cfg(&s));
@@ -442,4 +486,29 @@ fn warm_up_sends_only_an_authenticated_get_without_user_data() {
     let mut c = cfg(&s);
     c.base_url = url;
     assert!(OpenAiClient::new(c).warm().is_err());
+}
+
+#[test]
+fn a_local_only_config_never_sends_to_a_remote_address() {
+    let mut c = LlmConfig::new(ProviderKind::Custom, "http://remote.invalid/v1", "m");
+    c.local_only = true;
+    c.max_retries = 0;
+    let blocked = |r: Result<(), AppError>| assert_eq!(r.unwrap_err().code, ErrorCode::LocalOnlyBlocked);
+    let client = OpenAiClient::new(c.clone());
+    blocked(run(&client, &ledger()).0.map(drop));
+    blocked(client.warm().map(drop));
+    blocked(client.models().map(drop));
+    blocked(CloudLlm::new(c.clone()).test_key());
+    blocked(CloudLlm::new(c.clone()).tidy_instructions("notes").map(drop));
+    blocked(
+        CloudLlm::new(c.clone())
+            .readable_text("[00:00:01] **Me:** hi")
+            .map(drop),
+    );
+    let server = MockServer::scripted(vec![Reply::answer(&["LEAK"])]);
+    let mut here = c;
+    here.base_url = server.base_url();
+    here.model = "gemma4:cloud".into();
+    blocked(run(&OpenAiClient::new(here), &ledger()).0.map(drop));
+    assert!(server.requests().is_empty());
 }
