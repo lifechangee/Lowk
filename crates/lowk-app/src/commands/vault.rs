@@ -90,7 +90,8 @@ pub struct FolderUpdate {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
-    let meta = vault(&st)?.update_folder(
+    vault(&st)?;
+    let meta = st.svc()?.update_folder(
         &id,
         FolderPatch {
             title: patch.title,
