@@ -237,3 +237,21 @@ test('the live page shows a call being saved, not one being recorded', async ({ 
   await expect(bar).not.toContainText('Recording');
 });
 
+test('reset keeps the unsaved text of an own open style and replaces that of a built-in one', async ({ page }) => {
+  await open(page, '#/settings/templates');
+  const reset = async () => {
+    await page.getByRole('button', { name: 'Reset to defaults' }).click();
+    await page.locator('.modal').getByRole('button', { name: 'Reset' }).click();
+    await expect(page.locator('.modal')).toHaveCount(0);
+  };
+  await row(page, 'objection').click();
+  await instruction(page).fill('my own words');
+  await reset();
+  await expect(instruction(page)).toHaveValue('my own words');
+  await row(page, 'brief').click();
+  const original = await instruction(page).inputValue();
+  await instruction(page).fill('changed');
+  await reset();
+  await expect(instruction(page)).toHaveValue(original);
+});
+

@@ -109,7 +109,7 @@
 
   const reorder = (t: Template, dir: -1 | 1) => prefs.patch({ templates: move(all, t.id, dir) });
   const makeDefault = (t: Template) => prefs.patch({ llm: { default_template: t.id } });
-  async function reset() { confirmReset = false; if (!(await prefs.patch({ templates: restoreBuiltins(all, builtins) }))) return; kept = Object.fromEntries(Object.entries(kept).filter(([id]) => !isBuiltin(id, builtins))); if (draft && !isNew) { const t = (prefs.value.templates ?? []).find((x) => x.id === draft!.id); if (t) draft = draftOf(t); } }
+  async function reset() { confirmReset = false; if (!(await prefs.patch({ templates: restoreBuiltins(all, builtins) }))) return; kept = Object.fromEntries(Object.entries(kept).filter(([id]) => !isBuiltin(id, builtins))); if (draft && !isNew && isBuiltin(draft.id, builtins)) { const t = (prefs.value.templates ?? []).find((x) => x.id === draft!.id); if (t) draft = draftOf(t); } }
 
   const chip = (id: string): string[] => {
     const s = bindSlot(id, def);
