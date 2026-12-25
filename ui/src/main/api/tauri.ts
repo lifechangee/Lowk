@@ -27,7 +27,7 @@ export class TauriBackend implements Backend {
 
   async localeGet(): Promise<string> { return commands.localeGet(); }
   async settingsGet(): Promise<Settings> { return commands.settingsGet(); }
-  async navTake(): Promise<NavRoute | null> { return commands.navTake(); }
+  async navTake(): Promise<NavRoute | null> { return (await commands.navTake()) as NavRoute | null; }
   async onNav(cb: () => void): Promise<void> {
     const { listen } = await import('@tauri-apps/api/event');
     await Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => cb())));

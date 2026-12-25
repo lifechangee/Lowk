@@ -213,3 +213,8 @@ test('a key test that only saved the key says Saved', async ({ page }) => {
   await card.locator('.acts button').first().click();
   await expect(card.locator('.msg')).toHaveText('Saved');
 });
+
+test('a start refused for lack of a speech model is explained by a window that opened after it', async ({ page }) => {
+  await open(page, '#/', '&nav=engine:cloud');
+  await expect(page.getByRole('dialog')).toContainText('cloud');
+});

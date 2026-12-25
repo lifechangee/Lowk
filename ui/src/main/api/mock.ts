@@ -88,6 +88,7 @@ export class MockBackend implements Backend {
     const [kind, value] = this.#nav?.split(':') ?? [];
     this.#nav = null;
     if (!value) return null;
+    if (kind === 'engine') return { kind: 'engine', need: { engine: 'soniox', kind: value as 'cloud', size_mb: 0 } };
     return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
   }
   async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }

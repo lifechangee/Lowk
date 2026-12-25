@@ -182,7 +182,7 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 );
             } else if ev.action == ActionId::ToggleRecord && e.code != ErrorCode::EngineNotReady {
                 if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
-                    crate::commands::search::hold_notice(e.code);
+                    crate::commands::search::hold(crate::commands::search::NavRoute::Notice { code: e.code });
                 }
                 crate::windows::open_main(&st.app);
                 st.emitter.broadcast(
