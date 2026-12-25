@@ -556,3 +556,22 @@ fn a_direct_deepseek_settings_file_of_0_1_2_gets_a_deepseek_model_and_keeps_the_
     let again = FileSettingsStore::open(dir.path()).unwrap();
     assert_eq!(again.get().llm, back.llm);
 }
+
+#[test]
+fn reloading_a_direct_deepseek_file_replaces_a_name_deepseek_would_reject() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "deepseek" } }),
+        ))
+        .unwrap();
+    let written = std::fs::read_to_string(store.path()).unwrap();
+    let edited = written.replacen("model = \"deepseek-flash\"", "model = \"llama3:8b\"", 1);
+    assert_ne!(edited, written);
+    std::fs::write(store.path(), edited).unwrap();
+
+    assert_eq!(store.reload().unwrap().llm.model, "deepseek-flash");
+    let kept = std::fs::read_to_string(store.path()).unwrap();
+    assert!(!kept.contains("llama3:8b"), "the file is rewritten too");
+}
