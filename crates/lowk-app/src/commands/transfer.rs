@@ -2,7 +2,7 @@ use crate::commands::vault::ImportSummary;
 use crate::state::Shared;
 use lowk_store::Vault;
 use lowk_types::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 pub(crate) fn transfer<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -25,12 +25,7 @@ pub(crate) fn everything_to(
 ) -> Result<u32> {
     transfer(|| {
         let v = vault()?;
-        let dest = PathBuf::from(dest);
-        let n = if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-            v.export_vault_zip(&dest, include_service)?
-        } else {
-            v.export_vault(&dest, include_service)?
-        };
+        let n = v.export_vault_zip(Path::new(dest), include_service)?;
         Ok(n as u32)
     })
 }
@@ -56,6 +51,15 @@ pub fn folder_import(st: State<'_, Shared>, src: String) -> Result<ImportSummary
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_is_always_one_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&dir.path().join("vault")).unwrap();
+        let dest = dir.path().join("Lowk-vault");
+        everything_to(|| Ok(vault), dest.to_str().unwrap(), false).unwrap();
+        assert!(dest.is_file());
+    }
 
     #[test]
     fn every_export_holds_the_update_while_it_works() {
