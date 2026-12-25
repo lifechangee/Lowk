@@ -73,6 +73,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("could not save the call after the automatic stop", ""),
     ("could not start the connection keep-alive", ""),
     ("could not start the early send", ""),
+    ("could not stop the cloud speech stream", "err"),
     ("data folder is missing, using the default meanwhile", ""),
     ("data migration skipped, models stay in place", ""),
     ("data root decided", "outcome"),

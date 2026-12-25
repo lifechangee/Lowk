@@ -119,6 +119,7 @@ export class TauriSource implements OverlaySource {
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.audioLost = e.audio_lost ?? false;
+    store.cloudCut = e.cloud_cut ?? false;
     store.micOn = e.mic_on ?? true;
     const issue = store.micOn ? (e.mic_issue ?? null) : null;
     if (issue !== store.micIssue) {

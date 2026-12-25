@@ -23,6 +23,7 @@ export const overlay = {
   'overlay.sttDropped': 'Часть звука не попала в расшифровку',
   'overlay.audioLost': 'Звук звонка пропал',
   'overlay.audioLostAutoStop': 'Если не вернётся, запись остановится через {n} мин тишины',
+  'overlay.cloudCut': 'Расшифровка остановлена. Начните новую запись',
   'overlay.sttFailed': 'Расшифровка остановилась',
   'overlay.waiting': 'Слушаю…',
   'overlay.more.ans': 'Ещё ↓',

@@ -6,7 +6,7 @@ use lowk_types::*;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -86,10 +86,22 @@ enum Out {
 #[derive(Default)]
 struct Caller {
     stopped_at: OnceLock<Instant>,
+    aborted: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
 }
 
 impl Caller {
+    fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::SeqCst)
+    }
+
+    fn abort(&self) {
+        self.aborted.store(true, Ordering::SeqCst);
+        if let Some(s) = self.socket.lock().unwrap().as_ref() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+
     fn stop(&self, tx: Option<SyncSender<Out>>, th: Option<JoinHandle<()>>, budget: Duration) {
         let asked = *self.stopped_at.get_or_init(Instant::now);
         if let Some(tx) = tx {
@@ -496,6 +508,12 @@ struct Feed {
 
 impl Feed {
     fn take(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
+        if self.caller.aborted() {
+            self.queue.abandon(stats);
+            self.stop = true;
+            self.deadline = Some(Instant::now());
+            return;
+        }
         if self.stop {
             return;
         }
@@ -571,6 +589,9 @@ fn serve(
             conn.due.saturating_duration_since(Instant::now()).min(POLL)
         };
         feed.take(wait, link.gap_samples, stats);
+        if link.caller.aborted() {
+            return Ended::Lost(None);
+        }
         if let Some(end) = feed.deadline {
             let left = end.saturating_duration_since(Instant::now());
             if left <= link.stop_budget / 3 {
@@ -635,6 +656,13 @@ fn lost(
     Ended::Lost(said.filter(|f| f.fatal).or_else(|| Some(e.into())))
 }
 
+fn hand_over(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+    for ev in conn.parser.flush(now_mono_ns()) {
+        stats.note_event(&ev);
+        sink.emit(ev);
+    }
+}
+
 fn finalize(
     link: &Link,
     conn: &mut Conn,
@@ -651,10 +679,7 @@ fn finalize(
         let mut failure = None;
         while Instant::now() < until && pump(conn, queue, sink, stats, &mut failure) {}
     }
-    for ev in conn.parser.flush(now_mono_ns()) {
-        stats.note_event(&ev);
-        sink.emit(ev);
-    }
+    hand_over(conn, sink, stats);
     if conn.complete() {
         queue.unconfirmed.clear();
     }
@@ -696,9 +721,10 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                     attempts = 0;
                 }
                 utt_base += 1_000_000;
-                for ev in conn.parser.flush(now_mono_ns()) {
-                    stats.note_event(&ev);
-                    sink.emit(ev);
+                hand_over(&mut conn, &sink, &stats);
+                if link.caller.aborted() {
+                    feed.queue.abandon(&stats);
+                    return;
                 }
                 if conn.parser.finished {
                     feed.queue.unconfirmed.clear();
@@ -778,6 +804,12 @@ impl SttEngine for CloudEngine {
         if let Some(tx) = &self.tx {
             let _ = tx.try_send(Out::Flush);
         }
+        Ok(())
+    }
+
+    fn abort(&mut self) -> Result<()> {
+        self.caller.abort();
+        self.tx = None;
         Ok(())
     }
 

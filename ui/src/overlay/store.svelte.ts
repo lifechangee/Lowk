@@ -83,6 +83,7 @@ export class OverlayStore {
   sttError = $state<{ recoverable: boolean } | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
+  cloudCut = $state(false);
   stopAfterLostMin = $state(60);
   aiIssue = $state<AiIssue | null>(null);
   sttBehind = $state(0);

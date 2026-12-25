@@ -277,6 +277,29 @@ describe('bottom line', () => {
     s.aiIssue = 'credit';
     expect(problems(s).map((p) => p.text)).toEqual(['Звук звонка пропал', et('ai.down.credit', 'ru')]);
   });
+  it('keeps saying why the transcript stopped when the folder became local only', () => {
+    const s = new OverlayStore();
+    s.lang = 'ru';
+    s.cloudCut = true;
+    s.applyStt({ stream: 'me', utt: 1, rev: 1, kind: 'final', t_start: 0, t_end: 1, text: 'x' } as never);
+    expect(problems(s)).toEqual([{ id: 'cloud-cut', text: ot('overlay.cloudCut', 'ru') }]);
+  });
+
+  it('says nothing about the transcript that would contradict the cut', () => {
+    const s = new OverlayStore();
+    s.cloudCut = true;
+    s.sttDropped = true;
+    s.sttError = { recoverable: true } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    s.sttError = { recoverable: false } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    expect(readFileSync(new URL('./Header.svelte', import.meta.url), 'utf8')).toContain('store.sttBehind > 0 && !store.cloudCut');
+  });
+
+  it('takes the cut from the session the core reports', () => {
+    expect(readFileSync(new URL('./tauri.ts', import.meta.url), 'utf8')).toContain('store.cloudCut = e.cloud_cut ?? false');
+  });
+
   it('a notice stands above the problems and leaves after eight seconds', () => {
     vi.useFakeTimers();
     try {
