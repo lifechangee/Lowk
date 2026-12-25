@@ -182,7 +182,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } if label == AREA => {
             api.prevent_close();
             if let Some(st) = app.try_state::<Shared>() {
-                crate::area::cancel(&st);
+                let theirs = st.inner().clone();
+                crate::area::closed_by_window(&st.driver, move || crate::area::cancel(&theirs));
             }
         }
         WindowEvent::CloseRequested { .. } if label == MAIN => {
