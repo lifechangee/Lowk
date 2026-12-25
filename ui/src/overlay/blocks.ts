@@ -43,6 +43,8 @@ export function splitSentences(line: string): string[] {
   return out;
 }
 
+const pipes = (line: string) => line.trim().replace(/`[^`]*`|\\\||^\||\|$/g, '').split('|').length - 1;
+
 const stars = (line: string) => line.replace(/`[^`\n]*`/g, '').split('**').length - 1;
 
 function table(lines: string[], known: (n: number) => boolean): Block {
@@ -79,9 +81,13 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
     splitSentences(line).map((s) => ({ i: i++, text: s, parts: answerParts(s, known, streaming && isLast) }));
   const ends = (l: string) => !l.trim() || FENCE.test(l) || ROW.test(l) || ITEM.test(l);
   const closes = (k: number): boolean => {
-    const next = lines[k + 1];
-    if (next === undefined) return streaming;
-    return !ends(next) && (stars(next) % 2 === 1 || closes(k + 1));
+    for (let j = k + 1; j <= k + 50; j++) {
+      const next = lines[j];
+      if (next === undefined) return streaming;
+      if (ends(next)) break;
+      if (stars(next) % 2) return true;
+    }
+    return false;
   };
   let bold = false;
   const balanced = (body: string, k: number): string => {
@@ -110,14 +116,15 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
     }
     if (!line.trim()) {
       blank = true;
-      bold = false;
       continue;
     }
     const outer = ROW.test(line);
     const next = lines[k + 1];
     if (line.includes('|') && RULE.test(next ?? '')) {
       let end = k + 2;
-      while (end < lines.length && (outer ? ROW.test(lines[end]!) : lines[end]!.includes('|'))) end++;
+      const columns = pipes(line);
+      const row = (l: string, k: number) => (outer ? ROW.test(l) : pipes(l) === columns || (streaming && k === lines.length - 1 && pipes(l) > 0 && pipes(l) < columns));
+      while (end < lines.length && row(lines[end]!, end)) end++;
       const written = streaming && end === lines.length ? end - 1 : end;
       out.push(table([line, ...lines.slice(k + 2, Math.max(k + 2, written))], known));
       k = end - 1;
@@ -134,9 +141,8 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
       while (indents.length > 1 && indent < indents[indents.length - 1]!) indents.pop();
       if (indent >= indents[indents.length - 1]! + 2) indents.push(indent);
       if (prev?.kind === 'item') prev.last = false;
-      bold = false;
       out.push({ kind: 'item', mark: item[2] ? '•' : item[3]!, depth: indents.length - 1, sentences: sentences(balanced(item[4]!, k), isLast), first, last: true });
-    } else out.push({ kind: 'text', sentences: sentences(balanced(line.replace(/^#{1,4}\s+(.*)$/, '**$1**'), k), isLast), gap: blank && !!prev });
+    } else out.push({ kind: 'text', sentences: sentences(balanced(line.replace(/^#{1,4}\s+(.*)$/, (_, head: string) => `**${head.replace(/(`[^`]*`)|\*\*/g, '$1')}**`), k), isLast), gap: blank && !!prev });
     blank = false;
   }
   return out;

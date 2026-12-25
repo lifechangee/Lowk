@@ -93,6 +93,27 @@ describe('tables need their rule row', () => {
     expect(t.head.map((c) => c.text)).toEqual(['A', 'B']);
     expect(t.rows.map((r) => r.map((c) => c.text))).toEqual([['1', '2'], ['x', '3']]);
   });
+  it('ends a table without outer pipes before prose that has a pipe of its own', () => {
+    const b = answerBlocks('Plan | Price | Seats\n--- | --- | ---\nPro | 10 | 5\nUse `a | b` or x | y here.\nДальше.', all);
+    expect(b.map((x) => x.kind)).toEqual(['table', 'text', 'text']);
+    expect(b[0]).toMatchObject({ rows: [expect.any(Array)] });
+    expect(answerBlocks('Plan | Price | Seats\n--- | --- | ---\nPro | 10', all, true).map((x) => x.kind)).toEqual(['table']);
+  });
+  it('shows a heading with bold words inside it without stars', () => {
+    const b = answerBlocks('## Head **with bold** and more', all);
+    expect(blockSentences(b[0]!).map((s) => s.parts.map((p) => p.text).join(''))).toEqual(['Head with bold and more']);
+    expect(blockSentences(b[0]!)[0]!.parts.every((p) => p.bold)).toBe(true);
+  });
+  it('does not carry bold across a blank line', () => {
+    const b = answerBlocks('**раз\n\nдва**', all);
+    expect(blockParts(b[0]!).concat(blockParts(b[1]!)).some((p) => p.bold)).toBe(false);
+  });
+  it.each([true, false])('survives thousands of lines after stars that are never closed (streaming %s)', (streaming) => {
+    const text = `**начало\n${'строка\n'.repeat(20000)}конец`;
+    const started = performance.now();
+    expect(answerBlocks(text, all, streaming)).toHaveLength(20002);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
   it('leaves piped lines without a rule row as text', () => {
     expect(kinds('| a | b |\n| c | d |')).toEqual(['text', 'text']);
     expect(kinds('a | b\nc | d')).toEqual(['text', 'text']);
