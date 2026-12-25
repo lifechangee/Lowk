@@ -93,8 +93,18 @@ fn seal(f: &mut File, samples: u64) -> std::io::Result<()> {
     f.sync_data()
 }
 
-fn salvage(path: &Path) -> u64 {
-    let samples = fs::metadata(path).map_or(0, |m| m.len().saturating_sub(HEADER) / 2);
+fn size_on_disk(path: &Path) -> std::io::Result<u64> {
+    Ok(fs::metadata(path)?.len())
+}
+
+fn salvage(path: &Path, size: std::io::Result<u64>, written: u64) -> u64 {
+    let samples = match size {
+        Ok(len) => len.saturating_sub(HEADER) / 2,
+        Err(e) => {
+            tracing::warn!(?e, "call audio left as it is");
+            return written;
+        }
+    };
     let sealed = fs::OpenOptions::new()
         .write(true)
         .open(path)
@@ -218,7 +228,8 @@ impl AudioKeeper {
         let Track::Open(w) = track else { return None };
         let e = w.write_at(at, &f.pcm).err()?;
         tracing::warn!(?e, stream = ?f.stream, "saving call audio stopped");
-        *track = Track::Closed(salvage(&path));
+        let written = w.samples();
+        *track = Track::Closed(salvage(&path, size_on_disk(&path), written));
         Some(e)
     }
 
@@ -227,10 +238,14 @@ impl AudioKeeper {
         for (stream, track) in self.tracks.lock().iter_mut() {
             let samples = match std::mem::replace(track, Track::Closed(0)) {
                 Track::Closed(n) => n,
-                Track::Open(w) => w.finish().unwrap_or_else(|e| {
-                    tracing::warn!(?e, "closing call audio failed");
-                    salvage(&self.dir.join(stream_file(*stream)))
-                }),
+                Track::Open(w) => {
+                    let written = w.samples();
+                    w.finish().unwrap_or_else(|e| {
+                        tracing::warn!(?e, "closing call audio failed");
+                        let path = self.dir.join(stream_file(*stream));
+                        salvage(&path, size_on_disk(&path), written)
+                    })
+                }
             };
             *track = Track::Closed(samples);
             any |= samples > 0;
@@ -347,5 +362,18 @@ mod tests {
         assert!(k.write(&frame(Stream::Me, 0, 320, 0.5)).is_some());
         assert!(k.write(&frame(Stream::Me, 20, 320, 0.5)).is_none());
         assert!(!k.finish());
+    }
+
+    #[test]
+    fn a_file_whose_size_cannot_be_read_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("me.wav");
+        let mut w = WavWriter::create(&p).unwrap();
+        w.write_at(0, &[0.1; 1000]).unwrap();
+        w.flush().unwrap();
+        drop(w);
+        let kept = salvage(&p, Err(std::io::Error::other("no size")), 1000);
+        assert_eq!(fs::metadata(&p).unwrap().len(), HEADER + 2000, "bytes on disk");
+        assert_eq!(kept, 1000);
     }
 }
