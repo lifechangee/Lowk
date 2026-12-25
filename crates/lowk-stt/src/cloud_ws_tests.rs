@@ -1,7 +1,7 @@
 use super::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::mpsc::channel;
 use std::sync::Mutex;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -732,32 +732,71 @@ fn stop_keeps_the_last_third_for_the_final_words() {
     assert!(rig.sink.texts().contains(&"last words".to_string()));
 }
 
-#[test]
-fn a_write_that_blocks_after_stop_ends_with_the_stop_budget() {
-    let (url, _) = listen(|_, c| {
+fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration, Vec<String>) {
+    let asked_to_stop = Arc::new(AtomicBool::new(false));
+    let stopping = asked_to_stop.clone();
+    let (url, _) = listen(move |_, c| {
         std::thread::sleep(ms(300));
-        if let Ok(ws) = tungstenite::accept(c) {
+        if let Ok(mut ws) = tungstenite::accept(c) {
+            while !stopping.load(Ordering::SeqCst) {
+                std::thread::sleep(ms(10));
+            }
+            then(&mut ws);
             std::thread::sleep(ms(60_000));
-            drop(ws);
         }
     });
     let link = Link {
         gap_samples: usize::MAX,
-        write: ms(30_000),
+        write,
         ..link(Vendor::Soniox, url)
     };
     let (caller, budget) = (link.caller.clone(), link.stop_budget);
     let (tx, rx) = sync_channel(1000);
-    let th = std::thread::spawn(move || run(link, Arc::new(Rec::default()), rx, Arc::default()));
+    let sink = Arc::new(Rec::default());
+    let heard = sink.clone();
+    let th = std::thread::spawn(move || run(link, heard, rx, Arc::default()));
     for i in 0..40 {
         let at = 1_000_000_000 + i * 25_000_000_000;
         tx.send(Out::Audio(at, vec![0.5; 400_000])).unwrap();
     }
     std::thread::sleep(ms(1000));
     let asked = Instant::now();
+    asked_to_stop.store(true, Ordering::SeqCst);
     caller.stop(Some(tx), Some(th), budget);
-    let took = asked.elapsed();
-    assert!(took < budget + ms(2000), "stop took {took:?} of {budget:?}");
+    (asked.elapsed(), sink.texts())
+}
+
+#[test]
+fn a_write_that_blocks_after_stop_ends_with_the_stop_budget() {
+    let (write, allowed) = if cfg!(windows) {
+        (WRITE, STOP_BUDGET + WRITE + ms(2000))
+    } else {
+        (ms(30_000), STOP_BUDGET + ms(2000))
+    };
+    let (took, _) = stop_with_a_blocked_write(write, |_| {});
+    assert!(took < allowed, "stop took {took:?}");
+}
+
+#[test]
+fn words_that_arrive_while_a_write_is_blocked_at_stop_still_reach_the_call() {
+    let (_, texts) = stop_with_a_blocked_write(ms(30_000), |ws| {
+        std::thread::sleep(ms(3000));
+        say(ws, words("at three", 0, 100));
+        std::thread::sleep(ms(2500));
+        say(ws, words("at five", 100, 200));
+    });
+    assert_eq!(texts, ["at three", "at five"]);
+}
+
+#[test]
+fn a_server_that_never_stops_talking_cannot_hold_stop() {
+    let (took, _) = stop_with_a_blocked_write(ms(30_000), |ws| {
+        for i in 0..4000 {
+            say(ws, words("again", i * 10, i * 10 + 5));
+            std::thread::sleep(ms(5));
+        }
+    });
+    assert!(took < STOP_BUDGET + ms(2000), "stop took {took:?}");
 }
 
 #[test]

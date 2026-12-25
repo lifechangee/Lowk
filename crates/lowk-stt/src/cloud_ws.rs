@@ -96,11 +96,16 @@ impl Caller {
             let _ = tx.try_send(Out::Stop);
         }
         let Some(th) = th else { return };
-        while !th.is_finished() && asked.elapsed() < budget + STOP_MARGIN {
-            std::thread::sleep(POLL);
-        }
-        if let Some(s) = self.socket.lock().unwrap().as_ref() {
-            let _ = s.shutdown(Shutdown::Both);
+        for (cut, after) in [(Shutdown::Write, 1), (Shutdown::Both, 2)] {
+            while !th.is_finished() && asked.elapsed() < budget + STOP_MARGIN * after {
+                std::thread::sleep(POLL);
+            }
+            if th.is_finished() {
+                break;
+            }
+            if let Some(s) = self.socket.lock().unwrap().as_ref() {
+                let _ = s.shutdown(cut);
+            }
         }
         let _ = th.join();
     }
