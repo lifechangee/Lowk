@@ -1,4 +1,4 @@
-use super::{deepgram_url, descriptor, resolve_key, Parser, Vendor, SONIOX_MODEL, SONIOX_URL};
+use super::{deepgram_url, descriptor, resolve_key, Parser, Vendor, SAMPLE_NS, SONIOX_MODEL, SONIOX_URL};
 use crate::diag::StreamStats;
 use crate::sidecar::pcm_i16;
 use crate::{SttConfig, SttEngine};
@@ -23,6 +23,8 @@ const HEALTHY: Duration = Duration::from_secs(10);
 const GAP_SAMPLES: usize = 30 * 16_000;
 const DRAIN: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
+const PING: Duration = Duration::from_secs(2);
+const PONG_WAIT: Duration = Duration::from_secs(5);
 const MESSAGE_SAMPLES: usize = 16_000;
 
 struct Link {
@@ -38,6 +40,8 @@ struct Link {
     gap_samples: usize,
     drain: Duration,
     write: Duration,
+    ping: Duration,
+    pong_wait: Duration,
 }
 
 impl Link {
@@ -58,6 +62,8 @@ impl Link {
             gap_samples: GAP_SAMPLES,
             drain: DRAIN,
             write: WRITE,
+            ping: PING,
+            pong_wait: PONG_WAIT,
         }
     }
 }
@@ -195,6 +201,12 @@ struct Conn {
     opened: Instant,
     answered: bool,
     last_tx: Instant,
+    closed: bool,
+    last_ping: Instant,
+    ping_id: u32,
+    pings: VecDeque<(u32, MonoNs, Instant)>,
+    sent_to: MonoNs,
+    ponged_to: MonoNs,
 }
 
 fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
@@ -225,6 +237,12 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
         opened: Instant::now(),
         answered: false,
         last_tx: Instant::now(),
+        closed: false,
+        last_ping: Instant::now(),
+        ping_id: 0,
+        pings: VecDeque::new(),
+        sent_to: 0,
+        ponged_to: 0,
     })
 }
 
@@ -232,14 +250,50 @@ fn is_timeout(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
 }
 
-fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mut Option<Failure>) -> bool {
+impl Conn {
+    fn ping(&mut self, vendor: Vendor) -> tungstenite::Result<()> {
+        self.ping_id += 1;
+        self.ws.send(match vendor {
+            Vendor::Soniox => Message::text(json!({"type":"ping","id":self.ping_id}).to_string()),
+            Vendor::Deepgram => Message::Ping(self.ping_id.to_be_bytes().to_vec().into()),
+        })?;
+        self.last_ping = Instant::now();
+        self.pings.push_back((self.ping_id, self.sent_to, self.last_ping));
+        Ok(())
+    }
+
+    fn ponged(&mut self, id: u32, queue: &mut Queue) {
+        while let Some(&(sent, mark, _)) = self.pings.front() {
+            if sent > id {
+                break;
+            }
+            self.pings.pop_front();
+            queue.confirm(self.ponged_to);
+            self.ponged_to = mark;
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.parser.finished || self.closed
+    }
+}
+
+fn pump(
+    c: &mut Conn,
+    queue: &mut Queue,
+    sink: &Arc<dyn SttSink>,
+    stats: &StreamStats,
+    failure: &mut Option<Failure>,
+) -> bool {
     loop {
         match c.ws.read() {
             Ok(Message::Text(t)) => {
-                if let Some(v) = serde_json::from_str::<Value>(&t)
-                    .ok()
-                    .filter(|v| v["error_code"].is_number())
-                {
+                let v = serde_json::from_str::<Value>(&t).unwrap_or_default();
+                if v["type"] == "pong" {
+                    c.ponged(v["id"].as_u64().unwrap_or(0) as u32, queue);
+                    continue;
+                }
+                if v["error_code"].is_number() {
                     *failure = Some(Failure {
                         message: format!(
                             "{} {}",
@@ -255,11 +309,18 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mu
                     stats.note_event(&ev);
                     sink.emit(ev);
                 }
+                queue.confirm(c.parser.heard());
                 if c.parser.finished {
                     return false;
                 }
             }
+            Ok(Message::Pong(p)) => {
+                if let Ok(id) = p.as_ref().try_into() {
+                    c.ponged(u32::from_be_bytes(id), queue);
+                }
+            }
             Ok(Message::Close(frame)) => {
+                c.closed = frame.as_ref().is_none_or(|f| f.code == CloseCode::Normal);
                 *failure = frame.filter(|f| f.code != CloseCode::Normal).map(|f| Failure {
                     message: format!("closed {} {}", f.code, f.reason),
                     fatal: f.code == CloseCode::Policy,
@@ -279,6 +340,7 @@ fn pump(c: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, failure: &mu
 #[derive(Default)]
 struct Queue {
     frames: VecDeque<(MonoNs, Vec<f32>)>,
+    unconfirmed: VecDeque<(MonoNs, Vec<f32>)>,
     samples: usize,
 }
 
@@ -286,6 +348,10 @@ impl Queue {
     fn push(&mut self, t: MonoNs, pcm: Vec<f32>, cap: usize, stats: &StreamStats) {
         self.samples += pcm.len();
         self.frames.push_back((t, pcm));
+        self.cap(cap, stats);
+    }
+
+    fn cap(&mut self, cap: usize, stats: &StreamStats) {
         while self.samples > cap {
             let Some((_, old)) = self.frames.pop_front() else {
                 break;
@@ -307,18 +373,42 @@ impl Queue {
         (frames, bytes)
     }
 
-    fn sent(&mut self, frames: usize, parser: &mut Parser) {
+    fn sent(&mut self, frames: usize, parser: &mut Parser) -> MonoNs {
+        let mut end = 0;
         for (t, pcm) in self.frames.drain(..frames) {
             self.samples -= pcm.len();
             parser.sent(t, pcm.len());
+            end = t + pcm.len() as u64 * SAMPLE_NS;
+            self.unconfirmed.push_back((t, pcm));
+        }
+        end
+    }
+
+    fn confirm(&mut self, upto: MonoNs) {
+        while let Some((t, pcm)) = self.unconfirmed.front_mut() {
+            let done = (upto.saturating_sub(*t) / SAMPLE_NS) as usize;
+            if done < pcm.len() {
+                pcm.drain(..done);
+                *t += done as u64 * SAMPLE_NS;
+                break;
+            }
+            self.unconfirmed.pop_front();
         }
     }
 
+    fn requeue(&mut self, cap: usize, stats: &StreamStats) {
+        while let Some(frame) = self.unconfirmed.pop_back() {
+            self.samples += frame.1.len();
+            self.frames.push_front(frame);
+        }
+        self.cap(cap, stats);
+    }
+
     fn abandon(&mut self, stats: &StreamStats) {
-        stats
-            .dropped_frames
-            .fetch_add(self.frames.len() as u64, Ordering::Relaxed);
+        let lost = self.frames.len() + self.unconfirmed.len();
+        stats.dropped_frames.fetch_add(lost as u64, Ordering::Relaxed);
         self.frames.clear();
+        self.unconfirmed.clear();
         self.samples = 0;
     }
 }
@@ -385,12 +475,12 @@ fn serve(
         if !feed.queue.frames.is_empty() {
             let (frames, bytes) = feed.queue.message();
             if let Err(e) = conn.ws.send(Message::binary(bytes)) {
-                return lost(conn, sink, stats, e);
+                return lost(conn, &mut feed.queue, sink, stats, e);
             }
-            feed.queue.sent(frames, &mut conn.parser);
+            conn.sent_to = feed.queue.sent(frames, &mut conn.parser);
             conn.last_tx = Instant::now();
         } else if feed.stop {
-            finalize(link, conn, sink, stats);
+            finalize(link, conn, &mut feed.queue, sink, stats);
             return Ended::Stopped;
         } else if std::mem::take(&mut feed.flush) {
             let m = match link.vendor {
@@ -398,7 +488,7 @@ fn serve(
                 Vendor::Deepgram => json!({"type":"Finalize"}),
             };
             if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
-                return lost(conn, sink, stats, e);
+                return lost(conn, &mut feed.queue, sink, stats, e);
             }
         } else if conn.last_tx.elapsed() > link.keepalive {
             let m = match link.vendor {
@@ -406,23 +496,37 @@ fn serve(
                 Vendor::Deepgram => json!({"type":"KeepAlive"}),
             };
             if let Err(e) = conn.ws.send(Message::text(m.to_string())) {
-                return lost(conn, sink, stats, e);
+                return lost(conn, &mut feed.queue, sink, stats, e);
             }
             conn.last_tx = Instant::now();
         }
-        if !pump(conn, sink, stats, &mut failure) {
+        if conn.last_ping.elapsed() >= link.ping {
+            if let Err(e) = conn.ping(link.vendor) {
+                return lost(conn, &mut feed.queue, sink, stats, e);
+            }
+        }
+        if !pump(conn, &mut feed.queue, sink, stats, &mut failure) {
             return Ended::Lost(failure);
+        }
+        if conn.pings.front().is_some_and(|p| p.2.elapsed() > link.pong_wait) {
+            return Ended::Lost(Some("the server stopped answering".into()));
         }
     }
 }
 
-fn lost(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats, e: tungstenite::Error) -> Ended {
+fn lost(
+    conn: &mut Conn,
+    queue: &mut Queue,
+    sink: &Arc<dyn SttSink>,
+    stats: &StreamStats,
+    e: tungstenite::Error,
+) -> Ended {
     let mut said = None;
-    pump(conn, sink, stats, &mut said);
+    pump(conn, queue, sink, stats, &mut said);
     Ended::Lost(said.filter(|f| f.fatal).or_else(|| Some(e.into())))
 }
 
-fn finalize(link: &Link, conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+fn finalize(link: &Link, conn: &mut Conn, queue: &mut Queue, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
     let end = match link.vendor {
         Vendor::Soniox => Message::text(""),
         Vendor::Deepgram => Message::text(json!({"type":"CloseStream"}).to_string()),
@@ -430,12 +534,16 @@ fn finalize(link: &Link, conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &Strea
     if conn.ws.send(end).is_ok() {
         let t0 = Instant::now();
         let mut failure = None;
-        while t0.elapsed() < link.drain && pump(conn, sink, stats, &mut failure) {}
+        while t0.elapsed() < link.drain && pump(conn, queue, sink, stats, &mut failure) {}
     }
     for ev in conn.parser.flush(now_mono_ns()) {
         stats.note_event(&ev);
         sink.emit(ev);
     }
+    if conn.complete() {
+        queue.unconfirmed.clear();
+    }
+    queue.abandon(stats);
     let _ = conn.ws.close(None);
 }
 
@@ -467,6 +575,10 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                     stats.note_event(&ev);
                     sink.emit(ev);
                 }
+                if conn.complete() {
+                    feed.queue.unconfirmed.clear();
+                }
+                feed.queue.requeue(link.gap_samples, &stats);
                 failure.unwrap_or_else(|| "connection closed".into())
             }
             Err(e) if e.fatal => e,

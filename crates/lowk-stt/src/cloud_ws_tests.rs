@@ -90,8 +90,22 @@ fn words(text: &str, start_ms: u64, end_ms: u64) -> Value {
     ]})
 }
 
+fn hear(ws: &mut Peer) -> tungstenite::Result<Message> {
+    loop {
+        let m = ws.read()?;
+        if let Message::Text(t) = &m {
+            let v: Value = serde_json::from_str(t).unwrap_or_default();
+            if v["type"] == "ping" {
+                say(ws, json!({"type": "pong", "id": v["id"]}));
+                continue;
+            }
+        }
+        return Ok(m);
+    }
+}
+
 fn drain(mut ws: Peer) {
-    while let Ok(m) = ws.read() {
+    while let Ok(m) = hear(&mut ws) {
         if matches!(&m, Message::Text(t) if t.is_empty()) {
             say(&mut ws, json!({"tokens": [], "finished": true}));
         }
@@ -113,6 +127,8 @@ fn link(vendor: Vendor, url: String) -> Link {
         backoff_cap: ms(200),
         healthy: ms(5000),
         write: ms(500),
+        ping: ms(100),
+        pong_wait: ms(3000),
         ..Link::new(vendor, Stream::Me, vec![], "k".into())
     }
 }
@@ -158,7 +174,7 @@ fn a_silent_soniox_stream_is_kept_open() {
     let (url, connections) = mock(move |_, mut ws| {
         let _ = ws.get_ref().set_read_timeout(Some(ms(600)));
         loop {
-            match ws.read() {
+            match hear(&mut ws) {
                 Ok(Message::Text(t)) if t.is_empty() => say(&mut ws, json!({"finished": true})),
                 Ok(Message::Text(t)) => seen.lock().unwrap().push(t.to_string()),
                 Ok(_) => {}
@@ -237,7 +253,7 @@ fn wait_until(what: &str, ready: impl Fn() -> bool) {
 }
 
 fn count_audio(mut ws: Peer, samples: &AtomicUsize) {
-    while let Ok(m) = ws.read() {
+    while let Ok(m) = hear(&mut ws) {
         match m {
             Message::Binary(b) => {
                 samples.fetch_add(b.len() / 2, Ordering::SeqCst);
@@ -341,7 +357,7 @@ fn timestamps_follow_capture_time_over_a_pause() {
     let samples = Arc::new(AtomicUsize::new(0));
     let got = samples.clone();
     let (url, _) = mock(move |_, mut ws| {
-        while let Ok(m) = ws.read() {
+        while let Ok(m) = hear(&mut ws) {
             let Message::Binary(b) = m else { continue };
             if got.fetch_add(b.len() / 2, Ordering::SeqCst) + b.len() / 2 == 32_000 {
                 say(&mut ws, words("before", 500, 1000));
@@ -438,4 +454,104 @@ fn a_close_reason_is_reported_and_a_policy_refusal_is_fatal() {
         assert_eq!(connections.load(Ordering::SeqCst) == 1, !recoverable, "{code}");
         assert!(rig.stop(ms(3000)));
     }
+}
+
+fn lossy(first: impl Fn(&mut Peer) + Send + Sync + 'static) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let samples = Arc::new(AtomicUsize::new(0));
+    let got = samples.clone();
+    let (url, connections) = mock(move |i, mut ws| {
+        if i > 0 {
+            return count_audio(ws, &got);
+        }
+        first(&mut ws);
+        std::thread::sleep(ms(60_000));
+    });
+    (url, samples, connections)
+}
+
+fn read_audio(ws: &mut Peer, samples: usize) {
+    let mut got = 0;
+    while got < samples {
+        let Ok(m) = ws.read() else { return };
+        if let Message::Binary(b) = m {
+            got += b.len() / 2;
+        }
+    }
+}
+
+fn silent_link(url: String) -> Link {
+    Link {
+        pong_wait: ms(500),
+        write: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    }
+}
+
+#[test]
+fn audio_swallowed_by_a_dead_link_is_sent_again() {
+    let (url, samples, _) = lossy(|_| {});
+    let mut rig = start(silent_link(url));
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the audio on a new connection", || {
+        samples.load(Ordering::SeqCst) >= 16_000
+    });
+    std::thread::sleep(ms(200));
+    assert_eq!(samples.load(Ordering::SeqCst), 16_000);
+    assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), 0);
+    assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn audio_that_already_came_back_as_text_is_not_sent_again() {
+    let (url, samples, _) = lossy(|ws| {
+        read_audio(ws, 16_000);
+        say(ws, words("one", 0, 450));
+    });
+    let mut rig = start(silent_link(url));
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the rest on a new connection", || {
+        samples.load(Ordering::SeqCst) >= 8_800
+    });
+    std::thread::sleep(ms(200));
+    assert_eq!(samples.load(Ordering::SeqCst), 16_000 - 7_200);
+    assert_eq!(rig.sink.texts(), vec!["one"]);
+    assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn audio_confirmed_by_pongs_is_not_sent_again() {
+    let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pings = Arc::new(AtomicUsize::new(0));
+    let (stop, answered) = (deaf.clone(), pings.clone());
+    let (url, samples, _) = lossy(move |ws| {
+        while !stop.load(Ordering::SeqCst) {
+            let Ok(m) = ws.read() else { return };
+            let Message::Text(t) = m else { continue };
+            let v: Value = serde_json::from_str(&t).unwrap_or_default();
+            if v["type"] == "ping" {
+                say(ws, json!({"type": "pong", "id": v["id"]}));
+                answered.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let mut rig = start(silent_link(url));
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("pongs after the audio", || pings.load(Ordering::SeqCst) >= 6);
+    deaf.store(true, Ordering::SeqCst);
+    std::thread::sleep(ms(300));
+    for i in 10..20 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the unconfirmed part", || {
+        samples.load(Ordering::SeqCst) >= 16_000
+    });
+    std::thread::sleep(ms(200));
+    assert_eq!(samples.load(Ordering::SeqCst), 16_000);
+    assert!(rig.stop(ms(3000)));
 }

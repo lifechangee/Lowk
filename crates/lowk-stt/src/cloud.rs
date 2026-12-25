@@ -69,6 +69,8 @@ pub struct Parser {
     stream: Stream,
     anchors: Vec<(u64, MonoNs)>,
     sent_ns: u64,
+    heard_final: MonoNs,
+    heard_interim: MonoNs,
     utt_base: u64,
     utt: u64,
     rev: u32,
@@ -87,6 +89,8 @@ impl Parser {
             stream,
             anchors: Vec::new(),
             sent_ns: 0,
+            heard_final: 0,
+            heard_interim: 0,
             utt_base,
             utt: 1,
             rev: 0,
@@ -105,6 +109,19 @@ impl Parser {
             self.anchors.push((self.sent_ns, captured));
         }
         self.sent_ns += samples as u64 * SAMPLE_NS;
+    }
+
+    pub fn heard(&self) -> MonoNs {
+        self.heard_final.max(self.heard_interim)
+    }
+
+    fn hear(&mut self, end: MonoNs, is_final: bool) {
+        let mark = if is_final {
+            &mut self.heard_final
+        } else {
+            &mut self.heard_interim
+        };
+        *mark = end.max(*mark);
     }
 
     fn start_at(&self, ms: f64) -> MonoNs {
@@ -187,6 +204,7 @@ impl Parser {
             self.finished = true;
         }
         let mut interim = String::new();
+        self.heard_interim = 0;
         for t in v["tokens"].as_array().into_iter().flatten() {
             let text = t["text"].as_str().unwrap_or("");
             let fin = t["is_final"] == true;
@@ -206,6 +224,9 @@ impl Parser {
             }
             if let Some(l) = t["language"].as_str() {
                 self.lang = Some(l.to_owned());
+            }
+            if let Some(e) = t["end_ms"].as_f64().filter(|_| !text.is_empty()) {
+                self.hear(self.end_at(e), fin);
             }
             if fin {
                 self.text.push_str(text);
@@ -231,6 +252,15 @@ impl Parser {
                 }
                 if let Some(l) = alt["languages"][0].as_str() {
                     self.lang = Some(l.to_owned());
+                }
+                self.heard_interim = 0;
+                if !tr.is_empty() {
+                    let spoken = alt["words"]
+                        .as_array()
+                        .and_then(|w| w.last())
+                        .and_then(|w| w["end"].as_f64())
+                        .unwrap_or(start + dur);
+                    self.hear(self.end_at(spoken * 1000.0), v["is_final"] == true);
                 }
                 if v["is_final"] == true {
                     if !tr.is_empty() {
