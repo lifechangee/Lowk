@@ -397,7 +397,7 @@ impl Drop for Hold {
     }
 }
 
-fn held() -> bool {
+pub(crate) fn held() -> bool {
     HOLDS.load(Ordering::SeqCst) > 0
 }
 
