@@ -22,6 +22,10 @@ pub const TEMPLATE_SAY: &str = "say";
 pub const TEMPLATE_RECAP: &str = "recap";
 pub const TEMPLATE_LIVE_CODE: &str = "livecode";
 
+pub fn joins_conversation(template_id: &str) -> bool {
+    template_id != TEMPLATE_RECAP
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default)]
 pub struct Settings {

@@ -1003,6 +1003,7 @@ export type SessionState = {
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
 	mic_issue?: MicIssue | null,
+	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
 	auto_stop?: AutoStop | null,
 };
@@ -1211,6 +1212,8 @@ export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
+
+export type SystemIssue = "no_permission" | "silent" | "failed";
 
 export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 

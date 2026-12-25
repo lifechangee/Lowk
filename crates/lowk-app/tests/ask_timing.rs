@@ -89,6 +89,7 @@ fn request(call: CallId, first: bool, images: Vec<QueuedImage>) -> HintRequest {
             offset_s: 65,
             text: "секретная реплика собеседника".into(),
             is_final: true,
+            correction: false,
         }],
         pack: ContextPack::default(),
         cite_docs: vec![],
