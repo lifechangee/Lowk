@@ -856,3 +856,45 @@ fn an_aborted_stream_never_sends_what_it_was_holding() {
     std::thread::sleep(ms(200));
     assert_eq!(samples.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn abort_returns_at_once_while_a_write_is_blocked_and_ends_the_stream() {
+    let (url, _) = listen(|_, c| {
+        if let Ok(_ws) = tungstenite::accept(c) {
+            std::thread::sleep(ms(60_000));
+        }
+    });
+    let link = Link {
+        gap_samples: usize::MAX,
+        write: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    };
+    let caller = link.caller.clone();
+    let (tx, rx) = sync_channel(1000);
+    let sink = Arc::new(Rec::default());
+    let heard = sink.clone();
+    let (done_tx, done) = channel();
+    let th = std::thread::spawn(move || {
+        run(link, heard, rx, Arc::default());
+        let _ = done_tx.send(());
+    });
+    for i in 0..40 {
+        let at = 1_000_000_000 + i * 25_000_000_000;
+        tx.send(Out::Audio(at, vec![0.5; 400_000])).unwrap();
+    }
+    std::thread::sleep(ms(1000));
+    let mut engine = CloudEngine {
+        desc: descriptor(Vendor::Soniox),
+        vendor: Vendor::Soniox,
+        stream: Stream::Me,
+        stats: Arc::default(),
+        tx: Some(tx),
+        th: Some(th),
+        caller,
+    };
+    let asked = Instant::now();
+    engine.abort().unwrap();
+    assert!(asked.elapsed() < ms(500), "abort took {:?}", asked.elapsed());
+    assert!(done.recv_timeout(ms(2000)).is_ok(), "the stream is still alive");
+    assert!(sink.recoverable().is_empty());
+}

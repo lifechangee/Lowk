@@ -129,6 +129,7 @@ impl Core {
                 mic_issue: None,
                 system_issue: None,
                 audio_lost: false,
+                cloud_cut: false,
                 auto_stop: None,
             },
             clock: None,
@@ -522,6 +523,7 @@ impl Session {
             };
             c.state.demo = o.demo;
             c.state.audio_lost = false;
+            c.state.cloud_cut = false;
             c.state.mic_issue = None;
             c.state.system_issue = None;
             c.state.auto_stop = None;
@@ -1186,6 +1188,7 @@ impl Inner {
             }
             c.state.call = None;
             c.state.demo = false;
+            c.state.cloud_cut = false;
             if std::mem::take(&mut c.ai).shown.is_some() {
                 out.events.push(AppEvent::AiHealth(None));
             }
@@ -1219,14 +1222,16 @@ impl Inner {
                 tracing::warn!(?err, "could not stop the cloud speech stream");
             }
         }
-        let error = SttError {
-            stream: Stream::System,
-            message: "the folder became local only".into(),
-            recoverable: false,
-            code: Some(ErrorCode::LocalOnlyCut),
-        };
-        self.core().stt_errors.push(error.clone());
-        self.bus.emit(AppEvent::SttError(error));
+        let mut out = Out::default();
+        {
+            let mut c = self.core();
+            if matches!(c.state.phase, SessionPhase::Idle | SessionPhase::Stopping) {
+                return;
+            }
+            c.state.cloud_cut = true;
+            out.events.push(AppEvent::Session(c.state.clone()));
+        }
+        self.flush(out);
     }
 
     fn set_audio_lost(&self, lost: bool) {

@@ -78,6 +78,8 @@ pub struct SessionState {
     #[serde(default)]
     pub audio_lost: bool,
     #[serde(default)]
+    pub cloud_cut: bool,
+    #[serde(default)]
     pub auto_stop: Option<AutoStop>,
 }
 

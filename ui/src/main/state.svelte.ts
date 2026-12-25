@@ -204,6 +204,7 @@ class Session {
   lines = $state<(LiveLine & { at_s: number })[]>([]);
   sttLoading = $state(false);
   audioLost = $state(false);
+  cloudCut = $state(false);
   autoStop = $state<SessionState['auto_stop']>(null);
   aiIssue = $state<AiIssue | null>(null);
   micOn = $state(true);
@@ -317,6 +318,7 @@ class Session {
   }
   #mirrorAudio(s: SessionState): void {
     this.audioLost = s.audio_lost ?? false;
+    this.cloudCut = s.cloud_cut ?? false;
     this.autoStop = s.auto_stop ?? null;
   }
   #mirrorMic(s: SessionState): void {
@@ -351,6 +353,7 @@ class Session {
     }
     if (this.callId !== done) return;
     this.audioLost = false;
+    this.cloudCut = false;
     await this.#close();
   }
 }

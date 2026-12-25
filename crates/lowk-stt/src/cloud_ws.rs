@@ -91,6 +91,17 @@ struct Caller {
 }
 
 impl Caller {
+    fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::SeqCst)
+    }
+
+    fn abort(&self) {
+        self.aborted.store(true, Ordering::SeqCst);
+        if let Some(s) = self.socket.lock().unwrap().as_ref() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+
     fn stop(&self, tx: Option<SyncSender<Out>>, th: Option<JoinHandle<()>>, budget: Duration) {
         let asked = *self.stopped_at.get_or_init(Instant::now);
         if let Some(tx) = tx {
@@ -497,7 +508,7 @@ struct Feed {
 
 impl Feed {
     fn take(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
-        if self.caller.aborted.load(Ordering::SeqCst) {
+        if self.caller.aborted() {
             self.queue.abandon(stats);
             self.stop = true;
             self.deadline = Some(Instant::now());
@@ -578,6 +589,9 @@ fn serve(
             conn.due.saturating_duration_since(Instant::now()).min(POLL)
         };
         feed.take(wait, link.gap_samples, stats);
+        if link.caller.aborted() {
+            return Ended::Stopped;
+        }
         if let Some(end) = feed.deadline {
             let left = end.saturating_duration_since(Instant::now());
             if left <= link.stop_budget / 3 {
@@ -699,6 +713,10 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
                 let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
                 *link.caller.socket.lock().unwrap() = None;
                 let Ended::Lost(failure) = ended else { return };
+                if link.caller.aborted() {
+                    feed.queue.abandon(&stats);
+                    return;
+                }
                 if conn.answered || conn.opened.elapsed() >= link.healthy {
                     attempts = 0;
                 }
@@ -789,8 +807,9 @@ impl SttEngine for CloudEngine {
     }
 
     fn abort(&mut self) -> Result<()> {
-        self.caller.aborted.store(true, Ordering::SeqCst);
-        self.stop()
+        self.caller.abort();
+        self.tx = None;
+        Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {

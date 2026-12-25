@@ -238,8 +238,12 @@ mod tests {
             assert_eq!(start(&f.id).unwrap_err().code, ErrorCode::LocalSpeechNeeded);
         }
         assert_eq!(*cloud.lock(), 0);
-        start(&open.id).unwrap();
+        let call = start(&open.id).unwrap();
         assert_eq!(*cloud.lock(), 2);
+        assert_eq!(
+            vault.move_call(&call, &private.id).unwrap_err().code,
+            ErrorCode::SessionBusy
+        );
         session.stop().unwrap();
     }
 

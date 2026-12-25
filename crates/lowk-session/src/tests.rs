@@ -3132,9 +3132,9 @@ fn a_local_only_folder_without_a_local_model_refuses_the_call_before_anything_op
     assert_eq!(phases(&rx), vec![SessionPhase::Starting, SessionPhase::Idle]);
 }
 
-fn cut_errors(rx: &Receiver<AppEvent>) -> usize {
+fn cuts_announced(rx: &Receiver<AppEvent>) -> usize {
     rx.try_iter()
-        .filter(|e| matches!(e, AppEvent::SttError(e) if e.code == Some(ErrorCode::LocalOnlyCut)))
+        .filter(|e| matches!(e, AppEvent::Session(s) if s.cloud_cut))
         .count()
 }
 
@@ -3149,17 +3149,20 @@ fn switching_the_folder_to_local_only_cuts_the_cloud_stream_at_once() {
     t.r.session.folder_privacy_changed();
     t.r.session.folder_privacy_changed();
     assert!(t.speak().is_empty());
+    assert_eq!(cuts_announced(&rx), 1);
     t.r.session.pause().unwrap();
     t.r.session.resume().unwrap();
     t.r.session.set_mic_enabled(false).unwrap();
     t.r.session.set_mic_enabled(true).unwrap();
     assert!(t.speak().is_empty());
-    assert_eq!(cut_errors(&rx), 1);
+    assert!(t.r.session.state().cloud_cut);
     let mut stopped = t.stopped.lock().unwrap().clone();
     stopped.sort_by_key(|s| s.1 as u8);
     assert_eq!(stopped, [("vendor", Stream::Me), ("vendor", Stream::System)]);
     assert_eq!(t.r.session.state().phase, SessionPhase::Recording);
     assert_eq!(t.r.store.kept_frames.lock().unwrap().len(), 6);
+    t.r.session.stop().unwrap();
+    assert!(!t.r.session.state().cloud_cut);
 }
 
 #[test]
@@ -3169,7 +3172,7 @@ fn a_folder_card_changed_outside_the_app_cuts_the_cloud_stream_within_seconds() 
     let rx = t.r.session.subscribe();
     t.forbid_cloud();
     let until = std::time::Instant::now() + Duration::from_secs(8);
-    while cut_errors(&rx) == 0 {
+    while cuts_announced(&rx) == 0 {
         assert!(std::time::Instant::now() < until, "the cloud stream was not cut");
         std::thread::sleep(Duration::from_millis(50));
     }

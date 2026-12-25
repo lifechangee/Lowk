@@ -45,6 +45,7 @@ export const m = {
   'm.moreActions': 'More actions',
   'm.folder': 'Folder',
   'm.folderName': 'Folder name',
+  'm.cloudCut': 'The folder is now local only: sound no longer goes to the cloud and the transcript has stopped. To record locally, stop and start a new recording',
   'm.folderLocalOnly': 'Local only',
   'm.folderLocalOnlyHint': "When on, this folder's call text and AI questions never go to the cloud: only local models are used.",
   'm.fontSize': 'Overlay text size',
