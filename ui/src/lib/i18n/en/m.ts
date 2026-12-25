@@ -571,4 +571,8 @@ export const m = {
   'm.readable.part': 'part {step} of {total}',
   'm.readable.failed': 'Could not prepare the text: {reason}',
   'm.keySaved': 'Saved',
+  'm.systemIssue.no_permission': 'The other side is not recorded: no permission for system audio',
+  'm.systemIssue.silent': 'The other side is not recorded: the call gives no sound. Check the permission',
+  'm.systemIssue.failed': 'The other side is not recorded. Stop and start the recording again',
+  'm.openPermissions': 'Open permissions',
 } as const;

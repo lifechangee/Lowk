@@ -121,6 +121,9 @@
         {:else if session.phase === 'idle' && session.autoStop}
           <div class="lostbar" role="status" data-testid="auto-stopped"><span>{tm(session.autoStop === 'saved' ? 'm.autoStopped' : 'm.autoStopFailed')}</span><button type="button" onclick={() => (session.autoStop = null)}>{tm('common.close')}</button></div>
         {/if}
+        {#if session.phase === 'recording' && session.systemIssue}
+          <div class="lostbar" role="alert" data-testid="system-issue"><span>{tm(`m.systemIssue.${session.systemIssue}`)}</span>{#if session.systemIssue !== 'failed'}<button type="button" onclick={() => router.go(hrefs.settings('permissions'))}>{tm('m.openPermissions')}</button>{/if}</div>
+        {/if}
         {#if session.phase === 'recording' && session.aiIssue}
           <div class="lostbar" role="alert" data-testid="ai-down">{tm(`ai.down.${session.aiIssue}`)}</div>
         {/if}

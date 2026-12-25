@@ -19,3 +19,17 @@ test('a page asked for while the window was starting is opened', async ({ page }
   await open(page, '#/', '&nav=settings:hotkeys');
   await expect(page).toHaveURL(/#\/settings\/hotkeys/);
 });
+
+test('a call whose other side is not recorded says so', async ({ page }) => {
+  await open(page, '#/');
+  await startCall(page);
+  await page.evaluate(async () => {
+    const { api } = await import('/src/main/api/index.ts');
+    const { session } = await import('/src/main/state.svelte.ts');
+    session.sync({ ...(await api.sessionState()), system_issue: 'no_permission' });
+  });
+  const bar = page.getByTestId('system-issue');
+  await expect(bar).toContainText('other side is not recorded');
+  await bar.getByRole('button').click();
+  await expect(page).toHaveURL(/#\/settings\/permissions/);
+});

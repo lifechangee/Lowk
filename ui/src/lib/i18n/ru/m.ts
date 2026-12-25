@@ -571,4 +571,8 @@ export const m = {
   'm.readable.part': 'часть {step} из {total}',
   'm.readable.failed': 'Не удалось подготовить текст: {reason}',
   'm.keySaved': 'Сохранён',
+  'm.systemIssue.no_permission': 'Собеседник не записывается: нет разрешения на системный звук',
+  'm.systemIssue.silent': 'Собеседник не записывается: от звонка нет звука. Проверьте разрешение',
+  'm.systemIssue.failed': 'Собеседник не записывается. Остановите запись и начните снова',
+  'm.openPermissions': 'Открыть разрешения',
 } as const;
