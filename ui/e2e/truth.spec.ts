@@ -255,3 +255,14 @@ test('reset keeps the unsaved text of an own open style and replaces that of a b
   await expect(instruction(page)).toHaveValue(original);
 });
 
+test('the first edit of a style survives leaving the page', async ({ page }) => {
+  await open(page, '#/settings/templates');
+  await row(page, 'brief').click();
+  await instruction(page).fill('only edit');
+  await go(page, '#/settings/general');
+  await expect(page.locator('[data-testid=tpl-list]')).toHaveCount(0);
+  await go(page, '#/settings/templates');
+  await expect(page.locator('[data-tpl=brief] .nm')).toContainText('Unsaved');
+  await row(page, 'brief').click();
+  await expect(instruction(page)).toHaveValue('only edit');
+});
