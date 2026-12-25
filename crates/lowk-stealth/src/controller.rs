@@ -133,10 +133,16 @@ impl OverlayCtl {
 
     fn sync_style(&self) -> Result<()> {
         let (b, machine, applied) = (self.backend.clone(), self.machine.clone(), self.applied.clone());
+        let guard = self.guard.clone();
         run_main_sync(&self.main, move || {
             let want = machine.lock().style();
             let mut cur = applied.lock();
             if want != *cur {
+                if want == Interaction::Interactive && !guard.is_visible(OVERLAY) {
+                    machine.lock().force_style(*cur);
+                    return Err(AppError::new(ErrorCode::StealthUnavailable)
+                        .with_detail("the overlay is not on screen"));
+                }
                 if let Err(e) = b.set_interaction(want) {
                     machine.lock().force_style(*cur);
                     return Err(e);
@@ -629,6 +635,23 @@ mod tests {
             })
             .collect();
         assert_eq!(modes, vec![OverlayMode::Interactive, OverlayMode::Passive]);
+    }
+
+    #[test]
+    fn typing_mode_is_refused_while_the_overlay_is_not_on_screen() {
+        let (c, fb, sink) = setup();
+        for _ in 0..2 {
+            assert!(c.set_mode(OverlayMode::Interactive).is_err());
+            assert_eq!(c.mode(), OverlayMode::Passive);
+            assert_ne!(fb.0.lock().interaction, Some(Interaction::Interactive));
+            assert!(!fb.0.lock().visible);
+            c.show().unwrap();
+            c.hide();
+        }
+        assert!(sink.0.lock().unwrap().is_empty(), "no mode was announced");
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        assert_eq!(c.mode(), OverlayMode::Interactive);
     }
 
     #[test]
