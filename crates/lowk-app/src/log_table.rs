@@ -58,6 +58,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("capture target re-acquired", ""),
     ("capture-visible state not confirmed: fell back to excluded and hid the window", ""),
     ("captured app exited, waiting for it to come back", ""),
+    ("default microphone changed, reopening", ""),
     ("checksum mismatch; downloading the file again", "file repairs"),
     ("closing call audio failed", ""),
     ("closing the call timed out, leaving anyway", ""),

@@ -7,6 +7,8 @@ pub mod pipeline;
 pub mod pipeline_file;
 mod proc_tree;
 pub mod target_watch;
+#[cfg(any(windows, test))]
+mod wasapi_rules;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
