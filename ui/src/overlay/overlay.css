@@ -63,7 +63,7 @@
 .ov :where([data-blk]) { position: relative; color: var(--tx); text-shadow: var(--ts); }
 .ov [data-grad] { -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-shadow: none; background-repeat: no-repeat; }
 .ov [data-grad] [data-blk] { -webkit-text-fill-color: currentcolor; }
-.ov [data-grad] :not([data-blk], :empty), .ov [data-grad] *::before, .ov [data-grad] *::after { position: static !important; opacity: 1 !important; transform: none !important; filter: none !important; will-change: auto !important; }
+.ov [data-grad] :not([data-blk], :empty) { position: static !important; opacity: 1 !important; transform: none !important; filter: none !important; will-change: auto !important; }
 
 .ov *, .ov *::before, .ov *::after {
   box-sizing: border-box;
