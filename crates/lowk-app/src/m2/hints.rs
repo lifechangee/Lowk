@@ -265,13 +265,10 @@ impl LlmHints {
             return Ok(false);
         }
         let builder = PromptBuilder::new(&route.cfg.model);
-        let base = {
-            let g = self.conv.lock();
-            match g.as_ref() {
-                Some(c) if c.call == Some(req.call) && c.model == route.cfg.model => Some(c.clone()),
-                _ => None,
-            }
-        };
+        let base = self.conv.lock().clone().filter(|c| c.call == Some(req.call));
+        if base.as_ref().is_some_and(|c| c.model != route.cfg.model) {
+            return Ok(false);
+        }
         let base_len = base.as_ref().map(|c| c.ledger.len());
         let mut conv = base.unwrap_or_else(|| CallConv {
             call: Some(req.call),
@@ -1315,6 +1312,26 @@ mod tests {
             ErrorCode::LlmCancelled
         );
         assert!(r.hints.conv.lock().is_none());
+    }
+
+    #[test]
+    fn a_model_change_does_not_pay_for_an_early_send_that_is_thrown_away() {
+        let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
+        let r = rig("early-model", srv.base_url());
+        let call = Ulid::new();
+        let mut ask = request(FolderRef::Unsorted, vec![]);
+        ask.call = Some(call);
+        run(&r, &ask).unwrap();
+        r.settings
+            .patch(SettingsPatch(
+                serde_json::json!({ "llm": { "model": "google/gemini-2.5-flash" } }),
+            ))
+            .unwrap();
+        assert!(!r
+            .hints
+            .presend(&early(call, FolderRef::Unsorted, lines(0, 6)), &|| true)
+            .unwrap());
+        assert_eq!(srv.chat_requests().len(), 1, "paid for nothing");
     }
 
     #[test]
