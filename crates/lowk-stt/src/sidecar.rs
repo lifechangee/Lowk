@@ -1,6 +1,7 @@
 use crate::diag::StreamStats;
 use crate::{SttConfig, SttEngine};
 use lowk_types::*;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus, Stdio};
@@ -16,8 +17,11 @@ pub const KIND_UTTERANCE: u8 = 3;
 
 const UTTERANCE_IDS_PER_WORKER_RUN: u64 = 1_000_000;
 
-const MAX_RESTARTS: u32 = 3;
+const MAX_RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(600);
 const QUEUE_FRAMES: usize = 1000;
+const KEEP_FRAMES: usize = 6000;
+const ACK_SLACK_NS: u64 = 2_000_000_000;
 const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
 const STOP_SLACK: Duration = Duration::from_secs(3);
 
@@ -138,6 +142,60 @@ enum Out {
     Stop,
 }
 
+#[derive(Clone, Copy)]
+struct Open {
+    utt: u64,
+    rev: u32,
+    t_start_ns: u64,
+}
+
+#[derive(Default)]
+struct Progress {
+    open: Option<Open>,
+    final_end_ns: u64,
+    resume: Option<(u64, u32)>,
+}
+
+impl Progress {
+    fn note(&mut self, ev: &SttEvent) {
+        if ev.kind == SttKind::Final {
+            self.open = None;
+            self.final_end_ns = ev.t_audio_end_ns;
+        } else {
+            self.open = Some(Open {
+                utt: ev.utt,
+                rev: ev.rev,
+                t_start_ns: ev.t_start_ns,
+            });
+        }
+    }
+
+    fn done_ns(&self, acked_ns: u64) -> u64 {
+        match self.open {
+            Some(o) => o.t_start_ns.saturating_sub(1),
+            None => self.final_end_ns.max(acked_ns.saturating_sub(ACK_SLACK_NS)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Unheard {
+    frames: VecDeque<(u64, Vec<u8>)>,
+    evicted_end_ns: u64,
+}
+
+impl Unheard {
+    fn keep(&mut self, end_ns: u64, frame: Vec<u8>, done_ns: u64) {
+        self.frames.push_back((end_ns, frame));
+        while self.frames.front().is_some_and(|f| f.0 <= done_ns) {
+            self.frames.pop_front();
+        }
+        while self.frames.len() > KEEP_FRAMES {
+            self.evicted_end_ns = self.frames.pop_front().map_or(0, |f| f.0);
+        }
+    }
+}
+
 struct Shared {
     stats: Arc<StreamStats>,
     utt_base: AtomicU64,
@@ -146,6 +204,8 @@ struct Shared {
     backend: Mutex<Option<String>>,
     child: Mutex<Option<Child>>,
     stop_requested: AtomicBool,
+    cut: AtomicBool,
+    progress: Mutex<Progress>,
 }
 
 fn kill_child(sh: &Shared) -> Option<ExitStatus> {
@@ -170,6 +230,7 @@ pub struct SidecarEngine {
     sink: Option<Arc<dyn SttSink>>,
     ready_timeout: Duration,
     stop_deadline: Option<Duration>,
+    restart_window: Duration,
     lang_arg: Mutex<Option<String>>,
 }
 
@@ -188,12 +249,15 @@ impl SidecarEngine {
                 backend: Mutex::new(None),
                 child: Mutex::new(None),
                 stop_requested: AtomicBool::new(false),
+                cut: AtomicBool::new(false),
+                progress: Mutex::default(),
             }),
             tx: None,
             sup: None,
             sink: None,
             ready_timeout: READY_TIMEOUT,
             stop_deadline: None,
+            restart_window: RESTART_WINDOW,
             lang_arg: Mutex::new(None),
         }
     }
@@ -204,6 +268,12 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(60);
 impl SidecarEngine {
     pub fn with_ready_timeout(mut self, d: Duration) -> Self {
         self.ready_timeout = d;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_restart_window(mut self, d: Duration) -> Self {
+        self.restart_window = d;
         self
     }
 
@@ -248,10 +318,11 @@ impl SttEngine for SidecarEngine {
         let shared = self.shared.clone();
         let stream = self.stream;
         let ready_timeout = self.ready_timeout;
+        let restart_window = self.restart_window;
         self.sup = Some(
             std::thread::Builder::new()
                 .name(format!("lowk-stt-{stream:?}"))
-                .spawn(move || supervise(spec, stream, sink, rx, shared, ready_timeout))
+                .spawn(move || supervise(spec, stream, sink, rx, shared, ready_timeout, restart_window))
                 .map_err(|e| AppError::new(ErrorCode::SttEngine).with_detail(e.to_string()))?,
         );
         Ok(())
@@ -292,9 +363,20 @@ impl SttEngine for SidecarEngine {
             if !h.is_finished() {
                 tracing::warn!(stream = ?self.stream, "stt worker did not stop in time: killing it");
                 self.shared.stop_requested.store(true, Ordering::SeqCst);
+                self.shared.cut.store(true, Ordering::SeqCst);
                 kill_child(&self.shared);
             }
             let _ = h.join();
+        }
+        if self.shared.cut.swap(false, Ordering::SeqCst) && self.backlog_ms() > 0 {
+            if let Some(sink) = &self.sink {
+                sink.error(SttError {
+                    stream: self.stream,
+                    message: "stt worker stopped before the end of the audio".into(),
+                    recoverable: false,
+                    code: Some(ErrorCode::SttBacklog),
+                });
+            }
         }
         self.sink = None;
         Ok(())
@@ -360,8 +442,12 @@ fn supervise(
     rx: Receiver<Out>,
     sh: Arc<Shared>,
     ready_timeout: Duration,
+    restart_window: Duration,
 ) {
     let mut restarts = 0u32;
+    let mut crashes: VecDeque<Instant> = VecDeque::new();
+    let mut unheard = Unheard::default();
+    let mut best_acked = 0u64;
     loop {
         if sh.stop_requested.load(Ordering::SeqCst) {
             return;
@@ -410,7 +496,15 @@ fn supervise(
                             }
                         }
                         Some("stt") => {
-                            if let Some(ev) = parse_event(&v, stream, sh.utt_base.load(Ordering::Relaxed)) {
+                            if let Some(mut ev) = parse_event(&v, stream, sh.utt_base.load(Ordering::Relaxed))
+                            {
+                                {
+                                    let mut p = sh.progress.lock().unwrap();
+                                    if let Some((_, rev)) = p.resume.filter(|r| r.0 == ev.utt) {
+                                        ev.rev += rev;
+                                    }
+                                    p.note(&ev);
+                                }
                                 sh.stats.note_event(&ev);
                                 sink.emit(ev);
                             }
@@ -428,6 +522,12 @@ fn supervise(
             })
         };
 
+        let replayed = !unheard.frames.is_empty();
+        for (_, frame) in &unheard.frames {
+            if stdin.write_all(frame).is_err() {
+                break;
+            }
+        }
         let mut stopping = false;
         let mut buf = Vec::new();
         loop {
@@ -436,7 +536,13 @@ fn supervise(
                     buf.clear();
                     buf.extend_from_slice(&t.to_le_bytes());
                     pcm_i16(&pcm, &mut buf);
-                    if stdin.write_all(&frame_bytes(KIND_AUDIO, &buf)).is_err() {
+                    let frame = frame_bytes(KIND_AUDIO, &buf);
+                    let sent = stdin.write_all(&frame).is_ok();
+                    let end = t + (pcm.len() as u64) * 1_000_000_000 / 16_000;
+                    let acked = sh.stats.acked_ns.load(Ordering::Relaxed);
+                    let done = sh.progress.lock().unwrap().done_ns(acked);
+                    unheard.keep(end, frame, done);
+                    if !sent {
                         break;
                     }
                 }
@@ -470,6 +576,9 @@ fn supervise(
             while sh.alive.load(Ordering::SeqCst) && t0.elapsed() < grace {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            if sh.alive.load(Ordering::SeqCst) {
+                sh.cut.store(true, Ordering::SeqCst);
+            }
             kill_child(&sh);
             let _ = reader.join();
             return;
@@ -487,7 +596,9 @@ fn supervise(
         } else {
             exit.and_then(|st| lowk_platform::process::exit_cause(&st))
         };
-        let recoverable = cause.is_none() && restarts <= MAX_RESTARTS;
+        crashes.push_back(Instant::now());
+        crashes.retain(|t| t.elapsed() <= restart_window);
+        let recoverable = cause.is_none() && crashes.len() <= MAX_RESTARTS;
         tracing::warn!(
             ?stream,
             ?cause,
@@ -515,18 +626,28 @@ fn supervise(
             }
             return;
         }
-        sh.utt_base
-            .fetch_add(UTTERANCE_IDS_PER_WORKER_RUN, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(500));
-        let mut stop = false;
-        while let Ok(m) = rx.try_recv() {
-            if matches!(m, Out::Stop) {
-                stop = true;
+        let acked = sh.stats.acked_ns.load(Ordering::Relaxed);
+        let poisoned = replayed && sh.ready.load(Ordering::SeqCst) && acked <= best_acked;
+        best_acked = best_acked.max(acked);
+        if poisoned || unheard.evicted_end_ns > acked {
+            sh.stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+        }
+        {
+            let mut p = sh.progress.lock().unwrap();
+            if poisoned {
+                unheard = Unheard::default();
+                p.open = None;
+            }
+            p.resume = p.open.map(|o| (o.utt, o.rev + 1));
+            match p.open {
+                Some(o) => sh.utt_base.store(o.utt - 1, Ordering::Relaxed),
+                None => {
+                    sh.utt_base
+                        .fetch_add(UTTERANCE_IDS_PER_WORKER_RUN, Ordering::Relaxed);
+                }
             }
         }
-        if stop {
-            return;
-        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -794,10 +915,9 @@ mod tests {
             "stop took {:?}",
             t0.elapsed()
         );
-        assert!(
-            sink.errors.lock().unwrap().is_empty(),
-            "a forced stop is not a worker failure"
-        );
+        let errs = sink.errors.lock().unwrap().clone();
+        assert_eq!(errs.len(), 1, "a forced stop is not a worker failure: {errs:?}");
+        assert_eq!(errs[0].code, Some(ErrorCode::SttBacklog));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -855,5 +975,186 @@ mod tests {
         );
         e.stop().unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    struct Fake {
+        dir: PathBuf,
+        engine: SidecarEngine,
+        sink: Arc<lowk_types::test_support::CollectSttSink>,
+    }
+
+    #[cfg(unix)]
+    impl Fake {
+        fn new(name: &str, body: &str, tune: impl FnOnce(SidecarEngine) -> SidecarEngine) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("lowk-sidecar-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("w.sh");
+            std::fs::write(&script, format!("#!/bin/sh\ncd '{}'\n{body}\n", dir.display())).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let desc = EngineDescriptor {
+                id: "t".into(),
+                name: "t".into(),
+                kind: EngineKind::Local,
+                languages: vec![],
+                streaming: StreamingMode::Native,
+                size_mb: 0,
+                license: "".into(),
+            };
+            let spec = SidecarSpec {
+                exe: script,
+                args: vec![],
+                nice: 0,
+            };
+            let mut engine = tune(SidecarEngine::new(desc, Stream::Me, spec, 0));
+            let sink = arc_sink();
+            engine
+                .start(
+                    &SttConfig {
+                        stream: Stream::Me,
+                        langs: vec![],
+                        vocab_hints: vec![],
+                    },
+                    sink.clone(),
+                )
+                .unwrap();
+            Self { dir, engine, sink }
+        }
+
+        fn push(&mut self, frames: u64) {
+            for i in 0..frames {
+                self.engine
+                    .push(&Frame16k {
+                        stream: Stream::Me,
+                        t_mono_ns: 1 + i * 20_000_000,
+                        pcm: vec![0.1; 320],
+                    })
+                    .unwrap();
+            }
+        }
+
+        fn wait(&self, what: &str, done: impl Fn(&Self) -> bool) {
+            let t0 = Instant::now();
+            while !done(self) {
+                assert!(t0.elapsed() < Duration::from_secs(20), "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn len(&self, file: &str) -> u64 {
+            std::fs::metadata(self.dir.join(file))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        }
+
+        fn errors(&self) -> Vec<SttError> {
+            self.sink.errors.lock().unwrap().clone()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = self.engine.stop();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[cfg(unix)]
+    const AUDIO_FRAME_BYTES: u64 = 5 + 8 + 640;
+
+    #[cfg(unix)]
+    #[test]
+    fn audio_given_to_a_crashed_worker_reaches_the_restarted_one() {
+        let mut f = Fake::new(
+            "replay",
+            "echo '{\"ev\":\"ready\"}'\n\
+             if [ ! -f ran ]; then touch ran; head -c 32650 >/dev/null; exit 3; fi\n\
+             exec cat > got",
+            |e| e,
+        );
+        f.push(50);
+        f.wait("the whole audio", |f| f.len("got") >= 50 * AUDIO_FRAME_BYTES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audio_that_crashes_the_worker_twice_is_given_up() {
+        let mut f = Fake::new(
+            "poison",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\nhead -c 653 > got\n\
+             if [ -s got ]; then exit 3; fi",
+            |e| e,
+        );
+        f.push(1);
+        f.wait("the third worker", |f| f.len("runs") >= 6);
+        f.engine.stop().unwrap();
+        assert_eq!(f.len("runs"), 6);
+        assert!(f.errors().iter().all(|e| e.recoverable), "{:?}", f.errors());
+        assert!(f.engine.stats().unwrap().dropped_frames > 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_line_open_at_a_crash_is_continued_not_repeated() {
+        let mut f = Fake::new(
+            "resume",
+            "echo '{\"ev\":\"ready\"}'\nhead -c 653 >/dev/null\n\
+             if [ ! -f ran ]; then touch ran\n\
+             echo '{\"ev\":\"stt\",\"kind\":\"partial\",\"utt\":1,\"rev\":3,\"text\":\"при\",\"t_start_ns\":1,\"t_audio_end_ns\":2}'\n\
+             exit 3; fi\n\
+             echo '{\"ev\":\"stt\",\"kind\":\"final\",\"utt\":1,\"rev\":0,\"text\":\"привет\",\"t_start_ns\":1,\"t_audio_end_ns\":3}'\n\
+             exec cat >/dev/null",
+            |e| e,
+        );
+        f.push(1);
+        f.wait("the final", |f| f.sink.events.lock().unwrap().len() == 2);
+        let evs = f.sink.events.lock().unwrap().clone();
+        assert_eq!(evs[1].utt, evs[0].utt);
+        assert!(evs[1].rev > evs[0].rev);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crashes_spread_over_a_long_call_do_not_end_transcription() {
+        let f = Fake::new(
+            "spread",
+            "echo x >> runs\nif [ $(wc -c < runs) -le 12 ]; then exit 3; fi\n\
+             echo '{\"ev\":\"ready\"}'\nexec cat >/dev/null",
+            |e| e.with_restart_window(Duration::ZERO),
+        );
+        f.wait("the seventh worker", |f| {
+            f.engine.is_ready() || f.errors().iter().any(|e| !e.recoverable)
+        });
+        assert!(f.engine.is_ready(), "{:?}", f.errors());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_always_crashes_ends_with_a_final_error() {
+        let mut f = Fake::new("always", "echo x >> runs\nexit 3", |e| e);
+        f.wait("the final error", |f| f.errors().iter().any(|e| !e.recoverable));
+        f.engine.stop().unwrap();
+        assert_eq!((f.errors().len(), f.len("runs")), (4, 8));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_cut_off_at_stop_says_the_end_is_missing() {
+        let mut f = Fake::new(
+            "cut",
+            "echo '{\"ev\":\"ready\"}'\ncat >/dev/null\nexec sleep 30",
+            |e| e,
+        );
+        f.push(5);
+        f.engine.stop().unwrap();
+        let errs = f.errors();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(
+            (errs[0].code, errs[0].recoverable),
+            (Some(ErrorCode::SttBacklog), false)
+        );
     }
 }
