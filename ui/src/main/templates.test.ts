@@ -47,3 +47,13 @@ describe('templates page logic', () => {
     for (const k of Object.keys(ru).filter((x) => x.startsWith('m.tpl.'))) expect(en[k as keyof typeof en], k).toBeTruthy();
   });
 });
+
+describe('reset when a style of the user has a built-in name', () => {
+  const style = (id: string, ru: string, en: string, instruction = 'x') => ({ id, names: { ru, en }, instruction, needs_my_answer: false, vision: false, reasoning: null });
+  it('restores the text and keeps the name the built-in was given instead', () => {
+    const builtins = [style('livecode', 'Лайвкодинг', 'Live coding', 'original')];
+    const own = style('mine', 'Мой', 'live coding');
+    const renamed = style('livecode', 'Лайвкодинг 2', 'Live coding 2', 'edited');
+    expect(restoreBuiltins([renamed, own], builtins)).toEqual([{ ...builtins[0], names: renamed.names }, own]);
+  });
+});

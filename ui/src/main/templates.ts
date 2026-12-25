@@ -73,7 +73,13 @@ export function move(all: Template[], id: string, dir: -1 | 1): Template[] {
 }
 
 export function restoreBuiltins(all: Template[], builtins: Template[]): Template[] {
-  const out = all.map((t) => builtins.find((b) => b.id === t.id) ?? t);
+  const own = all.filter((t) => !isBuiltin(t.id, builtins));
+  const taken = (b: Template) => own.some((t) => t.names.ru.trim().toLowerCase() === b.names.ru.toLowerCase() || t.names.en.trim().toLowerCase() === b.names.en.toLowerCase());
+  const out = all.map((t) => {
+    const b = builtins.find((x) => x.id === t.id);
+    if (!b) return t;
+    return taken(b) ? { ...b, names: t.names } : b;
+  });
   for (const b of builtins) if (!out.some((t) => t.id === b.id)) out.push(b);
   return out;
 }
