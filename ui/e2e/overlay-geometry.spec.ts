@@ -14,13 +14,16 @@ const layout = (page: Page, l: object) =>
     s.layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0, revision: 0, ...l };
   }, l);
 
-const current = (page: Page) => page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).layout);
-
 test('a layout older than the one on screen is ignored', async ({ page }) => {
   await open(page, 'scenario=assist');
-  await layout(page, { height: 300, revision: 100 });
-  await layout(page, { height: 600, revision: 99 });
-  expect((await current(page))?.revision).toBe(100);
+  const shown = await page.evaluate(() => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    const next = { bottom: false, limit: 664, own: null, height: 300, above: 0, inset: 0, revision: 100 };
+    s.layout = next;
+    s.layout = { ...next, height: 600, revision: 99 };
+    return s.layout?.revision;
+  });
+  expect(shown).toBe(100);
 });
 
 for (const [side, l] of [
