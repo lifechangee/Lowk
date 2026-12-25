@@ -191,7 +191,8 @@ impl Settings {
     pub fn migrate_deepseek_models(&mut self) -> bool {
         let llm = &mut self.llm;
         let foreign = |m: &str| m.contains('/');
-        let unusable = |m: &str| foreign(m) || RETIRED_DEEPSEEK_MODELS.contains(&m);
+        let unusable =
+            |m: &str| !m.starts_with("deepseek-") || m.contains(':') || RETIRED_DEEPSEEK_MODELS.contains(&m);
         if llm.provider != LlmProvider::Deepseek || !(unusable(&llm.model) || unusable(&llm.summary_model)) {
             return false;
         }
@@ -919,6 +920,32 @@ mod tests {
             names(to(&start, "openrouter")),
             both(DEFAULT_LLM_MODEL, DEFAULT_LLM_MODEL_PINNED)
         );
+    }
+
+    #[test]
+    fn a_direct_deepseek_setup_keeps_only_names_deepseek_answers_to() {
+        let after = |name: &str| {
+            let mut s = Settings::defaults_for(Os::Macos);
+            s.llm.provider = LlmProvider::Deepseek;
+            s.llm.model = name.into();
+            s.llm.summary_model = name.into();
+            s.migrate_deepseek_models();
+            s.llm.model
+        };
+        for foreign in [
+            "llama3:8b",
+            "deepseek-r1:8b",
+            "qwen3",
+            "gpt-oss",
+            "vendor/model",
+            "deepseek-chat",
+            "",
+        ] {
+            assert_eq!(after(foreign), DEFAULT_DEEPSEEK_MODEL, "{foreign}");
+        }
+        for own in ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"] {
+            assert_eq!(after(own), own);
+        }
     }
 
     #[test]
