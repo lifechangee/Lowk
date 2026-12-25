@@ -5,10 +5,10 @@ use crate::{SttConfig, SttEngine};
 use lowk_types::*;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
@@ -27,7 +27,7 @@ const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
 const PONG_WAITS_BEFORE_GIVING_UP: u32 = 6;
 const RATE: f64 = 1.25;
-const SHORTEST_WRITE: Duration = Duration::from_millis(100);
+const STOP_MARGIN: Duration = Duration::from_millis(500);
 const MESSAGE_SAMPLES: usize = 3_200;
 const PACE_SLACK: Duration = Duration::from_millis(100);
 
@@ -48,6 +48,7 @@ struct Link {
     ping: Duration,
     pong_wait: Duration,
     rate: f64,
+    caller: Arc<Caller>,
 }
 
 impl Link {
@@ -71,6 +72,7 @@ impl Link {
             ping: PING,
             pong_wait: PONG_WAIT,
             rate: RATE,
+            caller: Arc::default(),
         }
     }
 }
@@ -81,6 +83,29 @@ enum Out {
     Stop,
 }
 
+#[derive(Default)]
+struct Caller {
+    stopped_at: OnceLock<Instant>,
+    socket: Mutex<Option<TcpStream>>,
+}
+
+impl Caller {
+    fn stop(&self, tx: Option<SyncSender<Out>>, th: Option<JoinHandle<()>>, budget: Duration) {
+        let asked = *self.stopped_at.get_or_init(Instant::now);
+        if let Some(tx) = tx {
+            let _ = tx.try_send(Out::Stop);
+        }
+        let Some(th) = th else { return };
+        while !th.is_finished() && asked.elapsed() < budget + STOP_MARGIN {
+            std::thread::sleep(POLL);
+        }
+        if let Some(s) = self.socket.lock().unwrap().as_ref() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+        let _ = th.join();
+    }
+}
+
 pub struct CloudEngine {
     desc: EngineDescriptor,
     vendor: Vendor,
@@ -88,6 +113,7 @@ pub struct CloudEngine {
     stats: Arc<StreamStats>,
     tx: Option<SyncSender<Out>>,
     th: Option<JoinHandle<()>>,
+    caller: Arc<Caller>,
 }
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -103,12 +129,6 @@ fn socket(ws: &Ws) -> Option<&TcpStream> {
 fn set_timeout(ws: &Ws, d: Option<Duration>) {
     if let Some(s) = socket(ws) {
         let _ = s.set_read_timeout(d);
-    }
-}
-
-fn limit_writes(ws: &Ws, d: Duration) {
-    if let Some(s) = socket(ws) {
-        let _ = s.set_write_timeout(Some(d.max(SHORTEST_WRITE)));
     }
 }
 
@@ -197,6 +217,7 @@ impl CloudEngine {
             stats: Arc::new(StreamStats::default()),
             tx: None,
             th: None,
+            caller: Arc::default(),
         }
     }
 }
@@ -502,6 +523,7 @@ struct Feed {
     stop: bool,
     stop_budget: Duration,
     deadline: Option<Instant>,
+    caller: Arc<Caller>,
 }
 
 impl Feed {
@@ -522,7 +544,8 @@ impl Feed {
             }
         }
         if self.stop && self.deadline.is_none() {
-            self.deadline = Some(Instant::now() + self.stop_budget);
+            let asked = self.caller.stopped_at.get().copied();
+            self.deadline = Some(asked.unwrap_or_else(Instant::now) + self.stop_budget);
         }
     }
 
@@ -582,7 +605,6 @@ fn serve(
         feed.take(wait, link.gap_samples, stats);
         if let Some(end) = feed.deadline {
             let left = end.saturating_duration_since(Instant::now());
-            limit_writes(&conn.ws, left.min(link.write));
             if left <= link.stop_budget / 3 {
                 feed.queue.drop_unsent(stats);
             }
@@ -688,6 +710,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         stop: false,
         stop_budget: link.stop_budget,
         deadline: None,
+        caller: link.caller.clone(),
     };
     let mut attempts = 0u32;
     let mut utt_base = 0u64;
@@ -699,7 +722,9 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         };
         let failure = match opened {
             Ok(mut conn) => {
+                *link.caller.socket.lock().unwrap() = socket(&conn.ws).and_then(|s| s.try_clone().ok());
                 let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
+                *link.caller.socket.lock().unwrap() = None;
                 let Ended::Lost(failure) = ended else { return };
                 if conn.answered || conn.opened.elapsed() >= link.healthy {
                     attempts = 0;
@@ -761,7 +786,11 @@ impl SttEngine for CloudEngine {
         let (tx, rx) = sync_channel(1000);
         self.tx = Some(tx);
         let (v, s, langs, st) = (self.vendor, self.stream, cfg.langs.clone(), self.stats.clone());
-        let link = Link::new(v, s, langs, key);
+        self.caller = Arc::new(Caller::default());
+        let link = Link {
+            caller: self.caller.clone(),
+            ..Link::new(v, s, langs, key)
+        };
         self.th = Some(
             std::thread::Builder::new()
                 .name(format!("lowk-stt-{}-{s:?}", v.id()))
@@ -789,12 +818,7 @@ impl SttEngine for CloudEngine {
     }
 
     fn stop(&mut self) -> Result<()> {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.try_send(Out::Stop);
-        }
-        if let Some(h) = self.th.take() {
-            let _ = h.join();
-        }
+        self.caller.stop(self.tx.take(), self.th.take(), STOP_BUDGET);
         Ok(())
     }
 

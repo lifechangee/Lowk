@@ -796,16 +796,23 @@ fn a_write_that_blocks_after_stop_ends_with_the_stop_budget() {
             drop(ws);
         }
     });
-    let mut rig = start(Link {
+    let link = Link {
         gap_samples: usize::MAX,
-        stop_budget: ms(1500),
         write: ms(30_000),
         ..link(Vendor::Soniox, url)
-    });
+    };
+    let (caller, budget) = (link.caller.clone(), link.stop_budget);
+    let (tx, rx) = sync_channel(1000);
+    let th = std::thread::spawn(move || run(link, Arc::new(Rec::default()), rx, Arc::default()));
     for i in 0..40 {
-        rig.audio(i * 25_000, 400_000);
+        let at = 1_000_000_000 + i * 25_000_000_000;
+        tx.send(Out::Audio(at, vec![0.5; 400_000])).unwrap();
     }
-    assert!(rig.stop(ms(6000)), "a blocked write outlives the stop");
+    std::thread::sleep(ms(1000));
+    let asked = Instant::now();
+    caller.stop(Some(tx), Some(th), budget);
+    let took = asked.elapsed();
+    assert!(took < budget + ms(2000), "stop took {took:?} of {budget:?}");
 }
 
 #[test]
