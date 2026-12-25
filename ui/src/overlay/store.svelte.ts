@@ -73,7 +73,7 @@ export class OverlayStore {
 
   lines = $state<SubLine[]>([]);
   sub = $derived<SubLine | null>(this.lines.length ? this.lines[this.lines.length - 1]! : null);
-  sttError = $state<{ recoverable: boolean } | null>(null);
+  sttError = $state<{ recoverable: boolean; code?: string | null } | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
   stopAfterLostMin = $state(60);

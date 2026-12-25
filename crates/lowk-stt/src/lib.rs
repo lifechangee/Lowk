@@ -95,15 +95,26 @@ impl EngineRegistry {
             .create(stream)
     }
 
+    fn on_device(f: &dyn SttEngineFactory) -> bool {
+        let d = f.descriptor();
+        d.kind == EngineKind::Local && d.id != "fake"
+    }
+    pub fn usable_local(&self, preferred: &str) -> Option<String> {
+        let usable =
+            |f: &&dyn SttEngineFactory| Self::on_device(*f) && f.installed() && f.runtime_available();
+        self.factory(preferred)
+            .filter(usable)
+            .or_else(|| self.factories.iter().map(|f| &**f).find(usable))
+            .map(|f| f.descriptor().id)
+    }
     pub fn recommended(&self, rep: &HwReport, cloud_vendor: &str) -> Option<String> {
         let rec = lowk_platform::hw::recommend(rep);
         if rec.local() {
-            if let Some(f) = self.factories.iter().find(|f| {
-                let d = f.descriptor();
-                d.kind == EngineKind::Local
-                    && d.id != "fake"
-                    && !matches!(f.fitness(&rep.info), Fitness::Unsupported(_))
-            }) {
+            if let Some(f) = self
+                .factories
+                .iter()
+                .find(|f| Self::on_device(&***f) && !matches!(f.fitness(&rep.info), Fitness::Unsupported(_)))
+            {
                 return Some(f.descriptor().id);
             }
         }

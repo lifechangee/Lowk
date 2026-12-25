@@ -43,7 +43,8 @@ export function problems(store: OverlayStore): Problem[] {
     out.push({ id: 'audio-lost', text: answer ? gone : `${gone}. ${next}` });
   }
   if (answer) out.push(answer);
-  if (store.sttError && !store.sttError.recoverable) out.push({ id: 'stt-failed', text: ot('overlay.sttFailed', lang), settings: 'providers' });
+  if (store.sttError?.code === 'local_only_cut') out.push({ id: 'stt-failed', text: et('error.local_only_cut', lang) });
+  else if (store.sttError && !store.sttError.recoverable) out.push({ id: 'stt-failed', text: ot('overlay.sttFailed', lang), settings: 'providers' });
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });
   if (store.sttDropped) out.push({ id: 'stt-dropped', text: ot('overlay.sttDropped', lang) });
   if (store.notice) out.push({ id: 'app-notice', text: et(`error.${store.notice}` as Parameters<typeof et>[0], lang) });

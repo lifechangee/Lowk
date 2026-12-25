@@ -277,6 +277,13 @@ describe('bottom line', () => {
     s.aiIssue = 'credit';
     expect(problems(s).map((p) => p.text)).toEqual(['Звук звонка пропал', et('ai.down.credit', 'ru')]);
   });
+  it('says why the transcript stopped when the folder became local only', () => {
+    const s = new OverlayStore();
+    s.lang = 'ru';
+    s.sttError = { recoverable: false, code: 'local_only_cut' };
+    expect(problems(s)).toEqual([{ id: 'stt-failed', text: et('error.local_only_cut', 'ru') }]);
+  });
+
   it('a notice stands above the problems and leaves after eight seconds', () => {
     vi.useFakeTimers();
     try {

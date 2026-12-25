@@ -71,6 +71,7 @@ struct Core {
     saved_shots: HashMap<u64, String>,
     capture: Option<Box<dyn CaptureHandle>>,
     engines: Option<Engines>,
+    cloud_cut: Option<Arc<AtomicBool>>,
     rings: Option<Rings>,
     corrector: Option<Arc<dyn Corrector>>,
     corr_lang: Option<String>,
@@ -138,6 +139,7 @@ impl Core {
             saved_shots: HashMap::new(),
             capture: None,
             engines: None,
+            cloud_cut: None,
             rings: None,
             corrector: None,
             corr_lang: None,
@@ -599,6 +601,7 @@ impl Session {
                     if inner.cancel.load(Ordering::SeqCst) {
                         return;
                     }
+                    inner.cut_cloud_if_local_only();
                     let mut c = inner.core();
                     if matches!(c.state.phase, SessionPhase::Recording | SessionPhase::Paused) {
                         if let (Some(clock), Some(recorder)) = (c.clock, c.recorder.as_mut()) {
@@ -635,7 +638,9 @@ impl Session {
         Ok(call_id)
     }
 
-    pub fn folder_privacy_changed(&self) {}
+    pub fn folder_privacy_changed(&self) {
+        self.inner.cut_cloud_if_local_only();
+    }
 
     pub fn set_mic_enabled(&self, on: bool) -> Result<()> {
         self.set_mic_mode(if on { MicMode::On } else { MicMode::Off })
@@ -1198,6 +1203,32 @@ impl Inner {
         res.map(|_| ())
     }
 
+    fn cut_cloud_if_local_only(&self) {
+        let (folder, engines, cut) = {
+            let c = self.core();
+            let (Some(engines), Some(cut)) = (c.engines.clone(), c.cloud_cut.clone()) else {
+                return;
+            };
+            (c.folder.clone(), engines, cut)
+        };
+        if self.deps.store.folder_allows_cloud(&folder) || cut.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for e in engines.values() {
+            if let Err(err) = e.lock().unwrap().stop() {
+                tracing::warn!(?err, "could not stop the cloud speech stream");
+            }
+        }
+        let error = SttError {
+            stream: Stream::System,
+            message: "the folder became local only".into(),
+            recoverable: false,
+            code: Some(ErrorCode::LocalOnlyCut),
+        };
+        self.core().stt_errors.push(error.clone());
+        self.bus.emit(AppEvent::SttError(error));
+    }
+
     fn set_audio_lost(&self, lost: bool) {
         let mut out = Out::default();
         {
@@ -1304,6 +1335,15 @@ impl Inner {
         } else {
             settings.stt.engine.clone()
         };
+        let folder = o.folder.clone().unwrap_or(FolderRef::Unsorted);
+        let engine_id = if o.demo || self.deps.store.folder_allows_cloud(&folder) {
+            engine_id
+        } else {
+            self.deps
+                .stt
+                .usable_local(&engine_id)
+                .ok_or_else(|| AppError::new(ErrorCode::LocalSpeechNeeded))?
+        };
         let engine_langs: Vec<String> = if o.demo {
             vec![]
         } else {
@@ -1322,7 +1362,7 @@ impl Inner {
         self.core().allowed_langs = langs.clone();
         let new_call = NewCall {
             title: o.title.clone().unwrap_or_else(|| default_title(wall, o.demo)),
-            folder: o.folder.clone().unwrap_or(FolderRef::Unsorted),
+            folder,
             started: rfc3339(wall),
             sources: CallSources {
                 me: mic.clone(),
@@ -1355,6 +1395,13 @@ impl Inner {
             None
         };
 
+        let cloud_cut = self
+            .deps
+            .stt
+            .factory(&engine_id)
+            .is_some_and(|f| f.descriptor().kind != EngineKind::Local)
+            .then(|| Arc::new(AtomicBool::new(false)));
+        self.core().cloud_cut = cloud_cut.clone();
         let mut engines = HashMap::new();
         for stream in [Stream::Me, Stream::System] {
             let mut eng = if stream == Stream::Me && !self.mic_on.load(Ordering::SeqCst) {
@@ -1430,6 +1477,9 @@ impl Inner {
             }
             if let Some(r) = rings.as_ref().and_then(|r| r.get(&f.stream)) {
                 r.lock().unwrap().push(&f);
+            }
+            if cloud_cut.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+                return;
             }
             if let Some(e) = engines.get(&f.stream) {
                 if let Err(err) = e.lock().unwrap().push(&f) {

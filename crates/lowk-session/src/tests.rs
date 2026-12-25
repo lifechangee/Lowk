@@ -2960,7 +2960,7 @@ struct SpyEngine {
     id: &'static str,
     stream: Stream,
     heard: Heard,
-    open: bool,
+    stopped: Heard,
 }
 
 impl lowk_stt::SttEngine for SpyEngine {
@@ -2968,20 +2968,17 @@ impl lowk_stt::SttEngine for SpyEngine {
         &self.desc
     }
     fn start(&mut self, _cfg: &lowk_stt::SttConfig, _sink: Arc<dyn SttSink>) -> Result<()> {
-        self.open = true;
         Ok(())
     }
     fn push(&mut self, _frame: &Frame16k) -> Result<()> {
-        if self.open {
-            self.heard.lock().unwrap().push((self.id, self.stream));
-        }
+        self.heard.lock().unwrap().push((self.id, self.stream));
         Ok(())
     }
     fn flush(&mut self) -> Result<()> {
         Ok(())
     }
     fn stop(&mut self) -> Result<()> {
-        self.open = false;
+        self.stopped.lock().unwrap().push((self.id, self.stream));
         Ok(())
     }
     fn backlog_ms(&self) -> u32 {
@@ -2995,6 +2992,7 @@ struct SpyFactory {
     kind: EngineKind,
     installed: bool,
     heard: Heard,
+    stopped: Heard,
     made: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -3020,7 +3018,7 @@ impl lowk_stt::SttEngineFactory for SpyFactory {
             id: self.id,
             stream,
             heard: self.heard.clone(),
-            open: false,
+            stopped: self.stopped.clone(),
         }))
     }
     fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
@@ -3035,18 +3033,21 @@ struct LocalOnly {
     r: Rig,
     folder: FolderRef,
     heard: Heard,
+    stopped: Heard,
     made: Arc<Mutex<Vec<&'static str>>>,
     settings: Arc<MemSettingsStore>,
 }
 
 fn local_only_rig(local_installed: bool) -> LocalOnly {
     let heard = Heard::default();
+    let stopped = Heard::default();
     let made = Arc::new(Mutex::new(Vec::new()));
     let mut s = Settings::default();
     s.stt.engine = "vendor".into();
     s.audio.keep_audio = true;
     let settings = Arc::new(MemSettingsStore::new(s));
     let (h, m, st) = (heard.clone(), made.clone(), settings.clone());
+    let x = stopped.clone();
     let r = rig(move |d| {
         let mut reg = lowk_stt::EngineRegistry::default();
         for (id, kind, installed) in [
@@ -3058,6 +3059,7 @@ fn local_only_rig(local_installed: bool) -> LocalOnly {
                 kind,
                 installed,
                 heard: h.clone(),
+                stopped: x.clone(),
                 made: m.clone(),
             }));
         }
@@ -3068,6 +3070,7 @@ fn local_only_rig(local_installed: bool) -> LocalOnly {
         r,
         folder: FolderRef::User(Ulid::new()),
         heard,
+        stopped,
         made,
         settings,
     }
@@ -3149,6 +3152,9 @@ fn switching_the_folder_to_local_only_cuts_the_cloud_stream_at_once() {
     t.r.session.set_mic_enabled(true).unwrap();
     assert!(t.speak().is_empty());
     assert_eq!(cut_errors(&rx), 1);
+    let mut stopped = t.stopped.lock().unwrap().clone();
+    stopped.sort_by_key(|s| s.1 as u8);
+    assert_eq!(stopped, [("vendor", Stream::Me), ("vendor", Stream::System)]);
     assert_eq!(t.r.session.state().phase, SessionPhase::Recording);
     assert_eq!(t.r.store.kept_frames.lock().unwrap().len(), 6);
 }

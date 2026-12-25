@@ -55,7 +55,13 @@ fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
         return Ok(o);
     }
     o.demo = false;
-    if !st.engine_ready() {
+    let local_only = o.folder.as_ref().is_some_and(|f| {
+        let vault = st.vault.read();
+        vault
+            .as_ref()
+            .is_some_and(|v| !crate::m2::folder_allows_cloud(v, f))
+    });
+    if !local_only && !st.engine_ready() {
         announce_engine_needed(st);
         return Err(AppError::new(ErrorCode::EngineNotReady));
     }

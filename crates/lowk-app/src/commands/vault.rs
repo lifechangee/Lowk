@@ -103,6 +103,7 @@ pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Re
             instructions: patch.instructions,
         },
     )?;
+    st.session.folder_privacy_changed();
     changed(&st, StoreChangeKind::Updated, id, true);
     Ok(meta)
 }

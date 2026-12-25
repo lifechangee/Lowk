@@ -128,7 +128,120 @@ impl CallStore for VaultCallStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lowk_session::{Session, SessionDeps};
+    use lowk_stt::{EngineRegistry, SttConfig, SttEngine, SttEngineFactory};
+    use lowk_types::fakes::{InlineMainThread, MemSettingsStore, NoopRetriever};
     use parking_lot::Mutex;
+
+    struct Silent;
+    impl EventSink for Silent {
+        fn emit(&self, _: AppEvent) {}
+    }
+
+    struct CloudSpy(Arc<Mutex<u32>>);
+    impl SttEngineFactory for CloudSpy {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "vendor".into(),
+                name: "vendor".into(),
+                kind: EngineKind::Cloud,
+                languages: vec![],
+                streaming: StreamingMode::Native,
+                size_mb: 0,
+                license: String::new(),
+            }
+        }
+        fn fitness(&self, _: &HwInfo) -> Fitness {
+            Fitness::Possible
+        }
+        fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
+            *self.0.lock() += 1;
+            Ok(Box::new(Deaf(self.descriptor())))
+        }
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+            vec![]
+        }
+    }
+
+    struct Deaf(EngineDescriptor);
+    impl SttEngine for Deaf {
+        fn descriptor(&self) -> &EngineDescriptor {
+            &self.0
+        }
+        fn start(&mut self, _: &SttConfig, _: Arc<dyn SttSink>) -> Result<()> {
+            Ok(())
+        }
+        fn push(&mut self, _: &Frame16k) -> Result<()> {
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn backlog_ms(&self) -> u32 {
+            0
+        }
+    }
+
+    #[test]
+    fn the_folder_card_in_the_vault_keeps_live_sound_out_of_the_cloud() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&d.path().join("vault")).unwrap();
+        let folder = |title: &str, allow_cloud| {
+            vault
+                .create_folder(NewFolder {
+                    title: title.into(),
+                    allow_cloud,
+                    instructions: String::new(),
+                })
+                .unwrap()
+        };
+        let open = folder("Open", true);
+        let private = folder("Private", false);
+        let broken = folder("Broken", true);
+        std::fs::write(
+            d.path().join("vault").join(&broken.path).join("_folder.md"),
+            "\u{0}not a card",
+        )
+        .unwrap();
+        let cloud = Arc::new(Mutex::new(0));
+        let mut registry = EngineRegistry::default();
+        registry.register(Box::new(CloudSpy(cloud.clone())));
+        let mut settings = Settings::default();
+        settings.stt.engine = "vendor".into();
+        let mut deps = SessionDeps::new(
+            Arc::new(InlineMainThread),
+            Arc::new(NoopRetriever),
+            Arc::new(MemSettingsStore::new(settings)),
+        );
+        deps.stt = Arc::new(registry);
+        deps.audio = Arc::new(std::sync::Mutex::new(lowk_audio::FakeAudioBackend::new().0));
+        deps.store = Arc::new(VaultCallStore {
+            vault: Arc::new(RwLock::new(Some(vault.clone()))),
+            emitter: Arc::new(Silent),
+        });
+        let session = Session::new(deps);
+        let start = |folder: &FolderRef| {
+            session.start(StartOpts {
+                scenario: None,
+                title: None,
+                folder: Some(folder.clone()),
+                system: None,
+                mic: None,
+                demo: false,
+                languages: None,
+            })
+        };
+        for f in [&private, &broken] {
+            assert_eq!(start(&f.id).unwrap_err().code, ErrorCode::LocalSpeechNeeded);
+        }
+        assert_eq!(*cloud.lock(), 0);
+        start(&open.id).unwrap();
+        assert_eq!(*cloud.lock(), 2);
+        session.stop().unwrap();
+    }
 
     #[test]
     fn audio_that_cannot_be_saved_raises_one_notice() {
