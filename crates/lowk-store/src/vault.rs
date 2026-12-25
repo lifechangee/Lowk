@@ -1143,10 +1143,7 @@ impl VaultInner {
         if found {
             return Ok(());
         }
-        Err(err(
-            ErrorCode::NotFound,
-            "the deleted files are not where the trash record says, so the item stays in the trash",
-        ))
+        Err(AppError::new(ErrorCode::TrashFilesMissing).with_param("path", tdir.display()))
     }
 
     pub(crate) fn restore_dir(&self, item: &TrashItem) -> Result<PathBuf> {

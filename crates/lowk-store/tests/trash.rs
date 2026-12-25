@@ -130,7 +130,9 @@ fn a_document_delete_that_stops_halfway_restores_with_its_original() {
 }
 
 fn refused(v: &Vault, id: Ulid, hidden: &std::path::Path) {
-    assert!(v.restore(&id).is_err(), "{}", hidden.display());
+    let e = v.restore(&id).expect_err("restored from nowhere");
+    let looked_in = v.root().join(format!(".lowk/trash/{id}"));
+    assert_eq!(e.params.get("path").map(PathBuf::from), Some(looked_in));
     assert_eq!(v.trash_items().unwrap().len(), 1, "{}", hidden.display());
     assert!(hidden.exists());
 }
