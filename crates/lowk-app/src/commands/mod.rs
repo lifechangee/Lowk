@@ -62,6 +62,7 @@ macro_rules! all_commands {
             crate::commands::vault::export_vault,
             crate::commands::vault::import_vault,
             crate::commands::stealth::stealth_status,
+            crate::commands::stealth::stealth_main_refused,
             crate::commands::stealth::stealth_selftest,
             crate::commands::stealth::overlay_set_mode,
             crate::commands::stealth::overlay_escape,

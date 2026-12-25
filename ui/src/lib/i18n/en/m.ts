@@ -493,6 +493,7 @@ export const m = {
   'm.stealth.safe': 'overlay hidden, this window is visible',
   'm.stealth.safeAll': 'Lowk is hidden from screen share',
   'm.stealth.risk': 'may be visible',
+  'm.stealth.mainRefused': 'others can see this window',
   'm.stealth.gone': 'Overlay removed: the system refuses to hide it from screen sharing',
   'm.stealth.title': 'Screen-share hiding',
   'm.stealth.stVerified': 'The system confirms the overlay window is excluded from screen capture.',

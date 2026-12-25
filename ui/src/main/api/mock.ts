@@ -20,6 +20,7 @@ const BUILTINS: Template[] = [
 
 export class MockBackend implements Backend {
   readonly isMock: boolean = true;
+  readonly mainRefused: boolean = qp('mainRefused') === '1';
   #os: Os = ((): Os => { const o = qp('os'); return o === 'windows' || o === 'macos' || o === 'linux' ? o : detectOs(); })();
   #now = Date.now();
   #folders: FolderMeta[] = makeFolders();
@@ -327,6 +328,7 @@ export class MockBackend implements Backend {
   })();
   #stealthSubs = new Set<(s: StealthStatus) => void>();
   async stealthStatus(): Promise<StealthStatus> { return structuredClone(this.#stealth); }
+  async stealthMainRefused(): Promise<boolean> { return this.mainRefused; }
   async stealthSelftest(): Promise<SelfTestReport> {
     await delay(150);
     if (qp('stealth') === 'flip') { this.#stealth = { state: 'verified' }; for (const f of this.#stealthSubs) f(this.#stealth); }

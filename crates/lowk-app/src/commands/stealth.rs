@@ -25,6 +25,12 @@ pub fn stealth_capture_applied(st: State<'_, Shared>) -> bool {
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn stealth_main_refused(st: State<'_, Shared>) -> bool {
+    st.main_refused.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
     crate::visibility::show_to_others(&st, on, "overlay button")
 }

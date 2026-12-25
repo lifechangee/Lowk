@@ -16,6 +16,7 @@
   const mac = api.platform() === 'macos';
 
   $effect(() => stealth.start());
+  $effect(() => { void hideMain; void stealth.refresh(); });
   function outside(e: PointerEvent) {
     if (open && el && !el.contains(e.target as Node)) open = false;
   }
@@ -25,7 +26,7 @@
 
 <div class="wrap" bind:this={el}>
   <button class="badge" class:safe class:risk={!safe} data-testid="stealth-badge" data-level={stealth.level} aria-haspopup="dialog" aria-expanded={open} onclick={() => (open = !open)}>
-    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm(hideMain ? 'm.stealth.safeAll' : 'm.stealth.safe') : tm(gone ? 'm.stealth.gone' : 'm.stealth.risk')}</span>
+    <Icon name={safe ? 'shield' : 'alert'} size={14} /><span class="lbl">{safe ? tm(hideMain ? 'm.stealth.safeAll' : 'm.stealth.safe') : tm(gone ? 'm.stealth.gone' : stealth.mainRefused ? 'm.stealth.mainRefused' : 'm.stealth.risk')}</span>
   </button>
   {#if open}
     <div class="pop" role="dialog" aria-label={tm('m.stealth.title')} data-testid="stealth-popover">
@@ -41,8 +42,12 @@
         <p class="st risk" role="alert">{tm('m.stealth.failed')}</p>
       {/if}
       <p class="sub">{tm('m.stealth.checked')}</p>
-      <p class="sub">{tm(hideMain ? 'm.stealth.mainHidden' : 'm.stealth.main')}</p>
-      {#if !safe}
+      {#if stealth.mainRefused}
+        <p class="todo" role="alert">{tm('error.main_visible_to_others')}</p>
+      {:else}
+        <p class="sub">{tm(hideMain ? 'm.stealth.mainHidden' : 'm.stealth.main')}</p>
+      {/if}
+      {#if !safe && !stealth.mainRefused}
         <p class="todo"><b>{tm('m.stealth.todoTitle')}</b> {tm('m.stealth.todo')}</p>
       {/if}
       <div class="acts">

@@ -215,6 +215,11 @@ pub fn phase(st: &AppState, phase: SessionPhase) {
     }
     st.want.lock().phase(phase);
     settle(st);
+    if was == SessionPhase::Idle && phase != SessionPhase::Idle {
+        crate::commands::stealth::on_main(st, |st| {
+            crate::windows::enforce_main(st);
+        });
+    }
 }
 
 pub fn setting(st: &AppState, visibility: OverlayVisibility) {
@@ -696,6 +701,12 @@ mod tests {
             ),
             ("windows.rs", "crate::visibility::close(&st)"),
             ("commands/stealth.rs", "crate::visibility::settle(self)"),
+            (
+                "windows.rs",
+                "ifapp.try_state::<Shared>().is_none_or(|st|enforce_main(&st))",
+            ),
+            ("boot.rs", "windows::enforce_main(st)"),
+            ("visibility.rs", "crate::windows::enforce_main(st)"),
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }

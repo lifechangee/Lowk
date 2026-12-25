@@ -424,6 +424,9 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             if let Err(e) = stealth.set_hide_main(new.stealth.hide_main) {
                 tracing::warn!(%e, "hide_main not applied");
             }
+            crate::commands::stealth::on_main(st, |st| {
+                windows::enforce_main(st);
+            });
         }
         let cur = || {
             st.settings.get().stealth.overlay_capture_visible && visibility::live(st.session.state().phase)

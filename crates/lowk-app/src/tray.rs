@@ -39,13 +39,23 @@ fn render(app: &AppHandle, indicator: Indicator) {
     };
     let ru = area::lang(&st) == "ru";
     let gone = OVERLAY_GONE.load(Ordering::SeqCst);
-    let text = match (gone, ru) {
-        (true, true) => "Оверлей убран: система не даёт скрыть его от показа экрана",
-        (true, false) => "Overlay removed: the system refuses to hide it from screen sharing",
-        (false, _) => tooltip(indicator, ru),
-    };
-    let _ = tray.set_tooltip(Some(text));
-    let _ = tray.set_visible(gone || indicator != Indicator::Hidden);
+    let main_refused = st.main_refused.load(Ordering::SeqCst);
+    let _ = tray.set_tooltip(Some(text(gone, main_refused, indicator, ru)));
+    let _ = tray.set_visible(gone || main_refused || indicator != Indicator::Hidden);
+}
+
+fn text(overlay_gone: bool, main_refused: bool, indicator: Indicator, ru: bool) -> &'static str {
+    match (overlay_gone, main_refused, ru) {
+        (true, _, true) => "Оверлей убран: система не даёт скрыть его от показа экрана",
+        (true, _, false) => "Overlay removed: the system refuses to hide it from screen sharing",
+        (false, true, true) => "Главное окно Lowk: система не даёт скрыть его от показа экрана",
+        (false, true, false) => "Lowk main window: the system refuses to hide it from screen sharing",
+        (false, false, _) => tooltip(indicator, ru),
+    }
+}
+
+pub fn main_changed(app: &AppHandle) {
+    render(app, indicator::current());
 }
 
 pub fn stealth_changed(app: &AppHandle, status: &StealthStatus) {
@@ -130,6 +140,32 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
     let app = app.handle().clone();
     indicator::subscribe(Box::new(move |indicator| render(&app, indicator)));
     Ok(())
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_names_the_window_that_could_not_be_hidden() {
+        for ru in [false, true] {
+            let main = text(false, true, Indicator::Hidden, ru);
+            let overlay = text(true, false, Indicator::Hidden, ru);
+            assert!(
+                main.contains(if ru {
+                    "Главное окно"
+                } else {
+                    "main window"
+                }),
+                "{main}"
+            );
+            assert!(
+                overlay.contains(if ru { "Оверлей" } else { "Overlay" }),
+                "{overlay}"
+            );
+            assert_eq!(text(false, false, Indicator::Hidden, ru), "Lowk");
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

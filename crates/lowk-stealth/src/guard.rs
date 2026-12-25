@@ -255,8 +255,11 @@ impl StealthGuard {
         let mut worst = StealthStatus::Verified;
         for (label, w) in wins.iter() {
             let p = *w.policy.lock();
+            if !p.is_stealth() {
+                continue;
+            }
             if !p.capture_excluded {
-                if p.is_stealth() && worst == StealthStatus::Verified {
+                if worst == StealthStatus::Verified {
                     worst = StealthStatus::Degraded("overlay is visible to capture by the setting".into());
                 }
                 continue;
@@ -410,6 +413,14 @@ mod tests {
         let r = g.show("overlay");
         assert_eq!(r.unwrap_err().code, ErrorCode::StealthUnavailable);
         assert!(!o.0.lock().visible, "must never be visible");
+    }
+
+    #[test]
+    fn a_main_window_that_cannot_be_hidden_is_not_reported_as_a_lost_overlay() {
+        let (g, _o, m) = guard();
+        m.0.lock().refuse_flag = true;
+        assert!(g.set_policy("main", WindowPolicy::main(true)).is_err());
+        assert_eq!(g.status(), StealthStatus::Verified);
     }
 
     #[test]

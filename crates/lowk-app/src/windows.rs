@@ -1,7 +1,8 @@
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 use lowk_stealth::{RawWindow, AREA, MAIN, OVERLAY, PILL};
 use lowk_types::*;
 use raw_window_handle::HasWindowHandle;
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 pub const OVERLAY_SIZE: (f64, f64) = (600.0, 384.0);
@@ -104,11 +105,68 @@ pub fn open_main(app: &AppHandle) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainFate {
+    MayShow,
+    CloseForTheCall,
+    LeaveVisible,
+}
+
+pub fn main_fate(hide_wanted: bool, hidden: bool, in_call: bool) -> MainFate {
+    match (hide_wanted && !hidden, in_call) {
+        (false, _) => MainFate::MayShow,
+        (true, true) => MainFate::CloseForTheCall,
+        (true, false) => MainFate::LeaveVisible,
+    }
+}
+
+pub fn enforce_main(st: &AppState) -> bool {
+    let Some(w) = st.app.get_webview_window(MAIN) else {
+        return true;
+    };
+    let wanted = st.settings.get().stealth.hide_main;
+    let hidden = wanted && st.stealth().is_ok_and(|s| s.guard.apply(MAIN).is_ok());
+    if hidden && st.main_refused.swap(false, Ordering::SeqCst) {
+        crate::tray::main_changed(&st.app);
+    }
+    let in_call = crate::visibility::live(st.session.state().phase);
+    let fate = main_fate(wanted, hidden, in_call);
+    let code = match fate {
+        MainFate::MayShow => return true,
+        MainFate::CloseForTheCall => {
+            let _ = w.hide();
+            "main_closed_unshielded"
+        }
+        MainFate::LeaveVisible => {
+            if let Err(e) = st.settings.patch(SettingsPatch(
+                serde_json::json!({ "stealth": { "hide_main": false } }),
+            )) {
+                tracing::error!(%e, "the switch that hides the main window could not be turned off");
+            }
+            "main_visible_to_others"
+        }
+    };
+    tracing::error!(in_call, "the main window cannot be hidden from screen sharing");
+    st.main_refused.store(true, Ordering::SeqCst);
+    crate::tray::main_changed(&st.app);
+    st.emitter.broadcast(
+        lowk_types::events::APP_NOTICE,
+        serde_json::json!({ "code": code }),
+    );
+    fate == MainFate::LeaveVisible
+}
+
+fn show_main(app: &AppHandle, w: &WebviewWindow) {
+    if app.try_state::<Shared>().is_none_or(|st| enforce_main(&st)) {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 fn open_main_inner(app: &AppHandle) -> Result<()> {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+        show_main(app, &w);
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -130,8 +188,7 @@ fn open_main_inner(app: &AppHandle) -> Result<()> {
             stealth.guard.on_policy_change();
         }
     }
-    let _ = w.show();
-    let _ = w.set_focus();
+    show_main(app, &w);
     Ok(())
 }
 
@@ -211,6 +268,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         }
         _ => {}
     }
+    if label == MAIN && matches!(event, WindowEvent::Focused(true)) {
+        if let Some(st) = app.try_state::<Shared>() {
+            enforce_main(&st);
+        }
+    }
     if label == MAIN && matches!(event, WindowEvent::Focused(_) | WindowEvent::Destroyed) {
         if let Some(st) = app.try_state::<Shared>() {
             crate::visibility::sync_follow(&st);
@@ -243,7 +305,17 @@ fn forward_to_stealth(app: &AppHandle, label: &str, event: &WindowEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_to_area;
+    use super::{clamp_to_area, main_fate, MainFate};
+
+    #[test]
+    fn a_main_window_that_cannot_be_hidden_closes_in_a_call_and_is_left_visible_outside() {
+        for in_call in [false, true] {
+            assert_eq!(main_fate(false, false, in_call), MainFate::MayShow);
+            assert_eq!(main_fate(true, true, in_call), MainFate::MayShow);
+        }
+        assert_eq!(main_fate(true, false, true), MainFate::CloseForTheCall);
+        assert_eq!(main_fate(true, false, false), MainFate::LeaveVisible);
+    }
 
     const AREA: (i32, i32, u32, u32) = (0, 0, 1520, 738);
 
