@@ -81,6 +81,7 @@ impl FileSettingsStore {
         let migrated = visibility_migrated || (!fresh && settings.migrate_binds(Os::current()));
         let migrated = (!fresh && settings.migrate_templates()) || migrated;
         let migrated = (!fresh && migrate_hold_delay(&mut settings)) || migrated;
+        let migrated = (!fresh && settings.migrate_deepseek_models()) || migrated;
         if fresh {
             settings.templates = TemplateSet::defaults().into_vec();
         }
@@ -175,6 +176,7 @@ impl FileSettingsStore {
         *self.raw.lock() = raw;
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
+        let migrated = s.migrate_deepseek_models() || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
         if old_schema {
             s.schema_version = SETTINGS_SCHEMA_VERSION;

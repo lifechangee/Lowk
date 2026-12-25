@@ -196,7 +196,11 @@ impl LlmConfig {
             ProviderKind::LlamaServer => {
                 m.insert("cache_prompt".into(), json!(true));
             }
-            ProviderKind::Deepseek | ProviderKind::LmStudio | ProviderKind::Custom => {}
+            ProviderKind::Deepseek => {
+                let kind = if self.reasoning { "enabled" } else { "disabled" };
+                m.insert("thinking".into(), json!({ "type": kind }));
+            }
+            ProviderKind::LmStudio | ProviderKind::Custom => {}
         }
         m
     }

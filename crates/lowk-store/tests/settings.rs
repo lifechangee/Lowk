@@ -532,3 +532,27 @@ fn hold_delay_migration_preserves_custom_values_and_persists() {
         );
     }
 }
+
+#[test]
+fn a_direct_deepseek_settings_file_of_0_1_2_gets_a_deepseek_model_and_keeps_the_openrouter_one() {
+    let dir = tempfile::tempdir().unwrap();
+    FileSettingsStore::open(dir.path()).unwrap();
+    let path = dir.path().join("settings.toml");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let old = written
+        .replace("provider = \"openrouter\"", "provider = \"deepseek\"")
+        .replace("[llm.saved_models]\n", "");
+    std::fs::write(&path, old).unwrap();
+
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(store.get().llm.model, "deepseek-flash");
+    let back = store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "openrouter" } }),
+        ))
+        .unwrap();
+    assert_eq!(back.llm.model, DEFAULT_LLM_MODEL);
+    drop(store);
+    let again = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(again.get().llm, back.llm);
+}

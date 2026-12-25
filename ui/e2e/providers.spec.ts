@@ -1,0 +1,17 @@
+import { expect, test } from '@playwright/test';
+
+test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+
+test('a typed model is saved on leaving the field and a draft survives another setting', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/settings/providers');
+  const local = page.getByRole('textbox', { name: 'Local model name', exact: true });
+  const model = page.getByRole('textbox', { name: 'Model', exact: true });
+  await model.fill('vendor/typed');
+  await page.getByRole('heading', { name: 'LLM (answers)' }).click();
+  await local.fill('half typed');
+  await page.getByRole('switch', { name: 'Model reasoning' }).evaluate((el: HTMLElement) => el.click());
+  await expect(local).toHaveValue('half typed');
+  await page.goto('/main.html?lang=en#/settings/general');
+  await page.goto('/main.html?lang=en#/settings/providers');
+  await expect(model).toHaveValue('vendor/typed');
+});

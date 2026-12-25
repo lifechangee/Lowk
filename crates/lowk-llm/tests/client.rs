@@ -78,8 +78,8 @@ fn streams_deltas_usage_and_request_shape() {
 #[test]
 fn deepseek_streams_with_direct_auth_and_no_openrouter_profile() {
     let s = MockServer::scripted(vec![Reply::answer(&["Прямой", " ответ"])]);
-    let c =
-        LlmConfig::new(ProviderKind::Deepseek, s.base_url(), "deepseek-chat").with_key(Some("ds-key".into()));
+    let c = LlmConfig::new(ProviderKind::Deepseek, s.base_url(), "deepseek-flash")
+        .with_key(Some("ds-key".into()));
     let client = OpenAiClient::new(c);
     let (r, deltas) = run(&client, &ledger());
     assert_eq!(r.unwrap().text, "Прямой ответ");
@@ -87,11 +87,12 @@ fn deepseek_streams_with_direct_auth_and_no_openrouter_profile() {
     let req = &s.chat_requests()[0];
     assert_eq!(req.header("authorization"), Some("Bearer ds-key"));
     let body = req.json();
-    assert_eq!(body["model"], "deepseek-chat");
+    assert_eq!(body["model"], "deepseek-flash");
     assert_eq!(body["stream"], true);
     assert!(body.get("provider").is_none());
     assert!(body.get("reasoning").is_none());
     assert!(body.get("session_id").is_none());
+    assert_eq!(body["thinking"]["type"], "disabled");
 }
 
 #[test]
@@ -99,23 +100,23 @@ fn deepseek_lists_models_from_models_endpoint_or_falls_back() {
     let server = MockServer::start(|_, _| {
         Reply::json(
             200,
-            r#"{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"#,
+            r#"{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4-pro"}]}"#,
         )
     });
-    let cfg = LlmConfig::new(ProviderKind::Deepseek, server.base_url(), "deepseek-chat")
+    let cfg = LlmConfig::new(ProviderKind::Deepseek, server.base_url(), "deepseek-flash")
         .with_key(Some("ds-key".into()));
     let models = OpenAiClient::new(cfg).models().unwrap();
-    assert_eq!(models, ["deepseek-chat", "deepseek-reasoner"]);
+    assert_eq!(models, ["deepseek-flash", "deepseek-v4-pro"]);
     let req = &server.requests()[0];
     assert_eq!(req.method, "GET");
     assert_eq!(req.path, "/api/v1/models");
     assert_eq!(req.header("authorization"), Some("Bearer ds-key"));
 
     let unavailable = MockServer::start(|_, _| Reply::json(403, "blocked"));
-    let cfg = LlmConfig::new(ProviderKind::Deepseek, unavailable.base_url(), "deepseek-chat");
+    let cfg = LlmConfig::new(ProviderKind::Deepseek, unavailable.base_url(), "deepseek-flash");
     assert_eq!(
         OpenAiClient::new(cfg).models().unwrap(),
-        ["deepseek-chat", "deepseek-reasoner"]
+        ["deepseek-flash", "deepseek-v4-pro"]
     );
 }
 

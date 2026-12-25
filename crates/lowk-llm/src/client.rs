@@ -424,7 +424,7 @@ impl OpenAiClient {
         match result {
             Ok(models) if !models.is_empty() => Ok(models),
             Ok(_) | Err(_) if self.cfg.kind == ProviderKind::Deepseek => {
-                Ok(vec!["deepseek-chat".into(), "deepseek-reasoner".into()])
+                Ok(vec!["deepseek-flash".into(), "deepseek-v4-pro".into()])
             }
             Ok(models) => Ok(models),
             Err(e) => Err(e),

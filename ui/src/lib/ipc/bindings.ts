@@ -643,6 +643,7 @@ export type LlmSettings = {
 	local_vision_model?: string,
 	ask_context_tokens?: number,
 	presend?: boolean,
+	saved_models?: Partial<{ [key in LlmProvider]: ModelNames }>,
 };
 
 export type LlmUsage = {
@@ -674,6 +675,11 @@ export type MicIssue = "not_found" | "no_permission";
 export type MicMode = "on" | "off" | "auto";
 
 export type MicPreset = "inherit" | "on" | "off" | "auto";
+
+export type ModelNames = {
+	model: string,
+	summary_model: string,
+};
 
 export type Mods = {
 	ctrl?: boolean,
