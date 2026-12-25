@@ -290,4 +290,22 @@ mod tests {
         );
         assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
+
+    #[test]
+    fn watching_while_the_hooks_are_down_is_an_error() {
+        let mut b = backend();
+        b.start = |engine, _| {
+            let live = std::sync::Arc::new(crate::platform::LiveInfo::new(true, true));
+            assert!(crate::platform::installed::<()>(Err("gone".into()), &live, &engine).is_none());
+            Ok((
+                HookHandle::new(Box::new(|| {})).with_live(live),
+                HookInfo {
+                    swallow_capable: true,
+                },
+            ))
+        };
+        let (tx, rx) = channel();
+        assert!(b.watch_typing(Some(tx)).is_err());
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+    }
 }
