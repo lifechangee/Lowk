@@ -575,4 +575,7 @@ export const m = {
   'm.systemIssue.silent': 'The other side is not recorded: the call gives no sound. Check the permission',
   'm.systemIssue.failed': 'The other side is not recorded. Stop and start the recording again',
   'm.openPermissions': 'Open permissions',
+  'm.settingsUnsaved': 'Settings are not saved. Check free disk space and access to the Lowk data folder',
+  'm.settingsReset': 'Some settings could not be read and were replaced. Check the model and the sound source',
+  'm.openSettings': 'Open settings',
 } as const;

@@ -33,3 +33,28 @@ test('a call whose other side is not recorded says so', async ({ page }) => {
   await bar.getByRole('button').click();
   await expect(page).toHaveURL(/#\/settings\/permissions/);
 });
+
+test('settings that cannot be saved stay announced until a save works', async ({ page }) => {
+  await open(page, '#/settings/general');
+  await patchApi(page, "api.realPatch = api.settingsPatch.bind(api); api.settingsPatch = () => Promise.reject(new CommandError({ code: 'io', params: {} }));");
+  const flip = () => page.locator('.content [role=switch]').first().click();
+  await flip();
+  const bar = page.getByTestId('settings-unsaved');
+  await expect(bar).toContainText('not saved');
+  await page.waitForTimeout(4000);
+  await expect(bar).toBeVisible();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await patchApi(page, 'api.settingsPatch = api.realPatch;');
+  await flip();
+  await expect(bar).toHaveCount(0);
+});
+
+test('settings that were not read are announced and lead to settings', async ({ page }) => {
+  await open(page, '#/', '&settings=reset');
+  const bar = page.getByTestId('settings-reset');
+  await expect(bar).toContainText('could not be read');
+  await bar.getByRole('button', { name: 'Open settings' }).click();
+  await expect(page).toHaveURL(/#\/settings\/providers/);
+  await bar.getByRole('button', { name: 'Close' }).click();
+  await expect(bar).toHaveCount(0);
+});

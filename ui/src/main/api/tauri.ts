@@ -28,6 +28,7 @@ export class TauriBackend implements Backend {
   async localeGet(): Promise<string> { return commands.localeGet(); }
   async settingsGet(): Promise<Settings> { return commands.settingsGet(); }
   async navTake(): Promise<NavRoute | null> { return commands.navTake(); }
+  async settingsWarning(): Promise<boolean> { return commands.settingsWarning(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }
   async settingsPatch(patch: unknown): Promise<Settings> { return ok(await commands.settingsPatch(patch)); }
 

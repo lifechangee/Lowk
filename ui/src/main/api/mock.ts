@@ -86,6 +86,7 @@ export class MockBackend implements Backend {
     this.#nav = null;
     return page ? { kind: 'settings', page } : null;
   }
+  async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset'; }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : null;

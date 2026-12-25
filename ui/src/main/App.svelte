@@ -112,6 +112,12 @@
             {/each}
           </nav>
         </header>
+        {#if prefs.unsaved}
+          <div class="lostbar" role="alert" data-testid="settings-unsaved">{tm('m.settingsUnsaved')}</div>
+        {/if}
+        {#if prefs.reset}
+          <div class="lostbar" role="alert" data-testid="settings-reset"><span>{tm('m.settingsReset')}</span><button type="button" onclick={() => router.go(hrefs.settings('providers'))}>{tm('m.openSettings')}</button><button type="button" onclick={() => (prefs.reset = false)}>{tm('common.close')}</button></div>
+        {/if}
         {#if session.phase === 'recording' && session.sttLoading}
           <div class="loadbar lbl" role="status" data-testid="stt-loading"><i class="spin"></i>{tm('main.sttLoading')}</div>
         {/if}

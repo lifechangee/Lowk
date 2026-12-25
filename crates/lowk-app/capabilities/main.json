@@ -111,6 +111,7 @@
     "allow-settings-get",
     "allow-settings-patch",
     "allow-template-defaults",
+    "allow-settings-warning",
     "allow-source-list",
     "allow-source-list-installed",
     "allow-stealth-selftest",

@@ -2,6 +2,7 @@ const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_patch",
     "template_defaults",
+    "settings_warning",
     "network_status",
     "network_check",
     "locale_get",

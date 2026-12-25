@@ -140,8 +140,11 @@ export const library = new Library();
 class Prefs {
   value = $state<Settings>({});
   loaded = $state(false);
+  unsaved = $state(false);
+  reset = $state(false);
 
   async load(): Promise<void> {
+    this.reset = await api.settingsWarning().catch(() => false);
     this.value = await api.settingsGet();
     this.loaded = true;
     locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
@@ -152,11 +155,15 @@ class Prefs {
     if ((patch as Settings).ui?.language) locale.setSetting((patch as Settings).ui!.language as LangSetting);
     try {
       this.value = await api.settingsPatch(patch);
+      this.unsaved = false;
       return true;
     } catch (e) {
       this.value = await api.settingsGet().catch(() => before);
       locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
-      ui.notify(errText(e));
+      const code = errCode(e);
+      const lost = code === 'io' || code === 'settings_invalid' || code === 'permission_denied';
+      if (lost) this.unsaved = true;
+      if (!lost || router.route.name === 'onboarding') ui.notify(errText(e));
       return false;
     }
   }
