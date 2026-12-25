@@ -1,5 +1,6 @@
+use lowk_platform::proxy::ProxyUrl;
 use lowk_types::*;
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexBuilder};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
@@ -19,6 +20,7 @@ pub struct Report {
     pub prev_log: Option<String>,
     pub home: String,
     pub secrets: Vec<String>,
+    pub private: Vec<String>,
     pub created: u64,
 }
 
@@ -28,6 +30,7 @@ struct Patterns {
     google: Regex,
     github: Regex,
     assign: Regex,
+    userinfo: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -41,6 +44,7 @@ fn patterns() -> &'static Patterns {
             r#"(?i)("?(?:api[_-]?key|authorization|access[_-]?token|token|secret|password|passwd)"?\s*[:=]\s*)("?)[^\s",;}\]]+"#,
         )
         .expect("regex"),
+        userinfo: Regex::new(r"(://)[^/\s?#]+@").expect("regex"),
     })
 }
 
@@ -50,6 +54,7 @@ pub fn redact_text(s: &str, home: &str, secrets: &[String]) -> String {
         out = out.replace(v.trim(), REDACTED);
     }
     let p = patterns();
+    out = p.userinfo.replace_all(&out, "$1[redacted]@").into_owned();
     out = p.bearer.replace_all(&out, "Bearer [redacted]").into_owned();
     out = p.key.replace_all(&out, "[redacted-key]").into_owned();
     out = p.google.replace_all(&out, "[redacted-key]").into_owned();
@@ -95,6 +100,35 @@ fn secret_key(k: &str) -> bool {
     ]
     .iter()
     .any(|w| k.contains(w))
+}
+
+pub fn proxy_values(p: &ProxyUrl) -> Vec<String> {
+    let host_port = if p.host.contains(':') {
+        format!("[{}]:{}", p.host, p.port)
+    } else {
+        format!("{}:{}", p.host, p.port)
+    };
+    let loopback = p.host == "localhost" || p.host == "::1" || p.host.starts_with("127.");
+    let host = (!loopback).then(|| p.host.clone());
+    [Some(host_port), host, p.user.clone(), p.pass.clone()]
+        .into_iter()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+fn hider(mut values: Vec<String>) -> Option<Regex> {
+    values.retain(|v| !v.trim().is_empty());
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    let patterns: Vec<String> = values.iter().map(|v| regex::escape(v.trim())).collect();
+    if patterns.is_empty() {
+        return None;
+    }
+    RegexBuilder::new(&patterns.join("|"))
+        .case_insensitive(true)
+        .size_limit(1 << 26)
+        .build()
+        .ok()
 }
 
 pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
@@ -189,13 +223,19 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
         .filter_map(|k| r.settings["stt"][k].as_array())
         .flatten()
         .filter_map(Value::as_str);
-    let hidden: Vec<String> = r
-        .secrets
-        .iter()
-        .cloned()
-        .chain(user_words.map(str::to_string))
-        .collect();
-    let clean_log = |s: &str| redact_text(s, &r.home, &hidden);
+    let proxy = r.settings["network"]["proxy"].as_str().and_then(ProxyUrl::parse);
+    let known = hider(
+        r.private
+            .iter()
+            .cloned()
+            .chain(user_words.map(str::to_string))
+            .chain(proxy.iter().flat_map(proxy_values))
+            .collect(),
+    );
+    let clean_log = |s: &str| match &known {
+        Some(k) => clean(&k.replace_all(s, REDACTED)),
+        None => clean(s),
+    };
     if let Some(l) = &r.log {
         put("lowk.log", &clean_log(l))?;
     }
@@ -310,6 +350,7 @@ mod tests {
             prev_log: Some(log),
             home: home.display().to_string(),
             secrets: vec![FAKE_OR_KEY.into(), FAKE_STORE.into()],
+            private: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -369,6 +410,7 @@ mod tests {
             prev_log: Some("WARN dropped: subscribe to Vasilek\n".into()),
             home: String::new(),
             secrets: vec![],
+            private: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -378,6 +420,52 @@ mod tests {
                 assert!(!text.contains(bad), "{name} leaks {bad:?}:\n{text}");
             }
         }
+    }
+
+    fn report(settings: Value, log: &str) -> Report {
+        Report {
+            version: "0.0.1".into(),
+            commit: "abc123".into(),
+            build_date: "2026-10-25".into(),
+            hw: hw(),
+            engines: json!([]),
+            settings,
+            log: Some(log.into()),
+            prev_log: None,
+            home: String::new(),
+            secrets: vec![],
+            private: vec![],
+            created: 1,
+        }
+    }
+
+    fn assert_absent(r: &Report, bad: &[&str]) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, r).unwrap();
+        for (name, text) in zip_text(&dest) {
+            let low = text.to_lowercase();
+            for bad in bad {
+                assert!(
+                    !low.contains(&bad.to_lowercase()),
+                    "{name} leaks {bad:?}:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_logs_carry_no_part_of_the_proxy_in_any_form() {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["network"]["proxy"] = json!("http://ivanov:pw9secret@gate.corp.example:3128");
+        let r = report(
+            settings,
+            "WARN cloud stt connect failed error=proxy http://gate.corp.example:3128: refused\n\
+             WARN download interrupted why=GATE.corp.example:3128 reset\n\
+             WARN model download failed detail=dns gate.corp.example login ivanov pw9secret\n\
+             WARN other url=socks5://petrov:zz1@10.9.8.7:1080\n",
+        );
+        assert_absent(&r, &["gate.corp", "3128", "ivanov", "pw9secret", "petrov", "zz1"]);
     }
 
     #[test]

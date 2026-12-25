@@ -274,6 +274,12 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
         prev_log: read("lowk.prev.log"),
         home,
         secrets: lowk_platform::secrets::cached_values(),
+        private: lowk_platform::proxy::current()
+            .into_iter()
+            .flat_map(|c| [c.https, c.http])
+            .flatten()
+            .flat_map(|p| crate::diagnostics::proxy_values(&p))
+            .collect(),
         created,
     };
     let bytes = crate::diagnostics::write_zip(&path, &r)?;
