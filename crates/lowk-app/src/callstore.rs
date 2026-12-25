@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 pub struct VaultCallStore {
     pub vault: Arc<RwLock<Option<Vault>>>,
-    pub emitter: Arc<crate::emitter::UiEmitter>,
+    pub emitter: Arc<dyn EventSink>,
 }
 
 struct Recorder {
     w: CallWriter,
-    emitter: Arc<crate::emitter::UiEmitter>,
+    emitter: Arc<dyn EventSink>,
     vault: Vault,
     keeper: Option<Arc<lowk_store::audio::AudioKeeper>>,
 }
@@ -37,7 +37,6 @@ impl CallRecorder for Recorder {
                 self.keeper = Some(k.clone());
                 let emitter = self.emitter.clone();
                 Some(audio_tap(k, move |notice| {
-                    use lowk_types::EventSink;
                     emitter.emit(notice);
                 }))
             }
@@ -57,7 +56,6 @@ impl CallRecorder for Recorder {
                 Err(e) => tracing::warn!(?e, "cannot mark the call as having audio"),
             }
         }
-        use lowk_types::EventSink;
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Updated,
             id,
@@ -66,7 +64,6 @@ impl CallRecorder for Recorder {
         Ok(Some(meta))
     }
     fn discard(self: Box<Self>) {
-        use lowk_types::EventSink;
         let (id, vault, emitter) = (self.w.id(), self.vault.clone(), self.emitter.clone());
         let removed = self
             .w
@@ -96,6 +93,13 @@ fn audio_tap(
 }
 
 impl CallStore for VaultCallStore {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool {
+        match self.vault.read().as_ref() {
+            Some(v) => crate::m2::folder_allows_cloud(v, folder),
+            None => matches!(folder, FolderRef::Unsorted),
+        }
+    }
+
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         let vault = self
             .vault
@@ -104,7 +108,6 @@ impl CallStore for VaultCallStore {
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))?;
         let w = vault.begin_call(new)?;
         let id = w.id();
-        use lowk_types::EventSink;
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Created,
             id,

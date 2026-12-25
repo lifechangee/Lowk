@@ -635,6 +635,8 @@ impl Session {
         Ok(call_id)
     }
 
+    pub fn folder_privacy_changed(&self) {}
+
     pub fn set_mic_enabled(&self, on: bool) -> Result<()> {
         self.set_mic_mode(if on { MicMode::On } else { MicMode::Off })
     }

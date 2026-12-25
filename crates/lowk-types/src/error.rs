@@ -113,6 +113,10 @@ pub enum ErrorCode {
     CpuUnsupported,
     #[error("the speech engine did not become ready in time")]
     EngineLoadTimeout,
+    #[error("folder is local-only and no local speech model is installed")]
+    LocalSpeechNeeded,
+    #[error("folder became local-only during a cloud call; live text stopped")]
+    LocalOnlyCut,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

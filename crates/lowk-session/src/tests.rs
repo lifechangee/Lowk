@@ -2952,3 +2952,234 @@ fn losses_made_while_the_call_stops_are_in_the_diagnostics_once_per_stream() {
         .collect();
     assert_eq!(lost, [(Stream::Me, 3, 3), (Stream::System, 3, 3)]);
 }
+
+type Heard = Arc<Mutex<Vec<(&'static str, Stream)>>>;
+
+struct SpyEngine {
+    desc: EngineDescriptor,
+    id: &'static str,
+    stream: Stream,
+    heard: Heard,
+    open: bool,
+}
+
+impl lowk_stt::SttEngine for SpyEngine {
+    fn descriptor(&self) -> &EngineDescriptor {
+        &self.desc
+    }
+    fn start(&mut self, _cfg: &lowk_stt::SttConfig, _sink: Arc<dyn SttSink>) -> Result<()> {
+        self.open = true;
+        Ok(())
+    }
+    fn push(&mut self, _frame: &Frame16k) -> Result<()> {
+        if self.open {
+            self.heard.lock().unwrap().push((self.id, self.stream));
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.open = false;
+        Ok(())
+    }
+    fn backlog_ms(&self) -> u32 {
+        0
+    }
+}
+
+#[derive(Clone)]
+struct SpyFactory {
+    id: &'static str,
+    kind: EngineKind,
+    installed: bool,
+    heard: Heard,
+    made: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl lowk_stt::SttEngineFactory for SpyFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        EngineDescriptor {
+            id: self.id.into(),
+            name: self.id.into(),
+            kind: self.kind,
+            languages: vec![],
+            streaming: StreamingMode::Native,
+            size_mb: 0,
+            license: String::new(),
+        }
+    }
+    fn fitness(&self, _hw: &HwInfo) -> Fitness {
+        Fitness::Possible
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        self.made.lock().unwrap().push(self.id);
+        Ok(Box::new(SpyEngine {
+            desc: self.descriptor(),
+            id: self.id,
+            stream,
+            heard: self.heard.clone(),
+            open: false,
+        }))
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+    fn installed(&self) -> bool {
+        self.installed
+    }
+}
+
+struct LocalOnly {
+    r: Rig,
+    folder: FolderRef,
+    heard: Heard,
+    made: Arc<Mutex<Vec<&'static str>>>,
+    settings: Arc<MemSettingsStore>,
+}
+
+fn local_only_rig(local_installed: bool) -> LocalOnly {
+    let heard = Heard::default();
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let mut s = Settings::default();
+    s.stt.engine = "vendor".into();
+    s.audio.keep_audio = true;
+    let settings = Arc::new(MemSettingsStore::new(s));
+    let (h, m, st) = (heard.clone(), made.clone(), settings.clone());
+    let r = rig(move |d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        for (id, kind, installed) in [
+            ("vendor", EngineKind::Cloud, true),
+            ("on-device", EngineKind::Local, local_installed),
+        ] {
+            reg.register(Box::new(SpyFactory {
+                id,
+                kind,
+                installed,
+                heard: h.clone(),
+                made: m.clone(),
+            }));
+        }
+        d.stt = Arc::new(reg);
+        d.settings = st;
+    });
+    LocalOnly {
+        r,
+        folder: FolderRef::User(Ulid::new()),
+        heard,
+        made,
+        settings,
+    }
+}
+
+impl LocalOnly {
+    fn forbid_cloud(&self) {
+        self.r.store.local_only.lock().unwrap().push(self.folder.clone());
+    }
+    fn start(&self, folder: Option<FolderRef>) -> Result<CallId> {
+        self.r.session.start(StartOpts {
+            folder,
+            ..opts(false)
+        })
+    }
+    fn speak(&self) -> Vec<(&'static str, Stream)> {
+        self.heard.lock().unwrap().clear();
+        self.r.audio.push_frame(frame(Stream::Me, 1_000));
+        self.r.audio.push_frame(frame(Stream::System, 2_000));
+        self.heard.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn a_local_only_folder_never_sends_sound_to_a_cloud_engine() {
+    let t = local_only_rig(true);
+    t.forbid_cloud();
+    t.start(Some(t.folder.clone())).unwrap();
+    assert_eq!(
+        t.speak(),
+        [("on-device", Stream::Me), ("on-device", Stream::System)]
+    );
+    assert!(!t.made.lock().unwrap().contains(&"vendor"));
+    assert_eq!(
+        t.r.store.calls.lock().unwrap()[0].stt_engine.as_deref(),
+        Some("on-device")
+    );
+    t.r.session.stop().unwrap();
+    assert_eq!(t.settings.get().stt.engine, "vendor");
+    t.start(None).unwrap();
+    assert_eq!(t.speak(), [("vendor", Stream::Me), ("vendor", Stream::System)]);
+}
+
+#[test]
+fn a_local_only_folder_without_a_local_model_refuses_the_call_before_anything_opens() {
+    let t = local_only_rig(false);
+    t.forbid_cloud();
+    let rx = t.r.session.subscribe();
+    assert_eq!(
+        t.start(Some(t.folder.clone())).unwrap_err().code,
+        ErrorCode::LocalSpeechNeeded
+    );
+    assert!(t.made.lock().unwrap().is_empty());
+    assert!(t.r.store.calls.lock().unwrap().is_empty());
+    assert_eq!(t.r.audio.starts(), 0);
+    assert_eq!(phases(&rx), vec![SessionPhase::Starting, SessionPhase::Idle]);
+}
+
+fn cut_errors(rx: &Receiver<AppEvent>) -> usize {
+    rx.try_iter()
+        .filter(|e| matches!(e, AppEvent::SttError(e) if e.code == Some(ErrorCode::LocalOnlyCut)))
+        .count()
+}
+
+#[test]
+fn switching_the_folder_to_local_only_cuts_the_cloud_stream_at_once() {
+    let t = local_only_rig(true);
+    t.start(Some(t.folder.clone())).unwrap();
+    let rx = t.r.session.subscribe();
+    t.r.session.folder_privacy_changed();
+    assert_eq!(t.speak().len(), 2);
+    t.forbid_cloud();
+    t.r.session.folder_privacy_changed();
+    t.r.session.folder_privacy_changed();
+    assert!(t.speak().is_empty());
+    t.r.session.pause().unwrap();
+    t.r.session.resume().unwrap();
+    t.r.session.set_mic_enabled(false).unwrap();
+    t.r.session.set_mic_enabled(true).unwrap();
+    assert!(t.speak().is_empty());
+    assert_eq!(cut_errors(&rx), 1);
+    assert_eq!(t.r.session.state().phase, SessionPhase::Recording);
+    assert_eq!(t.r.store.kept_frames.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn a_folder_card_changed_outside_the_app_cuts_the_cloud_stream_within_seconds() {
+    let t = local_only_rig(true);
+    t.start(Some(t.folder.clone())).unwrap();
+    let rx = t.r.session.subscribe();
+    t.forbid_cloud();
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while cut_errors(&rx) == 0 {
+        assert!(std::time::Instant::now() < until, "the cloud stream was not cut");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(t.speak().is_empty());
+}
+
+#[test]
+fn a_microphone_opened_after_the_cut_never_reaches_the_cloud() {
+    let t = local_only_rig(true);
+    t.r.session
+        .start(StartOpts {
+            scenario: Some(Scenario::Listen),
+            folder: Some(t.folder.clone()),
+            ..opts(false)
+        })
+        .unwrap();
+    t.forbid_cloud();
+    t.r.session.folder_privacy_changed();
+    t.r.session.set_mic_enabled(true).unwrap();
+    assert!(t.speak().is_empty());
+    assert!(!t.made.lock().unwrap().is_empty());
+}

@@ -32,6 +32,7 @@ pub type AudioTap = Arc<dyn Fn(&Frame16k) + Send + Sync>;
 
 pub trait CallStore: Send + Sync {
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)>;
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool;
 }
 
 #[derive(Default)]
@@ -52,6 +53,9 @@ impl CallStore for NullCallStore {
     fn begin_call(&self, _new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         Ok((Ulid::new(), Box::new(NullRecorder)))
     }
+    fn folder_allows_cloud(&self, _folder: &FolderRef) -> bool {
+        true
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +68,7 @@ pub struct MemCallStore {
     pub kept_frames: Arc<Mutex<Vec<(lowk_types::Stream, u64)>>>,
     pub images: Arc<Mutex<Vec<(String, usize)>>>,
     pub heartbeats: Arc<Mutex<Vec<u32>>>,
+    pub local_only: Mutex<Vec<FolderRef>>,
 }
 struct MemRecorder {
     entries: Arc<Mutex<Vec<CallEntry>>>,
@@ -116,6 +121,9 @@ impl CallRecorder for MemRecorder {
     }
 }
 impl CallStore for MemCallStore {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> bool {
+        !self.local_only.lock().unwrap().contains(folder)
+    }
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         self.calls.lock().unwrap().push(new);
         Ok((
