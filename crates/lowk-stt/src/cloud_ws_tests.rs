@@ -761,3 +761,75 @@ fn deepgram_results_without_words_move_the_processed_mark() {
     );
     assert_eq!(p.processed(), 1_500_000_000);
 }
+
+#[test]
+fn stop_keeps_the_last_third_for_the_final_words() {
+    let (url, _) = mock(|_, mut ws| {
+        say(&mut ws, words("here", 0, 100));
+        while let Ok(m) = hear(&mut ws) {
+            if matches!(&m, Message::Text(t) if t.is_empty()) {
+                std::thread::sleep(ms(300));
+                say(&mut ws, words("last words", 100, 200));
+                say(&mut ws, json!({"finished": true}));
+            }
+        }
+    });
+    let mut rig = start(Link {
+        stop_budget: ms(3000),
+        rate: 1.25,
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("the text", || !rig.sink.texts().is_empty());
+    for i in 0..100 {
+        rig.audio(i * 100, 1600);
+    }
+    assert!(rig.stop(ms(6000)));
+    assert!(rig.sink.texts().contains(&"last words".to_string()));
+}
+
+#[test]
+fn a_write_that_blocks_after_stop_ends_with_the_stop_budget() {
+    let (url, _) = listen(|_, c| {
+        std::thread::sleep(ms(300));
+        if let Ok(ws) = tungstenite::accept(c) {
+            std::thread::sleep(ms(60_000));
+            drop(ws);
+        }
+    });
+    let mut rig = start(Link {
+        gap_samples: usize::MAX,
+        stop_budget: ms(1500),
+        write: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    });
+    for i in 0..40 {
+        rig.audio(i * 25_000, 400_000);
+    }
+    assert!(rig.stop(ms(6000)), "a blocked write outlives the stop");
+}
+
+#[test]
+fn audio_sent_but_not_confirmed_when_stop_gives_up_is_counted() {
+    let samples = Arc::new(AtomicUsize::new(0));
+    let got = samples.clone();
+    let (url, _) = mock(move |_, ws| count_without_finishing(ws, &got));
+    let mut rig = start(Link {
+        stop_budget: ms(500),
+        ping: ms(60_000),
+        ..link(Vendor::Soniox, url)
+    });
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    wait_until("the audio", || samples.load(Ordering::SeqCst) == 16_000);
+    assert!(rig.stop(ms(4000)));
+    assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), 10);
+}
+
+fn count_without_finishing(mut ws: Peer, samples: &AtomicUsize) {
+    while let Ok(m) = hear(&mut ws) {
+        if let Message::Binary(b) = m {
+            samples.fetch_add(b.len() / 2, Ordering::SeqCst);
+        }
+    }
+}
