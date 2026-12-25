@@ -8,7 +8,7 @@ import { TauriBackend } from './tauri';
 const answer = (by: Record<string, (args: never) => unknown>) =>
   invoke.mockImplementation(async (cmd: string, args: never) => by[cmd]!(args));
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => { invoke.mockReset(); });
 
 describe('the key check', () => {
   it('tests the provider of the card and tells a tested key from a saved one', async () => {
