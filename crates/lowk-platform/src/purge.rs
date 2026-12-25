@@ -57,7 +57,7 @@ pub fn purge(l: &Layout, x: &Extras, delete_secret: &mut dyn FnMut(&str) -> Resu
     let mut r = Report::default();
     for t in targets(l, x) {
         if let Some(v) = x.protected.iter().find(|v| overlaps(&t, v)) {
-            tracing::warn!("purge: {} overlaps the vault {}", t.display(), v.display());
+            tracing::warn!(dir = %t.display(), vault = %v.display(), "purge: a folder overlaps the vault, kept");
             r.kept.push(t);
             continue;
         }

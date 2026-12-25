@@ -188,9 +188,9 @@ fn heal_stuck_input(
         std::time::Instant::now(),
     ) {
         tracing::warn!(
-            held,
             matcher_only = matcher_only.len(),
             os_down = tracked.iter().filter(|k| key_is_down(**k)).count(),
+            held,
             "input hook: a modifier is held but a key the matcher believes down blocks modifier-only binds"
         );
     }
@@ -339,7 +339,7 @@ fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
         st.mods[slot] = down;
         let m = mods_of(&st.mods);
         drop(st);
-        tracing::debug!(vk, down, mods = ?m, "hook: modifier");
+        tracing::debug!(down, mods = ?m, vk, "hook: modifier");
         engine.on_raw(Raw::Mods(m));
         return false;
     }
@@ -517,7 +517,7 @@ fn hook_thread(engine: Arc<Engine>, live: Arc<LiveInfo>, tx: mpsc::Sender<Result
                 continue;
             }
             if tick && std::mem::take(&mut first_tick) {
-                tracing::info!("input hook: watchdog running, {HEALTH_TICK_MS} ms");
+                tracing::info!(interval_ms = HEALTH_TICK_MS, "input hook: watchdog running");
             }
             let immediate = !tick && take_resync();
             if hooks.is_none() {

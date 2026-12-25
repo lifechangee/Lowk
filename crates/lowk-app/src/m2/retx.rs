@@ -82,6 +82,12 @@ pub(crate) struct RetxState {
     engines: Mutex<Option<Arc<dyn RetxEngines>>>,
 }
 
+impl RetxState {
+    pub(super) fn running(&self) -> bool {
+        self.job.lock().is_some()
+    }
+}
+
 struct Pcm(WavReader);
 impl PcmSource for Pcm {
     fn len_samples(&self) -> u64 {
@@ -587,6 +593,7 @@ mod tests {
         r.svc.retx_start(id, false).unwrap();
         gate.wait();
         assert!(r.svc.retx_status(&id).unwrap().running);
+        assert!(r.svc.busy(), "a running re-transcription counts as busy");
         assert_eq!(
             r.svc.retx_start(id, false).unwrap_err().code,
             ErrorCode::SessionBusy,

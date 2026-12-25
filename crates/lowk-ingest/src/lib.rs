@@ -214,7 +214,7 @@ impl DocIngestor for Ingestor {
                     .map(|s| s.to_string())
                     .or_else(|| p.downcast_ref::<String>().cloned())
                     .unwrap_or_default();
-                tracing::error!("converter panicked on {:?}: {msg}", req.kind);
+                tracing::error!(kind = ?req.kind, error = %msg, "converter panicked");
                 Err(md::failed("internal", format!("converter panicked: {msg}")))
             })?;
         if md::alnum_count(&out.md) == 0 {

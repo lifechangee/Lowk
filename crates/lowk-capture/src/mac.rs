@@ -185,7 +185,7 @@ impl RegionSampler for SckSampler {
         match SckStream::start(rect, w, h) {
             Ok(s) => Some(Box::new(s)),
             Err(e) => {
-                tracing::warn!("tone: SCStream did not start ({e:?}); polling instead");
+                tracing::warn!(error = ?e, "tone: SCStream did not start; polling instead");
                 None
             }
         }

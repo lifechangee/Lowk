@@ -120,6 +120,7 @@ export const commands = {
 	docList: (folder: FolderRef) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_list", { folder })),
 	docGet: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_get", { id })),
 	docImport: (files: NewDocument[]) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_import", { files })),
+	fileSizes: (paths: string[]) => __TAURI_INVOKE<number[]>("file_sizes", { paths }),
 	docFindDuplicates: (files: NewDocument[]) => typedError<DuplicateHit[], AppError>(__TAURI_INVOKE("doc_find_duplicates", { files })),
 	docGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("doc_get_md", { id })),
 	docSaveMd: (id: Ulid, md: string) => typedError<Document, AppError>(__TAURI_INVOKE("doc_save_md", { id, md })),
@@ -137,13 +138,14 @@ export const commands = {
 	embedderInstallCancel: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install_cancel")),
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
+	navTake: () => __TAURI_INVOKE<{ kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | null>("nav_take"),
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
 	llmTidyInstructions: (folder: Ulid, notes: string) => typedError<string, AppError>(__TAURI_INVOKE("llm_tidy_instructions", { folder, notes })),
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
 	llmReadableTextCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_readable_text_cancel", { call })),
 	llmSummarizeCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize_cancel", { call })),
 	llmProviderStatus: () => typedError<LlmProviderStatus, AppError>(__TAURI_INVOKE("llm_provider_status")),
-	llmKeyTest: () => typedError<null, AppError>(__TAURI_INVOKE("llm_key_test")),
+	llmKeyTest: (providerId: string) => typedError<KeyCheck, AppError>(__TAURI_INVOKE("llm_key_test", { providerId })),
 	llmModels: () => typedError<string[], AppError>(__TAURI_INVOKE("llm_models")),
 	llmDetectLocal: () => typedError<LocalServer[], AppError>(__TAURI_INVOKE("llm_detect_local")),
 	retxStatus: (call: Ulid) => typedError<RetxStatus, AppError>(__TAURI_INVOKE("retx_status", { call })),
@@ -613,6 +615,8 @@ export type IngestWarningCode = "ocr_used" | "ocr_low_confidence" | "pages_skipp
 
 export type InstallPhase = "downloading" | "retrying" | "verifying" | "repairing" | "ready" | "failed";
 
+export type KeyCheck = "works" | "saved";
+
 export type KeyCode = string;
 
 export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number; template_id: string };
@@ -695,6 +699,8 @@ export type MoveProgress = {
 };
 
 export type MyAnswerState = "before_first_ask" | "listening" | "paused" | "limit" | "closed";
+
+export type NavRoute = { kind: "source"; source: SourceRef } | { kind: "settings"; page: string };
 
 export type NetworkCheck = {
 	ok: boolean,

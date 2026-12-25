@@ -55,6 +55,10 @@ fn set_progress(done: u64, total: u64) {
     });
 }
 
+pub fn moving() -> bool {
+    status().moving.is_some()
+}
+
 pub fn log_startup() {
     if let Some(missing) = status().missing.as_deref() {
         tracing::warn!(missing, "data folder is missing, using the default meanwhile");
@@ -167,10 +171,10 @@ pub fn start_move(path: Option<String>) -> Result<()> {
                             .join(", "),
                     );
                 }
-                tracing::info!(to = %to.display(), bytes = m.bytes, "data root moved");
+                tracing::info!(bytes = m.bytes, to = %to.display(), "data root moved");
             }
             Err(e) => {
-                tracing::warn!("moving the data root failed: {e}");
+                tracing::warn!(error = %e, "moving the data root failed");
                 st.error = Some(e.to_string());
             }
         }

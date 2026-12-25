@@ -93,7 +93,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let settings = Arc::new(FileSettingsStore::open(&data_dir()?)?);
     if let Some(w) = settings.load_warning() {
-        tracing::warn!("settings.toml was not loaded as written: {w}");
+        tracing::warn!(warning = %w, "settings.toml was not loaded as written");
     }
     let emitter = UiEmitter::new(handle.clone());
     let vault = Arc::new(RwLock::new(None));
@@ -277,10 +277,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 }
 
 fn log_startup_facts(st: &AppState) {
-    let perms: Vec<String> = lowk_platform::perm::ALL
-        .iter()
-        .map(|k| format!("{k:?}={:?}", lowk_platform::perm::status(*k)))
-        .collect();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         demo_allowed = crate::commands::session::demo_allowed(),
@@ -289,7 +285,15 @@ fn log_startup_facts(st: &AppState) {
         worker = ?lowk_stt::local::find_worker(),
         "startup: engine"
     );
-    tracing::info!(perms = %perms.join(" "), "startup: permissions");
+    use lowk_platform::perm::status;
+    tracing::info!(
+        microphone = ?status(PermKind::Microphone),
+        system_audio = ?status(PermKind::SystemAudio),
+        screen_recording = ?status(PermKind::ScreenRecording),
+        input_monitoring = ?status(PermKind::InputMonitoring),
+        accessibility = ?status(PermKind::Accessibility),
+        "startup: permissions"
+    );
 }
 
 pub fn apply_binds(st: &AppState) {
@@ -306,10 +310,16 @@ pub fn apply_binds(st: &AppState) {
         Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
-                match &e.status {
-                    BindStatus::Active => tracing::debug!(action = ?e.action, "bind active"),
-                    other => tracing::warn!(action = ?e.action, status = ?other, "bind not fully active"),
-                }
+                let kind = match e.status {
+                    BindStatus::Active => {
+                        tracing::debug!(action = ?e.action, "bind active");
+                        continue;
+                    }
+                    BindStatus::Degraded(_) => "degraded",
+                    BindStatus::Conflict(_) => "conflict",
+                    BindStatus::Failed(_) => "failed",
+                };
+                tracing::warn!(action = ?e.action, kind, detail = ?e.status, "bind not fully active");
             }
             tracing::info!(
                 total = rep.entries.len(),

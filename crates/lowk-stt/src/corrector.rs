@@ -660,7 +660,7 @@ mod tests {
                 assert_eq!(self.sink.corrected.load(Ordering::SeqCst), corrected);
                 let pids = std::fs::read_to_string(self.dir.join("pids")).unwrap_or_default();
                 let alive = |pid: &&str| {
-                    std::process::Command::new("/bin/kill")
+                    lowk_platform::process::command("/bin/kill")
                         .args(["-0", pid])
                         .stderr(std::process::Stdio::null())
                         .status()
