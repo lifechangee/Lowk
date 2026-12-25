@@ -1500,6 +1500,26 @@ fn shot_rig(fail: bool) -> (Rig, Arc<FakeShots>, Arc<ImgHints>) {
 }
 
 #[test]
+fn a_recap_leaves_the_queued_screenshots_for_the_next_ask() {
+    let (r, shots, hints) = shot_rig(false);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .ask(AskRequest {
+            template_id: TEMPLATE_RECAP.into(),
+            typed_text: None,
+        })
+        .unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(shots.q.lock().unwrap().len(), 2, "the recap used them up");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    assert_eq!(hints.seen.lock().unwrap()[1].0, 2);
+    assert!(shots.q.lock().unwrap().is_empty());
+}
+
+#[test]
 fn ask_sends_the_queue_clears_it_on_success_and_records_the_images() {
     let (r, shots, hints) = shot_rig(false);
     let rx = r.session.subscribe();

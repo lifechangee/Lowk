@@ -941,7 +941,7 @@ impl Session {
                         } else {
                             out.images.clone()
                         };
-                        if !images.is_empty() {
+                        if joins && !images.is_empty() {
                             let ids: Vec<u64> = images.iter().map(|i| i.id).collect();
                             me.deps.shots.consume(&ids);
                         }
