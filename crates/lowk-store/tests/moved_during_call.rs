@@ -282,3 +282,32 @@ fn a_second_copy_never_overwrites_the_one_already_in_the_trash() {
     );
     assert_eq!(copies(v.root(), id).len(), 1, "the other copy stays where it was");
 }
+
+#[test]
+fn purging_the_cut_copy_keeps_the_audio_of_the_one_still_in_the_trash() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let first = folder(&v, "A short", true);
+    let mut w = start(&v, first.clone());
+    let id = w.id();
+    say(&mut w, "first words");
+    let short = v.root().join(w.rel_path());
+    let cut = fs::read(&short).unwrap();
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    let audio = v.root().join(format!(".lowk/audio/{id}"));
+    fs::create_dir_all(&audio).unwrap();
+    let full_folder = folder(&v, "B full", false);
+    v.move_call(&id, &full_folder).unwrap();
+    fs::write(&short, cut).unwrap();
+
+    v.delete(&id).unwrap();
+    let FolderRef::User(first_id) = first else {
+        panic!()
+    };
+    v.delete(&first_id).unwrap();
+    v.delete_forever(&first_id).unwrap();
+    assert!(audio.is_dir(), "the trashed full call still needs its audio");
+    v.delete_forever(&id).unwrap();
+    assert!(!audio.exists());
+}

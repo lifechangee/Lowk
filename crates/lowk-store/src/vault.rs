@@ -1284,12 +1284,17 @@ impl VaultInner {
         if it.kind == ItemKind::Folder {
             walk(&self.trash_root().join(it.id.to_string()), &mut ids);
         }
+        let mut kept = vec![];
+        for other in self.trash_items()?.into_iter().filter(|i| i.id != it.id) {
+            walk(&self.trash_root().join(other.id.to_string()), &mut kept);
+        }
         let live: HashSet<Ulid> = self
             .scan()?
             .files
             .iter()
             .filter(|f| !f.deleted)
             .map(|f| f.id)
+            .chain(kept)
             .collect();
         for id in ids.into_iter().filter(|id| !live.contains(id)) {
             for d in ["audio", "revisions"] {
