@@ -570,6 +570,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_scale_during_a_gesture_is_applied_when_it_ends() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(Intent::DragStart, &[SCREEN]);
+        assert_eq!(p.apply(Intent::Scale(1.5), &[SCREEN]), Step::default());
+        let step = p.apply(Intent::DragEnd, &[SCREEN]);
+        assert!(
+            matches!(step.native, Some(Native::Frame { panel, .. }) if panel.w == 900.0),
+            "{step:?}"
+        );
+    }
+
+    #[test]
+    fn a_press_or_a_move_report_that_changes_nothing_saves_nothing() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(Intent::DragStart, &[SCREEN]);
+        assert_eq!(p.apply(Intent::DragEnd, &[SCREEN]), Step::default());
+        let frame = p.panel();
+        assert_eq!(p.apply(Intent::Moved { frame }, &[SCREEN]), Step::default());
+    }
+
+    #[test]
     fn a_new_scale_recomputes_size_window_and_layout() {
         let screen = r(0.0, 0.0, 2160.0, 1350.0);
         let mut p = at(r(630.0, 72.0, 600.0, 384.0), None, screen);
