@@ -401,7 +401,7 @@ impl LlmHints {
             let sc = summary_client(&self.env, &settings, local_only);
             let summarizer = sc.as_ref().map(|c| c as &dyn ChatClient);
             let wanted = || !cancelled.load(Ordering::SeqCst);
-            if let Some(l) = compact_ledger(&conv.ledger, &policy, summarizer, &wanted)? {
+            if let Some(l) = compact_ledger(&conv.ledger, &policy, summarizer, &wanted) {
                 tracing::info!(
                     summarized = l.compactions().last().is_some_and(|e| e.summarized),
                     "ask conversation compacted inline"

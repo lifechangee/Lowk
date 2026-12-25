@@ -144,15 +144,10 @@ pub fn compact_ledger(
     policy: &CompactPolicy,
     client: Option<&dyn ChatClient>,
     should_continue: &dyn Fn() -> bool,
-) -> Result<Option<ChatLedger>> {
-    let Some(plan) = CompactPlan::new(ledger, policy.keep_recent_turns) else {
-        return Ok(None);
-    };
-    let summary = match client.map(|c| plan.summarize(ledger, c, 700, should_continue)) {
-        Some(Err(e)) if e.code == ErrorCode::LlmCancelled => return Err(e),
-        answered => answered.and_then(Result::ok),
-    };
-    Ok(Some(plan.apply(ledger, summary.as_deref())))
+) -> Option<ChatLedger> {
+    let plan = CompactPlan::new(ledger, policy.keep_recent_turns)?;
+    let summary = client.and_then(|c| plan.summarize(ledger, c, 700, should_continue).ok());
+    Some(plan.apply(ledger, summary.as_deref()))
 }
 
 fn role(m: &str) -> String {
@@ -257,7 +252,6 @@ mod tests {
             Some(&FakeLlm("SUMMARY TEXT".into())),
             &|| true,
         )
-        .unwrap()
         .unwrap();
         let (a, b) = (old.messages(), c.messages());
         assert_eq!(a[..2], b[..2], "system + folder context turn unchanged");
@@ -275,25 +269,17 @@ mod tests {
 
     #[test]
     fn nothing_to_compact_in_a_short_conversation() {
-        assert!(
-            compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None, &|| true)
-                .unwrap()
-                .is_none()
-        );
+        assert!(compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None, &|| true).is_none());
     }
 
     #[test]
     fn failed_summary_falls_back_to_truncation() {
         let l = convo(8);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing), &|| true)
-            .unwrap()
-            .unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing), &|| true).unwrap();
         assert!(c.messages()[2].contains("omitted"));
         assert!(!c.compactions()[0].summarized);
         assert_eq!(l.messages()[l.len() - 8..], c.messages()[c.len() - 8..]);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None, &|| true)
-            .unwrap()
-            .unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None, &|| true).unwrap();
         assert!(!c.compactions()[0].summarized);
     }
 
