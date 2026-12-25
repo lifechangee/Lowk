@@ -97,14 +97,14 @@ enum Msg {
 
 pub(crate) fn status_error_code(status: u16, message: &str) -> ErrorCode {
     match status {
-        401 => ErrorCode::ApiKeyMissing,
+        401 => ErrorCode::ApiKeyRejected,
         403 => {
             let m = message.to_ascii_lowercase();
             if ["api key", "credential", "unauthorized", "invalid key", "no auth"]
                 .iter()
                 .any(|w| m.contains(w))
             {
-                ErrorCode::ApiKeyMissing
+                ErrorCode::ApiKeyRejected
             } else {
                 ErrorCode::ProviderBlocked
             }

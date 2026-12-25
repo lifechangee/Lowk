@@ -184,7 +184,7 @@ fn auth_error_maps_and_is_not_retried_and_never_leaks_key() {
     let s = MockServer::scripted(vec![Reply::json(401, body)]);
     let (r, _) = run(&OpenAiClient::new(cfg(&s)), &ledger());
     let e = r.unwrap_err();
-    assert_eq!(e.code, ErrorCode::ApiKeyMissing);
+    assert_eq!(e.code, ErrorCode::ApiKeyRejected);
     assert_eq!(s.chat_requests().len(), 1);
     let shown = format!("{e:?} {e}");
     assert!(!shown.contains("SECRET"), "{shown}");
@@ -206,7 +206,7 @@ fn forbidden_naming_the_credentials_stays_a_key_error() {
         r#"{"error":{"message":"Invalid API key"}}"#,
     )]);
     let (r, _) = run(&OpenAiClient::new(cfg(&s)), &ledger());
-    assert_eq!(r.unwrap_err().code, ErrorCode::ApiKeyMissing);
+    assert_eq!(r.unwrap_err().code, ErrorCode::ApiKeyRejected);
 }
 
 #[test]

@@ -547,7 +547,7 @@ mod key_tests {
         assert!(CloudLlm::new(cfg.clone()).test_key().is_ok());
         assert_eq!(
             CloudLlm::new(cfg).test_key().unwrap_err().code,
-            ErrorCode::ApiKeyMissing
+            ErrorCode::ApiKeyRejected
         );
         let sent = server.chat_requests();
         assert_eq!(sent.len(), 2);

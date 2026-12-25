@@ -18,6 +18,13 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
         .parent()
         .ok_or_else(|| err(ErrorCode::InvalidArgument, "path has no parent"))?;
     fs::create_dir_all(dir)?;
+    write_in_place(path, data)
+}
+
+pub(crate) fn write_in_place(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| err(ErrorCode::InvalidArgument, "path has no parent"))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

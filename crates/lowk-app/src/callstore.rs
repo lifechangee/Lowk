@@ -13,6 +13,7 @@ struct Recorder {
     w: CallWriter,
     emitter: Arc<dyn EventSink>,
     vault: Vault,
+    folder: FolderRef,
     keeper: Option<Arc<lowk_store::audio::AudioKeeper>>,
 }
 
@@ -55,6 +56,9 @@ impl CallRecorder for Recorder {
                 Ok(m) => meta = m,
                 Err(e) => tracing::warn!(?e, "cannot mark the call as having audio"),
             }
+        }
+        if meta.folder != self.folder {
+            self.emitter.emit(AppEvent::Notice(ErrorCode::CallFolderGone));
         }
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Updated,
@@ -106,6 +110,7 @@ impl CallStore for VaultCallStore {
             .read()
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))?;
+        let folder = new.folder.clone();
         let w = vault.begin_call(new)?;
         let id = w.id();
         self.emitter.emit(AppEvent::Store(StoreChange {
@@ -119,6 +124,7 @@ impl CallStore for VaultCallStore {
                 w,
                 emitter: self.emitter.clone(),
                 vault,
+                folder,
                 keeper: None,
             }),
         ))

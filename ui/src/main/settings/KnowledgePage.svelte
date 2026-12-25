@@ -12,7 +12,12 @@
   const slow = $derived(docs.warn_slow_mb ?? 50);
   const retrieved = $derived(docs.retrieved_budget_tokens ?? 3000);
 
-  const num = (e: Event, min: number, max: number): number => Math.min(max, Math.max(min, Math.round(Number((e.currentTarget as HTMLInputElement).value) || min)));
+  function num(e: Event, min: number, max: number): number {
+    const box = e.currentTarget as HTMLInputElement;
+    const n = Math.min(max, Math.max(min, Math.round(Number(box.value) || min)));
+    box.value = String(n);
+    return n;
+  }
 </script>
 
 <h2>{tm('knowledge.search.title')}</h2>

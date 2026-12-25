@@ -12,6 +12,7 @@ export interface Problem {
 
 const REFUSED: Record<string, [OKey, SettingsPage?]> = {
   api_key_missing: ['overlay.answer.noKey', 'providers'],
+  api_key_rejected: ['overlay.answer.badKey', 'providers'],
   provider_blocked: ['overlay.answer.blocked', 'network'],
   local_only_blocked: ['overlay.answer.localOnly', 'providers'],
   image_local_only: ['overlay.answer.imageLocalOnly', 'providers'],

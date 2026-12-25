@@ -57,12 +57,12 @@
   let visionModel = $derived(savedVisionModel);
   let localVision = $derived(savedLocalVision);
   const saveModel = () => {
-    if (model.trim()) prefs.patch({ llm: { model: model.trim() } });
-    else model = savedModel;
+    model = model.trim() || savedModel;
+    prefs.patch({ llm: { model } });
   };
   const saveSummaryModel = () => {
-    if (summaryModel.trim()) prefs.patch({ llm: { summary_model: summaryModel.trim() } });
-    else summaryModel = savedSummaryModel;
+    summaryModel = summaryModel.trim() || savedSummaryModel;
+    prefs.patch({ llm: { summary_model: summaryModel } });
   };
   const pickEngine = (id: string) => {
     const e = engines.find((x) => x.id === id);
@@ -84,10 +84,10 @@
   <TextInput bind:value={model} mono label={tm('m.llmModel')} suggestions={llm.provider === 'deepseek' ? deepseekModels : undefined} onchange={saveModel} />
 </SettingRow>
 <SettingRow label={tm('m.visionModel')} hint={tm('m.visionModelHint')}>
-  <TextInput bind:value={visionModel} mono label={tm('m.visionModel')} onchange={() => prefs.patch({ llm: { vision_model: visionModel.trim() } })} />
+  <TextInput bind:value={visionModel} mono label={tm('m.visionModel')} onchange={() => prefs.patch({ llm: { vision_model: (visionModel = visionModel.trim()) } })} />
 </SettingRow>
 <SettingRow label={tm('m.localVisionModel')} hint={tm('m.localVisionModelHint')}>
-  <TextInput bind:value={localVision} mono label={tm('m.localVisionModel')} onchange={() => prefs.patch({ llm: { local_vision_model: localVision.trim() } })} />
+  <TextInput bind:value={localVision} mono label={tm('m.localVisionModel')} onchange={() => prefs.patch({ llm: { local_vision_model: (localVision = localVision.trim()) } })} />
 </SettingRow>
 <SettingRow label={tm('m.reasoning')} hint={tm('m.reasoningHint')}>
   <Toggle checked={llm.reasoning ?? false} label={tm('m.reasoning')} onchange={(v) => prefs.patch({ llm: { reasoning: v } })} />
@@ -105,7 +105,7 @@
 </SettingRow>
 {#if llm.provider === 'openrouter' || !llm.provider}
   <SettingRow label={tm('summary.settings.pinned')} hint={tm('summary.settings.pinnedHint')}>
-    <TextInput bind:value={pinned} mono label={tm('summary.settings.pinned')} placeholder={tm('summary.settings.pinnedAuto')} onchange={() => prefs.patch({ llm: { pinned_provider: pinned.trim() || null, pinned_model: null } })} />
+    <TextInput bind:value={pinned} mono label={tm('summary.settings.pinned')} placeholder={tm('summary.settings.pinnedAuto')} onchange={() => prefs.patch({ llm: { pinned_provider: (pinned = pinned.trim()) || null, pinned_model: null } })} />
   </SettingRow>
 {/if}
 <div class="detect" data-testid="local-detect">
@@ -129,10 +129,10 @@
   {/each}
 </div>
 <SettingRow label={tm('summary.settings.localUrl')} hint={tm('summary.settings.localUrlHint')}>
-  <TextInput bind:value={localUrl} mono label={tm('summary.settings.localUrl')} placeholder="http://localhost:11434/v1" onchange={() => prefs.patch({ llm: { local_base_url: localUrl.trim() } })} />
+  <TextInput bind:value={localUrl} mono label={tm('summary.settings.localUrl')} placeholder="http://localhost:11434/v1" onchange={() => prefs.patch({ llm: { local_base_url: (localUrl = localUrl.trim()) } })} />
 </SettingRow>
 <SettingRow label={tm('summary.settings.localModel')}>
-  <TextInput bind:value={localModel} mono label={tm('summary.settings.localModel')} onchange={() => prefs.patch({ llm: { local_model: localModel.trim() } })} />
+  <TextInput bind:value={localModel} mono label={tm('summary.settings.localModel')} onchange={() => prefs.patch({ llm: { local_model: (localModel = localModel.trim()) } })} />
 </SettingRow>
 <KeyCard provider="openrouter" title={tm('settings.apiKey')} placeholder="sk-or-v1-…" />
 <KeyCard provider="deepseek" title={tm('settings.deepseekKey')} placeholder="sk-…" note={tm('m.deepseekKeyHint')} />

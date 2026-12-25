@@ -258,7 +258,7 @@ fn private_call(folder: FolderRef) -> NewCall {
 }
 
 #[test]
-fn a_folder_renamed_during_a_call_is_recreated_local_only() {
+fn a_folder_renamed_during_a_call_stays_local_only() {
     for step in ["finish", "asset", "recover"] {
         let d = tempfile::tempdir().unwrap();
         let v = Vault::open(d.path()).unwrap();
@@ -279,9 +279,11 @@ fn a_folder_renamed_during_a_call_is_recreated_local_only() {
                 Vault::open(d.path()).unwrap().recover_call(&id).unwrap();
             }
         }
-        assert!(!meta(&v, "Private").allow_cloud, "{step}");
-        if step != "recover" {
+        if step == "recover" {
+            assert!(!meta(&v, "Private").allow_cloud, "{step}");
+        } else {
             assert!(!meta(&v, "Elsewhere").allow_cloud, "{step}");
+            assert!(!d.path().join("Private").exists(), "{step}");
         }
     }
 }

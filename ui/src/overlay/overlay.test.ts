@@ -244,6 +244,13 @@ describe('a problem never removes an answer', () => {
     s.applyLlm({ type: 'delta', req_id: 'r3', text: 'новый' });
     expect(s.answer).toBe('новый');
   });
+  it('a rejected key is not called a missing one', () => {
+    const s = new OverlayStore();
+    s.phase = 'recording';
+    s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
+    failed(s, 'r', 'api_key_rejected');
+    expect(answerProblem(s)).toMatchObject({ text: 'Провайдер не принял ключ', settings: 'providers' });
+  });
   it('without an answer the reason stands in its place with one button', () => {
     const s = new OverlayStore();
     s.phase = 'recording';

@@ -10,6 +10,18 @@ pub fn settings_get(st: State<'_, Shared>) -> Settings {
 
 #[tauri::command]
 #[specta::specta]
+pub fn settings_warning(st: State<'_, Shared>) -> bool {
+    st.settings.load_warning().is_some()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn settings_warning_dismiss(st: State<'_, Shared>) {
+    st.settings.dismiss_warning();
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn template_defaults() -> Vec<Template> {
     default_templates()
 }

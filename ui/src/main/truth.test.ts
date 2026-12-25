@@ -41,7 +41,7 @@ describe('J2 a refused settings change', () => {
     vi.spyOn(api, 'settingsPatch').mockRejectedValueOnce(refused('io'));
     const ok = await prefs.patch({ audio: { keep_audio: !before } });
     expect(prefs.value.audio?.keep_audio ?? false).toBe(before);
-    expect(ui.toast).toBe(appErrorText({ code: 'io', params: {} }));
+    expect([prefs.unsaved, ui.toast]).toEqual([true, null]);
     expect(ok).toBe(false);
   });
 });

@@ -1,18 +1,19 @@
 use crate::state::{AppState, Shared};
 use lowk_types::*;
 use std::sync::Arc;
+use tauri::Manager;
 use tauri::State;
 
 pub(crate) fn demo_allowed() -> bool {
     cfg!(feature = "qa") || (cfg!(debug_assertions) && std::env::var_os("LOWK_DEMO").is_some())
 }
 
-#[derive(serde::Serialize)]
-struct EngineNeeded {
-    engine: String,
-    kind: &'static str,
-    size_mb: u32,
-    downloading: bool,
+#[derive(Clone, Debug, PartialEq, serde::Serialize, specta::Type)]
+pub struct EngineNeeded {
+    pub engine: String,
+    pub kind: &'static str,
+    pub size_mb: u32,
+    pub downloading: bool,
 }
 
 fn announce_engine_needed(st: &AppState) {
@@ -34,16 +35,17 @@ fn announce_engine_needed(st: &AppState) {
                 d.size_mb,
             )
         });
-    st.emitter.broadcast(
-        "engine://needed",
-        serde_json::to_value(EngineNeeded {
-            engine: id,
-            kind,
-            size_mb,
-            downloading,
-        })
-        .unwrap_or_default(),
-    );
+    let need = EngineNeeded {
+        engine: id,
+        kind,
+        size_mb,
+        downloading,
+    };
+    if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+        crate::commands::search::hold(crate::commands::search::NavRoute::Engine { need: need.clone() });
+    }
+    st.emitter
+        .broadcast("engine://needed", serde_json::to_value(need).unwrap_or_default());
     crate::windows::open_main(&st.app);
 }
 
