@@ -172,6 +172,7 @@ impl Inner {
         mode: SearchMode,
         per_list: usize,
         no_cloud_query: bool,
+        word_skip: (&str, &[Value]),
     ) -> Result<(Vec<Cand>, SearchMode)> {
         let stems = query_stems(text);
         if stems.is_empty() {
@@ -195,7 +196,14 @@ impl Inner {
                     Err(e) => {
                         tracing::warn!(code = ?e.code, "query embedding failed; keyword only");
                         *self.last_error.lock() = Some(e);
-                        return self.candidates(text, filters, SearchMode::Keyword, per_list, no_cloud_query);
+                        return self.candidates(
+                            text,
+                            filters,
+                            SearchMode::Keyword,
+                            per_list,
+                            no_cloud_query,
+                            word_skip,
+                        );
                     }
                 },
                 None => None,
@@ -206,7 +214,9 @@ impl Inner {
         let r = self.r.lock();
         let mut fused: HashMap<i64, f32> = HashMap::new();
         if used != SearchMode::Semantic {
-            let (cond, params) = filter_sql(filters, false);
+            let (mut cond, mut params) = filter_sql(filters, false);
+            cond.push_str(word_skip.0);
+            params.extend_from_slice(word_skip.1);
             let ids = self.fts_ranked(&r, &stems, &cond, &params, per_list)?;
             let cov = coverage(&r, &ids, &stems)?;
             let vecs = self.vecs.read();
@@ -216,7 +226,7 @@ impl Inner {
                 } else {
                     0.0
                 };
-                *fused.entry(id).or_default() += (w_fts + stand_in) * c * c / (RRF_K + rank as f32 + 1.0);
+                *fused.entry(id).or_default() += (w_fts * c * c + stand_in) / (RRF_K + rank as f32 + 1.0);
             }
         }
         if let Some(q) = query_vec {
@@ -375,7 +385,7 @@ impl Inner {
 
     pub(crate) fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
         let t0 = Instant::now();
-        let (cands, used) = self.candidates(&q.text, &q.filters, q.mode, TOP_EACH, false)?;
+        let (cands, used) = self.candidates(&q.text, &q.filters, q.mode, TOP_EACH, false, ("", &[]))?;
         let qstems: HashSet<String> = query_stems(&q.text).into_iter().collect();
 
         struct Group {

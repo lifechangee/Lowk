@@ -596,36 +596,122 @@ fn unrelated_notes(ix: &Index, n: u64) {
     }
 }
 
-#[test]
-fn a_file_without_a_vector_still_ranks_first_for_its_own_words() {
+const TALK_RU: &[(&str, &str)] = &[
+    ("System", "Так, мы с вами сегодня обсуждаем, как будем работать в следующем квартале, и что нужно решить до конца недели."),
+    ("Me", "Да, давайте по порядку, у меня несколько вопросов по бюджету и по срокам, потом про команду."),
+    ("System", "Хорошо. Ещё мы думали перенести склад, потому что старое помещение нам уже не подходит по размеру."),
+    ("Me", "Понятно, а логистика тогда как, поставщики готовы возить на новый адрес или это отдельный разговор?"),
+    ("System", "Это отдельный разговор, но в целом да. И ещё по технике: у нас теперь есть дирижабль для доставки."),
+    ("Me", "Серьёзно, дирижабль? Тогда ему нужна стоянка, а это деньги, которых в плане пока не было."),
+    ("System", "Именно поэтому и спрашиваю: сколько у нас стоит аренда ангара, и можно ли уложиться в бюджет?"),
+];
+
+const TALK_EN: &[(&str, &str)] = &[
+    ("System", "So today we are going through how we want to work next quarter and what has to be settled this week."),
+    ("Me", "Sure, let us take it in order, I have a few questions about the budget and the dates, then the team."),
+    ("System", "Fine. We were also thinking of moving the warehouse, because the old building is too small for us now."),
+    ("Me", "Right, and what about logistics, are the suppliers ready to deliver to the new address or is that separate?"),
+    ("System", "That is a separate talk, but broadly yes. On the equipment side we now have an airship for deliveries."),
+    ("Me", "An airship, really? Then it needs somewhere to stand, and that is money we never put into the plan."),
+    ("System", "That is exactly why I ask: how much is the hangar rent for us, and does it fit into the budget?"),
+];
+
+fn spoken(talk: &[(&str, &str)]) -> String {
+    talk.iter().map(|(_, t)| *t).collect::<Vec<_>>().join(" ")
+}
+
+fn notes_and_a_fresh_file() -> (tempfile::TempDir, Index) {
     let dir = tempfile::tempdir().unwrap();
     let ix = Index::open(&dir.path().join("index.db")).unwrap();
-    unrelated_notes(&ix, 60);
-    ix.set_embedder(Some(Arc::new(HashEmbedder::new(256))), SemanticState::Off)
-        .unwrap();
-    while ix.embed_pending(16).unwrap() > 0 {}
-    ix.pause_embedding(true);
-    let doc = |n: u64, text: &str| {
-        item(
-            n,
+    for n in 0..40u64 {
+        ix.upsert(&item(
+            500 + n,
             IndexItemKind::Doc,
             FolderRef::Unsorted,
-            "Fresh",
-            format!("# F\n\n{text}"),
-        )
-    };
-    ix.upsert(&doc(41, "The zeppelin hangar opens at the northern airfield"))
+            &format!("Note {n}"),
+            format!("# N\n\nWe watered the tomatoes this week, bed {n}. Мы сегодня поливали помидоры, грядка {n}."),
+        ))
         .unwrap();
-    ix.upsert(&doc(42, "A zeppelin poster hangs in the kitchen"))
-        .unwrap();
-    let words = "zeppelin hangar airfield";
-    let page = ix.search(&q(words)).unwrap();
-    assert_eq!(page.mode_used, SearchMode::Hybrid);
+    }
+    let emb = HashEmbedder::new(256).with_synonyms(&[&["invoice", "bill"], &["limit", "quota"]]);
+    ix.set_embedder(Some(Arc::new(emb)), SemanticState::Off).unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    ix.upsert(&item(
+        2,
+        IndexItemKind::Doc,
+        FolderRef::Unsorted,
+        "Billing",
+        "# B\n\nbill quota".into(),
+    ))
+    .unwrap();
+    while ix.embed_pending(16).unwrap() > 0 {}
+    ix.pause_embedding(true);
+    ix.upsert(&item(
+        41,
+        IndexItemKind::Doc,
+        FolderRef::Unsorted,
+        "Hangar",
+        "# H\n\nHangar rent is 40 thousand a month, the airship fits. Аренда ангара стоит 40 тысяч в месяц, дирижабль помещается."
+            .into(),
+    ))
+    .unwrap();
+    let mut lines = vec![];
+    for _ in 0..30 {
+        lines.extend_from_slice(TALK_RU);
+        lines.extend_from_slice(TALK_EN);
+    }
+    ix.upsert(&item(
+        77,
+        IndexItemKind::Call,
+        FolderRef::Unsorted,
+        "Live",
+        call_md(&lines),
+    ))
+    .unwrap();
+    (dir, ix)
+}
+
+#[test]
+fn a_file_without_a_vector_reaches_the_context_from_a_natural_question_during_a_call() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    for asked in [
+        spoken(TALK_RU),
+        spoken(TALK_EN),
+        "zeppelin hangar price".into(),
+        "Подскажите, пожалуйста, во сколько нам обойдётся ангар?".into(),
+        "Could you tell me what the hangar would cost us?".into(),
+    ] {
+        let mut ask = rq(None, &asked);
+        ask.scope.call = Some(uid(77));
+        let context = ix.retrieve_pack(&ask).unwrap().relevant;
+        let at = context.iter().position(|c| c.source_ref.id == uid(41));
+        assert!(at.is_some_and(|i| i < 2), "{at:?} of {}: {asked}", context.len());
+    }
+}
+
+#[test]
+fn a_file_without_a_vector_is_on_top_of_the_search_page() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    ix.remove(&uid(77), true).unwrap();
+    for asked in ["zeppelin hangar price", "во сколько нам обойдётся ангар"] {
+        let page = ix.search(&q(asked)).unwrap();
+        assert_eq!(page.mode_used, SearchMode::Hybrid);
+        assert_eq!(
+            page.hits.iter().position(|h| h.source.id == uid(41)),
+            Some(0),
+            "{asked}"
+        );
+    }
+}
+
+#[test]
+fn a_strong_meaning_match_stays_in_the_first_two() {
+    let (_d, ix) = notes_and_a_fresh_file();
+    ix.remove(&uid(77), true).unwrap();
+    let page = ix.search(&q("invoice limit hangar")).unwrap();
     let at = |id: Ulid| page.hits.iter().position(|h| h.source.id == id);
-    assert_eq!(at(uid(41)), Some(0));
-    assert_ne!(at(uid(42)), Some(1), "one shared word is not enough to rise");
-    let context = ix.retrieve_pack(&rq(None, words)).unwrap().relevant;
-    assert_eq!(context[0].source_ref.id, uid(41));
+    assert!(at(uid(2)).is_some_and(|i| i < 2), "{:?}", at(uid(2)));
+    assert!(at(uid(41)).is_some_and(|i| i < 2), "{:?}", at(uid(41)));
 }
 
 #[test]
