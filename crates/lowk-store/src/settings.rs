@@ -9,6 +9,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub const SETTINGS_FILE: &str = "settings.toml";
 const OLLAMA_URL: &str = "http://127.0.0.1:11434/v1";
+const LOCAL_ENGINE: &str = "nemotron-local";
+const NO_SOURCE: &str = "choose a source";
 
 pub struct FileSettingsStore {
     path: PathBuf,
@@ -97,8 +99,14 @@ fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
     if unread("stealth") {
         s.stealth.hide_main = true;
     }
+    if unread("stt") {
+        s.stt.engine = LOCAL_ENGINE.into();
+    }
     if unread("audio") {
         s.audio.record_mic = MicMode::Off;
+    }
+    if (unread("audio") || unread("audio.last_source")) && s.audio.default_source.is_none() {
+        s.audio.default_source = Some(Target::App(NO_SOURCE.into()));
     }
 }
 
@@ -156,7 +164,11 @@ impl FileSettingsStore {
         fs::create_dir_all(config_dir)?;
         let path = config_dir.join(SETTINGS_FILE);
         let mut warning = None;
-        let defaults = |fresh| (Settings::default(), Value::Null, fresh, None, false);
+        let defaults = |lost| {
+            let mut settings = Settings::default();
+            private_where_unread(&mut settings, |_| lost);
+            (settings, Value::Null, true, None, false)
+        };
         let mut writable = true;
         let (settings, raw, fresh, parse_warning, visibility_migrated) = match fs::read_to_string(&path) {
             Ok(t) => match Self::parse(&t) {
@@ -167,7 +179,7 @@ impl FileSettingsStore {
                     defaults(true)
                 }
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => defaults(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => defaults(false),
             Err(e) => {
                 writable = false;
                 warning = Some(format!("settings file cannot be read: {e}"));

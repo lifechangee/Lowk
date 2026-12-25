@@ -746,3 +746,58 @@ fn a_dropped_value_is_not_written_back() {
     assert!(!d.path().join("settings.toml.bad2").exists());
     assert!(!fs::read_to_string(&p).unwrap().contains("left"));
 }
+
+fn nothing_leaves_unasked(got: &Settings) {
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+    assert_eq!(got.llm.base_url, "http://127.0.0.1:11434/v1");
+    assert!(!got.llm.presend);
+    assert!(got.llm.data_collection_deny);
+    assert_eq!(got.stt.engine, "nemotron-local");
+    assert!(!got.stt.retranscribe_cloud);
+    assert!(got.stealth.hide_main);
+    assert!(!got.stealth.overlay_capture_visible);
+    assert_eq!(got.audio.record_mic, MicMode::Off);
+    assert_eq!(
+        got.audio.start_source(None),
+        Target::App("choose a source".into())
+    );
+}
+
+#[test]
+fn broken_toml_loads_with_the_private_values() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("settings.toml"), "this is = not [toml").unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    nothing_leaves_unasked(&got);
+    assert_eq!(got.templates.len(), 7);
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), got);
+}
+
+#[test]
+fn a_lost_engine_or_source_does_not_widen_what_is_heard_or_sent() {
+    for (text, engine, source) in [
+        ("[stt]\nengine = 5", "nemotron-local", Target::WholeSystem),
+        (
+            "[audio]\nrecord_mic = \"push_to_talk\"",
+            "",
+            Target::App("choose a source".into()),
+        ),
+        (
+            "[audio.last_source]\nkind = \"window\"",
+            "",
+            Target::App("choose a source".into()),
+        ),
+        (
+            "[audio.default_source]\nkind = \"app\"\nid = \"invented\"\n[audio.last_source]\nkind = \"window\"",
+            "",
+            Target::App("invented".into()),
+        ),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("schema_version = 3\n{text}\n");
+        fs::write(d.path().join("settings.toml"), &text).unwrap();
+        let got = FileSettingsStore::open(d.path()).unwrap().get();
+        assert_eq!(got.stt.engine, engine, "{text}");
+        assert_eq!(got.audio.start_source(None), source, "{text}");
+    }
+}
