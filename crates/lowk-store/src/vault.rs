@@ -223,15 +223,16 @@ impl Vault {
         fs::create_dir_all(&calls_dir)?;
         let path = unique_path(&calls_dir, &name, "md");
         let id = Ulid::new();
-        let (folder_title, local_only) = match &m.folder {
-            FolderRef::User(fid) => {
-                let card = self.0.find_folder(fid)?.doc;
-                let local_only = card.as_ref().is_none_or(|d| !d.allow_cloud);
-                (card.map(|d| d.title).unwrap_or(dir.clone()), local_only)
-            }
-            _ => (dir.clone(), false),
+        let folder_title = match &m.folder {
+            FolderRef::User(fid) => self
+                .0
+                .find_folder(fid)?
+                .doc
+                .map(|d| d.title)
+                .unwrap_or(dir.clone()),
+            _ => dir.clone(),
         };
-        let w = CallWriter::create(self, id, m, clock, path, folder_title, local_only)?;
+        let w = CallWriter::create(self, id, m, clock, path, folder_title)?;
         self.0.resync()?;
         Ok(w)
     }

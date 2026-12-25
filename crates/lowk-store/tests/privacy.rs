@@ -285,3 +285,55 @@ fn a_folder_renamed_during_a_call_is_recreated_local_only() {
         }
     }
 }
+
+#[test]
+fn a_recreated_folder_is_local_only_and_the_renamed_one_keeps_serving_the_call() {
+    for recovered in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let folder = v
+            .create_folder(NewFolder {
+                title: "Open".into(),
+                allow_cloud: true,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        let clock = SessionClock {
+            t0_wall_ms: 0,
+            t0_mono: 0,
+        };
+        let w = v
+            .begin_call_with_clock(private_call(folder.clone()), clock)
+            .unwrap();
+        let id = w.id();
+        fs::rename(d.path().join("Open"), d.path().join(".aside")).unwrap();
+        if recovered {
+            drop(w);
+            Vault::open(d.path()).unwrap().recover_call(&id).unwrap();
+        } else {
+            w.finish().unwrap();
+        }
+        assert!(!meta(&v, "Open").allow_cloud, "recovered {recovered}");
+        fs::rename(d.path().join(".aside"), d.path().join("Renamed")).unwrap();
+        let renamed = meta(&v, "Renamed");
+        assert_eq!(renamed.id, folder);
+        assert!(renamed.allow_cloud);
+    }
+}
+
+#[test]
+fn renaming_unsorted_during_a_call_does_not_make_it_local_only() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    let clock = SessionClock {
+        t0_wall_ms: 0,
+        t0_mono: 0,
+    };
+    let w = v
+        .begin_call_with_clock(private_call(FolderRef::Unsorted), clock)
+        .unwrap();
+    fs::rename(d.path().join("Unsorted"), d.path().join(".aside")).unwrap();
+    w.finish().unwrap();
+    assert!(!d.path().join("Unsorted/_folder.md").exists());
+}

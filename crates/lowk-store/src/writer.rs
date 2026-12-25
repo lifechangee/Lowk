@@ -75,8 +75,6 @@ enum Line {
         clock: SessionClock,
         rel: String,
         folder_title: String,
-        #[serde(default)]
-        local_only: bool,
     },
     Entry {
         e: CallEntry,
@@ -368,12 +366,11 @@ pub struct CallWriter {
     written_hash: Option<String>,
     notice: Option<WriterNotice>,
     done: bool,
-    local_only: bool,
 }
 
-fn keep_local(v: &VaultInner, call: &Path, local_only: bool) -> Result<()> {
+fn keep_local(v: &VaultInner, call: &Path) -> Result<()> {
     match call.parent().and_then(Path::parent) {
-        Some(dir) if local_only && !dir.exists() => v.create_local_only(dir),
+        Some(dir) if !dir.exists() && !dir.ends_with(UNSORTED_DIR) => v.create_local_only(dir),
         _ => Ok(()),
     }
 }
@@ -386,7 +383,6 @@ impl CallWriter {
         clock: SessionClock,
         path: PathBuf,
         folder_title: String,
-        local_only: bool,
     ) -> Result<Self> {
         let inner: Arc<VaultInner> = v.arc();
         let rel = rel_string(&inner.root, &path);
@@ -408,7 +404,6 @@ impl CallWriter {
             written_hash: None,
             notice: None,
             done: false,
-            local_only,
         };
         w.append(&Line::Begin {
             id,
@@ -416,7 +411,6 @@ impl CallWriter {
             clock,
             rel,
             folder_title,
-            local_only,
         })?;
         w.sync()?;
         inner.live.lock().insert(id);
@@ -470,7 +464,7 @@ impl CallWriter {
             .ok_or_else(|| err(ErrorCode::InvalidArgument, "call path"))?
             .to_string();
         let dir = self.path.with_file_name(format!("{stem}.assets"));
-        keep_local(&self.v, &self.path, self.local_only)?;
+        keep_local(&self.v, &self.path)?;
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(&clean), bytes)?;
         Ok(format!("{stem}.assets/{clean}"))
@@ -530,7 +524,7 @@ impl CallWriter {
             self.m.doc.heading = t;
         }
         let text = call_codec::render(&self.m.doc);
-        keep_local(&self.v, &self.path, self.local_only)?;
+        keep_local(&self.v, &self.path)?;
         atomic_write(&self.path, text.as_bytes())?;
         self.written_hash = Some(hash_bytes(text.as_bytes()));
         self.last_mat = Instant::now();
@@ -656,7 +650,6 @@ impl Vault {
             clock,
             rel,
             folder_title,
-            local_only,
         } = begin
         else {
             return Err(err(ErrorCode::FormatInvalid, "journal has no header"));
@@ -688,7 +681,7 @@ impl Vault {
         } else if let Some(found) = self.scan_find_path(&jid) {
             path = found;
         }
-        keep_local(self, &path, local_only)?;
+        keep_local(self, &path)?;
         atomic_write(&path, call_codec::render(&m.doc).as_bytes())?;
         fs::remove_file(&jp)?;
         self.resync()?;
