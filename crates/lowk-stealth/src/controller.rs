@@ -52,11 +52,7 @@ fn place_inside(b: &dyn WindowBackend, x: f64, y: f64) {
 }
 
 impl OverlayCtl {
-    pub(crate) fn new(
-        guard: StealthGuard,
-        main: Arc<dyn MainThread>,
-        backend: Arc<dyn WindowBackend>,
-    ) -> Arc<Self> {
+    pub fn new(guard: StealthGuard, main: Arc<dyn MainThread>, backend: Arc<dyn WindowBackend>) -> Arc<Self> {
         Arc::new(Self {
             guard,
             main,

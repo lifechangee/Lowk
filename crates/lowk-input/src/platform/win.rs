@@ -1,10 +1,11 @@
 use super::{
-    clear_rehook_request, confirm_stale, hook_dropped, reconcile_mods, rehook_due, rehook_requested,
-    take_resync, HookError, HookHandle, HookInfo, PermSnapshot,
+    clear_rehook_request, confirm_stale, hook_dropped, installed, reconcile_mods, rehook_due,
+    rehook_requested, take_resync, HookError, HookHandle, HookInfo, LiveInfo, PermSnapshot,
 };
 use crate::engine::Engine;
 use crate::keys::{from_win_vk, to_win_vk};
 use crate::matcher::Raw;
+use crate::typing::layout_text;
 use lowk_types::{Mods, MouseBtn};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer,
     PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
     KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN,
-    WM_XBUTTONUP,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_USER,
+    WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
 const LLKHF_INJECTED: u32 = 0x10;
@@ -306,8 +307,7 @@ fn layout_char(vk: u16, scan: u32, mods: Mods) -> Option<char> {
             Some(layout),
         )
     };
-    let len = if n < 0 { 1 } else { n as usize };
-    char::decode_utf16(buf.into_iter().take(len)).next()?.ok()
+    layout_text(n, &buf)
 }
 
 fn on_key(msg: u32, kb: &KBDLLHOOKSTRUCT) -> bool {
@@ -377,6 +377,13 @@ fn on_mouse(msg: u32, ms: &MSLLHOOKSTRUCT) -> bool {
         return false;
     }
     let (button, down) = match msg {
+        WM_LBUTTONDOWN => {
+            let engine = STATE.lock().unwrap_or_else(|e| e.into_inner()).engine.clone();
+            if let Some(engine) = engine {
+                engine.click();
+            }
+            return false;
+        }
         WM_MBUTTONDOWN => (MouseBtn::Middle, true),
         WM_MBUTTONUP => (MouseBtn::Middle, false),
         WM_XBUTTONDOWN | WM_XBUTTONUP => {
@@ -444,7 +451,7 @@ fn is_health_tick(message: u32, wparam: usize, timer: usize) -> bool {
     timer != 0 && message == WM_TIMER && wparam == timer
 }
 
-fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
+fn hook_thread(engine: Arc<Engine>, live: Arc<LiveInfo>, tx: mpsc::Sender<Result<u32, String>>) {
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         *st = State {
@@ -492,10 +499,7 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
                 let _ = UnhookWindowsHookEx(k);
                 let _ = UnhookWindowsHookEx(m);
             }
-            match install() {
-                Ok(h) => *hooks = Some(h),
-                Err(e) => tracing::error!(%e, "could not re-install the input hooks; will retry"),
-            }
+            *hooks = installed(install(), &live, &engine);
         };
         let health_timer = SetTimer(None, 0, HEALTH_TICK_MS, None);
         if health_timer == 0 {
@@ -574,9 +578,11 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
 
 pub fn start(engine: Arc<Engine>, _want_swallow: bool) -> Result<(HookHandle, HookInfo), HookError> {
     let (tx, rx) = mpsc::channel();
+    let live = Arc::new(LiveInfo::new(true, true));
+    let thread_live = live.clone();
     let join = std::thread::Builder::new()
         .name("lowk-input-hooks".into())
-        .spawn(move || hook_thread(engine, tx))
+        .spawn(move || hook_thread(engine, thread_live, tx))
         .map_err(|e| HookError::Failed(e.to_string()))?;
     let tid = match rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(t)) => t,
@@ -591,7 +597,7 @@ pub fn start(engine: Arc<Engine>, _want_swallow: bool) -> Result<(HookHandle, Ho
         let _ = join.join();
     });
     Ok((
-        HookHandle::new(stop),
+        HookHandle::new(stop).with_live(live),
         HookInfo {
             swallow_capable: true,
         },

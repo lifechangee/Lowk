@@ -27,6 +27,14 @@ pub struct InputManager {
     low: LowLevelBackend,
     rx: Mutex<Option<Receiver<BindEvent>>>,
     status: InputStatus,
+    applied: Option<Applied>,
+}
+
+struct Applied {
+    binds: Vec<BindSpec>,
+    live: Vec<bool>,
+    permissions: PermSnapshot,
+    report: BindReport,
 }
 
 impl InputManager {
@@ -42,6 +50,7 @@ impl InputManager {
             low: LowLevelBackend::with_sender(tx),
             rx: Mutex::new(Some(rx)),
             status: InputStatus::default(),
+            applied: None,
         }
     }
 
@@ -53,8 +62,11 @@ impl InputManager {
         self.low.reset_holds();
     }
 
-    pub fn watch_typing(&self, tx: Option<std::sync::mpsc::Sender<crate::Typed>>) {
-        self.low.watch_typing(tx);
+    pub fn watch_typing(
+        &mut self,
+        tx: Option<std::sync::mpsc::Sender<crate::Typed>>,
+    ) -> std::result::Result<(), crate::HookError> {
+        self.low.watch_typing(tx)
     }
 
     pub fn status(&self) -> InputStatus {
@@ -63,6 +75,39 @@ impl InputManager {
         st.hook_running = info.is_some();
         st.can_swallow = info.is_some_and(|i| i.swallow_capable);
         st
+    }
+
+    pub fn set_live_binds(
+        &mut self,
+        binds: &[BindSpec],
+        live: impl Fn(ActionId) -> bool,
+    ) -> Result<BindReport> {
+        let live: Vec<bool> = binds.iter().map(|b| live(b.action)).collect();
+        let permissions = self.low.permissions();
+        if let Some(a) = &self.applied {
+            if a.binds == binds && a.live == live && a.permissions == permissions {
+                return Ok(a.report.clone());
+            }
+        }
+        let report = self.register(binds, &live);
+        self.applied = Some(Applied {
+            binds: binds.to_vec(),
+            live,
+            permissions,
+            report: report.clone(),
+        });
+        Ok(report)
+    }
+
+    fn last_status(&self, bind: &BindSpec) -> BindStatus {
+        self.applied
+            .as_ref()
+            .and_then(|a| {
+                let i = a.binds.iter().position(|b| b == bind)?;
+                Some(a.report.entries[i].status.clone())
+            })
+            .filter(|s| !matches!(s, BindStatus::Conflict(_)))
+            .unwrap_or(BindStatus::Active)
     }
 
     pub fn cursor(&self) -> Arc<dyn CursorSource> {
@@ -88,6 +133,20 @@ impl InputBackend for InputManager {
     }
 
     fn set_binds(&mut self, binds: &[BindSpec]) -> Result<BindReport> {
+        self.set_live_binds(binds, |_| true)
+    }
+
+    fn events(&self) -> Receiver<BindEvent> {
+        self.rx
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .unwrap_or_else(|| channel().1)
+    }
+}
+
+impl InputManager {
+    fn register(&mut self, binds: &[BindSpec], live: &[bool]) -> BindReport {
         let mut status: Vec<Option<BindStatus>> = vec![None; binds.len()];
         let mut os_note: Vec<Option<&'static str>> = vec![None; binds.len()];
 
@@ -108,6 +167,10 @@ impl InputBackend for InputManager {
         }
         for (i, b) in binds.iter().enumerate() {
             if skip[i] {
+                continue;
+            }
+            if !live[i] {
+                status[i] = Some(self.last_status(b));
                 continue;
             }
             let plain = matches!(b.trigger, Trigger::Combo { .. }) && !b.swallow;
@@ -139,7 +202,7 @@ impl InputBackend for InputManager {
             permissions: self.low.permissions(),
             ..Default::default()
         };
-        for (i, b) in binds.iter().enumerate() {
+        for (i, b) in binds.iter().enumerate().filter(|(i, _)| live[*i]) {
             let via_hook = via_low.contains(&i);
             match (&status[i], via_hook, info.is_some()) {
                 (Some(BindStatus::Degraded(PermKind::InputMonitoring)), _, _)
@@ -152,7 +215,7 @@ impl InputBackend for InputManager {
         }
         self.status = st;
 
-        Ok(BindReport {
+        BindReport {
             entries: binds
                 .iter()
                 .zip(status)
@@ -162,15 +225,7 @@ impl InputBackend for InputManager {
                     status: s.unwrap_or(BindStatus::Failed("not routed".into())),
                 })
                 .collect(),
-        })
-    }
-
-    fn events(&self) -> Receiver<BindEvent> {
-        self.rx
-            .lock()
-            .ok()
-            .and_then(|mut g| g.take())
-            .unwrap_or_else(|| channel().1)
+        }
     }
 }
 
@@ -225,6 +280,65 @@ mod tests {
         ));
         let ask = &rep.entries[0];
         assert!(!matches!(ask.status, BindStatus::Active) || m.status().hook_running);
+    }
+
+    #[test]
+    fn released_hotkeys_are_registered_once_and_stay_unbroken_in_the_report() {
+        let reg = FakeRegistrar::default();
+        let log = reg.log.clone();
+        let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
+        let mut binds: Vec<BindSpec> = default_binds(Os::Macos)
+            .into_iter()
+            .filter(|b| matches!(b.trigger, Trigger::Combo { .. }) && !b.swallow)
+            .collect();
+        let duplicate = BindSpec {
+            action: ActionId::PanicHide,
+            ..binds[0].clone()
+        };
+        binds.push(duplicate);
+        let hidden = |a| a == ActionId::ToggleOverlay;
+        let took = |log: &std::sync::Mutex<Vec<ActionId>>| std::mem::take(&mut *log.lock().unwrap());
+        let full = m.set_live_binds(&binds, |_| true).unwrap();
+        assert_eq!(took(&log).len(), binds.len() - 1);
+
+        let released = m.set_live_binds(&binds, hidden).unwrap();
+        assert_eq!(
+            took(&log),
+            [ActionId::ToggleOverlay],
+            "one registration, only what stays live"
+        );
+        assert_eq!(released, full, "conflicts stay, released hotkeys are not broken");
+
+        m.set_live_binds(&binds, hidden).unwrap();
+        assert_eq!(took(&log), [], "nothing changed");
+
+        m.set_live_binds(&binds, |_| true).unwrap();
+        assert_eq!(took(&log).len(), binds.len() - 1);
+    }
+
+    #[test]
+    fn a_failed_hotkey_is_not_tried_again_by_the_same_apply() {
+        let reg = FakeRegistrar::default();
+        let log = reg.log.clone();
+        let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
+        let combo = |action, key: &str| BindSpec {
+            action,
+            trigger: Trigger::Combo {
+                mods: lowk_types::Mods::META,
+                key: lowk_types::KeyCode::new(key),
+            },
+            swallow: false,
+            template: None,
+        };
+        let binds = [
+            combo(ActionId::ToggleOverlay, "KeyO"),
+            combo(ActionId::Ask, "NoSuchKey"),
+        ];
+        let first = m.set_binds(&binds).unwrap();
+        assert!(matches!(first.entries[1].status, BindStatus::Failed(_)));
+        log.lock().unwrap().clear();
+        m.set_binds(&binds).unwrap();
+        assert_eq!(*log.lock().unwrap(), [], "a phase change releases no held key");
     }
 
     #[test]

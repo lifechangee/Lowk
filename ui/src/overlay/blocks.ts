@@ -6,7 +6,7 @@ export interface Sentence {
   parts: AnswerPart[];
 }
 export interface CodeLine {
-  n: number;
+  n?: number;
   text: string;
 }
 export type Block =
@@ -97,7 +97,7 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
       return;
     }
     if (code) {
-      code.push({ n: line.trim() ? n++ : -1, text: line });
+      code.push(line.trim() ? { n: n++, text: line } : { text: line });
       return;
     }
     if (!line.trim()) {
