@@ -59,6 +59,7 @@ pub enum OverlayEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct SelfTestReport {
     pub overlay_hidden: bool,
+    pub pixels_checked: bool,
     pub main_visible: bool,
     pub details: String,
 }

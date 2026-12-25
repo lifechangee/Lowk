@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stealthLevel } from './stealth.svelte';
 
-const ok = { overlay_hidden: true, main_visible: false, details: '' };
+const ok = { overlay_hidden: true, pixels_checked: true, main_visible: false, details: '' };
 
 describe('stealthLevel', () => {
   it('is safe only when the OS flag is verified and the screen-grab (if it ran) did not see the overlay', () => {

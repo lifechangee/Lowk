@@ -83,3 +83,11 @@ test('a main window the system cannot hide says that others see it', async ({ pa
     await page.screenshot({ path: `e2e/out/badge-${lang}-main-refused.png` });
   }
 });
+
+test('a check without a screen grab says the screen was not looked at', async ({ page }) => {
+  await page.goto('/main.html?lang=en&pixels=skipped#/');
+  await badge(page).click();
+  await page.getByTestId('stealth-popover').getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByTestId('stealth-report')).toContainText('was not checked');
+  await expect(badge(page)).toHaveAttribute('data-level', 'safe');
+});

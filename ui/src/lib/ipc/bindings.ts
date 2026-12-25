@@ -989,6 +989,7 @@ export type SearchResults = {
 
 export type SelfTestReport = {
 	overlay_hidden: boolean,
+	pixels_checked: boolean,
 	main_visible: boolean,
 	details: string,
 };

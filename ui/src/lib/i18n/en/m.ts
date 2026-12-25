@@ -500,6 +500,7 @@ export const m = {
   'm.stealth.stDegraded': 'Overlay protection is not confirmed ({reason}).',
   'm.stealth.stUnavailable': 'Overlay removed: the system refuses to hide it from screen sharing ({reason}).',
   'm.stealth.pxVisible': 'Screen-grab check: the overlay marker appeared in the capture.',
+  'm.stealth.pxSkipped': 'Screen-grab check: the screen was not checked.',
   'm.stealth.pxHidden': 'Screen-grab check: the overlay marker did not appear in the capture.',
   'm.stealth.failed': 'The screen-grab check could not run.',
   'm.stealth.checked': 'What is checked: the overlay window carries the system flag that excludes it from screen capture. The button below also paints a marker in the overlay and grabs the screen the way a sharing app does.',

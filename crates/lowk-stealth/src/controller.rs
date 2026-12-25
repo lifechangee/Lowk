@@ -327,12 +327,14 @@ impl OverlayController for OverlayCtl {
         } else {
             details.push_str("main window not registered; ");
         }
+        let mut pixels_checked = false;
         let cap = self.capture.lock().clone();
         if let Some(cap) = cap {
             if self.guard.is_visible(OVERLAY) {
                 let f = self.frame();
                 match cap.grab(f) {
                     Ok((px, ..)) => {
+                        pixels_checked = true;
                         let n = Self::count_color(&px, |r, g, b| r > 170 && b > 170 && g < 100);
                         details.push_str(&format!("pixels: overlay sentinel px={n}; "));
                         if n > 500 {
@@ -349,6 +351,7 @@ impl OverlayController for OverlayCtl {
         }
         Ok(SelfTestReport {
             overlay_hidden,
+            pixels_checked,
             main_visible,
             details,
         })
@@ -806,6 +809,22 @@ mod tests {
         c.set_mode(OverlayMode::Interactive).unwrap();
         c.hide();
         assert_eq!(c.mode(), OverlayMode::Passive);
+    }
+
+    struct Black;
+    impl ScreenGrab for Black {
+        fn grab(&self, _: Rect) -> Result<(Vec<u8>, u32, u32)> {
+            Ok((vec![0; 4], 1, 1))
+        }
+    }
+
+    #[test]
+    fn selftest_says_whether_the_screen_was_looked_at() {
+        let (c, ..) = setup();
+        c.set_selftest_capture(Arc::new(Black));
+        assert!(!c.selftest().unwrap().pixels_checked, "overlay not on screen");
+        c.show().unwrap();
+        assert!(c.selftest().unwrap().pixels_checked);
     }
 
     #[test]

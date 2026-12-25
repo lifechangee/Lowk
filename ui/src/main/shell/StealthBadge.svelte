@@ -37,7 +37,8 @@
         {:else}{tm('m.stealth.stUnavailable', { reason })}{/if}
       </p>
       {#if stealth.report}
-        <p class="st" class:risk={!stealth.report.overlay_hidden} data-testid="stealth-report">{stealth.report.overlay_hidden ? tm('m.stealth.pxHidden') : tm('m.stealth.pxVisible')}</p>
+        {@const r = stealth.report}
+        <p class="st" class:risk={!r.overlay_hidden} data-testid="stealth-report">{tm(!r.pixels_checked ? 'm.stealth.pxSkipped' : r.overlay_hidden ? 'm.stealth.pxHidden' : 'm.stealth.pxVisible')}</p>
       {:else if stealth.error}
         <p class="st risk" role="alert">{tm('m.stealth.failed')}</p>
       {/if}
