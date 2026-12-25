@@ -30,6 +30,46 @@ struct Follow {
     handle: std::thread::JoinHandle<()>,
 }
 
+impl Follow {
+    fn start(
+        name: &str,
+        main: Arc<dyn MainThread>,
+        backend: Arc<dyn WindowBackend>,
+        magnet: Magnet,
+        cursor: Arc<dyn CursorSource>,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let latest = Arc::new(Mutex::new(cursor.position()));
+        let pending = Arc::new(AtomicBool::new(false));
+        let handle = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                while !stop2.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(8));
+                    *latest.lock() = cursor.position();
+                    if pending.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    let (latest, pending, backend) = (latest.clone(), pending.clone(), backend.clone());
+                    main.run(Box::new(move || {
+                        pending.store(false, Ordering::SeqCst);
+                        let c = *latest.lock();
+                        let (x, y) = magnet.target(c, &backend.display_frames());
+                        backend.set_origin(x, y);
+                    }));
+                }
+            })
+            .expect("spawn magnet");
+        Self { stop, handle }
+    }
+
+    fn end(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.handle.join();
+    }
+}
+
 pub struct OverlayCtl {
     pub(crate) guard: StealthGuard,
     main: Arc<dyn MainThread>,
@@ -225,37 +265,19 @@ impl OverlayCtl {
                 let frame = self.frame();
                 let magnet = Magnet::begin((frame.x, frame.y), (frame.w, frame.h), cursor.position());
                 let _ = self.input(ModeInput::MoveDown);
-                let stop = Arc::new(AtomicBool::new(false));
-                let (stop2, main, backend) = (stop.clone(), self.main.clone(), self.backend.clone());
-                let latest = Arc::new(Mutex::new(cursor.position()));
-                let pending = Arc::new(AtomicBool::new(false));
-                let handle = std::thread::Builder::new()
-                    .name("lowk-magnet".into())
-                    .spawn(move || {
-                        while !stop2.load(Ordering::SeqCst) {
-                            std::thread::sleep(Duration::from_millis(8));
-                            *latest.lock() = cursor.position();
-                            if pending.swap(true, Ordering::SeqCst) {
-                                continue;
-                            }
-                            let (latest, pending, backend) =
-                                (latest.clone(), pending.clone(), backend.clone());
-                            main.run(Box::new(move || {
-                                pending.store(false, Ordering::SeqCst);
-                                let c = *latest.lock();
-                                let (x, y) = magnet.target(c, &backend.display_frames());
-                                backend.set_origin(x, y);
-                            }));
-                        }
-                    })
-                    .expect("spawn magnet");
-                *self.follow.lock() = Some(Follow { stop, handle });
+                let follow = Follow::start(
+                    "lowk-magnet",
+                    self.main.clone(),
+                    self.backend.clone(),
+                    magnet,
+                    cursor,
+                );
+                *self.follow.lock() = Some(follow);
             }
             Phase::Up => {
                 let f = self.follow.lock().take();
                 if let Some(f) = f {
-                    f.stop.store(true, Ordering::SeqCst);
-                    let _ = f.handle.join();
+                    f.end();
                 }
                 let _ = self.input(ModeInput::MoveUp);
                 let _ = self.guard.apply(OVERLAY);
@@ -281,8 +303,7 @@ impl OverlayController for OverlayCtl {
 
     fn hide(&self) {
         if let Some(f) = self.follow.lock().take() {
-            f.stop.store(true, Ordering::SeqCst);
-            let _ = f.handle.join();
+            f.end();
             let _ = self.input(ModeInput::MoveUp);
         }
         self.guard.hide(OVERLAY);
@@ -460,8 +481,7 @@ impl PillCtl {
     }
     fn stop_follow(&self) {
         if let Some(f) = self.follow.lock().take() {
-            f.stop.store(true, Ordering::SeqCst);
-            let _ = f.handle.join();
+            f.end();
         }
     }
     pub fn move_hold(&self, phase: Phase, cursor: Arc<dyn CursorSource>) {
@@ -472,23 +492,14 @@ impl PillCtl {
                 }
                 let f = self.frame();
                 let magnet = Magnet::begin((f.x, f.y), (f.w, f.h), cursor.position());
-                let stop = Arc::new(AtomicBool::new(false));
-                let (stop2, main, backend) = (stop.clone(), self.main.clone(), self.backend.clone());
-                let handle = std::thread::Builder::new()
-                    .name("lowk-pill-magnet".into())
-                    .spawn(move || {
-                        while !stop2.load(Ordering::SeqCst) {
-                            std::thread::sleep(Duration::from_millis(8));
-                            let c = cursor.position();
-                            let backend = backend.clone();
-                            main.run(Box::new(move || {
-                                let (x, y) = magnet.target(c, &backend.display_frames());
-                                backend.set_origin(x, y);
-                            }));
-                        }
-                    })
-                    .expect("spawn pill magnet");
-                *self.follow.lock() = Some(Follow { stop, handle });
+                let follow = Follow::start(
+                    "lowk-pill-magnet",
+                    self.main.clone(),
+                    self.backend.clone(),
+                    magnet,
+                    cursor,
+                );
+                *self.follow.lock() = Some(follow);
             }
             Phase::Up => {
                 self.stop_follow();
@@ -897,6 +908,33 @@ mod tests {
         p.hide();
         p.show(PillEdge::Right).unwrap();
         assert_eq!(fb.0.lock().origin, (1978.0, 356.0), "nothing saved: it stays");
+    }
+
+    #[derive(Default)]
+    struct BusyMain(std::sync::atomic::AtomicUsize);
+    impl MainThread for BusyMain {
+        fn run(&self, _: Box<dyn FnOnce() + Send>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn is_main(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_held_pill_never_piles_up_work_on_a_busy_main_thread() {
+        let main = Arc::new(BusyMain::default());
+        let guard = StealthGuard::new(main.clone());
+        let fb = Arc::new(FakeBackend::new());
+        guard
+            .protect_backend(PILL, WindowPolicy::PILL, fb.clone())
+            .unwrap();
+        let p = PillCtl::new(guard, main.clone(), fb);
+        p.show(PillEdge::Right).unwrap();
+        p.move_hold(Phase::Down, Arc::new(FixedCursor(1.0, 1.0)));
+        std::thread::sleep(Duration::from_millis(80));
+        p.move_hold(Phase::Up, Arc::new(FixedCursor(1.0, 1.0)));
+        assert_eq!(main.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
