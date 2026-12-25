@@ -590,8 +590,7 @@ fn serve(
         };
         feed.take(wait, link.gap_samples, stats);
         if link.caller.aborted() {
-            hand_over(conn, sink, stats);
-            return Ended::Stopped;
+            return Ended::Lost(None);
         }
         if let Some(end) = feed.deadline {
             let left = end.saturating_duration_since(Instant::now());
