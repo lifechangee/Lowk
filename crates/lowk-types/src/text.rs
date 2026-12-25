@@ -71,7 +71,7 @@ pub fn strip_citations(s: &str) -> String {
             out.push_str(line);
             continue;
         }
-        open = run
+        open = fence_run(unlisted(rest))
             .filter(|&(mark, _, info)| mark == '~' || !info.contains('`'))
             .map(|(mark, len, _)| (mark, len, depth));
         if open.is_some() {
@@ -91,6 +91,17 @@ fn unquoted(line: &str) -> (usize, &str) {
         rest = inner.trim_start();
     }
     (depth, rest)
+}
+
+fn unlisted(line: &str) -> &str {
+    let after = match line.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        t if t.len() < line.len() => t.strip_prefix(['.', ')']),
+        _ => line.strip_prefix(['-', '*', '+', '•']),
+    };
+    match after {
+        Some(a) if a.starts_with([' ', '\t']) => a.trim_start(),
+        _ => line,
+    }
 }
 
 fn fence_run(line: &str) -> Option<(char, usize, &str)> {
@@ -282,6 +293,14 @@ mod tests {
             "> ```\n> xs[0]\n> ```",
             "```\nxs[0]\n~~~\nys[1]\n```",
             "```\n``` not a close [1]\n```",
+            "- ```py\n  a[0]\n  ```",
+            "* ~~~\n  a[0]\n  ~~~",
+            "+ ```\n  a[0]\n  ```",
+            "• ```\n  a[0]\n  ```",
+            "1. ```py\n   a[0]\n   ```",
+            "12) ```\n    a[0]\n    ```",
+            "> - ```\n>   a[0]\n>   ```",
+            "```\n- ```\nys[1]\n```",
         ] {
             assert_eq!(
                 strip_citations(&format!("{code}\nИтог [2].")),
