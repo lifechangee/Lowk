@@ -619,3 +619,38 @@ fn stop_during_an_outage_tries_once_more_and_counts_what_is_lost() {
         assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), lost);
     }
 }
+
+#[test]
+fn stop_does_not_wait_for_a_connect_in_flight() {
+    let (url, connections) = listen(|_, c| {
+        std::thread::sleep(ms(60_000));
+        drop(c);
+    });
+    let mut rig = start(Link {
+        stop_budget: ms(500),
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("the connect", || connections.load(Ordering::SeqCst) == 1);
+    rig.audio(0, 1600);
+    assert!(rig.stop(ms(2500)), "stop waits for the handshake");
+    assert_eq!(rig.stats.dropped_frames.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn the_whole_stop_has_one_deadline() {
+    let (url, _) = mock(|_, mut ws| {
+        say(&mut ws, words("here", 0, 100));
+        while hear(&mut ws).is_ok() {}
+    });
+    let mut rig = start(Link {
+        stop_budget: ms(3000),
+        rate: 1.25,
+        ..link(Vendor::Soniox, url)
+    });
+    wait_until("the text", || !rig.sink.texts().is_empty());
+    for i in 0..100 {
+        rig.audio(i * 100, 1600);
+    }
+    assert!(rig.stop(ms(4500)), "stop has more than one wait");
+    assert!(rig.stats.dropped_frames.load(Ordering::Relaxed) > 0);
+}

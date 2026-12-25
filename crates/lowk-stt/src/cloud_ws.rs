@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::TcpStream;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -26,9 +26,11 @@ const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
 const RATE: f64 = 1.25;
+const SHORTEST_WRITE: Duration = Duration::from_millis(100);
 const MESSAGE_SAMPLES: usize = 3_200;
 const PACE_SLACK: Duration = Duration::from_millis(100);
 
+#[derive(Clone)]
 struct Link {
     vendor: Vendor,
     stream: Stream,
@@ -89,15 +91,23 @@ pub struct CloudEngine {
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
-fn set_timeout(ws: &mut Ws, d: Option<Duration>) {
-    match ws.get_mut() {
-        MaybeTlsStream::Plain(s) => {
-            let _ = s.set_read_timeout(d);
-        }
-        MaybeTlsStream::Rustls(s) => {
-            let _ = s.get_mut().set_read_timeout(d);
-        }
-        _ => {}
+fn socket(ws: &Ws) -> Option<&TcpStream> {
+    match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => Some(s),
+        MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+        _ => None,
+    }
+}
+
+fn set_timeout(ws: &Ws, d: Option<Duration>) {
+    if let Some(s) = socket(ws) {
+        let _ = s.set_read_timeout(d);
+    }
+}
+
+fn limit_writes(ws: &Ws, d: Duration) {
+    if let Some(s) = socket(ws) {
+        let _ = s.set_write_timeout(Some(d.max(SHORTEST_WRITE)));
     }
 }
 
@@ -166,14 +176,14 @@ fn connect(url: &str, auth: Option<(&str, String)>, write: Duration) -> std::res
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
     tcp.set_write_timeout(Some(write))?;
-    let (mut ws, _) = tungstenite::client_tls_with_config(
+    let (ws, _) = tungstenite::client_tls_with_config(
         req,
         tcp,
         None,
         Some(tungstenite::Connector::Rustls(tls_config())),
     )
     .map_err(handshake_failure)?;
-    set_timeout(&mut ws, Some(POLL));
+    set_timeout(&ws, Some(POLL));
     Ok(ws)
 }
 
@@ -222,7 +232,7 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
         ref langs,
         ..
     } = link;
-    let mut ws = match vendor {
+    let ws = match vendor {
         Vendor::Soniox => {
             let mut ws = connect(&link.url, None, link.write)?;
             let cfg = soniox_config(key, langs);
@@ -235,7 +245,7 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
             link.write,
         )?,
     };
-    set_timeout(&mut ws, Some(POLL));
+    set_timeout(&ws, Some(POLL));
     Ok(Conn {
         ws,
         parser: Parser::new(vendor, stream, utt_base),
@@ -416,12 +426,20 @@ impl Queue {
         self.cap(cap, stats);
     }
 
-    fn abandon(&mut self, stats: &StreamStats) {
-        let lost = self.frames.len() + self.unconfirmed.len();
-        stats.dropped_frames.fetch_add(lost as u64, Ordering::Relaxed);
+    fn drop_unsent(&mut self, stats: &StreamStats) {
+        stats
+            .dropped_frames
+            .fetch_add(self.frames.len() as u64, Ordering::Relaxed);
         self.frames.clear();
-        self.unconfirmed.clear();
         self.samples = 0;
+    }
+
+    fn abandon(&mut self, stats: &StreamStats) {
+        self.drop_unsent(stats);
+        stats
+            .dropped_frames
+            .fetch_add(self.unconfirmed.len() as u64, Ordering::Relaxed);
+        self.unconfirmed.clear();
     }
 }
 
@@ -430,6 +448,8 @@ struct Feed {
     queue: Queue,
     flush: bool,
     stop: bool,
+    stop_budget: Duration,
+    deadline: Option<Instant>,
 }
 
 impl Feed {
@@ -449,6 +469,13 @@ impl Feed {
                 Out::Stop => self.stop = true,
             }
         }
+        if self.stop && self.deadline.is_none() {
+            self.deadline = Some(Instant::now() + self.stop_budget);
+        }
+    }
+
+    fn time_is_up(&self) -> bool {
+        self.deadline.is_some_and(|end| Instant::now() >= end)
     }
 
     fn hold(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
@@ -458,6 +485,27 @@ impl Feed {
         }
         self.flush = false;
     }
+}
+
+fn dial(
+    link: &Link,
+    utt_base: u64,
+    feed: &mut Feed,
+    stats: &StreamStats,
+) -> Option<std::result::Result<Conn, Failure>> {
+    let (tx, opened) = channel();
+    let (to, gap) = (link.clone(), link.gap_samples);
+    std::thread::spawn(move || {
+        let _ = tx.send(open(&to, utt_base));
+    });
+    while !feed.time_is_up() {
+        match opened.recv_timeout(POLL) {
+            Ok(result) => return Some(result),
+            Err(RecvTimeoutError::Timeout) => feed.take(Duration::ZERO, gap, stats),
+            Err(RecvTimeoutError::Disconnected) => return Some(Err("connect failed".into())),
+        }
+    }
+    None
 }
 
 enum Ended {
@@ -473,7 +521,6 @@ fn serve(
     stats: &StreamStats,
 ) -> Ended {
     let mut failure = None;
-    let mut deadline = None;
     loop {
         let wait = if feed.queue.frames.is_empty() {
             POLL
@@ -481,8 +528,12 @@ fn serve(
             conn.due.saturating_duration_since(Instant::now()).min(POLL)
         };
         feed.take(wait, link.gap_samples, stats);
-        if feed.stop && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + link.stop_budget) {
-            feed.queue.abandon(stats);
+        if let Some(end) = feed.deadline {
+            let left = end.saturating_duration_since(Instant::now());
+            limit_writes(&conn.ws, left.min(link.write));
+            if left <= link.stop_budget / 3 {
+                feed.queue.drop_unsent(stats);
+            }
         }
         if !feed.queue.frames.is_empty() {
             if Instant::now() >= conn.due {
@@ -495,7 +546,8 @@ fn serve(
                 conn.last_tx = Instant::now();
             }
         } else if feed.stop {
-            finalize(link, conn, &mut feed.queue, sink, stats);
+            let until = feed.deadline.unwrap_or_else(Instant::now);
+            finalize(link, conn, &mut feed.queue, until, sink, stats);
             return Ended::Stopped;
         } else if std::mem::take(&mut feed.flush) {
             let m = match link.vendor {
@@ -541,15 +593,21 @@ fn lost(
     Ended::Lost(said.filter(|f| f.fatal).or_else(|| Some(e.into())))
 }
 
-fn finalize(link: &Link, conn: &mut Conn, queue: &mut Queue, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+fn finalize(
+    link: &Link,
+    conn: &mut Conn,
+    queue: &mut Queue,
+    until: Instant,
+    sink: &Arc<dyn SttSink>,
+    stats: &StreamStats,
+) {
     let end = match link.vendor {
         Vendor::Soniox => Message::text(""),
         Vendor::Deepgram => Message::text(json!({"type":"CloseStream"}).to_string()),
     };
     if conn.ws.send(end).is_ok() {
-        let t0 = Instant::now();
         let mut failure = None;
-        while t0.elapsed() < link.stop_budget && pump(conn, queue, sink, stats, &mut failure) {}
+        while Instant::now() < until && pump(conn, queue, sink, stats, &mut failure) {}
     }
     for ev in conn.parser.flush(now_mono_ns()) {
         stats.note_event(&ev);
@@ -574,12 +632,18 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         queue: Queue::default(),
         flush: false,
         stop: false,
+        stop_budget: link.stop_budget,
+        deadline: None,
     };
     let mut attempts = 0u32;
     let mut utt_base = 0u64;
     let mut last_try = false;
     loop {
-        let failure = match open(&link, utt_base) {
+        let Some(opened) = dial(&link, utt_base, &mut feed, &stats) else {
+            feed.queue.abandon(&stats);
+            return;
+        };
+        let failure = match opened {
             Ok(mut conn) => {
                 let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
                 let Ended::Lost(failure) = ended else { return };
