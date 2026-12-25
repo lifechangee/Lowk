@@ -129,6 +129,7 @@ fn link(vendor: Vendor, url: String) -> Link {
         write: ms(500),
         ping: ms(100),
         pong_wait: ms(3000),
+        rate: 1000.0,
         ..Link::new(vendor, Stream::Me, vec![], "k".into())
     }
 }
@@ -553,5 +554,35 @@ fn audio_confirmed_by_pongs_is_not_sent_again() {
     });
     std::thread::sleep(ms(200));
     assert_eq!(samples.load(Ordering::SeqCst), 16_000);
+    assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn a_backlog_is_sent_no_faster_than_the_vendors_accept() {
+    let arrived = Arc::new(Mutex::new(Vec::new()));
+    let seen = arrived.clone();
+    let (url, _) = mock(move |_, mut ws| {
+        while let Ok(m) = hear(&mut ws) {
+            match m {
+                Message::Binary(b) => seen.lock().unwrap().push((Instant::now(), b.len() / 2)),
+                Message::Text(t) if t.is_empty() => say(&mut ws, json!({"finished": true})),
+                _ => {}
+            }
+        }
+    });
+    let mut rig = start(Link {
+        rate: Link::new(Vendor::Soniox, Stream::Me, vec![], "k".into()).rate,
+        ..link(Vendor::Soniox, url)
+    });
+    for i in 0..40 {
+        rig.audio(i * 100, 1600);
+    }
+    let total = || arrived.lock().unwrap().iter().map(|a| a.1).sum::<usize>();
+    wait_until("four seconds of audio", || total() == 64_000);
+    let at = arrived.lock().unwrap().clone();
+    let took = at[at.len() - 1].0 - at[0].0;
+    let audio = Duration::from_secs_f64((64_000 - at[at.len() - 1].1) as f64 / 16_000.0);
+    assert!(took >= audio.mul_f64(0.78), "{took:?} for {audio:?} of audio");
+    assert!(took < audio.mul_f64(1.3), "{took:?} for {audio:?} of audio");
     assert!(rig.stop(ms(3000)));
 }

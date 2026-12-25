@@ -25,7 +25,9 @@ const DRAIN: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
-const MESSAGE_SAMPLES: usize = 16_000;
+const RATE: f64 = 1.25;
+const MESSAGE_SAMPLES: usize = 3_200;
+const PACE_SLACK: Duration = Duration::from_millis(100);
 
 struct Link {
     vendor: Vendor,
@@ -42,6 +44,7 @@ struct Link {
     write: Duration,
     ping: Duration,
     pong_wait: Duration,
+    rate: f64,
 }
 
 impl Link {
@@ -64,6 +67,7 @@ impl Link {
             write: WRITE,
             ping: PING,
             pong_wait: PONG_WAIT,
+            rate: RATE,
         }
     }
 }
@@ -207,6 +211,7 @@ struct Conn {
     pings: VecDeque<(u32, MonoNs, Instant)>,
     sent_to: MonoNs,
     ponged_to: MonoNs,
+    due: Instant,
 }
 
 fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
@@ -243,6 +248,7 @@ fn open(link: &Link, utt_base: u64) -> std::result::Result<Conn, Failure> {
         pings: VecDeque::new(),
         sent_to: 0,
         ponged_to: 0,
+        due: Instant::now(),
     })
 }
 
@@ -260,6 +266,12 @@ impl Conn {
         self.last_ping = Instant::now();
         self.pings.push_back((self.ping_id, self.sent_to, self.last_ping));
         Ok(())
+    }
+
+    fn pace(&mut self, bytes: usize, rate: f64) {
+        let audio = Duration::from_secs_f64(bytes as f64 / 32_000.0 / rate);
+        let now = Instant::now();
+        self.due = self.due.max(now.checked_sub(PACE_SLACK).unwrap_or(now)) + audio;
     }
 
     fn ponged(&mut self, id: u32, queue: &mut Queue) {
@@ -466,19 +478,22 @@ fn serve(
         let wait = if feed.queue.frames.is_empty() {
             POLL
         } else {
-            Duration::ZERO
+            conn.due.saturating_duration_since(Instant::now()).min(POLL)
         };
         feed.take(wait, link.gap_samples, stats);
         if feed.stop && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + link.drain) {
             feed.queue.abandon(stats);
         }
         if !feed.queue.frames.is_empty() {
-            let (frames, bytes) = feed.queue.message();
-            if let Err(e) = conn.ws.send(Message::binary(bytes)) {
-                return lost(conn, &mut feed.queue, sink, stats, e);
+            if Instant::now() >= conn.due {
+                let (frames, bytes) = feed.queue.message();
+                conn.pace(bytes.len(), link.rate);
+                if let Err(e) = conn.ws.send(Message::binary(bytes)) {
+                    return lost(conn, &mut feed.queue, sink, stats, e);
+                }
+                conn.sent_to = feed.queue.sent(frames, &mut conn.parser);
+                conn.last_tx = Instant::now();
             }
-            conn.sent_to = feed.queue.sent(frames, &mut conn.parser);
-            conn.last_tx = Instant::now();
         } else if feed.stop {
             finalize(link, conn, &mut feed.queue, sink, stats);
             return Ended::Stopped;
