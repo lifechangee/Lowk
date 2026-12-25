@@ -67,6 +67,7 @@ Rules: real-time callbacks only copy into rings (no allocation, no locks); all w
 - API keys live in the OS keychain only: never in settings files, the vault, logs or the WebView, and never returned to JavaScript.
 - Cloud features (answers, summaries, readable text, cloud transcription, cloud embeddings) send data only when used. Folders marked local-only never reach a cloud model.
 - Stealth is fail-closed: apply the exclusion flags, read them back, and only then show the overlay; on a mismatch the overlay hides. It reduces visibility in many screen-share paths but is not a guarantee; see the user guide.
+- One owner of what is on screen (`lowk-app/visibility.rs`): everything else only changes the `Want` (call phase, setting, hand hide, panic), and one reconcile on the main thread shows and hides the overlay and the pill.
 - Demo and fake data exist only behind the `qa` cargo feature, which cannot compile in release builds (a `compile_error!` plus a CI guard).
 
 ## Testing

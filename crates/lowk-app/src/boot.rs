@@ -259,7 +259,8 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         state.spawn_ask_warmup(None);
     }
 
-    visibility::settle(&state);
+    let st2 = state.clone();
+    state.driver.run(move || visibility::settle(&st2));
     windows::open_main(&handle);
     Ok(())
 }

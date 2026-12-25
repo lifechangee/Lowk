@@ -203,7 +203,9 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
 
 pub fn phase(st: &AppState, phase: SessionPhase) {
     let was = st.want.lock().phase;
-    if call_boundary(was, phase) && st.settings.get().stealth.overlay_capture_visible {
+    let shared =
+        st.settings.get().stealth.overlay_capture_visible || st.stealth().is_ok_and(|s| s.capture.applied());
+    if call_boundary(was, phase) && shared {
         let source = if phase == SessionPhase::Idle {
             "call ended"
         } else {
@@ -686,7 +688,7 @@ mod tests {
         for (file, call) in [
             ("boot.rs", "visibility::phase(&st2,s.phase)"),
             ("boot.rs", "visibility::setting(st,new.overlay.visibility)"),
-            ("boot.rs", "visibility::settle(&state)"),
+            ("boot.rs", "visibility::settle(&st2)"),
             (
                 "boot.rs",
                 "overlay_capture_visible&&visibility::live(st.session.state().phase)",
