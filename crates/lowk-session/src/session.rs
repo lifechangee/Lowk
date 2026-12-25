@@ -1215,7 +1215,7 @@ impl Inner {
             return;
         }
         for e in engines.values() {
-            if let Err(err) = e.lock().unwrap().stop() {
+            if let Err(err) = e.lock().unwrap().abort() {
                 tracing::warn!(?err, "could not stop the cloud speech stream");
             }
         }

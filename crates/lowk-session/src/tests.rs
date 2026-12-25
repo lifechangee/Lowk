@@ -2977,8 +2977,11 @@ impl lowk_stt::SttEngine for SpyEngine {
     fn flush(&mut self) -> Result<()> {
         Ok(())
     }
-    fn stop(&mut self) -> Result<()> {
+    fn abort(&mut self) -> Result<()> {
         self.stopped.lock().unwrap().push((self.id, self.stream));
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<()> {
         Ok(())
     }
     fn backlog_ms(&self) -> u32 {

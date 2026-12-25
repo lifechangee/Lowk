@@ -6,7 +6,7 @@ use lowk_types::*;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -86,6 +86,7 @@ enum Out {
 #[derive(Default)]
 struct Caller {
     stopped_at: OnceLock<Instant>,
+    aborted: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
 }
 
@@ -496,6 +497,12 @@ struct Feed {
 
 impl Feed {
     fn take(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
+        if self.caller.aborted.load(Ordering::SeqCst) {
+            self.queue.abandon(stats);
+            self.stop = true;
+            self.deadline = Some(Instant::now());
+            return;
+        }
         if self.stop {
             return;
         }
@@ -779,6 +786,11 @@ impl SttEngine for CloudEngine {
             let _ = tx.try_send(Out::Flush);
         }
         Ok(())
+    }
+
+    fn abort(&mut self) -> Result<()> {
+        self.caller.aborted.store(true, Ordering::SeqCst);
+        self.stop()
     }
 
     fn stop(&mut self) -> Result<()> {

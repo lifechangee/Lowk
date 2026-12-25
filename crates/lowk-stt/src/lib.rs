@@ -31,6 +31,9 @@ pub trait SttEngine: Send {
     fn push(&mut self, frame: &Frame16k) -> Result<()>;
     fn flush(&mut self) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
+    fn abort(&mut self) -> Result<()> {
+        self.stop()
+    }
     fn backlog_ms(&self) -> u32;
     fn lookahead_ms(&self) -> u32 {
         0

@@ -824,3 +824,35 @@ fn count_without_finishing(mut ws: Peer, samples: &AtomicUsize) {
         }
     }
 }
+
+#[test]
+fn an_aborted_stream_never_sends_what_it_was_holding() {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let samples = Arc::new(AtomicUsize::new(0));
+    let (online, got) = (up.clone(), samples.clone());
+    let (url, connections) = listen(move |_, c| {
+        if !online.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(ws) = tungstenite::accept(c) {
+            count_audio(ws, &got);
+        }
+    });
+    let link = Link {
+        backoff: ms(30_000),
+        backoff_cap: ms(30_000),
+        ..link(Vendor::Soniox, url)
+    };
+    let caller = link.caller.clone();
+    let mut rig = start(link);
+    wait_until("a failed attempt", || connections.load(Ordering::SeqCst) == 1);
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    std::thread::sleep(ms(200));
+    up.store(true, Ordering::SeqCst);
+    caller.aborted.store(true, Ordering::SeqCst);
+    assert!(rig.stop(ms(4000)));
+    std::thread::sleep(ms(200));
+    assert_eq!(samples.load(Ordering::SeqCst), 0);
+}
