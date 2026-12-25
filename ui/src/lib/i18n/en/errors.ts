@@ -17,6 +17,7 @@ export const errors = {
   'error.format_invalid': 'The file is in an unexpected format',
   'error.settings_invalid': 'Invalid settings',
   'error.trash_files_missing': 'The deleted files are not where Lowk left them, so the item stays in the Trash. Look for them in the hidden folder {path}',
+  'error.call_folder_gone': 'The call\'s file or folder was moved or deleted while it was recorded. The call is saved: find it in the library.',
   'error.secret_store': 'Could not reach the system keychain',
   'error.no_audio_source': 'No sound source: choose what to record in “New call”',
   'error.audio_device': 'The audio device failed: check that it is connected, then try again',

@@ -1,7 +1,7 @@
 use crate::call_codec::{self, Block, CallDoc, CallFm, ImageBlock, Part, QaBlock, Speaker};
 use crate::fm;
 use crate::util::*;
-use crate::vault::{Vault, VaultInner};
+use crate::vault::{Vault, VaultInner, CALLS_SUBDIR};
 use lowk_types::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -356,6 +356,8 @@ pub struct CallWriter {
     v: Arc<VaultInner>,
     id: Ulid,
     path: PathBuf,
+    folder: FolderRef,
+    rel_at_start: String,
     journal_path: PathBuf,
     journal: File,
     m: Model,
@@ -366,16 +368,6 @@ pub struct CallWriter {
     written_hash: Option<String>,
     notice: Option<WriterNotice>,
     done: bool,
-}
-
-fn keep_local(v: &VaultInner, call: &Path) -> Result<()> {
-    if !v.root.is_dir() {
-        return Err(err(ErrorCode::VaultInvalid, "the vault folder is gone"));
-    }
-    match call.parent().and_then(Path::parent) {
-        Some(dir) if !dir.exists() && !dir.ends_with(UNSORTED_DIR) => v.create_local_only(dir),
-        _ => Ok(()),
-    }
 }
 
 impl CallWriter {
@@ -393,10 +385,13 @@ impl CallWriter {
         fs::create_dir_all(inner.live_dir())?;
         let journal = OpenOptions::new().create(true).append(true).open(&journal_path)?;
         let m = Model::new(id, &new, clock, &folder_title);
+        let folder = new.folder.clone();
         let mut w = Self {
             v: inner.clone(),
             id,
             path,
+            folder,
+            rel_at_start: rel.clone(),
             journal_path,
             journal,
             m,
@@ -433,6 +428,17 @@ impl CallWriter {
         self.notice.take()
     }
 
+    fn follow(&mut self) -> Result<()> {
+        self.path = self.v.place(
+            &self.id,
+            &self.path,
+            self.written_hash.as_deref(),
+            &self.folder,
+            &self.rel_at_start,
+        )?;
+        Ok(())
+    }
+
     fn append(&mut self, l: &Line) -> Result<()> {
         let mut s = serde_json::to_string(l).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
         s.push('\n');
@@ -460,6 +466,7 @@ impl CallWriter {
                 }
             })
             .collect();
+        self.follow()?;
         let stem = self
             .path
             .file_stem()
@@ -467,8 +474,9 @@ impl CallWriter {
             .ok_or_else(|| err(ErrorCode::InvalidArgument, "call path"))?
             .to_string();
         let dir = self.path.with_file_name(format!("{stem}.assets"));
-        keep_local(&self.v, &self.path)?;
-        fs::create_dir_all(&dir)?;
+        if !dir.is_dir() {
+            fs::create_dir(&dir)?;
+        }
         fs::write(dir.join(&clean), bytes)?;
         Ok(format!("{stem}.assets/{clean}"))
     }
@@ -505,6 +513,7 @@ impl CallWriter {
     }
 
     fn write_md(&mut self) -> Result<()> {
+        self.follow()?;
         let pending = self.v.pending_titles.lock().get(&self.id).cloned();
         if let (Some(h), Ok(cur)) = (&self.written_hash, fs::read(&self.path)) {
             let ours = pending.as_ref().is_some_and(|(_, ph)| *ph == hash_bytes(&cur));
@@ -527,8 +536,7 @@ impl CallWriter {
             self.m.doc.heading = t;
         }
         let text = call_codec::render(&self.m.doc);
-        keep_local(&self.v, &self.path)?;
-        atomic_write(&self.path, text.as_bytes())?;
+        write_in_place(&self.path, text.as_bytes())?;
         self.written_hash = Some(hash_bytes(text.as_bytes()));
         self.last_mat = Instant::now();
         Ok(())
@@ -593,6 +601,49 @@ pub struct Recoverable {
 type JournalRead = (Line, Vec<CallEntry>, Option<String>, Option<u32>);
 
 impl VaultInner {
+    fn place(
+        &self,
+        id: &Ulid,
+        last: &Path,
+        written: Option<&str>,
+        folder: &FolderRef,
+        rel_at_start: &str,
+    ) -> Result<PathBuf> {
+        let ours = |hash: &str| written == Some(hash);
+        match fs::read(last) {
+            Ok(b) if ours(&hash_bytes(&b)) => return Ok(last.to_path_buf()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Ok(last.to_path_buf()),
+            _ => {}
+        }
+        let mut copies = self.active_copies(id)?;
+        if copies.len() > 1 {
+            copies.retain(|(_, hash)| ours(hash));
+        }
+        if let [(path, _)] = copies.as_slice() {
+            return Ok(path.clone());
+        }
+        let home = match folder {
+            FolderRef::User(fid) => match self.find_folder(fid) {
+                Ok(f) => self.root.join(f.dir),
+                Err(e) if e.code != ErrorCode::NotFound => return Err(e),
+                Err(_) => {
+                    let name = rel_at_start.split('/').next().unwrap_or(rel_at_start);
+                    let dir = unique_path(&self.root, name, "");
+                    self.create_local_only(&dir)?;
+                    dir
+                }
+            },
+            _ => self.root.join(UNSORTED_DIR),
+        };
+        let calls = home.join(CALLS_SUBDIR);
+        fs::create_dir_all(&calls)?;
+        let stem = last
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| id.to_string());
+        Ok(unique_path(&calls, &stem, "md"))
+    }
+
     pub(crate) fn forget_finished_journal(&self, id: &Ulid) {
         let journal = self.live_dir().join(format!("{id}.jsonl"));
         if matches!(read_journal(&journal), Some((_, _, Some(_), _))) {
@@ -694,7 +745,7 @@ impl Vault {
         let ended = add_secs(&new.started, duration as u64);
         m.doc.fm.duration_s = Some(duration as u64);
         m.doc.fm.ended = Some(ended);
-        let mut path = self.root.join(&rel);
+        let path = self.place(&jid, &self.root.join(&rel), None, &new.folder, &rel)?;
         if let Ok(cur) = fs::read_to_string(&path) {
             let ext = call_codec::parse(&cur);
             if ext.fm.id == jid.to_string() {
@@ -710,11 +761,8 @@ impl Vault {
                 m.doc.fm.duration_s = dur;
                 m.doc.fm.languages = langs;
             }
-        } else if let Some(found) = self.scan_find_path(&jid) {
-            path = found;
         }
-        keep_local(self, &path)?;
-        atomic_write(&path, call_codec::render(&m.doc).as_bytes())?;
+        write_in_place(&path, call_codec::render(&m.doc).as_bytes())?;
         fs::remove_file(&jp)?;
         self.resync()?;
         self.rescan_meta(&jid)

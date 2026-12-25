@@ -123,6 +123,8 @@ pub enum ErrorCode {
     LocalSpeechNeeded,
     #[error("the deleted files are not where the trash record says")]
     TrashFilesMissing,
+    #[error("the folder of the call was moved or deleted while it was recorded")]
+    CallFolderGone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
