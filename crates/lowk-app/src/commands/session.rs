@@ -140,11 +140,27 @@ pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<Sess
     Ok(st.session.state())
 }
 
+fn told_in_main(window: &str, e: &AppError) -> bool {
+    window == lowk_stealth::PILL && e.code != ErrorCode::EngineNotReady
+}
+
 #[tauri::command(async)]
 #[specta::specta]
-pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionState> {
+pub fn session_start(
+    webview: tauri::Webview,
+    st: State<'_, Shared>,
+    opts: StartOpts,
+) -> Result<SessionState> {
     let langs = opts.languages.clone();
-    let state = start(&st, opts)?;
+    let state = start(&st, opts).inspect_err(|e| {
+        if told_in_main(webview.label(), e) {
+            crate::windows::open_main(&st.app);
+            st.emitter.broadcast(
+                lowk_types::events::APP_NOTICE,
+                serde_json::json!({ "code": e.code }),
+            );
+        }
+    })?;
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
         let l = lowk_types::langselect::normalize(&l);
         if l != st.settings.get().stt.last_languages {
@@ -287,6 +303,17 @@ pub fn stt_diagnostics(st: State<'_, Shared>) -> Option<SttDiagnostics> {
 #[cfg(test)]
 mod install_dispatch_tests {
     use super::*;
+
+    #[test]
+    fn a_start_refused_from_the_pill_is_told_in_the_main_window() {
+        let refused = |code| AppError::new(code);
+        let pill = lowk_stealth::PILL;
+        assert!(told_in_main(pill, &refused(ErrorCode::NoAudioSource)));
+        assert!(told_in_main(pill, &refused(ErrorCode::PermMicrophone)));
+        assert!(!told_in_main(pill, &refused(ErrorCode::EngineNotReady)));
+        assert!(!told_in_main(lowk_stealth::MAIN, &refused(ErrorCode::NoAudioSource)));
+        assert!(!told_in_main(lowk_stealth::OVERLAY, &refused(ErrorCode::NoAudioSource)));
+    }
 
     #[test]
     fn engine_install_work_runs_on_a_blocking_thread() {
