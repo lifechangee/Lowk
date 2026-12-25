@@ -35,7 +35,6 @@ struct Applied {
     live: Vec<bool>,
     permissions: PermSnapshot,
     report: BindReport,
-    retry: bool,
 }
 
 impl InputManager {
@@ -78,16 +77,6 @@ impl InputManager {
         st
     }
 
-    pub fn retry_failed(&mut self) {
-        if let Some(a) = &mut self.applied {
-            a.retry = a
-                .report
-                .entries
-                .iter()
-                .any(|e| matches!(e.status, BindStatus::Failed(_)));
-        }
-    }
-
     pub fn set_live_binds(
         &mut self,
         binds: &[BindSpec],
@@ -96,7 +85,7 @@ impl InputManager {
         let live: Vec<bool> = binds.iter().map(|b| live(b.action)).collect();
         let permissions = self.low.permissions();
         if let Some(a) = &self.applied {
-            if a.binds == binds && a.live == live && a.permissions == permissions && !a.retry {
+            if a.binds == binds && a.live == live && a.permissions == permissions {
                 return Ok(a.report.clone());
             }
         }
@@ -106,7 +95,6 @@ impl InputManager {
             live,
             permissions,
             report: report.clone(),
-            retry: false,
         });
         Ok(report)
     }
@@ -331,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_hotkey_is_tried_again_only_when_saved() {
+    fn a_failed_hotkey_is_not_tried_again_by_the_same_apply() {
         let reg = FakeRegistrar::default();
         let log = reg.log.clone();
         let mut m = InputManager::with_os(Os::Macos, Some(Box::new(reg)));
@@ -353,12 +341,6 @@ mod tests {
         log.lock().unwrap().clear();
         m.set_binds(&binds).unwrap();
         assert_eq!(*log.lock().unwrap(), [], "a phase change releases no held key");
-        m.retry_failed();
-        m.set_binds(&binds).unwrap();
-        assert_eq!(*log.lock().unwrap(), [ActionId::ToggleOverlay]);
-        log.lock().unwrap().clear();
-        m.set_binds(&binds).unwrap();
-        assert_eq!(*log.lock().unwrap(), [], "one retry per save");
     }
 
     #[test]
