@@ -3188,7 +3188,6 @@ name = "lowk-store"
 version = "0.1.3"
 dependencies = [
  "blake3",
- "lowk-llm",
  "lowk-types",
  "notify",
  "parking_lot",
