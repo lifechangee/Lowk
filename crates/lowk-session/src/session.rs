@@ -1623,7 +1623,6 @@ impl Inner {
         drop(capture);
         tracing::info!(ms = ms(), "call stop: audio capture stopped");
         if let Some(engines) = &engines {
-            self.snapshot_diag(engines);
             std::thread::scope(|sc| {
                 for (stream, e) in engines.iter() {
                     sc.spawn(move || {
@@ -1635,6 +1634,7 @@ impl Inner {
                     });
                 }
             });
+            self.snapshot_diag(engines);
         }
         let corr = self.core().corrector.take();
         if let Some(corr) = corr {

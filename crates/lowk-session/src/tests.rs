@@ -2876,3 +2876,79 @@ fn no_notice_with_early_send_off_or_in_a_folder_that_forbids_the_cloud() {
         assert_eq!(health(&rx), vec![], "local_only={local_only} presend={presend}");
     }
 }
+
+struct LosesOnStop(lowk_stt::FakeEngine, Stream, u64);
+impl lowk_stt::SttEngine for LosesOnStop {
+    fn descriptor(&self) -> &EngineDescriptor {
+        self.0.descriptor()
+    }
+    fn start(&mut self, cfg: &lowk_stt::SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
+        self.0.start(cfg, sink)
+    }
+    fn push(&mut self, frame: &Frame16k) -> Result<()> {
+        self.0.push(frame)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.0.flush()
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.2 += 3;
+        self.0.stop()
+    }
+    fn backlog_ms(&self) -> u32 {
+        0
+    }
+    fn stats(&self) -> Option<StreamDiag> {
+        Some(StreamDiag {
+            stream: self.1,
+            emit_lag: Percentiles::default(),
+            final_lag: Percentiles::default(),
+            backlog_ms: 0,
+            restarts: self.2 as u32,
+            dropped_frames: self.2,
+        })
+    }
+}
+struct LosesOnStopFactory;
+impl lowk_stt::SttEngineFactory for LosesOnStopFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        Ok(Box::new(LosesOnStop(
+            lowk_stt::FakeEngine::new(stream),
+            stream,
+            0,
+        )))
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+}
+
+#[test]
+fn losses_made_while_the_call_stops_are_in_the_diagnostics_once_per_stream() {
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(LosesOnStopFactory));
+        d.stt = Arc::new(reg);
+        d.folder_mic = Arc::new(|_| MicPreset::Off);
+    });
+    r.session.start(opts(false)).unwrap();
+    r.session.set_mic_enabled(true).unwrap();
+    for i in 0..5 {
+        r.audio.push_frame(frame(Stream::Me, 1_000 + i));
+        r.audio.push_frame(frame(Stream::System, 1_000 + i));
+    }
+    r.session.stop().unwrap();
+    let d = r.session.stt_diagnostics().unwrap();
+    let lost: Vec<_> = d
+        .streams
+        .iter()
+        .map(|s| (s.stream, s.dropped_frames, s.restarts))
+        .collect();
+    assert_eq!(lost, [(Stream::Me, 3, 3), (Stream::System, 3, 3)]);
+}
