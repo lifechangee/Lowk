@@ -56,6 +56,14 @@
   let localModel = $derived(savedLocalModel);
   let visionModel = $derived(savedVisionModel);
   let localVision = $derived(savedLocalVision);
+  const saveModel = () => {
+    if (model.trim()) prefs.patch({ llm: { model: model.trim() } });
+    else model = savedModel;
+  };
+  const saveSummaryModel = () => {
+    if (summaryModel.trim()) prefs.patch({ llm: { summary_model: summaryModel.trim() } });
+    else summaryModel = savedSummaryModel;
+  };
   const pickEngine = (id: string) => {
     const e = engines.find((x) => x.id === id);
     prefs.patch({ stt: e?.kind === 'cloud' ? { engine: id, cloud_vendor: id } : { engine: id } });
@@ -73,7 +81,7 @@
   <Select label={tm('m.llmProvider')} value={llm.provider ?? 'openrouter'} options={providers.map((p) => ({ value: p, label: p === 'openrouter' ? 'OpenRouter' : p === 'deepseek' ? tm('m.deepseekDirect') : p === 'ollama' ? 'Ollama' : p === 'lmstudio' ? 'LM Studio' : p === 'llama_server' ? 'llama-server' : tm('m.customEndpoint') }))} onchange={chooseProvider} />
 </SettingRow>
 <SettingRow label={tm('m.llmModel')} hint={tm('m.llmModelHint')}>
-  <TextInput bind:value={model} mono label={tm('m.llmModel')} suggestions={llm.provider === 'deepseek' ? deepseekModels : undefined} onchange={() => prefs.patch({ llm: { model: model.trim() } })} />
+  <TextInput bind:value={model} mono label={tm('m.llmModel')} suggestions={llm.provider === 'deepseek' ? deepseekModels : undefined} onchange={saveModel} />
 </SettingRow>
 <SettingRow label={tm('m.visionModel')} hint={tm('m.visionModelHint')}>
   <TextInput bind:value={visionModel} mono label={tm('m.visionModel')} onchange={() => prefs.patch({ llm: { vision_model: visionModel.trim() } })} />
@@ -93,7 +101,7 @@
   </SettingRow>
 {/if}
 <SettingRow label={tm('summary.settings.model')} hint={tm('summary.settings.modelHint')}>
-  <TextInput bind:value={summaryModel} mono label={tm('summary.settings.model')} onchange={() => prefs.patch({ llm: { summary_model: summaryModel.trim() } })} />
+  <TextInput bind:value={summaryModel} mono label={tm('summary.settings.model')} onchange={saveSummaryModel} />
 </SettingRow>
 {#if llm.provider === 'openrouter' || !llm.provider}
   <SettingRow label={tm('summary.settings.pinned')} hint={tm('summary.settings.pinnedHint')}>

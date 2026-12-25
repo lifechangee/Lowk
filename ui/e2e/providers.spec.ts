@@ -15,3 +15,16 @@ test('a typed model is saved on leaving the field and a draft survives another s
   await page.goto('/main.html?lang=en#/settings/providers');
   await expect(model).toHaveValue('vendor/typed');
 });
+
+test('a cleared model field takes the saved name back instead of saving nothing', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/settings/providers');
+  const heading = page.getByRole('heading', { name: 'LLM (answers)' });
+  for (const name of ['Model', 'Model for summaries']) {
+    const field = page.getByRole('textbox', { name, exact: true });
+    await expect(field).not.toHaveValue('');
+    const saved = await field.inputValue();
+    await field.fill('  ');
+    await heading.click();
+    await expect(field).toHaveValue(saved);
+  }
+});
