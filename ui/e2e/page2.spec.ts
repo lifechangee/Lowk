@@ -162,3 +162,26 @@ test('a folder setting that was not saved is put back', async ({ page }) => {
     await expect(select).toHaveValue(value);
   }
 });
+
+test('the answer of an older key test is not shown for a changed key', async ({ page }) => {
+  await open(page, '#/');
+  await patchApi(page, "api.secretStatus = async () => true; api.secretSet = async () => {}; api.secretDelete = async () => {}; api.secretCheck = () => new Promise((done) => { window.answer = () => done({ ok: false, error: { code: 'api_key_rejected', params: {}, detail: null } }); });");
+  await page.evaluate(() => { location.hash = '#/settings/providers'; });
+  const card = page.locator('.content .card').filter({ has: page.getByRole('button', { name: 'Remove key' }) }).first();
+  const test = card.locator('.acts button').first();
+  await test.click();
+  await card.locator('input').fill('new-key');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(test).toBeEnabled();
+  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await page.waitForTimeout(300);
+  await expect(card.locator('.msg')).toHaveCount(0);
+  await test.click();
+  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await expect(card.locator('.msg')).toContainText('rejected');
+  await test.click();
+  await card.getByRole('button', { name: 'Remove key' }).click();
+  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await page.waitForTimeout(300);
+  await expect(page.locator('.content .card .msg')).toHaveCount(0);
+});
