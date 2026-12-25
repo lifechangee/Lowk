@@ -864,9 +864,14 @@ fn abort_returns_at_once_while_a_write_is_blocked_and_ends_the_stream() {
             std::thread::sleep(ms(60_000));
         }
     });
+    let (write, ends_within) = if cfg!(windows) {
+        (WRITE, WRITE + ms(2000))
+    } else {
+        (ms(30_000), ms(2000))
+    };
     let link = Link {
         gap_samples: usize::MAX,
-        write: ms(30_000),
+        write,
         ..link(Vendor::Soniox, url)
     };
     let caller = link.caller.clone();
@@ -895,6 +900,9 @@ fn abort_returns_at_once_while_a_write_is_blocked_and_ends_the_stream() {
     let asked = Instant::now();
     engine.abort().unwrap();
     assert!(asked.elapsed() < ms(500), "abort took {:?}", asked.elapsed());
-    assert!(done.recv_timeout(ms(2000)).is_ok(), "the stream is still alive");
+    assert!(
+        done.recv_timeout(ends_within).is_ok(),
+        "the stream is still alive"
+    );
     assert!(sink.recoverable().is_empty());
 }

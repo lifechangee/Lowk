@@ -72,10 +72,17 @@ impl SttEngine for LazyEngine {
         }
     }
     fn abort(&mut self) -> Result<()> {
-        if let State::Open(e) = &mut self.state {
-            e.abort()?;
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Open(mut e) => {
+                let aborted = e.abort();
+                self.state = State::Stopped(e);
+                aborted
+            }
+            other => {
+                self.state = other;
+                self.stop()
+            }
         }
-        self.stop()
     }
     fn stop(&mut self) -> Result<()> {
         match std::mem::replace(&mut self.state, State::Idle) {
