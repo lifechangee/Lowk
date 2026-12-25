@@ -420,11 +420,15 @@ pub struct ModelNames {
 }
 
 impl ModelNames {
-    fn deepseek() -> Self {
+    fn both(name: &str) -> Self {
         Self {
-            model: DEFAULT_DEEPSEEK_MODEL.into(),
-            summary_model: DEFAULT_DEEPSEEK_MODEL.into(),
+            model: name.into(),
+            summary_model: name.into(),
         }
+    }
+
+    fn deepseek() -> Self {
+        Self::both(DEFAULT_DEEPSEEK_MODEL)
     }
 
     fn openrouter() -> Self {
@@ -445,14 +449,13 @@ impl LlmSettings {
             model: std::mem::take(&mut self.model),
             summary_model: std::mem::take(&mut self.summary_model),
         };
-        let arriving = self.saved_models.get(&to).cloned().unwrap_or_else(|| {
-            if to == LlmProvider::Deepseek {
-                ModelNames::deepseek()
-            } else if from == LlmProvider::Deepseek {
-                ModelNames::openrouter()
-            } else {
-                leaving.clone()
+        let arriving = self.saved_models.get(&to).cloned().unwrap_or_else(|| match to {
+            LlmProvider::Openrouter => ModelNames::openrouter(),
+            LlmProvider::Deepseek => ModelNames::deepseek(),
+            LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer => {
+                ModelNames::both(self.local_model.trim())
             }
+            LlmProvider::Custom => ModelNames::both(""),
         });
         self.saved_models.insert(from, leaving);
         self.model = arriving.model;
@@ -886,10 +889,36 @@ mod tests {
         assert_eq!(again.llm.model, "deepseek-v4-pro");
 
         let own = to(&start, serde_json::json!({ "provider": "custom" }));
-        assert_eq!(own.llm.model, "vendor/mine");
         let own = to(&own, serde_json::json!({ "model": "house-model" }));
         let back = to(&own, serde_json::json!({ "provider": "openrouter" }));
         assert_eq!(back.llm.model, "vendor/mine");
+    }
+
+    #[test]
+    fn a_first_visit_never_carries_the_left_providers_names_over() {
+        let to = |s: &Settings, provider: &str| {
+            let patch = serde_json::json!({ "llm": { "provider": provider } });
+            s.apply_patch(&SettingsPatch(patch)).unwrap().llm
+        };
+        let names = |l: LlmSettings| (l.model, l.summary_model);
+        let both = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let mut start = Settings::defaults_for(Os::Macos);
+        start.llm.model = "vendor/mine".into();
+        start.llm.summary_model = "vendor/mine-long".into();
+
+        assert_eq!(names(to(&start, "custom")), both("", ""));
+        for local in ["ollama", "lmstudio", "llama_server"] {
+            assert_eq!(names(to(&start, local)), both("", ""));
+        }
+        start.llm.local_model = "qwen3".into();
+        assert_eq!(names(to(&start, "ollama")), both("qwen3", "qwen3"));
+
+        start.llm.provider = LlmProvider::Ollama;
+        start.llm.model = "llama3:8b".into();
+        assert_eq!(
+            names(to(&start, "openrouter")),
+            both(DEFAULT_LLM_MODEL, DEFAULT_LLM_MODEL_PINNED)
+        );
     }
 
     #[test]

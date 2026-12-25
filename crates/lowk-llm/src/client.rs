@@ -267,6 +267,9 @@ impl OpenAiClient {
         if self.cfg.needs_key() && self.cfg.api_key.is_none() {
             return Err(AppError::new(ErrorCode::ApiKeyMissing));
         }
+        if self.cfg.model.trim().is_empty() {
+            return Err(AppError::new(ErrorCode::LlmModelMissing));
+        }
         if ledger.is_empty() {
             return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("empty ledger"));
         }
