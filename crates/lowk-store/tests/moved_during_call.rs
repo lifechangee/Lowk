@@ -1,0 +1,231 @@
+use lowk_store::{CallWriter, Vault};
+use lowk_types::*;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn folder(v: &Vault, title: &str, allow_cloud: bool) -> FolderRef {
+    v.create_folder(NewFolder {
+        title: title.into(),
+        allow_cloud,
+        instructions: String::new(),
+    })
+    .unwrap()
+    .id
+}
+
+fn start(v: &Vault, folder: FolderRef) -> CallWriter {
+    let clock = SessionClock {
+        t0_mono: 0,
+        t0_wall_ms: 0,
+    };
+    let new = NewCall {
+        title: "Talk".into(),
+        folder,
+        started: "2026-10-19T10:30:12+03:00".into(),
+        sources: CallSources {
+            me: None,
+            system: None,
+        },
+        stt_engine: None,
+        languages: vec![],
+        speaker_me: "Me".into(),
+        speaker_system: "Them".into(),
+        clock: Some(clock),
+    };
+    v.begin_call_with_clock(new, clock).unwrap()
+}
+
+fn say(w: &mut CallWriter, text: &str) {
+    w.push(CallEntry::Marker {
+        at_s: 1,
+        text: text.into(),
+    })
+    .unwrap();
+    w.materialize().unwrap();
+}
+
+fn setup() -> (tempfile::TempDir, Vault, FolderRef, CallWriter) {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::open(&d.path().join("vault")).unwrap();
+    let f = folder(&v, "Secret", false);
+    let mut w = start(&v, f.clone());
+    say(&mut w, "first words");
+    (d, v, f, w)
+}
+
+fn copies(root: &Path, id: Ulid) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(root).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if e.file_name() != ".lowk" {
+                out.extend(copies(&p, id));
+            }
+        } else if p.extension().is_some_and(|x| x == "md")
+            && fs::read_to_string(&p).unwrap().contains(&id.to_string())
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn only_copy(v: &Vault, id: Ulid, under: &str) -> String {
+    let found = copies(v.root(), id);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with(v.root().join(under)), "{found:?}");
+    let text = fs::read_to_string(&found[0]).unwrap();
+    assert!(
+        text.contains("first words") && text.contains("last words"),
+        "{text}"
+    );
+    text
+}
+
+fn rename(v: &Vault, from: &str, to: &str) {
+    fs::rename(v.root().join(from), v.root().join(to)).unwrap();
+}
+
+#[test]
+fn a_folder_renamed_mid_call_keeps_one_call() {
+    let (_d, v, f, mut w) = setup();
+    let id = w.id();
+    rename(&v, "Secret", "Renamed");
+    say(&mut w, "last words");
+    let meta = w.finish().unwrap();
+    assert_eq!(meta.folder, f);
+    only_copy(&v, id, "Renamed");
+    assert!(!v.root().join("Secret").exists());
+}
+
+#[test]
+fn a_folder_renamed_twice_and_right_before_stop_keeps_one_call() {
+    let (_d, v, f, mut w) = setup();
+    let id = w.id();
+    rename(&v, "Secret", "Second");
+    say(&mut w, "last words");
+    rename(&v, "Second", "Third");
+    let meta = w.finish().unwrap();
+    assert_eq!(meta.folder, f);
+    only_copy(&v, id, "Third");
+    assert!(!v.root().join("Second").exists() && !v.root().join("Secret").exists());
+}
+
+#[test]
+fn nothing_is_written_into_a_new_folder_that_took_the_old_name() {
+    let (_d, v, f, mut w) = setup();
+    let id = w.id();
+    rename(&v, "Secret", "Renamed");
+    folder(&v, "Secret", true);
+    say(&mut w, "last words");
+    w.save_asset("shot.png", b"x").unwrap();
+    let meta = w.finish().unwrap();
+    assert_eq!(meta.folder, f);
+    only_copy(&v, id, "Renamed");
+    let calls = v.root().join("Secret/Calls");
+    assert_eq!(fs::read_dir(calls).unwrap().count(), 0);
+}
+
+#[test]
+fn a_folder_moved_into_another_folder_is_followed() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    folder(&v, "Outer", true);
+    rename(&v, "Secret", "Outer/Secret");
+    say(&mut w, "last words");
+    w.finish().unwrap();
+    only_copy(&v, id, "Outer/Secret");
+    assert!(!v.root().join("Secret").exists());
+}
+
+#[test]
+fn a_call_whose_folder_left_the_vault_is_saved_local_only() {
+    for name_taken in [false, true] {
+        let (d, v, f, mut w) = setup();
+        let id = w.id();
+        fs::rename(v.root().join("Secret"), d.path().join("outside")).unwrap();
+        if name_taken {
+            folder(&v, "Secret", true);
+        }
+        say(&mut w, "last words");
+        let meta = w.finish().unwrap();
+        assert_ne!(meta.folder, f);
+        only_copy(&v, id, if name_taken { "Secret (2)" } else { "Secret" });
+        let home = v
+            .folders()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == meta.folder)
+            .unwrap();
+        assert!(!home.allow_cloud, "{name_taken}");
+    }
+}
+
+#[test]
+fn a_renamed_call_file_or_calls_folder_keeps_one_call() {
+    for calls_dir in [false, true] {
+        let (_d, v, f, mut w) = setup();
+        let id = w.id();
+        let old = v.root().join(w.rel_path());
+        if calls_dir {
+            rename(&v, "Secret/Calls", "Secret/Old");
+        } else {
+            fs::rename(&old, old.with_file_name("Mine.md")).unwrap();
+        }
+        say(&mut w, "last words");
+        let meta = w.finish().unwrap();
+        assert_eq!(meta.folder, f);
+        only_copy(&v, id, "Secret");
+        if !calls_dir {
+            assert!(meta.path.ends_with("Mine.md"), "{}", meta.path);
+        }
+    }
+}
+
+#[test]
+fn a_case_only_rename_keeps_one_call() {
+    let (_d, v, f, mut w) = setup();
+    let id = w.id();
+    rename(&v, "Secret", "SECRET");
+    say(&mut w, "last words");
+    let meta = w.finish().unwrap();
+    assert_eq!(meta.folder, f);
+    only_copy(&v, id, "SECRET");
+}
+
+#[test]
+fn an_in_app_rename_still_works_after_the_folder_was_renamed() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    rename(&v, "Secret", "Renamed");
+    v.rename_call(&id, "Better").unwrap();
+    say(&mut w, "last words");
+    let meta = w.finish().unwrap();
+    assert!(meta.path.ends_with("Better.md"), "{}", meta.path);
+    only_copy(&v, id, "Renamed");
+}
+
+#[test]
+fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
+    for occupied in [false, true] {
+        let (_d, v, f, mut w) = setup();
+        let id = w.id();
+        say(&mut w, "last words");
+        let old = w.rel_path();
+        std::mem::forget(w);
+        let root = v.root().to_path_buf();
+        drop(v);
+        fs::rename(root.join("Secret"), root.join("Renamed")).unwrap();
+        if occupied {
+            fs::create_dir_all(root.join("Secret/Calls")).unwrap();
+            fs::write(root.join(&old), "my own note").unwrap();
+        }
+        let v = Vault::open(&root).unwrap();
+        let meta = v.recover_call(&id).unwrap();
+        assert_eq!(meta.folder, f);
+        only_copy(&v, id, "Renamed");
+        if occupied {
+            assert_eq!(fs::read_to_string(root.join(&old)).unwrap(), "my own note");
+        }
+    }
+}

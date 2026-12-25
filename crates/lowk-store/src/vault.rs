@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 pub const SERVICE_DIR: &str = ".lowk";
 pub const FOLDER_FILE: &str = "_folder.md";
-const CALLS_SUBDIR: &str = "Calls";
+pub(crate) const CALLS_SUBDIR: &str = "Calls";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1285,10 +1285,6 @@ impl VaultInner {
 
     pub(crate) fn rescan_meta(&self, id: &Ulid) -> Option<CallMeta> {
         self.find(id).ok().and_then(|r| r.meta)
-    }
-
-    pub(crate) fn scan_find_path(&self, id: &Ulid) -> Option<PathBuf> {
-        self.find(id).ok().map(|r| self.root.join(r.rel))
     }
 
     pub(crate) fn op_lock(&self) -> parking_lot::MutexGuard<'_, ()> {

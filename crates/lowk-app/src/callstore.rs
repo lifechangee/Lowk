@@ -13,6 +13,7 @@ struct Recorder {
     w: CallWriter,
     emitter: Arc<crate::emitter::UiEmitter>,
     vault: Vault,
+    folder: FolderRef,
     keeper: Option<Arc<lowk_store::audio::AudioKeeper>>,
 }
 
@@ -58,6 +59,9 @@ impl CallRecorder for Recorder {
             }
         }
         use lowk_types::EventSink;
+        if meta.folder != self.folder {
+            self.emitter.emit(AppEvent::Notice(ErrorCode::CallFolderGone));
+        }
         self.emitter.emit(AppEvent::Store(StoreChange {
             kind: StoreChangeKind::Updated,
             id,
@@ -102,6 +106,7 @@ impl CallStore for VaultCallStore {
             .read()
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))?;
+        let folder = new.folder.clone();
         let w = vault.begin_call(new)?;
         let id = w.id();
         use lowk_types::EventSink;
@@ -116,6 +121,7 @@ impl CallStore for VaultCallStore {
                 w,
                 emitter: self.emitter.clone(),
                 vault,
+                folder,
                 keeper: None,
             }),
         ))
