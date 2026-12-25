@@ -180,7 +180,7 @@ pub fn start_move(path: Option<String>) -> Result<()> {
                 tracing::info!(to = %to.display(), bytes = m.bytes, "data root moved");
             }
             Err(e) => {
-                tracing::warn!("moving the data root failed: {e}");
+                tracing::warn!(error = %e, "moving the data root failed");
                 st.error = Some(e.to_string());
             }
         }

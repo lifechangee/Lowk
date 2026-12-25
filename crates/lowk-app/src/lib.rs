@@ -12,6 +12,8 @@ mod emitter;
 mod engines;
 mod follow_code;
 mod indicator;
+mod log_clean;
+mod log_table;
 pub mod m2;
 mod mainthread;
 #[cfg(any(debug_assertions, feature = "qa"))]

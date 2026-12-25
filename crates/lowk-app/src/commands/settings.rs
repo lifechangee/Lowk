@@ -259,34 +259,16 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
     let settings = st.settings.get();
     let engines = st.engines.infos(&report, &settings.stt.cloud_vendor);
     let logs = lowk_platform::dirs::logs().unwrap_or_default();
-    let read = |n: &str| std::fs::read_to_string(logs.join(n)).ok();
+    let read = |n: &str| match std::fs::read(logs.join(n)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        read => Some(read),
+    };
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_default();
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let mics = lowk_audio::default_backend().list_mics().unwrap_or_default();
-    let apps = lowk_audio::list_sources().unwrap_or_default();
-    let proxy = lowk_platform::proxy::current()
-        .into_iter()
-        .flat_map(|c| [c.https, c.http])
-        .flatten()
-        .flat_map(|p| crate::diagnostics::proxy_values(&p));
-    let private = mics
-        .into_iter()
-        .flat_map(|m| [m.id, m.name])
-        .chain(apps.into_iter().flat_map(|a| [a.id, a.name, a.bundle_id]))
-        .chain(proxy)
-        .collect();
-    let roots = [
-        crate::state::resolve_vault_path(&settings.vault.path).ok(),
-        lowk_platform::dirs::data_root(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|p| p.display().to_string())
-    .collect();
     let r = crate::diagnostics::Report {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: env!("LOWK_GIT_COMMIT").into(),
@@ -301,8 +283,6 @@ pub fn diagnostics_save(st: State<'_, Shared>, dest: String) -> Result<Diagnosti
         prev_log: read("lowk.prev.log"),
         home,
         secrets: lowk_platform::secrets::cached_values(),
-        private,
-        roots,
         created,
     };
     let bytes = crate::diagnostics::write_zip(&path, &r)?;

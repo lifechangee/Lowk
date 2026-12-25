@@ -75,7 +75,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let settings = Arc::new(FileSettingsStore::open(&data_dir()?)?);
     if let Some(w) = settings.load_warning() {
-        tracing::warn!("settings.toml was unreadable and reset: {w}");
+        tracing::warn!(warning = %w, "settings.toml was unreadable and reset");
     }
     let emitter = UiEmitter::new(handle.clone());
     let vault = Arc::new(RwLock::new(None));

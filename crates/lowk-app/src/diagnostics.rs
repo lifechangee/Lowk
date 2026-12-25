@@ -1,13 +1,12 @@
-use lowk_platform::proxy::ProxyUrl;
+use crate::log_clean::{clean_log, known_model, known_template, HIDDEN};
 use lowk_types::*;
-use regex::{Captures, Regex, RegexBuilder};
+use regex::{Captures, Regex};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
 pub const REDACTED: &str = "[redacted]";
-const USER_WORDS: [&str; 2] = ["vocab_hints", "hallucination_phrases"];
 
 pub struct Report {
     pub version: String,
@@ -16,12 +15,10 @@ pub struct Report {
     pub hw: HwProbe,
     pub engines: Value,
     pub settings: Value,
-    pub log: Option<String>,
-    pub prev_log: Option<String>,
+    pub log: Option<std::io::Result<Vec<u8>>>,
+    pub prev_log: Option<std::io::Result<Vec<u8>>>,
     pub home: String,
     pub secrets: Vec<String>,
-    pub private: Vec<String>,
-    pub roots: Vec<String>,
     pub created: u64,
 }
 
@@ -202,6 +199,12 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
                 if path == "network.proxy" {
                     return json!("[proxy]");
                 }
+                if path.ends_with("model") && !known_model(s) {
+                    return json!("[custom model]");
+                }
+                if path == "llm.default_template" && !known_template(s) {
+                    return json!("[custom template]");
+                }
                 if path.ends_with("base_url")
                     && s != DEFAULT_OPENROUTER_URL
                     && !(s.contains("localhost") || s.contains("127.0.0.1"))
@@ -217,95 +220,6 @@ pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
         }
     }
     walk("", v, home, secrets)
-}
-
-fn unquoted(message: &str) -> String {
-    static QUOTED: OnceLock<Regex> = OnceLock::new();
-    QUOTED
-        .get_or_init(|| Regex::new(r#"(?s)`.*`|"[^"]*"|'[^']*'"#).expect("regex"))
-        .replace_all(message, "[quoted]")
-        .into_owned()
-}
-
-fn scrub_private_lines(log: &str) -> String {
-    static LINES: OnceLock<[Regex; 3]> = OnceLock::new();
-    let [tail, target, panic] = LINES.get_or_init(|| {
-        [
-            r"(converter panicked|stderr_tail=|document not imported|mic started|capture target re-acquired|data root decided|data root moved|data folder is missing|moving the data root failed|data migration skipped|ignored malformed settings field|settings\.toml was unreadable)[^\n]*",
-            r"target=App\([^)]*\)",
-            r"(?s)(PANIC in thread '[^']*' at [^\n]*?: )(.*?)(\nbacktrace:)",
-        ]
-        .map(|p| Regex::new(p).expect("regex"))
-    });
-    let out = tail.replace_all(log, "$1 [redacted]");
-    let out = target.replace_all(&out, "target=App([redacted])");
-    panic
-        .replace_all(&out, |c: &Captures| {
-            format!("{}{}{}", &c[1], unquoted(&c[2]), &c[3])
-        })
-        .into_owned()
-}
-
-fn under_roots(roots: &[String]) -> Option<Regex> {
-    let spellings: Vec<String> = roots
-        .iter()
-        .map(|r| r.trim_end_matches(['/', '\\']))
-        .filter(|r| r.len() > 3)
-        .flat_map(|r| [r.to_string(), r.replace('\\', "/"), r.replace('\\', "\\\\")])
-        .map(|r| regex::escape(&r))
-        .collect();
-    if spellings.is_empty() {
-        return None;
-    }
-    RegexBuilder::new(&format!(r"(?:{})[^\n]*", spellings.join("|")))
-        .case_insensitive(true)
-        .build()
-        .ok()
-}
-
-pub fn proxy_values(p: &ProxyUrl) -> Vec<String> {
-    let host_port = if p.host.contains(':') {
-        format!("[{}]:{}", p.host, p.port)
-    } else {
-        format!("{}:{}", p.host, p.port)
-    };
-    let loopback = p.host == "localhost" || p.host == "::1" || p.host.starts_with("127.");
-    let host = (!loopback).then(|| p.host.clone());
-    [Some(host_port), host, p.user.clone(), p.pass.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .collect()
-}
-
-fn pattern(value: &str, inside_words: bool) -> String {
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let escaped = regex::escape(value);
-    if inside_words && value.chars().count() >= 4 {
-        return escaped;
-    }
-    let start = if word(value.chars().next()) { r"\b" } else { "" };
-    let end = if word(value.chars().last()) { r"\b" } else { "" };
-    format!("{start}{escaped}{end}")
-}
-
-fn hider(words: &[String], names: &[String]) -> Option<Regex> {
-    let mut values: Vec<(&str, bool)> = words
-        .iter()
-        .map(|v| (v.trim(), true))
-        .chain(names.iter().map(|v| (v.trim(), false)))
-        .filter(|(v, _)| !v.is_empty())
-        .collect();
-    values.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
-    let patterns: Vec<String> = values.iter().map(|(v, inside)| pattern(v, *inside)).collect();
-    if patterns.is_empty() {
-        return None;
-    }
-    RegexBuilder::new(&patterns.join("|"))
-        .case_insensitive(true)
-        .size_limit(1 << 26)
-        .build()
-        .ok()
 }
 
 pub fn write_zip(dest: &Path, r: &Report) -> Result<u64> {
@@ -335,7 +249,7 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     let clean = |s: &str| redact_text(s, &r.home, &r.secrets);
     let pretty = |v: &Value| clean(&serde_json::to_string_pretty(v).unwrap_or_default());
     let info = &r.hw.report.info;
-    let manifest = json!({
+    let mut manifest = json!({
         "app": "Lowk",
         "version": r.version,
         "commit": r.commit,
@@ -345,8 +259,32 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
         "arch": info.arch,
         "created_unix": r.created,
     });
+    let logs: Vec<(&str, String)> = [("lowk.log", &r.log), ("lowk.prev.log", &r.prev_log)]
+        .into_iter()
+        .filter_map(|(name, read)| {
+            let cleaned = match read.as_ref()? {
+                Ok(bytes) => std::panic::catch_unwind(|| clean_log(&String::from_utf8_lossy(bytes)))
+                    .map(|text| clean(&text))
+                    .map_err(|_| "left out: cleaning failed".to_string()),
+                Err(e) => Err(format!("left out: {:?}", e.kind())),
+            };
+            match cleaned {
+                Ok(text) => Some((name, text)),
+                Err(why) => {
+                    manifest[name] = json!(why);
+                    None
+                }
+            }
+        })
+        .collect();
     let hardware = serde_json::to_value(&r.hw).unwrap_or(Value::Null);
     let settings = redact_settings(&r.settings, &r.home, &r.secrets);
+    let mut engines = r.engines.clone();
+    for engine in engines.as_array_mut().into_iter().flatten() {
+        if let Some(message) = engine.pointer_mut("/installing/message").filter(|m| !m.is_null()) {
+            *message = json!(HIDDEN);
+        }
+    }
 
     let mut z = zip::ZipWriter::new(std::fs::File::create(path).map_err(io_err)?);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -356,56 +294,17 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     };
     put("manifest.json", &pretty(&manifest))?;
     put("hardware.json", &pretty(&hardware))?;
-    put("engines.json", &pretty(&r.engines))?;
+    put("engines.json", &pretty(&engines))?;
     put("settings.json", &pretty(&settings))?;
-    let stt = &r.settings["stt"];
-    let words: Vec<String> = USER_WORDS
-        .iter()
-        .filter_map(|k| stt[k].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    let audio = &r.settings["audio"];
-    let proxy = r.settings["network"]["proxy"].as_str().and_then(ProxyUrl::parse);
-    let names: Vec<String> = [
-        &audio["mic_device"],
-        &audio["default_source"]["id"],
-        &audio["last_source"]["id"],
-    ]
-    .into_iter()
-    .filter_map(Value::as_str)
-    .map(str::to_string)
-    .chain(proxy.iter().flat_map(proxy_values))
-    .chain(r.private.iter().cloned())
-    .collect();
-    let known = hider(&words, &names);
-    let roots = under_roots(&r.roots);
-    let clean_log = |s: &str| {
-        let mut out = scrub_private_lines(s);
-        if let Some(under) = &roots {
-            out = under.replace_all(&out, "[path]").into_owned();
-        }
-        if let Some(k) = &known {
-            out = k.replace_all(&out, REDACTED).into_owned();
-        }
-        clean(&out)
-    };
-    if let Some(l) = &r.log {
-        put("lowk.log", &clean_log(l))?;
-    }
-    if let Some(l) = &r.prev_log {
-        put("lowk.prev.log", &clean_log(l))?;
+    for (name, text) in &logs {
+        put(name, text)?;
     }
     z.finish().map_err(zip_err)?;
     Ok(())
 }
 
 pub fn panic_report(thread: &str, message: &str, location: &str, backtrace: &str) -> String {
-    format!(
-        "PANIC in thread '{thread}' at {location}: {}\nbacktrace:\n{backtrace}\n",
-        unquoted(message)
-    )
+    format!("PANIC in thread '{thread}' at {location}: {message}\nbacktrace:\n{backtrace}\n")
 }
 
 pub fn install_panic_hook() {
@@ -504,12 +403,10 @@ mod tests {
             hw: hw(),
             engines: json!([{ "id": "nemotron-local", "installed": true }]),
             settings,
-            log: Some(log.clone()),
-            prev_log: Some(log),
+            log: Some(Ok(log.clone().into())),
+            prev_log: Some(Ok(log.into())),
             home: home.display().to_string(),
             secrets: vec![FAKE_OR_KEY.into(), FAKE_STORE.into()],
-            private: vec![],
-            roots: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -547,7 +444,7 @@ mod tests {
         assert!(!all.contains("Bearer abc") && !all.contains(&format!("Bearer {FAKE_OR_KEY}")));
         let manifest = &files.iter().find(|(n, _)| n == "manifest.json").unwrap().1;
         assert!(manifest.contains("0.0.1") && manifest.contains("abc123") && manifest.contains("26.0"));
-        assert!(all.contains("acme/some-model"));
+        assert!(all.contains(lowk_types::DEFAULT_VISION_MODEL));
         assert!(all.contains("Apple M4 Pro"));
     }
 
@@ -565,12 +462,10 @@ mod tests {
             hw: hw(),
             engines: json!([]),
             settings,
-            log: Some("WARN keyterm=Zarubina keyterm=Кислицын rejected\n".into()),
-            prev_log: Some("WARN dropped: subscribe to Vasilek\n".into()),
+            log: Some(Ok("WARN keyterm=Zarubina keyterm=Кислицын rejected\n".into())),
+            prev_log: Some(Ok("WARN dropped: subscribe to Vasilek\n".into())),
             home: String::new(),
             secrets: vec![],
-            private: vec![],
-            roots: vec![],
             created: 1,
         };
         let dest = dir.path().join("out.zip");
@@ -590,12 +485,10 @@ mod tests {
             hw: hw(),
             engines: json!([]),
             settings,
-            log: Some(log.into()),
+            log: Some(Ok(log.into())),
             prev_log: None,
             home: String::new(),
             secrets: vec![],
-            private: vec![],
-            roots: vec![],
             created: 1,
         }
     }
@@ -639,6 +532,7 @@ mod tests {
         s["overlay"]["positions"] = json!({ "Ivan display": { "x": 1.0, "y": 2.0 } });
         s["vault"]["unsorted_dir"] = json!("Petrov inbox");
         s["llm"]["model"] = json!("acme/some-model");
+        s["llm"]["local_model"] = json!("petrov-finetune");
         let out = redact_settings(&s, "", &[]).to_string();
         for bad in [
             "AirPods",
@@ -652,7 +546,7 @@ mod tests {
             assert!(!out.contains(bad), "{bad:?} in {out}");
         }
         for good in [
-            "acme/some-model",
+            "[custom model]",
             "\"kind\":\"app\"",
             "\"provider\":\"openrouter\"",
             "keep_audio",
@@ -662,76 +556,28 @@ mod tests {
     }
 
     #[test]
-    fn the_logs_carry_no_names_titles_or_quoted_text() {
-        let mut settings = serde_json::to_value(Settings::default()).unwrap();
-        settings["stt"]["vocab_hints"] = json!(["Ян", "Zarubina"]);
-        settings["audio"]["mic_device"] = json!("mic-uid-Petrov");
-        settings["audio"]["last_source"] = json!({ "kind": "app", "id": "com.acme.secretapp" });
-        let mut r = report(
-            settings,
-            "WARN keyterm=ян, keyterm=ZARUBINA rejected\n\
-             INFO capture tap target=App(\"org.other.app\") then mic-uid-Petrov and com.acme.secretapp\n\
-             INFO mic started name=Old Headset rate=48000\n\
-             INFO capture target re-acquired name=Old Messenger\n\
-             INFO Kitchen Buds connected, Chatter App quit\n\
-             WARN document not imported e=Io file=/Volumes/x/Salary Ivanov.pdf\n\
-             INFO data root moved to=/Volumes/Old Disk/Smith bytes=1\n\
-             WARN call not indexed e=io: /Volumes/Work Disk/Vault/Talk with Sidorov.md\n\
-             WARN call not indexed e=io: D:\\\\Work\\\\Vault\\\\Kuznetsov.md\n\
-             ERROR converter panicked on Pdf: bad text `salary table`\n\
-             WARN embed worker not ready in time stderr_tail=prompt: my transcript line\n\
-             PANIC in thread 'x' at a.rs:1:1: it is inside `whole document text`\nbacktrace:\n0: frame\n\
-             WARN ignored malformed settings field warning=string \"old phrase\"\n",
-        );
-        r.private = vec!["Kitchen Buds".into(), "Chatter App".into()];
-        r.roots = vec!["/Volumes/Work Disk/Vault".into(), "D:\\Work\\Vault".into()];
-        assert_absent(
-            &r,
-            &[
-                "ян",
-                "zarubina",
-                "petrov",
-                "secretapp",
-                "org.other",
-                "Headset",
-                "Messenger",
-                "Kitchen Buds",
-                "Chatter",
-                "Ivanov",
-                "Smith",
-                "Sidorov",
-                "Kuznetsov",
-                "salary",
-                "transcript line",
-                "document text",
-                "old phrase",
-            ],
-        );
-    }
-
-    #[test]
-    fn a_short_dictionary_word_does_not_eat_other_words() {
-        let mut settings = serde_json::to_value(Settings::default()).unwrap();
-        settings["stt"]["vocab_hints"] = json!(["an"]);
+    fn one_bad_byte_keeps_the_log_and_an_unreadable_log_is_reported() {
+        let mut r = report(serde_json::to_value(Settings::default()).unwrap(), "");
+        r.log = Some(Ok(
+            b"2026-12-25T10:00:00.000+03:00  INFO lowk_app_lib: bind event action=\xff\n\
+              2026-12-25T10:00:01.000+03:00  INFO lowk_app_lib: update installed; relaunching\n"
+                .to_vec(),
+        ));
+        r.prev_log = Some(Err(std::io::ErrorKind::PermissionDenied.into()));
+        r.engines = json!([{ "installing": { "message": "cannot write /Volumes/Petrov/model" } }]);
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("out.zip");
-        write_zip(&dest, &report(settings, "INFO an instant scan\n")).unwrap();
-        let log = zip_text(&dest).into_iter().find(|f| f.0 == "lowk.log").unwrap().1;
-        assert_eq!(log, "INFO [redacted] instant scan\n");
-    }
-
-    #[test]
-    fn a_panic_message_is_written_without_the_text_it_quotes() {
-        let t = panic_report(
-            "w",
-            "byte index 1 is not a char boundary; it is inside 'й' of `we fire Petrov` and \"Ivanov\"",
-            "a.rs:1",
-            "0: frame",
-        );
-        for bad in ["Petrov", "Ivanov", "й"] {
-            assert!(!t.contains(bad), "{t}");
-        }
-        assert!(t.contains("not a char boundary"), "{t}");
+        write_zip(&dest, &r).unwrap();
+        let files = zip_text(&dest);
+        let file = |n: &str| files.iter().find(|f| f.0 == n).map(|f| f.1.as_str());
+        assert!(file("lowk.log")
+            .unwrap()
+            .contains("update installed; relaunching"));
+        assert!(file("lowk.prev.log").is_none());
+        assert!(file("manifest.json")
+            .unwrap()
+            .contains("left out: PermissionDenied"));
+        assert!(!file("engines.json").unwrap().contains("Petrov"));
     }
 
     #[test]

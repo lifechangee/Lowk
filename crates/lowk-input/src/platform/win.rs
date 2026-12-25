@@ -513,7 +513,7 @@ fn hook_thread(engine: Arc<Engine>, tx: mpsc::Sender<Result<u32, String>>) {
                 continue;
             }
             if tick && std::mem::take(&mut first_tick) {
-                tracing::info!("input hook: watchdog running, {HEALTH_TICK_MS} ms");
+                tracing::info!(interval_ms = HEALTH_TICK_MS, "input hook: watchdog running");
             }
             let immediate = !tick && take_resync();
             if hooks.is_none() {

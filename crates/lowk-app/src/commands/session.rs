@@ -18,7 +18,7 @@ struct EngineNeeded {
 fn announce_engine_needed(st: &AppState) {
     let id = st.effective_engine().unwrap_or_default();
     let downloading = st.install_progress(&id).is_some();
-    tracing::info!(engine = %id, downloading, "record refused: no speech engine ready; showing the {} prompt", if downloading { "download progress" } else { "download / cloud" });
+    tracing::info!(engine = %id, downloading, "record refused: no speech engine ready; showing a prompt");
     let (kind, size_mb) = st
         .engines
         .available()
