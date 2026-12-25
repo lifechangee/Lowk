@@ -188,6 +188,7 @@ export interface Backend {
   llmDetectLocal(): Promise<LocalServer[]>;
   llmKeyTest(providerId: string): Promise<KeyCheck>;
   llmModels(): Promise<string[]>;
+  folderCardUnreadable(key: FolderKey): Promise<boolean>;
   settingsWarning(): Promise<boolean>;
   navTake(): Promise<NavRoute | null>;
 

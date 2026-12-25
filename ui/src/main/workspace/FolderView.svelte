@@ -30,6 +30,13 @@
   let confirmEmpty = $state(false);
   let renaming = $state(false);
   let docCount = $state<number | null>(null);
+  let cardUnreadable = $state('');
+
+  $effect(() => {
+    const k = folder;
+    if (meta && !meta.allow_cloud) void api.folderCardUnreadable(k).then((bad) => { cardUnreadable = bad ? k : ''; });
+    else cardUnreadable = '';
+  });
 
   $effect(() => {
     const k = folder;
@@ -76,6 +83,7 @@
 
 <div class="page">
   <div class="cin chead">
+    {#if cardUnreadable === folder}<p class="cardbad" role="alert" data-testid="folder-card-unreadable">{tm('m.folderCardUnreadable')}</p>{/if}
     <div class="row1">
       <div class="hd">
         <InlineTitle value={title} bind:editing={renaming} readonly={system} testid="folder-title" onsave={(t) => library.rename('folder', folder, t)} />
@@ -177,6 +185,7 @@
 </Modal>
 
 <style>
+  .cardbad { margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border: 1px solid rgba(245, 165, 36, 0.75); background: rgba(245, 165, 36, 0.2); border-radius: var(--r); font-size: 13px; line-height: 20px; }
   .page { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .cin { max-width: 768px; width: 100%; margin: 0 auto; padding: 0 var(--s8); }
   .chead { padding-top: var(--s6); padding-bottom: var(--s4); }

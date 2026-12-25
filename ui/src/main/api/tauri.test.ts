@@ -25,3 +25,12 @@ describe('picked files', () => {
     expect(await new TauriBackend().pickDocuments()).toEqual([{ path: '/x/big.pdf', name: 'big.pdf', size_bytes: 70_000_000 }]);
   });
 });
+
+describe('a folder card', () => {
+  it('is unreadable only when the core says it is not there', async () => {
+    answer({ folder_get: () => Promise.reject({ code: 'not_found', params: {} }) });
+    expect(await new TauriBackend().folderCardUnreadable('01JC8Z3K6Q9X2M4N7R5T0V0001')).toBe(true);
+    answer({ folder_get: () => Promise.reject({ code: 'io', params: {} }) });
+    expect(await new TauriBackend().folderCardUnreadable('01JC8Z3K6Q9X2M4N7R5T0V0001')).toBe(false);
+  });
+});

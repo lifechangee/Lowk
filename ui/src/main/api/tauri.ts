@@ -66,6 +66,9 @@ export class TauriBackend implements Backend {
       return { meta: d.meta, instructions: d.instructions };
     } catch { return null; }
   }
+  async folderCardUnreadable(key: FolderKey): Promise<boolean> {
+    try { ok(await commands.folderGet(folderRef(key))); return false; } catch (e) { return e instanceof CommandError && e.app.code === 'not_found'; }
+  }
   async callGet(id: string): Promise<CallDetail | null> {
     try { return ok(await commands.callGet(id)) as CallDetail; } catch (e) {
       if (e instanceof CommandError && e.app.code === 'not_found') return null;

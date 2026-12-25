@@ -76,6 +76,7 @@ export class MockBackend implements Backend {
       ],
     };
     if (qp('readable') === 'localonly') for (const folder of this.#folders) folder.allow_cloud = false;
+    if (qp('card') === 'bad') this.#folders[0]!.allow_cloud = false;
     if (qp('empty')) { this.#folders = []; this.#calls = []; this.#documents = []; }
     for (const f of this.#folders) this.#instructions.set(folderKey(f.id), makeFolderDetail(f).instructions);
   }
@@ -87,6 +88,7 @@ export class MockBackend implements Backend {
     return page ? { kind: 'settings', page } : null;
   }
   async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset'; }
+  async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : null;

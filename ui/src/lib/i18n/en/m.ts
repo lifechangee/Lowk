@@ -579,4 +579,5 @@ export const m = {
   'm.settingsReset': 'Some settings could not be read and were replaced. Check the model and the sound source',
   'm.openSettings': 'Open settings',
   'm.chooseSource': 'Choose a source',
+  'm.folderCardUnreadable': 'The folder card cannot be read, so the folder is local only. Check its _folder.md file',
 } as const;

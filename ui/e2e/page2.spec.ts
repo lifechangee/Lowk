@@ -81,3 +81,11 @@ test('a call being saved no longer looks like a recording', async ({ page }) => 
   await expect(page.locator('.recpill .rdot')).not.toHaveClass(/pulse/);
   await expect(page.locator('.livebar')).toHaveClass(/saving/);
 });
+
+test('a folder whose card cannot be read says why it is local only', async ({ page }) => {
+  await open(page, '#/folder/01JC8Z3K6Q9X2M4N7R5T0V0001', '&card=bad');
+  await expect(page.getByTestId('folder-card-unreadable')).toContainText('cannot be read');
+  await open(page, '#/folder/01JC8Z3K6Q9X2M4N7R5T0V0002', '&card=bad');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByTestId('folder-card-unreadable')).toHaveCount(0);
+});
