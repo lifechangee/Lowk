@@ -31,7 +31,7 @@
   {/each}
   {#if hasMore}<button type="button" class="chip more" onclick={() => (more = !more)}>{more ? tm('m.callLangsFewer') : tm('m.callLangsMore')}</button>{/if}
 </div>
-{#if hint}<p class="hint" role="status">{tm('m.callLangsKeepOne')}</p>{/if}
+{#if hint}<p class="hint" role="status" {@attach (n) => n.scrollIntoView({ block: 'nearest' })}>{tm('m.callLangsKeepOne')}</p>{/if}
 
 <style>
   .lp { display: flex; flex-wrap: wrap; gap: var(--s1); min-width: 0; }

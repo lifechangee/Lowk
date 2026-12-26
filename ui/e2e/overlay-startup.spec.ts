@@ -54,14 +54,22 @@ test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US' });
 
 const median = (ms: number[]) => [...ms].sort((a, b) => a - b)[Math.floor(ms.length / 2)]!;
 
-test('overlay start-up: first content <= 150 ms cold and warm, without waiting for the backend', async ({ browser, browserName }) => {
+test('overlay start-up: content shows cold and warm while the backend never answers, and the first-content mark is set', async ({ page }) => {
+  await firstContent(page, `${base}/overlay.html`);
+  await expect(page.locator('.ov [data-blk]').first()).toBeVisible();
+  expect(await page.evaluate(() => performance.getEntriesByName('overlay-first-content').length)).toBe(1);
+  await page.reload({ waitUntil: 'commit' });
+  await page.waitForFunction(() => Reflect.get(window, '__fc') > 0, null, { timeout: 2500 });
+  await expect(page.locator('.ov [data-blk]').first()).toBeVisible();
+});
+
+test('overlay start-up: first content <= 150 ms cold and warm @machine-specific', async ({ browser, browserName }) => {
   const cold: number[] = [];
   const warm: number[] = [];
   for (let i = 0; i < 5; i++) {
     const context = await browser.newContext();
     const page = await context.newPage();
     cold.push(await firstContent(page, `${base}/overlay.html`));
-    await expect(page.locator('.ov [data-blk]').first()).toBeVisible();
     await page.reload({ waitUntil: 'commit' });
     await page.waitForFunction(() => Reflect.get(window, '__fc') > 0, null, { timeout: 2500 });
     warm.push(await page.evaluate(() => Reflect.get(window, '__fc') as number));
@@ -71,10 +79,4 @@ test('overlay start-up: first content <= 150 ms cold and warm, without waiting f
   expect(cold[0]).toBeLessThanOrEqual(FIRST_LOAD_BUDGET_MS);
   expect(median(cold)).toBeLessThanOrEqual(browserName === 'webkit' ? FIRST_LOAD_BUDGET_MS : FIRST_CONTENT_BUDGET_MS);
   expect(median(warm)).toBeLessThanOrEqual(FIRST_CONTENT_BUDGET_MS);
-});
-
-test('overlay start-up: the first-content mark is set and no command was awaited before it', async ({ page }) => {
-  await firstContent(page, `${base}/overlay.html`);
-  const m = await page.evaluate(() => performance.getEntriesByName('overlay-first-content').length);
-  expect(m).toBe(1);
 });
