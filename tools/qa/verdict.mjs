@@ -10,3 +10,12 @@ export const notCheckedList = (names, ran) => {
 };
 
 export const echoMeasured = (meLines, systemBigrams, noMic) => (noMic ? null : meLines > 0 && systemBigrams > 0);
+
+export const permissionVerdicts = (log) => {
+  const line = /startup: permissions (microphone=\w+ system_audio=\w+ screen_recording=\w+ input_monitoring=\w+ accessibility=\w+)/.exec(log)?.[1];
+  return line?.split(' ').map((pair) => {
+    const [kind, state] = pair.split('=');
+    const unknowable = state === 'NotApplicable' || (kind === 'system_audio' && state === 'Unknown');
+    return { kind, state, verdict: state === 'Granted' ? 'PASS' : unknowable ? 'INFO' : 'NEEDS-GRANT' };
+  });
+};

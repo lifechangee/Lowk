@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clicksOk, drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
-import { echoMeasured, exitCode, notCheckedList, NOT_CHECKED } from './qa/verdict.mjs';
+import { echoMeasured, exitCode, notCheckedList, permissionVerdicts, NOT_CHECKED } from './qa/verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -95,6 +95,12 @@ test('qa channel markers exist in the qa source and are found in a binary', () =
   for (const m of QA_MARKERS) assert.ok(source.includes(m), `${m} is gone from qa.rs`);
   assert.deepEqual(qaMarkersIn(Buffer.from(`\0\0${QA_MARKERS[0]}\0`)), [QA_MARKERS[0]]);
   assert.deepEqual(qaMarkersIn(Buffer.from('a release binary')), []);
+});
+
+test('the startup permission line the app writes is read, and its absence is noticed', () => {
+  const line = 'INFO lowk: startup: permissions microphone=Granted system_audio=Unknown screen_recording=NotDetermined input_monitoring=Denied accessibility=NotApplicable';
+  assert.deepEqual(permissionVerdicts(line).map((p) => p.verdict), ['PASS', 'INFO', 'NEEDS-GRANT', 'NEEDS-GRANT', 'INFO']);
+  assert.equal(permissionVerdicts('startup: engine version=1'), undefined);
 });
 
 test('a skipped measurement is never a pass', () => {

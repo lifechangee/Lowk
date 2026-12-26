@@ -30,7 +30,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The pulsing record dot uses less of the processor during a call.
 
 ### Fixed
-- On Mac the first area screenshot after launch now covers the whole screen; before, the lower part could not be selected.
+- On Mac the first area screenshot after each launch captured a place lower on the screen than the one selected, and the bottom of the screen could not be selected.
 - Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
 - In a small window the new call menu no longer hides its Start button below the edge; the lists inside it scroll.
 - The key hint on the sidebar's new call button no longer sticks out of the button; a long one is shortened with “…”.

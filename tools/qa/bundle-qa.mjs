@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qaMarkersIn } from './qa-channel.mjs';
-import { exitCode, notCheckedList } from './verdict.mjs';
+import { exitCode, notCheckedList, permissionVerdicts } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -159,10 +159,11 @@ const eng = /startup: engine.*/.exec(log)?.[0] ?? '';
 check(/demo_allowed=false/.test(eng), 'user-facing build cannot run the demo (demo_allowed=false)', eng.replace(/\x1b\[[0-9;]*m/g, '').slice(-160));
 check(/engine_ready=false/.test(eng), 'clean profile: no engine ready -> Record must show the download prompt, never fake data');
 
-const permLine = /startup: permissions.*perms="?([^\n]*)/.exec(log)?.[1] ?? '';
-for (const m of permLine.matchAll(/(\w+)=(\w+)/g)) {
-  const [, kind, state] = m;
-  if (state === 'Granted') pass(`permission ${kind} granted to the bundle`);
+const perms = permissionVerdicts(log);
+check(!!perms, 'the bundle logs its permission states at startup', perms ? '' : 'no "startup: permissions" line with all five states');
+for (const { kind, state, verdict } of perms ?? []) {
+  if (verdict === 'PASS') pass(`permission ${kind} granted to the bundle`);
+  else if (verdict === 'INFO') rec('INFO', `permission ${kind} is ${state}`, 'cannot be known at startup');
   else grant(`permission ${kind} is ${state}`, 'grant it to Lowk in System Settings > Privacy & Security, then relaunch');
 }
 
