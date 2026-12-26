@@ -142,11 +142,37 @@ pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<Sess
     Ok(st.session.state())
 }
 
+fn refusal_opens_main(code: ErrorCode) -> bool {
+    !matches!(code, ErrorCode::EngineNotReady | ErrorCode::SessionBusy)
+}
+
+pub fn tell_refused_start(st: &AppState, code: ErrorCode) {
+    if !refusal_opens_main(code) {
+        return;
+    }
+    if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+        crate::commands::search::hold(crate::commands::search::NavRoute::Notice { code });
+    }
+    crate::windows::open_main(&st.app);
+    st.emitter.to_main(
+        lowk_types::events::APP_NOTICE,
+        serde_json::json!({ "code": code }),
+    );
+}
+
 #[tauri::command(async)]
 #[specta::specta]
-pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionState> {
+pub fn session_start(
+    webview: tauri::Webview,
+    st: State<'_, Shared>,
+    opts: StartOpts,
+) -> Result<SessionState> {
     let langs = opts.languages.clone();
-    let state = start(&st, opts)?;
+    let state = start(&st, opts).inspect_err(|e| {
+        if webview.label() == lowk_stealth::PILL {
+            tell_refused_start(&st, e.code);
+        }
+    })?;
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
         let l = lowk_types::langselect::normalize(&l);
         if l != st.settings.get().stt.last_languages {
@@ -289,6 +315,14 @@ pub fn stt_diagnostics(st: State<'_, Shared>) -> Option<SttDiagnostics> {
 #[cfg(test)]
 mod install_dispatch_tests {
     use super::*;
+
+    #[test]
+    fn a_refused_start_opens_the_main_window_unless_it_already_has_its_say() {
+        assert!(refusal_opens_main(ErrorCode::NoAudioSource));
+        assert!(refusal_opens_main(ErrorCode::PermMicrophone));
+        assert!(!refusal_opens_main(ErrorCode::EngineNotReady));
+        assert!(!refusal_opens_main(ErrorCode::SessionBusy));
+    }
 
     #[test]
     fn engine_install_work_runs_on_a_blocking_thread() {

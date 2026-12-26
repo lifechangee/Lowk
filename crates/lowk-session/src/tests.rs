@@ -727,6 +727,32 @@ fn a_shown_line_dropped_as_echo_goes_away_and_the_early_send_goes_on() {
 }
 
 #[test]
+fn an_empty_engine_final_removes_the_shown_partial() {
+    let r = rig(|_| {});
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let mut open = ev(Stream::Me, 1, 0, 1, "эм");
+    open.kind = SttKind::Partial;
+    r.session.inject_engine_stt(open);
+    r.session.inject_engine_stt(ev(Stream::Me, 1, 0, 2, " \u{FFFD} "));
+    r.session.inject_engine_stt(ev(Stream::Me, 2, 3, 4, "  "));
+    let lines = r.session.snapshot().transcript;
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].is_final && lines[0].text.is_empty());
+    let last = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Stt(s) => Some((s.utt, s.kind, s.text)),
+            _ => None,
+        })
+        .last();
+    assert_eq!(last, Some((1, SttKind::Final, String::new())));
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(!entries.iter().any(|e| matches!(e, CallEntry::Final { .. })));
+}
+
+#[test]
 fn a_correction_does_not_bring_the_echo_back() {
     const QUESTION: &str = "Расскажите о себе подробнее.";
     let r = correction_rig(|t| t.starts_with("fake").then(|| QUESTION.to_owned()), 10);

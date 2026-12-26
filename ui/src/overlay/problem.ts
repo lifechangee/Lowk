@@ -1,4 +1,4 @@
-import type { AiIssue } from '../lib/ipc/bindings';
+import type { AiIssue, SystemIssue } from '../lib/ipc/bindings';
 import { et, ot, type OKey } from './i18n';
 import type { OverlayStore } from './store.svelte';
 
@@ -19,6 +19,7 @@ const REFUSED: Record<string, [OKey, SettingsPage?]> = {
   image_too_large: ['overlay.answer.imageTooLarge'],
   no_vision: ['overlay.answer.noVision', 'providers'],
 };
+const SYSTEM: Record<SystemIssue, OKey> = { no_permission: 'overlay.sys.denied', failed: 'overlay.sys.failed', silent: 'overlay.sys.silent' };
 const ISSUE_IN_SETTINGS: AiIssue[] = ['key', 'credit', 'unavailable'];
 
 export function answerProblem(store: OverlayStore): Problem | null {
@@ -44,6 +45,7 @@ export function problems(store: OverlayStore): Problem[] {
     out.push({ id: 'audio-lost', text: answer ? gone : `${gone}. ${next}` });
   }
   if (answer) out.push(answer);
+  if (store.systemIssue && !store.audioLost) out.push({ id: 'system-sound', text: ot(SYSTEM[store.systemIssue], lang), ...(store.systemIssue === 'no_permission' ? { settings: 'permissions' as const } : {}) });
   if (store.cloudCut) out.push({ id: 'cloud-cut', text: ot('overlay.cloudCut', lang) });
   else if (store.sttError && !store.sttError.recoverable) out.push({ id: 'stt-failed', text: ot('overlay.sttFailed', lang), settings: 'providers' });
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });

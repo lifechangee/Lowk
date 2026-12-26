@@ -88,5 +88,9 @@ export const overlay = {
   'overlay.moment': 'Момент отмечен · {time}',
   'overlay.pinned': 'Момент закреплён',
   'overlay.needsPerm': 'Нужен доступ: {name}',
+  'overlay.answer.cut': 'Ответ оборван',
+  'overlay.sys.denied': 'Нет доступа к звуку звонка',
+  'overlay.sys.failed': 'Звук звонка не записывается',
+  'overlay.sys.silent': 'Пока не слышно звука звонка',
   'overlay.shotFailed': 'Нет доступа к записи экрана',
 } as const;

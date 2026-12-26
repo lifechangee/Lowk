@@ -1,4 +1,5 @@
 import type { QaOrigin } from '../../lib/ipc';
+import { boldSegments, fences, plainAnswer } from '../../overlay/cite';
 
 export type ReviewQa = {
   at_s: number;
@@ -24,9 +25,10 @@ export function pointsMarkdown(md: string | null | undefined): string {
 }
 
 export const boldParts = (s: string): { b: boolean; t: string }[] =>
-  s.split(/\*\*(.+?)\*\*/g).map((t, i) => ({ b: i % 2 === 1, t })).filter((x) => x.t);
+  boldSegments(s).map((p) => ({ b: p.bold, t: p.text }));
 
-const plain = (s: string) => s.replace(/\*\*(.+?)\*\*/g, '$1').trim();
+const plain = (s: string) => plainAnswer(s).trim();
+const hasCode = (s: string) => fences(s.split('\n')).includes('open');
 
 export type ReviewLabels = {
   title: string;
@@ -56,7 +58,8 @@ export function reviewText(
     qa.forEach((q, i) => {
       const origin = q.origin ? ` · ${labels.origin(q.origin)}` : '';
       lines.push('', `${i + 1}. [${clock(q.at_s)}${origin}] ${q.question.trim()}`);
-      lines.push(`   ${labels.hint}: ${plain(q.answer).replace(/\n+/g, ' ')}`);
+      const hint = plain(q.answer);
+      lines.push(hasCode(hint) ? `   ${labels.hint}:\n${hint}` : `   ${labels.hint}: ${hint.replace(/\n+/g, ' ')}`);
       const mine = q.my_answer?.trim();
       lines.push(`   ${labels.myAnswer}${mine && q.my_answer_at_s !== null ? ` [${clock(q.my_answer_at_s)}]` : ''}: ${mine || labels.noAnswer}`);
     });

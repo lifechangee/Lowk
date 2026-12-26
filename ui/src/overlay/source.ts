@@ -8,7 +8,7 @@ export interface OverlaySource {
   cancelAnswer?(): void;
   screenshot(): void;
   clearQueue?(): void;
-  submitText(text: string): void;
+  submitText(text: string): Promise<boolean>;
   setTemplate(id: string): void;
   openSource?(s: import('../lib/ipc/bindings').SourceRef): void;
   openSettings?(page?: import('./problem').SettingsPage): void;

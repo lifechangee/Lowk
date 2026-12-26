@@ -88,5 +88,9 @@ export const overlay = {
   'overlay.moment': 'Moment marked · {time}',
   'overlay.pinned': 'Moment pinned',
   'overlay.needsPerm': 'Access needed: {name}',
+  'overlay.answer.cut': 'Answer cut off',
+  'overlay.sys.denied': 'No access to the call sound',
+  'overlay.sys.failed': 'The call sound is not recorded',
+  'overlay.sys.silent': 'No sound from the call yet',
   'overlay.shotFailed': 'No Screen Recording access',
 } as const;

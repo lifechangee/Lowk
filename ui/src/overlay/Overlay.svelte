@@ -245,7 +245,7 @@
     dragStop();
     const b = pressBtn;
     pressBtn = null;
-    if (b) setTimeout(() => nativeClick || b.click(), 40);
+    if (b?.contains(document.elementFromPoint(e.clientX, e.clientY))) setTimeout(() => nativeClick || b.click(), 40);
   }
   let rz: { x: number; y: number; w: boolean } | null = null;
   function rzDown(e: PointerEvent, withWidth: boolean) {
