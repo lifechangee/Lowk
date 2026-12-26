@@ -84,6 +84,33 @@ test('a main window the system cannot hide says that others see it', async ({ pa
   }
 });
 
+test('the badge does not say the switch is off while it is on', async ({ page }) => {
+  await page.goto('/main.html?lang=en&mainRefused=1#/settings/general');
+  await page.getByRole('switch', { name: 'Hide the main window from screen sharing' }).click();
+  await expect(badge(page)).toHaveText('may be visible');
+  await badge(page).click();
+  const alert = page.getByTestId('stealth-popover').getByRole('alert');
+  await expect(alert).toContainText('so it was closed');
+  await expect(alert).not.toContainText('switch is off');
+});
+
+test('the switch that shows the overlay in recordings works only during a call', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/settings/general');
+  const toggle = page.getByRole('switch', { name: 'Show the overlay in screen recordings' });
+  const hint = page.getByText('Works only during a call.');
+  await expect(toggle).toBeDisabled();
+  await expect(hint).toBeVisible();
+  await page.evaluate(() => (location.hash = '#/'));
+  await page.locator('.side .nc button.btn.primary').click();
+  await page.getByTestId('start-listen').click();
+  await page.locator('.np button.btn.primary').click();
+  await page.waitForSelector('.recpill');
+  await page.evaluate(() => (location.hash = '#/settings/general'));
+  await expect(hint).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+});
+
 test('a check without a screen grab says the screen was not looked at', async ({ page }) => {
   await page.goto('/main.html?lang=en&pixels=skipped#/');
   await badge(page).click();

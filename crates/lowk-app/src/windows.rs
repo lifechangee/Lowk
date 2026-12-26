@@ -128,6 +128,12 @@ pub fn enforce_main(st: &AppState) -> bool {
     let hidden = wanted && st.stealth().is_ok_and(|s| s.guard.apply(MAIN).is_ok());
     if hidden && st.main_refused.swap(false, Ordering::SeqCst) {
         crate::tray::main_changed(&st.app);
+        if let Ok(s) = st.stealth() {
+            st.emitter.broadcast(
+                lowk_types::events::STEALTH_STATUS,
+                serde_json::json!(s.controller.status()),
+            );
+        }
     }
     let in_call = crate::visibility::live(st.session.state().phase);
     let fate = main_fate(wanted, hidden, in_call);
