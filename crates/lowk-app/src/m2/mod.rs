@@ -309,6 +309,131 @@ pub fn folder_allows_cloud(vault: &Vault, folder: &FolderRef) -> bool {
     folder_cloud(vault, folder) == Some(true)
 }
 
+pub fn call_cloud_gate(vault: &Vault, id: CallId) -> SendGate {
+    let vault = vault.clone();
+    Arc::new(move || match vault.read_call(&id) {
+        Ok(c) if c.meta.deleted => Err(AppError::new(ErrorCode::LlmCancelled)),
+        Ok(c) if folder_allows_cloud(&vault, &c.meta.folder) => Ok(()),
+        Ok(_) => Err(AppError::new(ErrorCode::LocalOnlyBlocked)),
+        Err(_) => Err(AppError::new(ErrorCode::LlmCancelled)),
+    })
+}
+
+pub fn folder_cloud_gate(vault: &Vault, folder: FolderRef) -> SendGate {
+    let vault = vault.clone();
+    Arc::new(move || {
+        if folder_allows_cloud(&vault, &folder) {
+            Ok(())
+        } else {
+            Err(AppError::new(ErrorCode::LocalOnlyBlocked))
+        }
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod fake_cloud {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Change {
+        FolderLocalOnly,
+        MovedToLocalOnly,
+        Trashed,
+        CardUnreadable,
+    }
+
+    pub const CHANGES: [Change; 4] = [
+        Change::FolderLocalOnly,
+        Change::MovedToLocalOnly,
+        Change::Trashed,
+        Change::CardUnreadable,
+    ];
+
+    pub fn folder(vault: &Vault, title: &str, allow_cloud: bool) -> FolderRef {
+        vault
+            .create_folder(NewFolder {
+                title: title.into(),
+                allow_cloud,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id
+    }
+
+    pub fn apply(vault: &Vault, change: Change, call: CallId, folder_of_call: &FolderRef) {
+        let FolderRef::User(folder_id) = folder_of_call else {
+            panic!("the call needs a folder of its own");
+        };
+        match change {
+            Change::FolderLocalOnly => {
+                let patch = lowk_store::FolderPatch {
+                    allow_cloud: Some(false),
+                    ..Default::default()
+                };
+                vault.update_folder(folder_id, patch).unwrap();
+            }
+            Change::MovedToLocalOnly => {
+                let to = folder(vault, "Private", false);
+                vault.move_call(&call, &to).unwrap();
+            }
+            Change::Trashed => vault.delete(&call).unwrap(),
+            Change::CardUnreadable => {
+                let dir = vault
+                    .folders()
+                    .unwrap()
+                    .into_iter()
+                    .find(|f| f.id == *folder_of_call);
+                let card = vault
+                    .root()
+                    .join(dir.unwrap().path)
+                    .join(lowk_store::vault::FOLDER_FILE);
+                std::fs::write(card, [0xff, 0xfe]).unwrap();
+            }
+        }
+    }
+
+    pub fn serve(
+        status: u16,
+        body: &'static str,
+        on_first: impl FnOnce() + Send + 'static,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        std::thread::spawn(move || {
+            let mut on_first = Some(on_first);
+            for stream in listener.incoming() {
+                let mut r = BufReader::new(stream.unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) <= 2 {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                let mut sink = vec![0; len];
+                r.read_exact(&mut sink).unwrap();
+                seen.fetch_add(1, Ordering::SeqCst);
+                if let Some(f) = on_first.take() {
+                    f();
+                }
+                let _ = write!(
+                    r.get_mut(),
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (url, hits)
+    }
+}
+
 #[cfg(test)]
 mod busy_tests {
     use super::*;

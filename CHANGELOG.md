@@ -55,6 +55,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 - Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
+- Privacy: a summary, readable text or cloud re-transcription that is already running sends nothing more, retries included, once the folder turns local only, the call is moved into such a folder or to the trash, or the folder card cannot be read. The earlier text stays.
 
 ## [0.1.2]
 
