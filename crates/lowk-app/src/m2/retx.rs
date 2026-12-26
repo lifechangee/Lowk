@@ -150,6 +150,9 @@ impl Services {
             folder_allows_cloud(&self.vault, &call.meta.folder),
             automatic,
         )?;
+        if backend == RetxBackend::Cloud && s.stt.cloud_vendor != lowk_stt::cloud::DEEPGRAM_ID {
+            return Err(AppError::new(ErrorCode::ApiKeyMissing).with_detail("deepgram"));
+        }
         let langs = call.meta.languages.clone();
         let gate = super::call_cloud_gate(&self.vault, id);
         let tr = self
@@ -709,7 +712,7 @@ mod tests {
         let id = call_with_audio(&r, f.id.clone(), true);
         r.settings
             .patch(SettingsPatch(
-                serde_json::json!({ "stt": { "retranscribe_cloud": true } }),
+                serde_json::json!({ "stt": { "retranscribe_cloud": true, "cloud_vendor": "deepgram" } }),
             ))
             .unwrap();
         let fake = engines();
@@ -884,5 +887,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_key_entered_for_soniox_is_never_taken_for_deepgram() {
+        let r = rig();
+        r.settings
+            .patch(SettingsPatch(serde_json::json!({
+                "stt": { "retranscribe_cloud": true, "cloud_vendor": "soniox" }
+            })))
+            .unwrap();
+        let id = call_with_audio(&r, FolderRef::Unsorted, true);
+        r.svc
+            .retx_set_engines(Arc::new(CloudAt("http://127.0.0.1:1".into())));
+        let e = r.svc.retx_start(id, false).unwrap_err();
+        assert_eq!(
+            (e.code, e.detail.as_deref()),
+            (ErrorCode::ApiKeyMissing, Some("deepgram"))
+        );
+        assert!(!r.svc.retx_status(&id).unwrap().running);
     }
 }
