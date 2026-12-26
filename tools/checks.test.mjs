@@ -90,9 +90,12 @@ test('qa guard: ok only when the release build refuses the qa feature', () => {
   assert.doesNotMatch(skipped.stdout, /qa guard: ok/);
 });
 
-test('qa channel markers exist in the qa source and are found in a binary', () => {
-  const source = readFileSync(join(root, 'crates/lowk-app/src/qa.rs'), 'utf8');
-  for (const m of QA_MARKERS) assert.ok(source.includes(m), `${m} is gone from qa.rs`);
+test('qa channel markers exist only in the qa source and are found in a binary', () => {
+  assert.match(readFileSync(join(root, 'crates/lowk-app/src/lib.rs'), 'utf8'), /#\[cfg\(feature = "qa"\)\]\r?\nmod qa;/);
+  for (const m of QA_MARKERS) {
+    const found = spawnSync('git', ['grep', '--untracked', '-lF', '-e', m, '--', 'crates'], { cwd: root, encoding: 'utf8' });
+    assert.equal(found.stdout, 'crates/lowk-app/src/qa.rs\n', `${m} must be in qa.rs and in no other source`);
+  }
   assert.deepEqual(qaMarkersIn(Buffer.from(`\0\0${QA_MARKERS[0]}\0`)), [QA_MARKERS[0]]);
   assert.deepEqual(qaMarkersIn(Buffer.from('a release binary')), []);
 });
