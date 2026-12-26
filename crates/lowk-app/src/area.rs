@@ -1,4 +1,4 @@
-use crate::state::AppState;
+use crate::state::{AppState, Driver};
 use lowk_capture::area::{self as geo, AreaDisplay};
 use lowk_input::SystemCursor;
 use lowk_types::*;
@@ -133,6 +133,10 @@ fn close(st: &AppState) {
     }
 }
 
+pub fn closed_by_window(driver: &Driver, cancel: impl FnOnce() + Send + 'static) {
+    driver.run(cancel);
+}
+
 pub fn cancel(st: &AppState) {
     if OPEN.lock().take().is_some() {
         close(st);
@@ -158,4 +162,24 @@ pub fn confirm(st: &Arc<AppState>, local: Rect) -> Result<()> {
         }
     }
     r.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_close_never_waits_for_the_input_lock_on_the_main_thread() {
+        let lock = Arc::new(Mutex::new(()));
+        let held = lock.lock();
+        let (done, returned) = std::sync::mpsc::channel();
+        let theirs = lock.clone();
+        std::thread::spawn(move || {
+            let driver = Driver::new();
+            closed_by_window(&driver, move || drop(theirs.lock()));
+            let _ = done.send(());
+        });
+        assert!(returned.recv_timeout(Duration::from_secs(5)).is_ok());
+        drop(held);
+    }
 }

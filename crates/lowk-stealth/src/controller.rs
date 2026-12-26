@@ -30,6 +30,46 @@ struct Follow {
     handle: std::thread::JoinHandle<()>,
 }
 
+impl Follow {
+    fn start(
+        name: &str,
+        main: Arc<dyn MainThread>,
+        backend: Arc<dyn WindowBackend>,
+        magnet: Magnet,
+        cursor: Arc<dyn CursorSource>,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let latest = Arc::new(Mutex::new(cursor.position()));
+        let pending = Arc::new(AtomicBool::new(false));
+        let handle = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                while !stop2.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(8));
+                    *latest.lock() = cursor.position();
+                    if pending.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    let (latest, pending, backend) = (latest.clone(), pending.clone(), backend.clone());
+                    main.run(Box::new(move || {
+                        pending.store(false, Ordering::SeqCst);
+                        let c = *latest.lock();
+                        let (x, y) = magnet.target(c, &backend.display_frames());
+                        backend.set_origin(x, y);
+                    }));
+                }
+            })
+            .expect("spawn magnet");
+        Self { stop, handle }
+    }
+
+    fn end(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.handle.join();
+    }
+}
+
 pub struct OverlayCtl {
     pub(crate) guard: StealthGuard,
     main: Arc<dyn MainThread>,
@@ -133,10 +173,16 @@ impl OverlayCtl {
 
     fn sync_style(&self) -> Result<()> {
         let (b, machine, applied) = (self.backend.clone(), self.machine.clone(), self.applied.clone());
+        let guard = self.guard.clone();
         run_main_sync(&self.main, move || {
             let want = machine.lock().style();
             let mut cur = applied.lock();
             if want != *cur {
+                if want == Interaction::Interactive && !guard.is_visible(OVERLAY) {
+                    machine.lock().force_style(*cur);
+                    return Err(AppError::new(ErrorCode::StealthUnavailable)
+                        .with_detail("the overlay is not on screen"));
+                }
                 if let Err(e) = b.set_interaction(want) {
                     machine.lock().force_style(*cur);
                     return Err(e);
@@ -219,37 +265,19 @@ impl OverlayCtl {
                 let frame = self.frame();
                 let magnet = Magnet::begin((frame.x, frame.y), (frame.w, frame.h), cursor.position());
                 let _ = self.input(ModeInput::MoveDown);
-                let stop = Arc::new(AtomicBool::new(false));
-                let (stop2, main, backend) = (stop.clone(), self.main.clone(), self.backend.clone());
-                let latest = Arc::new(Mutex::new(cursor.position()));
-                let pending = Arc::new(AtomicBool::new(false));
-                let handle = std::thread::Builder::new()
-                    .name("lowk-magnet".into())
-                    .spawn(move || {
-                        while !stop2.load(Ordering::SeqCst) {
-                            std::thread::sleep(Duration::from_millis(8));
-                            *latest.lock() = cursor.position();
-                            if pending.swap(true, Ordering::SeqCst) {
-                                continue;
-                            }
-                            let (latest, pending, backend) =
-                                (latest.clone(), pending.clone(), backend.clone());
-                            main.run(Box::new(move || {
-                                pending.store(false, Ordering::SeqCst);
-                                let c = *latest.lock();
-                                let (x, y) = magnet.target(c, &backend.display_frames());
-                                backend.set_origin(x, y);
-                            }));
-                        }
-                    })
-                    .expect("spawn magnet");
-                *self.follow.lock() = Some(Follow { stop, handle });
+                let follow = Follow::start(
+                    "lowk-magnet",
+                    self.main.clone(),
+                    self.backend.clone(),
+                    magnet,
+                    cursor,
+                );
+                *self.follow.lock() = Some(follow);
             }
             Phase::Up => {
                 let f = self.follow.lock().take();
                 if let Some(f) = f {
-                    f.stop.store(true, Ordering::SeqCst);
-                    let _ = f.handle.join();
+                    f.end();
                 }
                 let _ = self.input(ModeInput::MoveUp);
                 let _ = self.guard.apply(OVERLAY);
@@ -265,31 +293,20 @@ impl OverlayCtl {
 
 impl OverlayController for OverlayCtl {
     fn show(&self) -> Result<()> {
-        self.guard.show(OVERLAY)?;
-        *self.applied.lock() = Interaction::Passive;
-        self.sync_style()
+        if self.guard.is_visible(OVERLAY) {
+            return Ok(());
+        }
+        self.input(ModeInput::Hidden)?;
+        self.guard.show(OVERLAY)
     }
 
     fn hide(&self) {
         if let Some(f) = self.follow.lock().take() {
-            f.stop.store(true, Ordering::SeqCst);
-            let _ = f.handle.join();
+            f.end();
             let _ = self.input(ModeInput::MoveUp);
         }
         self.guard.hide(OVERLAY);
         self.ended();
-    }
-
-    fn panic_hide(&self) {
-        self.guard.panic_hide();
-        if self.guard.panic_active() {
-            if let Some(f) = self.follow.lock().take() {
-                f.stop.store(true, Ordering::SeqCst);
-                let _ = f.handle.join();
-                let _ = self.input(ModeInput::MoveUp);
-            }
-            self.ended();
-        }
     }
 
     fn set_mode(&self, m: OverlayMode) -> Result<()> {
@@ -330,12 +347,14 @@ impl OverlayController for OverlayCtl {
         } else {
             details.push_str("main window not registered; ");
         }
+        let mut pixels_checked = false;
         let cap = self.capture.lock().clone();
         if let Some(cap) = cap {
             if self.guard.is_visible(OVERLAY) {
                 let f = self.frame();
                 match cap.grab(f) {
                     Ok((px, ..)) => {
+                        pixels_checked = true;
                         let n = Self::count_color(&px, |r, g, b| r > 170 && b > 170 && g < 100);
                         details.push_str(&format!("pixels: overlay sentinel px={n}; "));
                         if n > 500 {
@@ -352,6 +371,7 @@ impl OverlayController for OverlayCtl {
         }
         Ok(SelfTestReport {
             overlay_hidden,
+            pixels_checked,
             main_visible,
             details,
         })
@@ -406,11 +426,17 @@ impl PillCtl {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || {
             let f = b.frame();
-            if let Some(d) = b.display_frames().first().copied() {
-                let (x, y) = match lookup(&d) {
-                    Some(p) => crate::magnet::clamp_origin(p, (f.w, f.h), (p.0, p.1), &[d]),
-                    None => pill_origin(edge, (f.w, f.h), d),
-                };
+            let displays = b.display_frames();
+            let here = crate::magnet::display_for((f.x + f.w / 2.0, f.y + f.h / 2.0), &displays);
+            let saved = here
+                .iter()
+                .chain(&displays)
+                .find_map(|d| lookup(d).map(|p| (p, *d)));
+            let at = match saved {
+                Some((p, d)) => Some(crate::magnet::clamp_origin(p, (f.w, f.h), p, &[d])),
+                None => here.map(|d| pill_origin(edge, (f.w, f.h), d)),
+            };
+            if let Some((x, y)) = at {
                 b.set_origin(x, y);
             }
         });
@@ -454,8 +480,7 @@ impl PillCtl {
     }
     fn stop_follow(&self) {
         if let Some(f) = self.follow.lock().take() {
-            f.stop.store(true, Ordering::SeqCst);
-            let _ = f.handle.join();
+            f.end();
         }
     }
     pub fn move_hold(&self, phase: Phase, cursor: Arc<dyn CursorSource>) {
@@ -466,23 +491,14 @@ impl PillCtl {
                 }
                 let f = self.frame();
                 let magnet = Magnet::begin((f.x, f.y), (f.w, f.h), cursor.position());
-                let stop = Arc::new(AtomicBool::new(false));
-                let (stop2, main, backend) = (stop.clone(), self.main.clone(), self.backend.clone());
-                let handle = std::thread::Builder::new()
-                    .name("lowk-pill-magnet".into())
-                    .spawn(move || {
-                        while !stop2.load(Ordering::SeqCst) {
-                            std::thread::sleep(Duration::from_millis(8));
-                            let c = cursor.position();
-                            let backend = backend.clone();
-                            main.run(Box::new(move || {
-                                let (x, y) = magnet.target(c, &backend.display_frames());
-                                backend.set_origin(x, y);
-                            }));
-                        }
-                    })
-                    .expect("spawn pill magnet");
-                *self.follow.lock() = Some(Follow { stop, handle });
+                let follow = Follow::start(
+                    "lowk-pill-magnet",
+                    self.main.clone(),
+                    self.backend.clone(),
+                    magnet,
+                    cursor,
+                );
+                *self.follow.lock() = Some(follow);
             }
             Phase::Up => {
                 self.stop_follow();
@@ -601,17 +617,6 @@ mod tests {
     }
 
     #[test]
-    fn panic_hide_reports_the_overlay_as_hidden() {
-        let (c, _, _) = setup();
-        c.show().unwrap();
-        let hidden = Arc::new(AtomicBool::new(false));
-        let seen = hidden.clone();
-        c.on_hidden(Box::new(move || seen.store(true, Ordering::SeqCst)));
-        c.panic_hide();
-        assert!(hidden.load(Ordering::SeqCst));
-    }
-
-    #[test]
     fn interactive_toggle_syncs_native_style_and_emits() {
         let (c, fb, sink) = setup();
         c.show().unwrap();
@@ -629,6 +634,52 @@ mod tests {
             })
             .collect();
         assert_eq!(modes, vec![OverlayMode::Interactive, OverlayMode::Passive]);
+    }
+
+    #[test]
+    fn typing_mode_is_refused_while_the_overlay_is_not_on_screen() {
+        let (c, fb, sink) = setup();
+        for _ in 0..2 {
+            assert!(c.set_mode(OverlayMode::Interactive).is_err());
+            assert_eq!(c.mode(), OverlayMode::Passive);
+            assert_ne!(fb.0.lock().interaction, Some(Interaction::Interactive));
+            assert!(!fb.0.lock().visible);
+            c.show().unwrap();
+            c.hide();
+        }
+        assert!(sink.0.lock().unwrap().is_empty(), "no mode was announced");
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        assert_eq!(c.mode(), OverlayMode::Interactive);
+    }
+
+    #[test]
+    fn showing_a_visible_overlay_touches_nothing() {
+        let (c, fb, _) = setup();
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        let before = fb.calls();
+        c.show().unwrap();
+        assert_eq!(fb.calls(), before, "typing mode would take the keyboard again");
+        assert_eq!(c.mode(), OverlayMode::Interactive);
+        c.hide();
+        c.show().unwrap();
+        assert!(fb.0.lock().visible);
+    }
+
+    #[test]
+    fn typing_mode_does_not_outlive_a_hide_the_guard_made_itself() {
+        let (c, fb, _) = setup();
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        fb.0.lock().refuse_flag = true;
+        fb.0.lock().excluded = false;
+        c.guard.on_policy_change();
+        assert!(!fb.0.lock().visible, "the guard hid it");
+        fb.0.lock().refuse_flag = false;
+        c.show().unwrap();
+        assert_eq!(c.mode(), OverlayMode::Passive);
+        assert_ne!(fb.0.lock().interaction, Some(Interaction::Interactive));
     }
 
     #[test]
@@ -791,6 +842,22 @@ mod tests {
         assert_eq!(c.mode(), OverlayMode::Passive);
     }
 
+    struct Black;
+    impl ScreenGrab for Black {
+        fn grab(&self, _: Rect) -> Result<(Vec<u8>, u32, u32)> {
+            Ok((vec![0; 4], 1, 1))
+        }
+    }
+
+    #[test]
+    fn selftest_says_whether_the_screen_was_looked_at() {
+        let (c, ..) = setup();
+        c.set_selftest_capture(Arc::new(Black));
+        assert!(!c.selftest().unwrap().pixels_checked, "overlay not on screen");
+        c.show().unwrap();
+        assert!(c.selftest().unwrap().pixels_checked);
+    }
+
     #[test]
     fn selftest_reports_flag_state() {
         let (c, ..) = setup();
@@ -840,6 +907,51 @@ mod tests {
     }
 
     #[test]
+    fn the_pill_comes_back_on_the_display_it_was_on() {
+        let (p, fb) = pill_setup();
+        let screen = |x| Rect {
+            x,
+            y: 0.0,
+            w: 1000.0,
+            h: 800.0,
+        };
+        fb.0.lock().displays = vec![screen(0.0), screen(1000.0)];
+        let second = |d: &Rect| (d.x > 0.0).then_some((1300.0, 200.0));
+        p.show_with(PillEdge::Right, second).unwrap();
+        assert_eq!(fb.0.lock().origin, (1300.0, 200.0), "saved on the second display");
+        p.hide();
+        p.show(PillEdge::Right).unwrap();
+        assert_eq!(fb.0.lock().origin, (1978.0, 356.0), "nothing saved: it stays");
+    }
+
+    #[derive(Default)]
+    struct BusyMain(std::sync::atomic::AtomicUsize);
+    impl MainThread for BusyMain {
+        fn run(&self, _: Box<dyn FnOnce() + Send>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn is_main(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_held_pill_never_piles_up_work_on_a_busy_main_thread() {
+        let main = Arc::new(BusyMain::default());
+        let guard = StealthGuard::new(main.clone());
+        let fb = Arc::new(FakeBackend::new());
+        guard
+            .protect_backend(PILL, WindowPolicy::PILL, fb.clone())
+            .unwrap();
+        let p = PillCtl::new(guard, main.clone(), fb);
+        p.show(PillEdge::Right).unwrap();
+        p.move_hold(Phase::Down, Arc::new(FixedCursor(1.0, 1.0)));
+        std::thread::sleep(Duration::from_millis(80));
+        p.move_hold(Phase::Up, Arc::new(FixedCursor(1.0, 1.0)));
+        assert_eq!(main.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_dragged_pill_moves_as_far_as_the_native_cursor() {
         let (p, fb) = pill_setup();
         p.show_with(PillEdge::Right, |_| Some((300.0, 200.0))).unwrap();
@@ -886,7 +998,7 @@ mod tests {
         assert!(!s.visible);
         assert_eq!(s.interaction, Some(Interaction::Passive));
         drop(s);
-        guard.panic_hide();
+        guard.set_panic(true);
         assert!(a.open().is_err(), "no selection window under panic hide");
         assert!(!fb.0.lock().visible);
     }

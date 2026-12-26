@@ -41,6 +41,7 @@ struct Inner {
     status: Mutex<HashMap<String, StealthStatus>>,
     panic: AtomicBool,
     notifier: Notifier,
+    unshielded: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 #[derive(Clone)]
@@ -57,12 +58,17 @@ impl StealthGuard {
                 status: Mutex::new(HashMap::new()),
                 panic: AtomicBool::new(false),
                 notifier: Notifier::default(),
+                unshielded: Mutex::new(None),
             }),
         }
     }
 
     pub fn set_sink(&self, sink: Arc<dyn EventSink>) {
         *self.inner.notifier.sink.lock() = Some(sink);
+    }
+
+    pub fn on_unshielded(&self, then: Arc<dyn Fn() + Send + Sync>) {
+        *self.inner.unshielded.lock() = Some(then);
     }
 
     pub fn protect_backend(
@@ -164,10 +170,12 @@ impl StealthGuard {
         self.inner.panic.load(Ordering::SeqCst)
     }
 
-    pub fn panic_hide(&self) {
-        let engage = !self.inner.panic.fetch_xor(true, Ordering::SeqCst);
+    pub fn set_panic(&self, engage: bool) {
         let this = self.clone();
         let job = move || {
+            if this.inner.panic.swap(engage, Ordering::SeqCst) == engage {
+                return;
+            }
             let wins: Vec<(String, Arc<Win>)> = this
                 .inner
                 .wins
@@ -224,12 +232,17 @@ impl StealthGuard {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (label, w) in wins {
-            if !w.visible.load(Ordering::SeqCst) || w.verify_inflight.swap(true, Ordering::SeqCst) {
+            let policy = *w.policy.lock();
+            let beside = policy.capture_excluded && !policy.is_stealth();
+            if !(beside || w.visible.load(Ordering::SeqCst)) || w.verify_inflight.swap(true, Ordering::SeqCst)
+            {
                 continue;
             }
             let this = self.clone();
             self.inner.main.run(Box::new(move || {
-                this.reassert_core(&label, &w);
+                if !beside || (w.backend.is_visible() && !w.backend.verify(&policy).matches(&policy)) {
+                    this.reassert_core(&label, &w);
+                }
                 w.verify_inflight.store(false, Ordering::SeqCst);
             }));
         }
@@ -253,8 +266,11 @@ impl StealthGuard {
         let mut worst = StealthStatus::Verified;
         for (label, w) in wins.iter() {
             let p = *w.policy.lock();
+            if !p.is_stealth() {
+                continue;
+            }
             if !p.capture_excluded {
-                if p.is_stealth() && worst == StealthStatus::Verified {
+                if worst == StealthStatus::Verified {
                     worst = StealthStatus::Degraded("overlay is visible to capture by the setting".into());
                 }
                 continue;
@@ -334,6 +350,12 @@ impl StealthGuard {
             win.visible.store(false, Ordering::SeqCst);
         }
         self.record(label, &r);
+        if r.is_err() && !policy.is_stealth() && policy.capture_excluded {
+            let then = self.inner.unshielded.lock().clone();
+            if let Some(then) = then {
+                then();
+            }
+        }
     }
 
     fn record(&self, label: &str, r: &Result<Readback>) {
@@ -411,6 +433,78 @@ mod tests {
     }
 
     #[test]
+    fn a_main_window_that_cannot_be_hidden_is_not_reported_as_a_lost_overlay() {
+        let (g, _o, m) = guard();
+        m.0.lock().refuse_flag = true;
+        assert!(g.set_policy("main", WindowPolicy::main(true)).is_err());
+        assert_eq!(g.status(), StealthStatus::Verified);
+    }
+
+    #[test]
+    fn a_main_window_that_loses_its_protection_later_is_reported() {
+        let (g, o, m) = guard();
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = told.clone();
+        g.on_unshielded(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        g.set_policy("main", WindowPolicy::main(true)).unwrap();
+        g.on_policy_change();
+        o.0.lock().refuse_flag = true;
+        o.0.lock().excluded = false;
+        g.on_policy_change();
+        assert_eq!(told.load(Ordering::SeqCst), 0, "the overlay hides itself");
+        m.0.lock().refuse_flag = true;
+        m.0.lock().excluded = false;
+        g.on_policy_change();
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_watchdog_notices_a_main_window_that_lost_its_protection_without_an_event() {
+        let (g, _o, m) = guard();
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = told.clone();
+        g.on_unshielded(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        g.set_policy("main", WindowPolicy::main(true)).unwrap();
+        let reset = |refuse| {
+            let mut s = m.0.lock();
+            s.refuse_flag = refuse;
+            s.excluded = false;
+            s.calls.clear();
+        };
+        m.0.lock().visible = true;
+        reset(false);
+        g.watchdog_tick();
+        assert!(m.0.lock().excluded, "put back");
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        m.0.lock().calls.clear();
+        g.watchdog_tick();
+        assert!(
+            !m.calls().contains(&"apply".into()),
+            "a protected window is only read"
+        );
+
+        reset(true);
+        g.watchdog_tick();
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+
+        m.0.lock().visible = false;
+        reset(true);
+        g.watchdog_tick();
+        assert_eq!(told.load(Ordering::SeqCst), 1, "closed from view: silent");
+        assert!(!m.calls().contains(&"apply".into()));
+
+        m.0.lock().visible = true;
+        g.set_policy("main", WindowPolicy::main(false)).unwrap();
+        m.0.lock().calls.clear();
+        g.watchdog_tick();
+        assert!(m.calls().is_empty(), "the switch is off: {:?}", m.calls());
+    }
+
+    #[test]
     fn show_reset_by_os_is_caught_post_show() {
         let g = StealthGuard::new(Arc::new(InlineMainThread));
         let o = FakeBackend::new();
@@ -446,12 +540,15 @@ mod tests {
         let (g, o, m) = guard();
         g.show("overlay").unwrap();
         g.show("main").unwrap();
-        g.panic_hide();
+        g.set_panic(true);
+        g.set_panic(true);
+        assert!(g.panic_active(), "asking twice does not release it");
         assert!(!o.0.lock().visible);
         assert!(m.0.lock().visible, "panic does not touch main");
         g.show("overlay").unwrap();
         assert!(!o.0.lock().visible, "re-show blocked");
-        g.panic_hide();
+        g.set_panic(false);
+        g.set_panic(false);
         assert!(o.0.lock().visible, "restored via apply->verify->show");
         assert!(!g.panic_active());
     }
@@ -531,7 +628,7 @@ mod tests {
     fn panic_hide_still_hides_a_capture_visible_overlay() {
         let (g, o) = visible_guard();
         g.show("overlay").unwrap();
-        g.panic_hide();
+        g.set_panic(true);
         assert!(!o.0.lock().visible);
         g.show("overlay").unwrap();
         assert!(!o.0.lock().visible, "re-show blocked");

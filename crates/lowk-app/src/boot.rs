@@ -45,7 +45,6 @@ impl EventSink for PhaseWatcher {
                 }
             }
             let ended = s.phase == SessionPhase::Idle && prev != SessionPhase::Idle;
-            let started = prev == SessionPhase::Idle && s.phase != SessionPhase::Idle;
             let queued = std::time::Instant::now();
             st.driver.run(move || {
                 if s.phase == SessionPhase::Stopping {
@@ -54,18 +53,10 @@ impl EventSink for PhaseWatcher {
                         "call stop: UI driver picked up Stopping"
                     );
                 }
-                if started {
-                    visibility::call_started(&st2);
-                }
-                visibility::apply(&st2, s.phase);
+                visibility::phase(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
                 if ended {
                     visibility::follow_code(&st2, &[]);
-                    if st2.stealth().is_ok_and(|s| s.capture.applied()) {
-                        if let Err(e) = visibility::show_to_others(&st2, false, "call ended") {
-                            tracing::warn!(%e, "overlay is still visible to others after the call");
-                        }
-                    }
                     visibility::session_ended(&st2);
                 }
             });
@@ -227,6 +218,12 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
             stealth.capture.set_listener(Arc::new(move |v| {
                 em.broadcast(lowk_types::events::STEALTH_CAPTURE, serde_json::json!(v));
             }));
+            let weak = Arc::downgrade(&state);
+            stealth.guard.on_unshielded(Arc::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    windows::enforce_visible_main(&st);
+                }
+            }));
             let stealth = Arc::new(stealth);
             state.tone.set_enabled(s.overlay.sampler_wanted(), || {
                 stealth.spawn_tone_sampler(capture::sampler())
@@ -269,9 +266,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     }
 
     let st2 = state.clone();
-    state
-        .driver
-        .run(move || visibility::apply(&st2, SessionPhase::Idle));
+    state.driver.run(move || visibility::settle(&st2));
     windows::open_main(&handle);
     Ok(())
 }
@@ -436,10 +431,20 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             if let Err(e) = stealth.set_hide_main(new.stealth.hide_main) {
                 tracing::warn!(%e, "hide_main not applied");
             }
+            crate::commands::stealth::on_main(st, |st| {
+                windows::enforce_main(st);
+            });
         }
-        let cur = || st.settings.get().stealth.overlay_capture_visible;
+        let cur = || {
+            st.settings.get().stealth.overlay_capture_visible && visibility::live(st.session.state().phase)
+        };
         if let Some(Err(e)) = stealth.capture.reconcile(&cur, "settings") {
             tracing::warn!(%e, "overlay capture visibility not applied; saving it as hidden");
+            let _ = st.settings.patch(SettingsPatch(
+                serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
+            ));
+        }
+        if new.stealth.overlay_capture_visible && !visibility::live(st.session.state().phase) {
             let _ = st.settings.patch(SettingsPatch(
                 serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
             ));
@@ -469,13 +474,11 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
     crate::indicator::refresh(st);
     if old.overlay.pill_edge != new.overlay.pill_edge && !new.overlay.pill_positions.is_empty() {
         let _ = st.settings.patch(SettingsPatch(
-            serde_json::json!({ "overlay": { "pill_positions": {} } }),
+            serde_json::json!({ "overlay": { "pill_positions": null } }),
         ));
     }
     if old.overlay.visibility != new.overlay.visibility || old.overlay.pill_edge != new.overlay.pill_edge {
-        let st2 = st.clone();
-        let phase = st.session.state().phase;
-        st.driver.run(move || visibility::apply(&st2, phase));
+        visibility::setting(st, new.overlay.visibility);
     }
 }
 

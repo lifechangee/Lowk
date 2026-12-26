@@ -1,6 +1,7 @@
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
 use crate::target_watch::{SystemFaults, TargetWatch};
+use crate::wasapi_rules::{append_mono, default_moved, drain, padding};
 use crate::{
     start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
     MIC_NONE,
@@ -350,11 +351,11 @@ impl AudioBackend for Wasapi {
         let stop = Arc::new(AtomicBool::new(false));
         let want_mic = cfg.mic.as_deref() != Some(MIC_NONE);
         let aec = AecLink::new(false);
-        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), ev.clone(), Some(aec.clone())));
+        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), Some(aec.clone())));
         let sys_w = cfg
             .system
             .is_some()
-            .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
+            .then(|| spawn_worker(Stream::System, sink.clone(), Some(aec.clone())));
         let mic_on = Arc::new(AtomicBool::new(cfg.mic_on));
         let (has_me, has_sys) = (me_w.is_some(), sys_w.is_some());
         let aec_mode = cfg.aec;
@@ -382,7 +383,10 @@ impl AudioBackend for Wasapi {
                 "audio-win-mic",
                 w,
                 stop.clone(),
-                Some(mic_on.clone()),
+                Some(MicGate {
+                    on: mic_on.clone(),
+                    follows_default: dev.is_none(),
+                }),
                 ev.clone(),
                 tx,
                 move || open_mic(dev.as_deref()),
@@ -514,11 +518,24 @@ fn open_mic(id: Option<&str>) -> Result<(AudioClient, Option<u32>)> {
         .map_err(|e| err("capture client", e))
 }
 
+fn default_mic_id() -> Option<String> {
+    DeviceEnumerator::new()
+        .ok()?
+        .get_default_device(&Direction::Capture)
+        .and_then(|d| d.get_id())
+        .ok()
+}
+
+struct MicGate {
+    on: Arc<AtomicBool>,
+    follows_default: bool,
+}
+
 fn spawn_capture(
     name: &str,
     w: &WorkerHandle,
     stop: Arc<AtomicBool>,
-    gate: Option<Arc<AtomicBool>>,
+    gate: Option<MicGate>,
     events: AudioEventSink,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
@@ -547,7 +564,8 @@ fn spawn_capture(
                     events(AudioEvent::Mic(issue));
                 }
             };
-            let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
+            let follow_default = gate.as_ref().is_some_and(|g| g.follows_default);
+            let allowed = || gate.as_ref().is_none_or(|g| g.on.load(Ordering::SeqCst));
             while !stop.load(Ordering::Relaxed) {
                 if !allowed() {
                     if first {
@@ -558,21 +576,26 @@ fn spawn_capture(
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
+                let opened = follow_default.then(default_mic_id).flatten();
                 let res = open().and_then(|(c, watch)| {
                     let checked = std::cell::Cell::new(Instant::now());
                     let alive = std::cell::Cell::new(true);
+                    let moved = std::cell::Cell::new(false);
                     let keep = || {
-                        if let Some(pid) = watch {
-                            if alive.get() && checked.get().elapsed() >= Duration::from_secs(1) {
-                                checked.set(Instant::now());
+                        if checked.get().elapsed() >= Duration::from_secs(1) {
+                            checked.set(Instant::now());
+                            if let Some(pid) = watch {
                                 let mut sys = System::new();
                                 sys.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
                                 alive.set(sys.process(Pid::from_u32(pid)).is_some());
                             }
+                            if follow_default {
+                                moved.set(default_moved(opened.as_deref(), default_mic_id().as_deref()));
+                            }
                         }
-                        allowed() && alive.get()
+                        allowed() && alive.get() && !moved.get()
                     };
-                    let r = capture_loop(c, attach(), &stop, &keep, || {
+                    let r = capture_loop(c, attach(), gate.is_none(), &stop, &keep, || {
                         tell(target.present());
                         tell(faults.working());
                         report(None);
@@ -581,6 +604,10 @@ fn spawn_capture(
                             let _ = ready.send(Ok(()));
                         }
                     });
+                    if moved.get() {
+                        tracing::info!("default microphone changed, reopening");
+                        events(AudioEvent::DeviceChanged);
+                    }
                     if !alive.get() {
                         tracing::info!(pid = ?watch, "captured app exited, waiting for it to come back");
                         return r.and(Err(AppError::new(ErrorCode::AudioTargetLost)));
@@ -659,12 +686,12 @@ impl RingFactory {
 fn capture_loop(
     mut client: AudioClient,
     mut ring: RingIn,
+    loopback: bool,
     stop: &AtomicBool,
     keep: &dyn Fn() -> bool,
     on_ready: impl FnOnce(),
 ) -> Result<()> {
     let fmt = WaveFormat::new(32, 32, &SampleType::Float, RATE as usize, 2, None);
-    let ba = fmt.get_blockalign() as usize;
     let mode = StreamMode::EventsShared {
         autoconvert: true,
         buffer_duration_hns: 0,
@@ -683,34 +710,37 @@ fn capture_loop(
     let mut last_push = Instant::now();
     let mut result = Ok(());
     while !stop.load(Ordering::Relaxed) && keep() {
-        let n = match cap.get_next_packet_size() {
-            Ok(n) => n.unwrap_or(0),
+        mono.clear();
+        let read = drain(
+            || match cap.get_next_packet_size() {
+                Ok(n) => Ok(n.unwrap_or(0)),
+                Err(e) => Err(err("packet size", e)),
+            },
+            || {
+                q.clear();
+                let info = cap
+                    .read_from_device_to_deque(&mut q)
+                    .map_err(|e| err("read", e))?;
+                append_mono(q.make_contiguous(), info.flags.silent, &mut mono);
+                Ok(())
+            },
+        );
+        let got = match read {
+            Ok(got) => got,
             Err(e) => {
-                result = Err(err("packet size", e));
+                result = Err(e);
                 break;
             }
         };
-        if n > 0 {
-            q.clear();
-            if let Err(e) = cap.read_from_device_to_deque(&mut q) {
-                result = Err(err("read", e));
-                break;
-            }
-            let bytes: Vec<u8> = q.iter().copied().collect();
-            mono.clear();
-            mono.extend(bytes.chunks_exact(ba).map(|f| {
-                let l = f32::from_le_bytes(f[0..4].try_into().unwrap());
-                let r = f32::from_le_bytes(f[4..8].try_into().unwrap());
-                (l + r) * 0.5
-            }));
+        if got {
             ring.push(&mono, RATE, now_mono_ns());
             last_push = Instant::now();
-        } else if last_push.elapsed() >= Duration::from_millis(20) {
-            let ms = last_push.elapsed().as_millis().min(200) as usize;
-            mono.clear();
-            mono.resize(ms * RATE as usize / 1000, 0.0);
-            ring.push(&mono, RATE, now_mono_ns());
-            last_push += Duration::from_millis(ms as u64);
+        } else if let Some(due) = padding(loopback, last_push.elapsed()) {
+            let ms = due.as_millis() as u64;
+            mono.resize(ms as usize * RATE as usize / 1000, 0.0);
+            last_push += Duration::from_millis(ms);
+            let behind_ns = last_push.elapsed().as_nanos() as u64;
+            ring.push(&mono, RATE, now_mono_ns().saturating_sub(behind_ns));
         }
         let _ = ev.wait_for_event(20);
     }

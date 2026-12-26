@@ -54,9 +54,15 @@ impl CaptureSwitch {
         r
     }
 
-    pub fn change(&self, visible: bool, source: &str, persist: &dyn Fn(bool) -> Result<()>) -> Result<()> {
+    pub fn change(
+        &self,
+        visible: bool,
+        allowed: &dyn Fn() -> bool,
+        source: &str,
+        persist: &dyn Fn(bool) -> Result<()>,
+    ) -> Result<()> {
         let _t = self.txn.lock();
-        if visible {
+        if visible && allowed() {
             self.apply_capture(true, source)?;
             if let Err(e) = persist(true) {
                 let _ = self.apply_capture(false, source);
@@ -115,7 +121,7 @@ mod tests {
     fn hide_is_never_rolled_back_when_saving_fails() {
         let (c, _g, o, p) = rig(true);
         assert!(c.applied());
-        let r = c.change(false, "bind", &save_err);
+        let r = c.change(false, &|| true, "bind", &save_err);
         assert!(r.is_err(), "the save failure is reported");
         assert!(!c.applied());
         assert!(o.0.lock().excluded && p.0.lock().excluded, "stays hidden");
@@ -127,7 +133,7 @@ mod tests {
         let (c, _g, o, p) = rig(true);
         o.0.lock().refuse_flag = true;
         let saved = AtomicBool::new(true);
-        let r = c.change(false, "bind", &|v| {
+        let r = c.change(false, &|| true, "bind", &|v| {
             saved.store(v, Ordering::SeqCst);
             Ok(())
         });
@@ -144,7 +150,7 @@ mod tests {
     fn stale_visible_snapshot_never_re_exposes_after_a_hide() {
         let (c, _g, o, p) = rig(true);
         let saved = AtomicBool::new(true);
-        c.change(false, "bind", &|v| {
+        c.change(false, &|| true, "bind", &|v| {
             saved.store(v, Ordering::SeqCst);
             Ok(())
         })
@@ -174,7 +180,7 @@ mod tests {
         c.set_listener(Arc::new(move |v| s2.lock().push(v)));
         p.0.lock().refuse_flag = true;
         let saved = AtomicBool::new(false);
-        let r = c.change(true, "bind", &|v| {
+        let r = c.change(true, &|| true, "bind", &|v| {
             saved.store(v, Ordering::SeqCst);
             Ok(())
         });
@@ -190,7 +196,7 @@ mod tests {
     #[test]
     fn enabling_that_cannot_be_saved_is_hidden_again() {
         let (c, _g, o, p) = rig(false);
-        assert!(c.change(true, "bind", &save_err).is_err());
+        assert!(c.change(true, &|| true, "bind", &save_err).is_err());
         assert!(!c.applied());
         assert!(o.0.lock().excluded && p.0.lock().excluded);
     }
@@ -201,8 +207,8 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s2 = seen.clone();
         c.set_listener(Arc::new(move |v| s2.lock().push(v)));
-        c.change(true, "bind", &|_| Ok(())).unwrap();
-        c.change(false, "bind", &|_| Ok(())).unwrap();
+        c.change(true, &|| true, "bind", &|_| Ok(())).unwrap();
+        c.change(false, &|| true, "bind", &|_| Ok(())).unwrap();
         assert_eq!(*seen.lock(), vec![true, false]);
     }
 }

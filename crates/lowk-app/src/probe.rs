@@ -66,7 +66,7 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             "ok".into()
         }
         ["panic"] => {
-            stealth.controller.panic_hide();
+            stealth.guard.set_panic(!stealth.guard.panic_active());
             "ok".into()
         }
         ["overlay-move", ..] => {

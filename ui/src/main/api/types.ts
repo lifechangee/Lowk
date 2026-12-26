@@ -219,6 +219,7 @@ export interface Backend {
   hwProbe(): Promise<HwInfo>;
   permStatus(): Promise<Record<PermKind, PermState>>;
   stealthStatus(): Promise<StealthStatus>;
+  stealthMainRefused(): Promise<boolean>;
   stealthSelftest(): Promise<SelfTestReport>;
   onStealthStatus(cb: (s: StealthStatus) => void): () => void;
   permRequest(kind: PermKind): Promise<PermState>;

@@ -230,17 +230,14 @@ pub fn start_tap(target: &TapTarget, ring: RingIn) -> Result<TapSession> {
 
     let out_dev = ca::System::default_output_device().map_err(|e| err("default output", e))?;
     let out_uid = out_dev.uid().map_err(|e| err("output uid", e))?;
-    let sub_device =
-        cf::DictionaryOf::with_keys_values(&[ca::sub_device_keys::uid()], &[out_uid.as_type_ref()]);
     let sub_tap = cf::DictionaryOf::with_keys_values(
         &[ca::sub_device_keys::uid()],
         &[tap.uid().map_err(|e| err("tap uid", e))?.as_type_ref()],
     );
     use ca::aggregate_device_keys as k;
-    let tap_only = std::env::var("LOWK_TAP_MODE").map_or(true, |m| m != "sub");
     let uid_str = cf::Uuid::new().to_cf_string();
     let tap_list = cf::ArrayOf::from_slice(&[sub_tap.as_ref()]);
-    let dict_tap_only = cf::DictionaryOf::with_keys_values(
+    let dict = cf::DictionaryOf::with_keys_values(
         &[
             k::is_private(),
             k::is_stacked(),
@@ -258,34 +255,7 @@ pub fn start_tap(target: &TapTarget, ring: RingIn) -> Result<TapSession> {
             &tap_list,
         ],
     );
-    let dict = cf::DictionaryOf::with_keys_values(
-        &[
-            k::is_private(),
-            k::is_stacked(),
-            k::tap_auto_start(),
-            k::name(),
-            k::main_sub_device(),
-            k::uid(),
-            k::sub_device_list(),
-            k::tap_list(),
-        ],
-        &[
-            cf::Boolean::value_true().as_type_ref(),
-            cf::Boolean::value_false(),
-            cf::Boolean::value_true(),
-            cf::str!(c"LowkTap"),
-            &out_uid,
-            &cf::Uuid::new().to_cf_string(),
-            &cf::ArrayOf::from_slice(&[sub_device.as_ref()]),
-            &cf::ArrayOf::from_slice(&[sub_tap.as_ref()]),
-        ],
-    );
-    let agg = if tap_only {
-        ca::AggregateDevice::with_desc(&dict_tap_only)
-    } else {
-        ca::AggregateDevice::with_desc(&dict)
-    }
-    .map_err(|e| err("create aggregate", e))?;
+    let agg = ca::AggregateDevice::with_desc(&dict).map_err(|e| err("create aggregate", e))?;
     let agg_obj = agg.0 .0;
     let rate = delivered_rate(agg.actual_sample_rate().ok(), asbd.sample_rate);
     if (rate - asbd.sample_rate).abs() > 1.0 {
@@ -307,14 +277,12 @@ pub fn start_tap(target: &TapTarget, ring: RingIn) -> Result<TapSession> {
     if out_streams > 0 {
         tracing::warn!(
             out_streams,
-            tap_only,
             "capture aggregate has output streams: it can act as a playback client"
         );
     }
     tracing::info!(
         rate,
         channels = asbd.channels_per_frame,
-        tap_only,
         out_streams,
         ?target,
         "tap started"

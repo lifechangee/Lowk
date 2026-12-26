@@ -3,7 +3,7 @@ use super::procs::{self, Group};
 use super::tap::{self, MicSession, TapSession, TapTarget};
 use crate::aec::{aec_should_run, mic_action, AecLink, MicAction};
 use crate::pipeline::{spawn_worker, Meter, WorkerHandle};
-use crate::target_watch::SystemFaults;
+use crate::target_watch::{SystemFaults, TargetWatch};
 use crate::{
     start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
     MIC_NONE,
@@ -111,8 +111,7 @@ struct Supervisor {
     mic_default_at_start: Option<String>,
     watchdog_trips: u32,
     last_loud: u64,
-    target_gone_since: Option<Instant>,
-    target_lost_sent: bool,
+    target: TargetWatch,
     identity: Option<procs::Identity>,
     out: Option<OutInfo>,
     mic_zero_checked: bool,
@@ -140,11 +139,11 @@ impl Supervisor {
     ) {
         let aec = AecLink::new(false);
         let want_mic = cfg.mic.as_deref() != Some(MIC_NONE);
-        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), ev.clone(), Some(aec.clone())));
+        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), Some(aec.clone())));
         let sys_w = cfg
             .system
             .is_some()
-            .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
+            .then(|| spawn_worker(Stream::System, sink.clone(), Some(aec.clone())));
         let mic_was_off = !mic_on.load(Ordering::SeqCst);
         let mut s = Supervisor {
             cfg,
@@ -163,8 +162,7 @@ impl Supervisor {
             mic_default_at_start: None,
             watchdog_trips: 0,
             last_loud: 0,
-            target_gone_since: None,
-            target_lost_sent: false,
+            target: TargetWatch::default(),
             identity: None,
             out: devices::default_output(),
             mic_zero_checked: false,
@@ -317,8 +315,6 @@ impl Supervisor {
                 if let Some(e) = self.faults.working() {
                     self.emit(e);
                 }
-                self.target_gone_since = None;
-                self.target_lost_sent = false;
                 self.out = devices::default_output();
                 Ok(())
             }
@@ -445,15 +441,11 @@ impl Supervisor {
         match self.cfg.system.clone() {
             Some(Target::App(id)) => match procs::resolve_app_or_identity(&id, self.identity.as_ref()) {
                 Ok(g) => {
-                    if self.target_lost_sent || self.target_gone_since.is_some() {
+                    if let Some(e) = self.target.present() {
                         tracing::info!(name = %g.name, "capture target re-acquired");
-                        if self.target_lost_sent {
-                            self.emit(AudioEvent::TargetRestored);
-                        }
+                        self.emit(e);
                     }
                     self.identity = Some(procs::identity_of(&g));
-                    self.target_gone_since = None;
-                    self.target_lost_sent = false;
                     let objs = g.objs();
                     if self.tap.is_none() {
                         if self.last_tap_try.elapsed() > Duration::from_secs(2) {
@@ -467,15 +459,9 @@ impl Supervisor {
                     }
                 }
                 Err(_) => {
-                    let since = *self.target_gone_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() > Duration::from_secs(3) {
-                        if self.tap.is_some() {
-                            self.tap = None;
-                        }
-                        if !self.target_lost_sent {
-                            self.target_lost_sent = true;
-                            self.emit(AudioEvent::TargetLost);
-                        }
+                    if let Some(e) = self.target.missing(Instant::now()) {
+                        self.tap = None;
+                        self.emit(e);
                     }
                     return;
                 }

@@ -25,6 +25,12 @@ pub fn stealth_capture_applied(st: State<'_, Shared>) -> bool {
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn stealth_main_refused(st: State<'_, Shared>) -> bool {
+    st.main_refused.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
     crate::visibility::show_to_others(&st, on, "overlay button")
 }
@@ -200,7 +206,7 @@ fn announce_layout(st: &AppState) {
     }
 }
 
-fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
+pub(crate) fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
     let app = st.app.clone();
     let queued = st.app.run_on_main_thread(move || {
         if let Some(st) = app.try_state::<Shared>() {
@@ -325,9 +331,22 @@ pub fn remember_pill_position(st: &Arc<AppState>) {
         return;
     };
     let key = magnet::display_key(&d);
-    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
-        "overlay": { "pill_positions": { key: { "x": f.x, "y": f.y } } }
-    })));
+    let saved = st.settings.get().overlay.pill_positions;
+    let _ = st
+        .settings
+        .patch(only_pill_position(saved.keys(), key, (f.x, f.y)));
+}
+
+fn only_pill_position<'a>(
+    others: impl Iterator<Item = &'a String>,
+    key: String,
+    (x, y): (f64, f64),
+) -> SettingsPatch {
+    let mut positions: serde_json::Map<_, _> = others
+        .map(|other| (other.clone(), serde_json::Value::Null))
+        .collect();
+    positions.insert(key, serde_json::json!({ "x": x, "y": y }));
+    SettingsPatch(serde_json::json!({ "overlay": { "pill_positions": positions } }))
 }
 
 impl AppState {
@@ -367,12 +386,9 @@ impl AppState {
     }
 
     fn refit_overlay(self: &Arc<Self>) {
-        let Ok(stealth) = self.stealth() else { return };
         tracing::info!("displays changed, overlay placed again");
         let _ = geometry(self, Intent::Displays);
-        if stealth.pill.as_ref().is_some_and(|p| p.is_visible()) {
-            crate::visibility::show_pill(self, stealth, &self.settings.get().overlay);
-        }
+        crate::visibility::settle(self);
     }
 
     pub fn place_overlay(&self) {
@@ -432,4 +448,19 @@ impl AppState {
 #[specta::specta]
 pub fn overlay_tone(st: State<'_, Shared>) -> Result<Tone> {
     Ok(st.stealth()?.current_tone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_pill_position_is_remembered() {
+        let mut s = Settings::default();
+        for (key, at) in [("first", (1.0, 2.0)), ("second", (3.0, 4.0))] {
+            let patch = only_pill_position(s.overlay.pill_positions.keys(), key.into(), at);
+            s = s.apply_patch(&patch).unwrap();
+            assert_eq!(s.overlay.pill_positions.keys().collect::<Vec<_>>(), [key]);
+        }
+    }
 }
