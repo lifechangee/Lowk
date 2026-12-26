@@ -16,6 +16,13 @@ export function fullScreenPlace(space, frame) {
   return region ? { region } : { unchecked: 'the overlay is not inside the page area of the full-screen window' };
 }
 
+export function clicksOk({ cursor, ignores_mouse }, frame, passes) {
+  if (!cursor) return null;
+  const [x, y] = cursor;
+  const inside = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+  return inside === passes ? null : ignores_mouse === passes;
+}
+
 export const changedPixels = (a, b) => a.reduce((n, v, i) => n + (Math.abs(v - b[i]) > 30), 0);
 
 export function textsNotDrawn({ px, w, h }, texts, x0, y0) {

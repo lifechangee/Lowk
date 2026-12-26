@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { MIN_CHANGED, changedPixels, drawnProblem, fullScreenPlace, fullScreenProblem } from './film-verdict.mjs';
-import { exitCode, notCheckedList } from './verdict.mjs';
+import { MIN_CHANGED, changedPixels, clicksOk, drawnProblem, fullScreenPlace, fullScreenProblem } from './film-verdict.mjs';
+import { exitCode, notCheckedList, verdictOf } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const app = resolve(process.env.LOWK_QA_APP ?? join(root, 'target/debug/bundle/macos/Lowk.app'));
@@ -34,7 +34,11 @@ const W = 600, COLUMN = 6;
 let failed = 0;
 const unchecked = [];
 
-async function film(name, ms, act, edge) {
+const sideBottom = () => ev(`window.__TAURI_INTERNALS__.invoke('overlay_layout').then((l)=>l.bottom)`);
+
+async function film(name, ms, act, edge, dropsTo) {
+  const drop = dropsTo !== undefined;
+  const before = drop && await sideBottom();
   const file = join(work, `${name.replaceAll(/\W+/g, '-')}.gray`);
   const running = cmd(`film ${screen.x} ${screen.y} ${W} ${screen.h} 1 ${ms} ${file}`);
   await sleep(500);
@@ -42,6 +46,7 @@ async function film(name, ms, act, edge) {
   const out = await running;
   if (out.startsWith('error')) throw new Error(out);
   const { w, h, at } = JSON.parse(out);
+  const after = drop && await sideBottom();
   const px = readFileSync(file);
   const seen = at.map((t, i) => {
     const on = (y) => Math.abs(px[i * w * h + y * w + COLUMN] - GREEN) > 12;
@@ -54,11 +59,11 @@ async function film(name, ms, act, edge) {
   if (a.top === 0 && a.bottom === h - 1) throw new Error(`${name}: the main window is not behind the overlay`);
   const free = edge === 'top' ? 'bottom' : 'top';
   const low = Math.min(a[free], z[free]) - 3, high = Math.max(a[free], z[free]) + 3;
-  const wrong = seen.filter((f) => f.top >= h || (edge && (Math.abs(f[edge] - a[edge]) > 2 || f[free] < low || f[free] > high)));
+  const wrong = seen.filter((f) => f.top >= h || (edge && (Math.abs(f[edge] - a[edge]) > 2 || f[free] < low || f[free] > high || (drop && Math.abs(f[free] - a[free]) > 2))));
   const changed = changedPixels(px.subarray(0, w * h), px.subarray((at.length - 1) * w * h));
-  const bad = wrong.length || changed < MIN_CHANGED;
+  const bad = wrong.length || (drop ? before === dropsTo || after !== dropsTo : changed < MIN_CHANGED);
   if (bad) failed++;
-  console.log(bad ? 'FAIL' : 'PASS', name, `${seen.length} frames, ${a.top}-${a.bottom} -> ${z.top}-${z.bottom}, ${changed} pixels changed`, wrong.length ? `wrong: ${wrong.slice(0, 8).map((f) => `${f.t}ms ${f.top}-${f.bottom}`).join(', ')} (${wrong.length})` : '');
+  console.log(bad ? 'FAIL' : 'PASS', name, `${seen.length} frames, ${a.top}-${a.bottom} -> ${z.top}-${z.bottom}, ${changed} pixels changed${drop ? `, bottom ${before} -> ${after}, wanted ${!dropsTo} -> ${dropsTo}` : ''}`, wrong.length ? `wrong: ${wrong.slice(0, 8).map((f) => `${f.t}ms ${f.top}-${f.bottom}`).join(', ')} (${wrong.length})` : '');
   if (!keep) rmSync(file);
 }
 
@@ -172,7 +177,7 @@ try {
     const from = await frame();
     await cmd(`overlay-drag 0 ${y - from.y}`);
     await sleep(400);
-    await film(`drop across the middle ${name}`, 1300, () => invoke('overlay_drag_end'), name === 'up' ? 'top' : 'bottom');
+    await film(`drop across the middle ${name}`, 1300, () => invoke('overlay_drag_end'), name === 'up' ? 'top' : 'bottom', name === 'down');
   }
   await cmd('mode interactive');
   const { cursor } = JSON.parse(await cmd('hover-state'));
@@ -180,9 +185,13 @@ try {
   for (const [name, y, want] of spots) {
     await cmd(`overlay-move ${cursor[0] - 300} ${y}`);
     await sleep(600);
-    const { ignores_mouse } = JSON.parse(await cmd('hover-state'));
-    if (ignores_mouse !== want) failed++;
-    console.log(ignores_mouse === want ? 'PASS' : 'FAIL', `panel ${name}: clicks ${want ? 'pass through the empty part' : 'are taken'}`);
+    const state = JSON.parse(await cmd('hover-state'));
+    const at = await frame();
+    const ok = clicksOk(state, at, want);
+    const line = `panel ${name}: clicks ${want ? 'pass through the empty part' : 'are taken'}`;
+    if (ok === false) failed++;
+    if (ok === null) unchecked.push(`${line}: the cursor was ${want ? 'on' : 'not on'} the panel`);
+    console.log(verdictOf(ok), line, `cursor ${JSON.stringify(state.cursor)}, frame ${JSON.stringify(at)}, ignores_mouse ${state.ignores_mouse}`);
   }
   const { chromium } = createRequire(join(root, 'ui/package.json'))('@playwright/test');
   await cmd('mode passive');

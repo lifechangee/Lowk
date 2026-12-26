@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
+import { clicksOk, drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
 import { echoMeasured, exitCode, notCheckedList, NOT_CHECKED } from './qa/verdict.mjs';
 
@@ -134,6 +134,19 @@ test('full screen: judged only when the system reports it, and only on page cont
   assert.match(fullScreenPlace({ ...space, fullscreen: false }, frame).unchecked, /not in a full-screen Space/);
   assert.match(fullScreenPlace(space, { ...frame, y: 40 }).unchecked, /page area/);
   assert.match(fullScreenPlace({ ...space, x: 1920 }, frame).unchecked, /page area/);
+});
+
+test('film: clicks are judged only with the cursor where the spot needs it', () => {
+  const frame = { x: 100, y: 50, w: 600, h: 300 };
+  const on = (ignores_mouse) => ({ cursor: [400, 110], ignores_mouse });
+  const off = (ignores_mouse) => ({ cursor: [400, 25], ignores_mouse });
+  assert.equal(clicksOk(on(false), frame, false), true);
+  assert.equal(clicksOk(on(true), frame, false), false);
+  assert.equal(clicksOk(off(true), frame, false), null);
+  assert.equal(clicksOk(off(true), frame, true), true);
+  assert.equal(clicksOk(off(false), frame, true), false);
+  assert.equal(clicksOk(on(false), frame, true), null);
+  assert.equal(clicksOk({ cursor: null, ignores_mouse: false }, frame, false), null);
 });
 
 test('film: header text alone and an unchanged picture do not pass', () => {
