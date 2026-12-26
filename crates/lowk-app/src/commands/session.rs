@@ -1,5 +1,6 @@
 use crate::state::{AppState, Shared};
 use lowk_types::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::Manager;
 use tauri::State;
@@ -91,8 +92,53 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
     Ok(st.session.state())
 }
 
+static STOPPING_BY_KEY: AtomicBool = AtomicBool::new(false);
+static TOGGLE_WAITING: AtomicBool = AtomicBool::new(false);
+
+fn saving(st: &AppState) -> bool {
+    st.session.stuck().is_none()
+        && (STOPPING_BY_KEY.load(Ordering::SeqCst) || st.session.phase() == SessionPhase::Stopping)
+}
+
+fn wait_turn(
+    waiting: &'static AtomicBool,
+    saving: impl Fn() -> bool + Send + 'static,
+    then: impl FnOnce() + Send + 'static,
+) -> bool {
+    if waiting.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    std::thread::spawn(move || {
+        while saving() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        waiting.store(false, Ordering::SeqCst);
+        then();
+    });
+    true
+}
+
 pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
     if crate::stuck_ui::bring_back(st) {
+        return Ok(());
+    }
+    if saving(st) {
+        let (watched, next) = (st.clone(), st.clone());
+        wait_turn(
+            &TOGGLE_WAITING,
+            move || saving(&watched),
+            move || {
+                crate::actions::dispatch(
+                    &next,
+                    BindEvent {
+                        action: ActionId::ToggleRecord,
+                        phase: Phase::Down,
+                        t_mono_ns: now_mono_ns(),
+                        template: None,
+                    },
+                )
+            },
+        );
         return Ok(());
     }
     match st.session.phase() {
@@ -111,8 +157,11 @@ pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
         .map(|_| ()),
         SessionPhase::Recording | SessionPhase::Paused => {
             let session = st.session.clone();
+            STOPPING_BY_KEY.store(true, Ordering::SeqCst);
             std::thread::spawn(move || {
-                if let Err(e) = session.stop() {
+                let stopped = session.stop();
+                STOPPING_BY_KEY.store(false, Ordering::SeqCst);
+                if let Err(e) = stopped {
                     if e.code != ErrorCode::SessionIdle {
                         tracing::warn!(action = ?ActionId::ToggleRecord, %e, "bind action failed");
                     }
@@ -355,4 +404,28 @@ pub fn llm_set_template(st: State<'_, Shared>, id: String) -> Result<()> {
     }
     *st.template.lock() = id;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_key_during_saving_takes_its_turn_once() {
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        let saving = Arc::new(AtomicBool::new(true));
+        let (ran, runs) = std::sync::mpsc::channel();
+        let press = || {
+            let (saving, ran) = (saving.clone(), ran.clone());
+            wait_turn(&WAITING, move || saving.load(Ordering::SeqCst), move || ran.send(()).unwrap())
+        };
+        assert!(press(), "the first press waits");
+        assert!(!press(), "not more than one");
+        let second = std::time::Duration::from_secs(1);
+        assert!(runs.recv_timeout(second / 4).is_err(), "not while saving");
+        saving.store(false, Ordering::SeqCst);
+        runs.recv_timeout(second).unwrap();
+        assert!(runs.recv_timeout(second / 4).is_err());
+        assert!(press(), "the next press may wait again");
+    }
 }
