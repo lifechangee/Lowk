@@ -47,6 +47,7 @@ pub struct SttError {
 pub trait SttSink: Send + Sync {
     fn emit(&self, ev: SttEvent);
     fn error(&self, e: SttError);
+    fn recovered(&self, stream: Stream);
 }
 
 impl<T: SttSink + ?Sized> SttSink for Arc<T> {
@@ -55,6 +56,9 @@ impl<T: SttSink + ?Sized> SttSink for Arc<T> {
     }
     fn error(&self, e: SttError) {
         (**self).error(e)
+    }
+    fn recovered(&self, stream: Stream) {
+        (**self).recovered(stream)
     }
 }
 

@@ -173,6 +173,7 @@ mod tests {
     impl SttSink for Quiet {
         fn emit(&self, _: SttEvent) {}
         fn error(&self, _: SttError) {}
+        fn recovered(&self, _: Stream) {}
     }
 
     #[test]

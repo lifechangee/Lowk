@@ -498,7 +498,8 @@ fn supervise(
                             let backend = v["backend"].as_str().unwrap_or("");
                             log_backend(stream, backend);
                             *sh.backend.lock().unwrap() = Some(backend.to_owned());
-                            sh.ready.store(true, Ordering::SeqCst)
+                            sh.ready.store(true, Ordering::SeqCst);
+                            sink.recovered(stream);
                         }
                         Some("ack") => {
                             if let Some(t) = v["t_ns"].as_u64() {
@@ -1107,6 +1108,24 @@ mod tests {
                 f.len("runs") >= 2 * run && f.engine.is_ready()
             });
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restarted_worker_reports_recovery_without_any_words() {
+        let f = Fake::new(
+            "recovered",
+            "echo '{\"ev\":\"ready\"}'\n\
+             if [ ! -f ran ]; then touch ran; exit 3; fi\n\
+             cat > got; true",
+            |e| e,
+        );
+        f.wait("the second ready", |f| {
+            f.sink.recovered.lock().unwrap().len() == 2
+        });
+        assert_eq!(f.errors().len(), 1);
+        assert!(f.errors()[0].recoverable);
+        assert!(f.sink.events.lock().unwrap().is_empty());
     }
 
     #[cfg(unix)]

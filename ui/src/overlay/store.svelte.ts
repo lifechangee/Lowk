@@ -147,6 +147,10 @@ export class OverlayStore {
     this.sttErrors[e.stream] = { recoverable: e.recoverable };
   }
 
+  applySttRecovered(stream: SubLine['stream']): void {
+    if (this.sttErrors[stream]?.recoverable) delete this.sttErrors[stream];
+  }
+
   applyStt(e: SttEvent): void {
     const stream = e.stream;
     const partial = e.kind === 'partial';
