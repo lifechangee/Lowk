@@ -52,6 +52,7 @@ export const m = {
   'm.folderLocalOnly': 'Local only',
   'm.folderLocalOnlyHint': 'When on, sound, call text and questions to the AI do not go to a cloud. Speech is recognised by a model on this computer, even if cloud speech is chosen in Settings.',
   'm.localModelNeeded': 'A speech model on this computer is needed',
+  'm.localModelDownloading': 'The speech model for this computer is downloading',
   'm.localModelGet': 'Choose and download it in Settings',
   'm.fontSize': 'Overlay text size',
   'm.uiFontSize': 'Interface text size',

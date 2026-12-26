@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import Menu from '../../lib/components/Menu.svelte';
@@ -67,13 +68,14 @@
     try { await api.folderUpdate(folder, { retx }); await library.reload(); } catch (e) { fail(e); }
   }
   async function setLocalOnly(box: HTMLInputElement) {
-    const [key, localOnly] = [folder, box.checked];
+    const [key, localOnly, focused] = [folder, box.checked, document.activeElement === box];
     try {
       if (localOnly) {
         const cloud = (await api.sessionState()).cloud_folder;
         if (cloud && folderKey(cloud) === key) { box.checked = false; ui.localOnlyAsk = key; return; }
       }
-      await api.folderUpdate(key, { allow_cloud: !localOnly }); await library.reload();
+      await api.folderUpdate(key, { allow_cloud: !localOnly }); await library.reload(); await tick();
+      if (focused && box.disabled && (document.activeElement === box || document.activeElement === document.body)) box.closest('.localonly')?.querySelector('a')?.focus();
     } catch (e) { fail(e); }
   }
   async function exportFolder() {

@@ -12,8 +12,8 @@ const speech = (page: Page) => page.evaluate(async () => {
 });
 
 const T = {
-  en: { newFolder: 'New folder', speech: 'Speech recognition', card: 'for “Local only” folders', download: /Download \(/, reason: 'A speech model on this computer is needed', link: 'Choose and download it in Settings', hint: 'sound, call text and questions to the AI do not go to a cloud' },
-  ru: { newFolder: 'Новая папка', speech: 'Распознавание речи', card: 'для папок «Только локально»', download: /Скачать \(/, reason: 'Нужна модель распознавания на этом компьютере', link: 'Выбрать и скачать в настройках', hint: 'звук, текст созвонов и вопросы к ИИ не уходят в облако' },
+  en: { newFolder: 'New folder', speech: 'Speech recognition', card: 'for “Local only” folders', downloading: 'The speech model for this computer is downloading', progress: 'Show in settings', runtime: 'the speech component (lowk-stt-worker) is missing', download: /Download \(/, reason: 'A speech model on this computer is needed', link: 'Choose and download it in Settings', hint: 'sound, call text and questions to the AI do not go to a cloud' },
+  ru: { newFolder: 'Новая папка', speech: 'Распознавание речи', card: 'для папок «Только локально»', downloading: 'Модель распознавания для этого компьютера скачивается', progress: 'Показать в настройках', runtime: 'не найден компонент распознавания (lowk-stt-worker)', download: /Скачать \(/, reason: 'Нужна модель распознавания на этом компьютере', link: 'Выбрать и скачать в настройках', hint: 'звук, текст созвонов и вопросы к ИИ не уходят в облако' },
 } as const;
 
 const row = (page: Page) => page.getByTestId('folder-local-only');
@@ -83,6 +83,16 @@ for (const lang of ['en', 'ru'] as const) {
       await page.goto(`/main.html?lang=${lang}&stt=cloud&localModel=none#/`);
       await expect(page.locator('.tb')).toBeVisible();
       await cloudSpeech(page);
+      await page.evaluate(async () => {
+        const path = '/src/main/api/index.ts';
+        const { api } = await import(path);
+        const real = api.engineStatus.bind(api);
+        api.engineStatus = async () => {
+          const status = await real();
+          (window as Window & { __statusRead?: boolean }).__statusRead = true;
+          return status;
+        };
+      });
       const cloudFolder = await page.evaluate(async (folder) => {
         const [state, api] = ['/src/main/state.svelte.ts', '/src/main/api/index.ts'];
         await (await import(state)).session.start(folder, null, 'x');
@@ -90,15 +100,69 @@ for (const lang of ['en', 'ru'] as const) {
       }, ACME);
       expect(cloudFolder).toEqual({ kind: 'user', id: ACME });
       await page.evaluate((f) => { location.hash = `#/folder/${f}`; }, ACME);
-      await expect(box(page)).toBeDisabled();
+      await page.waitForFunction(() => (window as Window & { __statusRead?: boolean }).__statusRead);
       await expect(need(page)).toContainText(t.reason);
       await expect(need(page).getByRole('link', { name: t.link })).toBeVisible();
+      expect(await page.evaluate(async () => {
+        const path = '/src/main/state.svelte.ts';
+        return (await import(path)).session.phase;
+      })).toBe('recording');
+      await box(page).click({ force: true });
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(box(page)).not.toBeChecked();
+      await expect(box(page)).toBeDisabled();
     });
 
     test('an installed model that cannot run does not count', async ({ page }) => {
       await page.goto(`/main.html?lang=${lang}&runtime=missing#/folder/${ACME}`);
       await expect(box(page)).toBeDisabled();
+      await expect(need(page)).toContainText(t.runtime);
+      await expect(need(page).getByRole('link', { name: t.progress })).toBeVisible();
+      await expect(need(page).getByRole('link', { name: t.link })).toHaveCount(0);
+    });
+
+    test('a page opened in the middle of a download says so', async ({ page }) => {
+      await page.goto(`/main.html?lang=${lang}&localModel=none&needed=downloading#/folder/${ACME}`);
+      await expect(box(page)).toBeDisabled();
+      await expect(need(page)).toContainText(t.downloading);
+      await expect(need(page)).toContainText(t.progress);
+      await expect(need(page)).not.toContainText(t.link);
+    });
+
+    test('the reason follows a download and returns to normal when it is cancelled', async ({ page }) => {
+      await page.goto(`/main.html?lang=${lang}&localModel=none&install=slow#/folder/${ACME}`);
       await expect(need(page)).toContainText(t.reason);
+      await page.evaluate(async () => {
+        const path = '/src/main/api/index.ts';
+        void (await import(path)).api.engineInstall('voxtral-mini').catch(() => undefined);
+      });
+      await expect(need(page)).toContainText(t.downloading);
+      await page.evaluate(async () => {
+        const path = '/src/main/api/index.ts';
+        await (await import(path)).api.engineInstallCancel();
+      });
+      await expect(need(page)).toContainText(t.reason);
+      await expect(need(page).getByRole('link', { name: t.link })).toBeVisible();
+      await expect(box(page)).toBeDisabled();
+    });
+
+    test('switching off by keyboard moves the focus to the link, and only then', async ({ page }) => {
+      const open = async () => {
+        await page.goto('about:blank');
+        await page.goto(`/main.html?lang=${lang}&localModel=none&readable=localonly#/folder/${ACME}`);
+        await expect(need(page)).toBeVisible();
+      };
+      await open();
+      await box(page).focus();
+      await page.keyboard.press('Space');
+      await expect(box(page)).toBeDisabled();
+      await expect(need(page).getByRole('link')).toBeFocused();
+
+      await open();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await box(page).evaluate((e: HTMLInputElement) => e.click());
+      await expect(box(page)).toBeDisabled();
+      await expect(page.locator('body')).toBeFocused();
     });
 
     test('a local only folder without a model can be switched off, then stays off', async ({ page }) => {
