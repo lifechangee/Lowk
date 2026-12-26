@@ -2,8 +2,6 @@ import { expect, test } from '@playwright/test';
 import { measureContrast } from './lib/contrast';
 import { lintInPage, dupWords, type Issue } from './lib/lint';
 
-const xfail = (why: string) => test.fail(!process.env.QA_SHOW_XFAIL, why);
-
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
 
 test('F1 onboarding fills the window edge-to-edge (no card in a window)', async ({ page }) => {
@@ -18,6 +16,20 @@ test('F2 header primary button: dot / label / kbd are spaced', async ({ page }) 
   await page.waitForSelector('.side .nc button.btn');
   const issues = (await page.evaluate(lintInPage, { root: '.side .nc' })) as Issue[];
   expect(issues.filter((i) => i.rule === 'flex-gap')).toEqual([]);
+});
+
+test('F2c sidebar New call button keeps its label and key hint inside it, however long the keys are', async ({ page }) => {
+  await page.goto('/main.html?lang=ru&os=windows#/');
+  const button = page.locator('.side .nc button.btn.primary');
+  const key = button.locator('kbd');
+  await expect(key).toHaveText('Ctrl+Shift+R');
+  for (const text of ['Ctrl+Shift+R', 'Ctrl+Alt+Shift+PageDown']) {
+    await key.evaluate((e, t) => (e.textContent = t), text);
+    const issues = (await page.evaluate(lintInPage, { root: '.side .nc' })) as Issue[];
+    expect(issues.filter((i) => i.rule === 'overflow'), text).toEqual([]);
+    const [outer, inner] = [(await button.boundingBox())!, (await key.boundingBox())!];
+    expect(inner.x + inner.width, text).toBeLessThanOrEqual(outer.x + outer.width);
+  }
 });
 
 test('F2b gaps between inline chips hold across the whole home screen', async ({ page }) => {

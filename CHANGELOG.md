@@ -29,6 +29,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Settings: "Make default" for answer templates is gone, it had no effect on calls. The ask key uses the template selected now, and each call mode starts with its own.
 
 ### Fixed
+- The keyboard hint on the sidebar's new call button no longer sticks out of the button or gets cut off with wider fonts or long key names, mainly on Windows.
 - The home page of the main window scrolls to the end on Mac again.
 - The overlay no longer keeps resizing after the mouse button is released.
 - On Mac the overlay comes back by itself when the system leaves it out of a full-screen app's desktop.

@@ -89,7 +89,7 @@ for (const lang of ['ru', 'en'] as const) {
       const shots: { id: string; png: string }[] = [];
       await open(page, { kind: 'restarting' }, ru, theme === 'light');
       await page.evaluate((c) => (document.body.style.background = c), theme === 'dark' ? '#2a2a2f' : '#e4e4e8');
-      for (const [id, view, height] of WINDOWS(lang)) {
+      for (const [id, view] of WINDOWS(lang)) {
         await fire(page, view, ru, theme === 'light');
         await expect(card(page).locator('.t')).toHaveText(TEXT[lang][id][0]);
         const [, body, ...buttons] = TEXT[lang][id];
@@ -99,7 +99,9 @@ for (const lang of ['ru', 'en'] as const) {
         expect(labels.map((s) => s.trim())).toEqual(buttons);
         const box = (await card(page).boundingBox())!;
         expect(box.width).toBe(360);
-        if (process.platform === 'darwin') expect(box.height).toBe(height[ru ? 0 : 1] + 2);
+        const [head, text, row] = await card(page).evaluate((c) => ['.t', 'p', '.b'].map((s) => c.querySelector(s)?.getBoundingClientRect().height ?? 0));
+        expect([head, text! % 20, row]).toEqual([20, 0, buttons.length ? 28 : 0]);
+        expect(box.height).toBe(2 + 16 + head! + 4 + text! + (row ? 16 + row : 0) + 16);
         await expect.poll(async () => (await calls(page)).at(-1)).toEqual({ cmd: 'stuck_fit', args: { height: box.height } });
         const png = await card(page).screenshot({ path: `${OUT}/${info.project.name}-${lang}-${theme}-${id}.png` });
         shots.push({ id, png: png.toString('base64') });
@@ -114,6 +116,16 @@ for (const lang of ['ru', 'en'] as const) {
       await sheet.close();
     });
   }
+
+  test(`window heights as in the sketch, ${lang} @mac-fonts`, async ({ page }) => {
+    const ru = lang === 'ru';
+    await open(page, { kind: 'restarting' }, ru);
+    for (const [id, view, height] of WINDOWS(lang)) {
+      await fire(page, view, ru);
+      await expect(card(page).locator('.t')).toHaveText(TEXT[lang][id][0]);
+      expect((await card(page).boundingBox())!.height, id).toBe(height[ru ? 0 : 1] + 2);
+    }
+  });
 
   test(`saving keeps the width of the first button, ${lang}`, async ({ page }) => {
     const view = { kind: 'unsaved', title: title[lang], lost_lines: false };

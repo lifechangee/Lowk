@@ -17,7 +17,7 @@ macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF i
 |---|---|---|
 | Rust and UI unit tests | `just ci` | `cargo test --workspace` (tests that start a real OS input hook are skipped, see below), vitest, lint, dependency rules, licenses, UI type check and build, size budgets (`pnpm --dir ui size`: size-limit plus the main window's first-load budget, `ui/scripts/check-main-size.mjs`). `crates/lowk-app/tests/window_ipc_capabilities.rs` checks that every command the overlay and main window invoke is allowed by that window's capability file. |
 | UI visual + layout suite | `just test-ui-visual` | Playwright, **chromium and webkit** (the app runs in WKWebView), against the mock IPC (`vite` on port 1431, never 1420). Every main-window route and state, every settings page, all onboarding steps, search palette, overlay states, 3 backgrounds x opacity 0/60/90, RU and EN, 2 sizes. Per state: pixel baseline + layout lint. |
-| Manual CI e2e | `e2e` job of `.github/workflows/ci.yml` (manual dispatch only) | The non-visual Playwright suite in Chromium on Linux, until the remaining Linux-only failures are fixed. |
+| GitHub e2e | `just e2e` (`pnpm --dir ui e2e`); `e2e` job of `.github/workflows/ci.yml` (manual dispatch for now) | The same Playwright suite in chromium and webkit on Linux, two shards each, with the same layout lint and contrast checks. Left out: pixel baseline comparisons (`--ignore-snapshots`, the rest of those tests still runs) and tests tagged `@mac-fonts`. |
 | Regression tests | `ui/e2e/regressions.spec.ts` (part of the above) | One test per previously reported UI bug that the browser can observe. |
 | Real-app QA | `just qa-app` (macOS) | A `qa` build of the real app driven over a localhost token channel. Lints the real WKWebView DOM, captures the real windows (including the overlay) through ScreenCaptureKit, samples the overlay at >=100 Hz across mode switches, checks streamed answers for duplicated words. |
 | Gallery | `just qa-report` -> `docs/qa/report.html` | Every screenshot (chromium, webkit, real app) next to the matching mockup frame, failures red, known issues amber. |
@@ -27,7 +27,7 @@ macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF i
 
 Playwright browsers are downloaded separately: run once, and again after every Playwright update, `pnpm --dir ui exec playwright install chromium webkit`.
 
-Pixel baselines are machine specific (font rendering), so they are gitignored. Record them before you start: `just test-ui-visual-update`, then `just qa`. After your change run `just qa` again and look at the gallery; if the look changed on purpose, run `just test-ui-visual-update` and look at the new screenshots.
+Pixel baselines are machine specific (font rendering), so they are gitignored; a test whose exact sizes depend on the macOS system font is tagged `@mac-fonts` and, like the baselines, runs only in `just test-ui-visual` on a Mac. A missing baseline is recorded and passes, so a comparison proves nothing until the baselines are recorded. Record them before you start: `just test-ui-visual-update`, then `just qa`. After your change run `just qa` again and look at the gallery; if the look changed on purpose, run `just test-ui-visual-update` and look at the new screenshots.
 
 ## Answer timing
 

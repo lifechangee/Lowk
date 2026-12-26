@@ -14,6 +14,7 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
+    "e2e": "playwright test --ignore-snapshots --grep-invert @mac-fonts --forbid-only",
     "size": "size-limit && node scripts/check-main-size.mjs"
   },
   "dependencies": {
