@@ -1093,13 +1093,18 @@ impl Session {
                             let ids: Vec<u64> = images.iter().map(|i| i.id).collect();
                             me.deps.shots.consume(&ids);
                         }
+                        let answer = if out.truncated {
+                            cut_off(out.answer, me.core().label_lang)
+                        } else {
+                            out.answer
+                        };
                         me.qa_finish(
                             qa_id,
                             req_id,
                             QaOutcome {
                                 template: &template.id,
                                 model: &me.deps.hints.model(),
-                                answer: out.answer,
+                                answer,
                                 truncated: out.truncated,
                                 usage: out.usage,
                                 images,

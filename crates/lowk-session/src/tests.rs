@@ -672,6 +672,46 @@ fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_bl
     );
 }
 
+struct OverTheLimit;
+impl HintGenerator for OverTheLimit {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        unreachable!("the session uses generate_ex")
+    }
+    fn generate_ex(
+        &self,
+        _r: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
+        d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        d("Начало");
+        Ok(HintOutcome {
+            answer: "Начало".into(),
+            truncated: true,
+            ..HintOutcome::default()
+        })
+    }
+}
+
+#[test]
+fn an_answer_cut_by_the_token_limit_is_marked_in_the_call_file() {
+    let r = rig(|d| d.hints = Arc::new(OverTheLimit));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    let evs = wait_llm_end(&rx);
+    assert!(
+        matches!(evs.last(), Some(LlmEvent::Done { truncated: true, .. })),
+        "{evs:?}"
+    );
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
+            if answer == "Начало\n\n(ответ оборван)")),
+        "{entries:?}"
+    );
+}
+
 struct HeldAnswer(Mutex<std::sync::mpsc::Receiver<()>>);
 impl HintGenerator for HeldAnswer {
     fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
@@ -2996,7 +3036,21 @@ impl HintGenerator for EndlessAnswer {
 
 #[test]
 fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
-    let r = rig(|d| d.hints = Arc::new(EndlessAnswer));
+    let saved_at_store = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = Arc::new(MemCallStore::default());
+    let (at_store, calls) = (saved_at_store.clone(), store.clone());
+    let r = rig(move |d| {
+        d.hints = Arc::new(EndlessAnswer);
+        d.store = calls.clone();
+        d.on_stop_step = Arc::new(move |step| {
+            if step == "store" {
+                let marked = calls.entries.lock().unwrap().iter().any(|e| {
+                    matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа\n\n(ответ оборван)")
+                });
+                at_store.store(marked, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    });
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
     r.session
@@ -3009,13 +3063,10 @@ fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
     let t = std::time::Instant::now();
     r.session.stop().unwrap();
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
-    assert!(r
-        .store
-        .entries
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа\n\n(ответ оборван)")));
+    assert!(
+        saved_at_store.load(std::sync::atomic::Ordering::SeqCst),
+        "the partial answer was not in the call file when it was being written"
+    );
 }
 
 #[test]
