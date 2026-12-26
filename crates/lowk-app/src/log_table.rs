@@ -89,6 +89,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("early send failed", "code"),
     ("echo cancellation", "active available"),
     ("echo guard dropped Me speech", "utt kind chars overlap_ms"),
+    ("echo guard kept Me speech below the overlap", "utt kind overlap_ms needed_ms"),
     ("echo guard trimmed Me speech", "utt kind overlap_ms"),
     ("embed worker exited while starting", ""),
     ("embed worker not ready in time", ""),

@@ -753,6 +753,21 @@ fn an_empty_engine_final_removes_the_shown_partial() {
 }
 
 #[test]
+fn an_empty_system_final_keeps_the_heard_words_for_the_echo_guard() {
+    const QUESTION: &str = "Расскажите о себе подробнее.";
+    let r = rig(|_| {});
+    r.session.start(opts(false)).unwrap();
+    let mut heard = ev(Stream::System, 1, 0, 3, QUESTION);
+    heard.kind = SttKind::Partial;
+    r.session.inject_engine_stt(heard);
+    r.session.inject_engine_stt(ev(Stream::System, 1, 0, 3, " "));
+    r.session.inject_engine_stt(ev(Stream::Me, 1, 0, 3, QUESTION));
+    let lines = r.session.snapshot().transcript;
+    assert!(lines.iter().all(|l| l.stream != Stream::Me));
+    r.session.stop().unwrap();
+}
+
+#[test]
 fn a_correction_does_not_bring_the_echo_back() {
     const QUESTION: &str = "Расскажите о себе подробнее.";
     let r = correction_rig(|t| t.starts_with("fake").then(|| QUESTION.to_owned()), 10);
