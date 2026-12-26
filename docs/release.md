@@ -17,7 +17,7 @@ On macOS the local bundle is built to `target/release/bundle/macos/Lowk.app`; `t
 ## Cutting a release
 1. `just bump 0.1.0-rc.1` (version source of truth: `[workspace.package]` in `Cargo.toml`; the script also updates
    `ui/package.json`, the worker crates and the lockfiles; `tauri.conf.json` inherits). `just lint` fails if they disagree.
-2. Add a `## 0.1.0` section to `CHANGELOG.md` (English).
+2. Add a `## 0.1.0` section to `CHANGELOG.md` (English) and leave `[Unreleased]` empty: a tag is refused otherwise.
 3. Commit, then tag and push: `git tag v0.1.0-rc.1 && git push origin v0.1.0-rc.1`.
 4. The `release` workflow builds macOS (dmg, app zip, updater tar.gz) and Windows (NSIS x64, Vulkan with automatic CPU
    fallback), signs the updater artifacts, writes `latest.json` and `SHA256SUMS.txt`, and creates a DRAFT release

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { en, ru } from '../lib/i18n';
-import { bindSlot, defaultId, draftOf, duplicate, fillNames, keepDraft, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
+import { bindSlot, draftOf, duplicate, fillNames, keepDraft, move, newTemplate, restoreBuiltins, validate, visible } from './templates';
 
 const t = (id: string, ru: string, en: string) => ({ id, names: { ru, en }, instruction: `do ${id}`, needs_my_answer: false, vision: false, reasoning: null });
 const BUILTINS = [t('brief', 'Кратко', 'Brief'), t('complement', 'Дополни', 'Complement'), t('summary', 'Резюме', 'Summary'), t('say', 'Что сказать?', 'What to say?'), t('recap', 'Рекап', 'Recap')];
@@ -8,17 +8,13 @@ const base = () => [...BUILTINS, { id: 'obj', names: { ru: 'Возражение
 const ids = (l: { id: string }[]) => l.map((t) => t.id);
 
 describe('templates page logic', () => {
-  it('hides the summary template and falls back to brief for a missing default', () => {
+  it('hides the summary template', () => {
     expect(ids(visible(base()))).toEqual(['brief', 'complement', 'say', 'recap', 'obj']);
-    expect(defaultId(base(), 'obj')).toBe('obj');
-    expect(defaultId(base(), 'gone')).toBe('brief');
   });
-  it('the default template owns the ask_brief bind; brief gets ask_template when not default', () => {
-    expect(bindSlot('brief', 'brief')).toEqual({ action: 'ask_brief' });
-    expect(bindSlot('obj', 'obj')).toEqual({ action: 'ask_brief' });
-    expect(bindSlot('brief', 'obj')).toEqual({ action: 'ask_template', template: 'brief' });
-    expect(bindSlot('complement', 'brief')).toEqual({ action: 'ask_complement' });
-    expect(bindSlot('obj', 'brief')).toEqual({ action: 'ask_template', template: 'obj' });
+  it('no template claims the ask key, which asks the current one', () => {
+    expect(bindSlot('brief')).toEqual({ action: 'ask_template', template: 'brief' });
+    expect(bindSlot('complement')).toEqual({ action: 'ask_complement' });
+    expect(bindSlot('obj')).toEqual({ action: 'ask_template', template: 'obj' });
   });
   it('validates: non-empty name and instruction, unique names per language', () => {
     const d = (o: object) => ({ ...draftOf(newTemplate(base(), 1)), ...o });

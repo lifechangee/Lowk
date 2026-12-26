@@ -10,7 +10,6 @@
     "allow-app-about",
     "allow-app-quit",
     "allow-app-relaunch",
-    "allow-stuck-restart",
     "allow-stuck-press",
     "allow-stuck-edit",
     "allow-stuck-edit-saved",

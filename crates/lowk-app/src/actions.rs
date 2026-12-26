@@ -22,6 +22,27 @@ pub fn spawn(st: Arc<AppState>, rx: Receiver<BindEvent>) {
         .expect("spawn actions thread");
 }
 
+fn dropped_while_saving(action: ActionId, phase: SessionPhase) -> bool {
+    use ActionId::*;
+    phase == SessionPhase::Stopping
+        && matches!(
+            action,
+            MarkMoment
+                | PinMoment
+                | CycleScenario
+                | ToggleMic
+                | Ask
+                | AskBrief
+                | AskComplement
+                | AskSay
+                | AskFactcheck
+                | AskFollowup
+                | AskRecap
+                | AskTemplate
+                | Screenshot
+        )
+}
+
 const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(140);
 
 pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
@@ -70,6 +91,7 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 }
             }
             _ if !down => {}
+            a if dropped_while_saving(a, st.session.phase()) => {}
             ActionId::MarkMoment => {
                 if st.session.mark_moment() {
                     st.emitter
@@ -239,6 +261,32 @@ fn cycle_template(st: &AppState, forward: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_that_would_wait_for_the_call_are_dropped_while_it_is_being_saved() {
+        use ActionId::*;
+        for a in [
+            MarkMoment,
+            PinMoment,
+            CycleScenario,
+            ToggleMic,
+            Ask,
+            AskBrief,
+            AskComplement,
+            AskSay,
+            AskFactcheck,
+            AskFollowup,
+            AskRecap,
+            AskTemplate,
+            Screenshot,
+        ] {
+            assert!(dropped_while_saving(a, SessionPhase::Stopping), "{a:?}");
+            assert!(!dropped_while_saving(a, SessionPhase::Recording), "{a:?}");
+        }
+        for a in [PanicHide, ToggleRecord, ToggleOverlay, ToggleMain, CancelAnswer] {
+            assert!(!dropped_while_saving(a, SessionPhase::Stopping), "{a:?}");
+        }
+    }
 
     #[test]
     fn default_template_falls_back_when_deleted() {

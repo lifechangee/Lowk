@@ -127,6 +127,7 @@ struct Core {
     mic_target: Option<Target>,
     lost_since: Option<Instant>,
     lost_lines: Arc<AtomicBool>,
+    cut_off: Vec<Stream>,
 }
 
 struct EarlySent {
@@ -201,6 +202,7 @@ impl Core {
             mic_target: None,
             lost_since: None,
             lost_lines: Arc::default(),
+            cut_off: Vec::new(),
         }
     }
 
@@ -355,10 +357,16 @@ impl SttSink for SessionSink {
             {
                 let lang = i.deps.settings.get().ui.language;
                 let mut c = i.core();
-                if e.code == Some(ErrorCode::SttBacklog) {
-                    let lines = c.transcript.lines();
-                    let last = lines.iter().rev().find(|l| l.stream == e.stream);
-                    let at_s = last.map_or(0, |l| l.offset_s);
+                if !e.recoverable && !c.cut_off.contains(&e.stream) {
+                    c.cut_off.push(e.stream);
+                    let at_s = if matches!(e.code, Some(ErrorCode::SttBacklog | ErrorCode::SttCloudLate)) {
+                        let lines = c.transcript.lines();
+                        let last = lines.iter().rev().find(|l| l.stream == e.stream);
+                        last.map_or(0, |l| l.offset_s)
+                    } else {
+                        c.clock
+                            .map_or(0, |k| (k.offset_ns(now_mono_ns()) / 1_000_000_000) as u32)
+                    };
                     c.push_entry(CallEntry::Marker {
                         at_s,
                         text: cut_off_marker(e.stream, lang).into(),
@@ -1564,7 +1572,7 @@ impl Inner {
 
     fn pause_resume(&self, pause: bool) -> Result<()> {
         let mut out = Out::default();
-        {
+        let engines = {
             let mut c = self.core();
             let (from, to) = if pause {
                 (SessionPhase::Recording, SessionPhase::Paused)
@@ -1578,8 +1586,12 @@ impl Inner {
             }
             self.paused.store(pause, Ordering::SeqCst);
             c.set_phase(to, &mut out);
-        }
+            c.engines.clone().filter(|_| pause)
+        };
         self.flush(out);
+        for e in engines.iter().flat_map(|e| e.values()) {
+            let _ = e.lock().unwrap().flush();
+        }
         Ok(())
     }
 

@@ -24,6 +24,7 @@ export const errors = {
   'error.audio_target_lost': 'The selected app stopped playing audio',
   'error.stt_engine': 'Speech recognition engine error',
   'error.stt_backlog': 'Recognition cannot keep up with speech',
+  'error.stt_cloud_late': 'The end of the speech was not recognised: the cloud did not answer in time',
   'error.engine_not_ready': 'The engine is not ready. Download the model in Settings',
   'error.download_failed': 'The download failed. Check your connection and try again',
   'error.network': 'No connection to the server. Check your internet and try again',

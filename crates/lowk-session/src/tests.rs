@@ -4116,6 +4116,8 @@ fn the_deadline_follows_the_backlog_and_has_a_ceiling() {
     assert_eq!(crate::stuck_deadline(0), Duration::from_secs(20));
     assert_eq!(crate::stuck_deadline(60_000), Duration::from_secs(110));
     assert_eq!(crate::stuck_deadline(u32::MAX), Duration::from_secs(135));
+    let longest_cloud_stop = lowk_stt::cloud::STOP_BUDGET + Duration::from_secs(1);
+    assert!(crate::stuck_deadline(0) >= longest_cloud_stop + Duration::from_secs(3));
 }
 
 type Sinks = Arc<Mutex<Vec<lowk_audio::AudioEventSink>>>;
@@ -4266,4 +4268,116 @@ fn my_words_said_to_a_question_that_was_not_saved_stay_in_the_transcript_only() 
             .any(|e| matches!(e, CallEntry::Qa { .. } | CallEntry::MyAnswer { .. })),
         "{entries:?}"
     );
+}
+
+type SttSinks = Arc<Mutex<Vec<(Stream, Arc<dyn SttSink>)>>>;
+struct ProbeFactory(SttSinks);
+struct Probe(lowk_stt::FakeEngine, Stream, SttSinks);
+impl lowk_stt::SttEngine for Probe {
+    fn descriptor(&self) -> &EngineDescriptor {
+        self.0.descriptor()
+    }
+    fn start(&mut self, cfg: &lowk_stt::SttConfig, sink: Arc<dyn SttSink>) -> Result<()> {
+        self.2.lock().unwrap().push((self.1, sink.clone()));
+        self.0.start(cfg, sink)
+    }
+    fn push(&mut self, _: &Frame16k) -> Result<()> {
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<()> {
+        let sink = self
+            .2
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.0 == self.1)
+            .map(|s| s.1.clone());
+        if let Some(sink) = sink {
+            let text = match self.1 {
+                Stream::Me => "what I was saying",
+                _ => "another line from the other side",
+            };
+            sink.emit(ev(self.1, 7, 1, 2, text));
+        }
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.0.stop()
+    }
+    fn backlog_ms(&self) -> u32 {
+        0
+    }
+}
+impl lowk_stt::SttEngineFactory for ProbeFactory {
+    fn descriptor(&self) -> EngineDescriptor {
+        lowk_stt::FakeEngineFactory.descriptor()
+    }
+    fn fitness(&self, hw: &HwInfo) -> Fitness {
+        lowk_stt::FakeEngineFactory.fitness(hw)
+    }
+    fn create(&self, stream: Stream) -> Result<Box<dyn lowk_stt::SttEngine>> {
+        Ok(Box::new(Probe(
+            lowk_stt::FakeEngine::new(stream),
+            stream,
+            self.0.clone(),
+        )))
+    }
+    fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+        vec![]
+    }
+}
+fn probe_rig() -> (Rig, SttSinks) {
+    let sinks = SttSinks::default();
+    let theirs = sinks.clone();
+    let r = rig(|d| {
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(ProbeFactory(theirs)));
+        d.stt = Arc::new(reg);
+    });
+    (r, sinks)
+}
+
+#[test]
+fn pause_closes_the_open_sentence_of_both_streams() {
+    let (r, _) = probe_rig();
+    r.session.start(opts(false)).unwrap();
+    r.session.pause().unwrap();
+    assert_eq!(finals_of(&r, Stream::Me), 1);
+    assert_eq!(finals_of(&r, Stream::System), 1);
+    r.session.resume().unwrap();
+    r.session.pause().unwrap();
+    r.session.stop().unwrap();
+    assert_eq!(r.session.phase(), SessionPhase::Idle);
+}
+
+#[test]
+fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
+    let (r, sinks) = probe_rig();
+    r.session.start(opts(false)).unwrap();
+    let before = marker_texts(&r).len();
+    let fail = |stream: Stream, recoverable: bool| {
+        for (s, sink) in sinks.lock().unwrap().iter() {
+            if *s == stream {
+                sink.error(SttError {
+                    stream,
+                    message: "gone".into(),
+                    recoverable,
+                    code: None,
+                });
+            }
+        }
+    };
+    fail(Stream::System, true);
+    assert_eq!(marker_texts(&r).len(), before);
+    fail(Stream::System, false);
+    fail(Stream::System, false);
+    fail(Stream::Me, false);
+    assert_eq!(
+        marker_texts(&r)[before..],
+        [
+            "Конец речи собеседника не распознан",
+            "Конец вашей речи не распознан"
+        ]
+    );
+    r.session.stop().unwrap();
 }

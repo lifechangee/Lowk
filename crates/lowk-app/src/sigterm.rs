@@ -13,7 +13,7 @@ extern "C" fn on_signal(sig: libc::c_int) {
     GOT.store(sig, Ordering::SeqCst);
 }
 
-pub const CLOSE_LIMIT: Duration = Duration::from_secs(8);
+pub const CLOSE_LIMIT: Duration = Duration::from_secs(18);
 
 pub fn name(sig: i32) -> &'static str {
     match sig {
