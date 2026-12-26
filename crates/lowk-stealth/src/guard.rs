@@ -41,6 +41,7 @@ struct Inner {
     status: Mutex<HashMap<String, StealthStatus>>,
     panic: AtomicBool,
     notifier: Notifier,
+    unshielded: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 #[derive(Clone)]
@@ -57,12 +58,17 @@ impl StealthGuard {
                 status: Mutex::new(HashMap::new()),
                 panic: AtomicBool::new(false),
                 notifier: Notifier::default(),
+                unshielded: Mutex::new(None),
             }),
         }
     }
 
     pub fn set_sink(&self, sink: Arc<dyn EventSink>) {
         *self.inner.notifier.sink.lock() = Some(sink);
+    }
+
+    pub fn on_unshielded(&self, then: Arc<dyn Fn() + Send + Sync>) {
+        *self.inner.unshielded.lock() = Some(then);
     }
 
     pub fn protect_backend(
@@ -339,6 +345,12 @@ impl StealthGuard {
             win.visible.store(false, Ordering::SeqCst);
         }
         self.record(label, &r);
+        if r.is_err() && !policy.is_stealth() && policy.capture_excluded {
+            let then = self.inner.unshielded.lock().clone();
+            if let Some(then) = then {
+                then();
+            }
+        }
     }
 
     fn record(&self, label: &str, r: &Result<Readback>) {
@@ -421,6 +433,26 @@ mod tests {
         m.0.lock().refuse_flag = true;
         assert!(g.set_policy("main", WindowPolicy::main(true)).is_err());
         assert_eq!(g.status(), StealthStatus::Verified);
+    }
+
+    #[test]
+    fn a_main_window_that_loses_its_protection_later_is_reported() {
+        let (g, o, m) = guard();
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = told.clone();
+        g.on_unshielded(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        g.set_policy("main", WindowPolicy::main(true)).unwrap();
+        g.on_policy_change();
+        o.0.lock().refuse_flag = true;
+        o.0.lock().excluded = false;
+        g.on_policy_change();
+        assert_eq!(told.load(Ordering::SeqCst), 0, "the overlay hides itself");
+        m.0.lock().refuse_flag = true;
+        m.0.lock().excluded = false;
+        g.on_policy_change();
+        assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
     #[test]

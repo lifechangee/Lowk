@@ -218,6 +218,12 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
             stealth.capture.set_listener(Arc::new(move |v| {
                 em.broadcast(lowk_types::events::STEALTH_CAPTURE, serde_json::json!(v));
             }));
+            let weak = Arc::downgrade(&state);
+            stealth.guard.on_unshielded(Arc::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    windows::enforce_visible_main(&st);
+                }
+            }));
             let stealth = Arc::new(stealth);
             state.tone.set_enabled(s.overlay.sampler_wanted(), || {
                 stealth.spawn_tone_sampler(capture::sampler())

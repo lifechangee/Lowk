@@ -156,6 +156,16 @@ pub fn enforce_main(st: &AppState) -> bool {
     fate == MainFate::LeaveVisible
 }
 
+pub fn enforce_visible_main(st: &AppState) {
+    let on_screen = st
+        .app
+        .get_webview_window(MAIN)
+        .is_some_and(|w| w.is_visible().unwrap_or(true));
+    if on_screen {
+        enforce_main(st);
+    }
+}
+
 fn show_main(app: &AppHandle, w: &WebviewWindow) {
     if app.try_state::<Shared>().is_none_or(|st| enforce_main(&st)) {
         let _ = w.show();
