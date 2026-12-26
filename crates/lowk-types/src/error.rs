@@ -152,9 +152,6 @@ impl AppError {
         self.params.insert(k.into(), v.to_string());
         self
     }
-    pub fn not_implemented() -> Self {
-        Self::new(ErrorCode::NotImplemented)
-    }
 }
 impl From<ErrorCode> for AppError {
     fn from(c: ErrorCode) -> Self {
