@@ -4,28 +4,6 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
-### Added
-- When saving a call hangs after Stop, a small window (hidden from screen sharing) says so, offers to restart Lowk and saves an unsaved document edit first. After the restart it says whether the call was recovered. The tray icon gets a dot, and the main window shows the same line with a Restart button.
-
-### Fixed
-- Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
-- A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
-- Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
-- The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
-- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written, marked "(answer cut off)"; so is an answer that hit the model's length limit.
-- What you say while an answer is still being written is no longer lost from the saved question and answer when you ask again or mark it done.
-- A search index that is only locked or unreadable for a moment is no longer deleted and rebuilt; only a damaged one is.
-- Switching the library folder can no longer be undone by something that needed search at the same moment.
-- When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
-- The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
-- If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.
-- Settings: the switch that shows the overlay in screen recordings is greyed out outside a call instead of turning itself off without a word.
-- The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
-- With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
-- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
-- Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
-- Code in a saved answer on the call page keeps its indentation; long lines scroll.
-
 ## [0.1.3]
 
 ### Added
@@ -38,6 +16,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A system notification when the system refuses to hide the overlay from screen sharing and Lowk takes it off the screen.
 - "Visible to all" in the overlay header while others can see it; one click hides the overlay from them. It turns off by itself after every call.
 - The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
+- When saving a call hangs after Stop, a small window (hidden from screen sharing) says so, offers to restart Lowk and saves an unsaved document edit first. After the restart it says whether the call was recovered. The tray icon gets a dot, and the main window shows the same line with a Restart button.
 
 ### Changed
 - A problem no longer removes the answer you are reading: the old answer stays until the first word of the new one, and the problem gets its own line with one button.
@@ -59,6 +38,23 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Browser shortcuts such as Ctrl+J no longer open browser windows from the overlay on Windows.
 - A call that could not start no longer leaves an empty record in the library.
 - When the system refuses to hide the overlay from screen sharing, the main window and the tray icon say that the overlay was removed and why.
+- Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
+- A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
+- Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
+- The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
+- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written, marked "(answer cut off)"; so is an answer that hit the model's length limit.
+- What you say while an answer is still being written is no longer lost from the saved question and answer when you ask again or mark it done.
+- A search index that is only locked or unreadable for a moment is no longer deleted and rebuilt; only a damaged one is.
+- Switching the library folder can no longer be undone by something that needed search at the same moment.
+- When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
+- The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
+- If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.
+- Settings: the switch that shows the overlay in screen recordings is greyed out outside a call instead of turning itself off without a word.
+- The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
+- With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
+- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
+- Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
+- Code in a saved answer on the call page keeps its indentation; long lines scroll.
 
 ## [0.1.2]
 
