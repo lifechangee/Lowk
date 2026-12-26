@@ -1915,6 +1915,7 @@ impl Inner {
         };
         self.step("audio");
         drop(capture);
+        self.capture_gen.fetch_add(1, Ordering::SeqCst);
         tracing::info!(ms = ms(), "call stop: audio capture stopped");
         self.step("engine");
         if let Some(engines) = &engines {

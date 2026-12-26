@@ -130,6 +130,7 @@ pub fn app_relaunch(st: State<'_, Shared>) {
 }
 
 const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+const LAST_WORDS: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[tauri::command]
 #[specta::specta]
@@ -145,11 +146,34 @@ pub fn stuck_restart(st: State<'_, Shared>) -> Result<()> {
     relaunch_with(&st.app, Some(&after.note()))?;
     leave_after(LEAVE_LIMIT, || {
         tracing::warn!("the old process did not exit in time, forcing it");
-        lowk_index::embedder::local::stop_workers();
-        // SAFETY: `_exit` takes no pointers and does not return.
-        unsafe { libc::_exit(0) }
+        within(LAST_WORDS, lowk_index::embedder::local::stop_workers);
+        die()
     });
     Ok(())
+}
+
+fn within(limit: std::time::Duration, work: impl FnOnce() + Send + 'static) {
+    let (done, over) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        work();
+        let _ = done.send(());
+    });
+    let _ = over.recv_timeout(limit);
+}
+
+#[cfg(not(windows))]
+fn die() -> ! {
+    // SAFETY: `_exit` takes no pointers and does not return.
+    unsafe { libc::_exit(0) }
+}
+
+#[cfg(windows)]
+fn die() -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // OS: `ExitProcess` (behind `_exit`) runs DLL detach, which can hang https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess
+    // SAFETY: the pseudo handle of the current process is always valid.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    std::process::abort()
 }
 
 fn leave_after(limit: std::time::Duration, leave: impl FnOnce() + Send + 'static) {
@@ -400,6 +424,17 @@ mod tests {
             explorer_arg(f),
             "/select,\"C:\\Users\\Иван Петров\\AppData\\Roaming\\Lowk\\lowk.log\""
         );
+    }
+
+    #[test]
+    fn a_hung_clean_up_does_not_hold_the_forced_exit() {
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let t0 = std::time::Instant::now();
+        within(std::time::Duration::from_millis(100), move || {
+            let _ = held.recv();
+        });
+        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        drop(hold);
     }
 
     #[test]

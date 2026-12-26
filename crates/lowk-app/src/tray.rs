@@ -118,7 +118,7 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
                 if state_for_menu.session.phase() == SessionPhase::Idle || state_for_menu.session.stuck().is_some() {
                     app.exit(0);
                 } else {
-                    tracing::warn!(phase = ?state_for_menu.session.state().phase, "ignoring tray quit request while a session is active");
+                    tracing::warn!(phase = ?state_for_menu.session.phase(), "ignoring tray quit request while a session is active");
                 }
             }
             _ => {}

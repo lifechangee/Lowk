@@ -3880,6 +3880,18 @@ fn a_capture_thread_left_behind_cannot_warn_about_the_next_call() {
 }
 
 #[test]
+fn a_capture_of_an_ended_call_is_muted_before_the_next_one_opens() {
+    let sinks = Sinks::default();
+    let r = rig(|d| d.audio = Arc::new(Mutex::new(KeepsSinks(sinks.clone()))));
+    r.session.start(opts(false)).unwrap();
+    r.session.stop().unwrap();
+    let old = sinks.lock().unwrap()[0].clone();
+    let rx = r.session.subscribe();
+    old(lowk_audio::AudioEvent::Level { me: 0.5, sys: 0.5 });
+    assert!(!rx.try_iter().any(|e| matches!(e, AppEvent::Level(_))));
+}
+
+#[test]
 fn the_phase_is_answered_while_a_write_holds_the_session() {
     let gate = Gate::default();
     let (entered_tx, entered) = std::sync::mpsc::channel();

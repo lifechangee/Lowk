@@ -54,6 +54,9 @@ tauri-plugin-single-instance.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 lowk-types = { workspace = true, features = ["test-support"] }
 tauri = { workspace = true, features = ["test"] }
