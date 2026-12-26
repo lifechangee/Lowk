@@ -12,6 +12,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::AppHandle;
 
+const SERVICES_RETRY: Duration = Duration::from_secs(5);
+
 type Job = Box<dyn FnOnce() + Send>;
 
 pub struct Driver {
@@ -63,6 +65,7 @@ pub struct AppState {
     pub env: crate::m2::Env,
     pub m2: RwLock<Option<Arc<crate::m2::Services>>>,
     pub index_slot: Arc<RwLock<Option<lowk_index::Index>>>,
+    startup: crate::m2::Startup,
     watcher_stop: Mutex<Option<Arc<AtomicBool>>>,
     open_vault_lock: Mutex<()>,
     recovered: Mutex<Vec<RecoveredCall>>,
@@ -122,6 +125,7 @@ impl AppState {
             env,
             m2: RwLock::new(None),
             index_slot,
+            startup: crate::m2::Startup::new(SERVICES_RETRY),
             watcher_stop: Mutex::new(None),
             open_vault_lock: Mutex::new(()),
             recovered: Mutex::new(vec![]),
@@ -146,7 +150,13 @@ impl AppState {
             return;
         }
         let session = self.session.clone();
-        let idx = self.m2.read().as_ref().map(|s| s.index.clone());
+        let idx = self
+            .vault
+            .read()
+            .is_some()
+            .then(|| self.svc().ok())
+            .flatten()
+            .map(|s| s.index.clone());
         let _ = std::thread::Builder::new()
             .name("lowk-ask-warm".into())
             .spawn(move || {
@@ -162,10 +172,12 @@ impl AppState {
             return Ok(s);
         }
         self.open_vault(None)?;
-        self.m2
-            .read()
-            .clone()
-            .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))
+        let _open_guard = self.open_vault_lock.lock();
+        self.start_services(&self.vault()?)
+    }
+
+    fn start_services(&self, vault: &Vault) -> Result<Arc<crate::m2::Services>> {
+        self.startup.start(&self.m2, &self.index_slot, &self.env, vault)
     }
 
     pub fn recovered_take(&self) -> Vec<RecoveredCall> {
@@ -211,18 +223,10 @@ impl AppState {
         }
         self.start_watcher(&vault);
         *self.vault.write() = Some(vault.clone());
-        match crate::m2::Services::start(self.env.clone(), vault) {
-            Ok(svc) => {
-                *self.index_slot.write() = Some(svc.index.clone());
-                svc.spawn_provider_probe();
-                *self.m2.write() = Some(svc);
-            }
-            Err(e) => {
-                tracing::error!(?e, "index services could not start");
-                *self.index_slot.write() = None;
-                *self.m2.write() = None;
-            }
-        }
+        *self.index_slot.write() = None;
+        *self.m2.write() = None;
+        self.startup.forget();
+        let _ = self.start_services(&vault);
         if want != self.settings.get().vault.path {
             let _ = self
                 .settings

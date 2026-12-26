@@ -21,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub trait KeyProvider: Send + Sync {
     fn openrouter(&self) -> Option<String>;
@@ -213,6 +214,54 @@ impl Services {
     }
 }
 
+pub struct Startup {
+    wait: Duration,
+    failed: Mutex<Option<(Instant, AppError)>>,
+}
+
+impl Startup {
+    pub fn new(wait: Duration) -> Self {
+        Self {
+            wait,
+            failed: Mutex::default(),
+        }
+    }
+
+    pub fn forget(&self) {
+        *self.failed.lock() = None;
+    }
+
+    pub fn start(
+        &self,
+        slot: &RwLock<Option<Arc<Services>>>,
+        index_slot: &RwLock<Option<Index>>,
+        env: &Env,
+        vault: &Vault,
+    ) -> Result<Arc<Services>> {
+        let mut failed = self.failed.lock();
+        if let Some(svc) = slot.read().clone() {
+            return Ok(svc);
+        }
+        if let Some((_, e)) = failed.as_ref().filter(|(at, _)| at.elapsed() < self.wait) {
+            return Err(e.clone());
+        }
+        match Services::start(env.clone(), vault.clone()) {
+            Ok(svc) => {
+                *index_slot.write() = Some(svc.index.clone());
+                *slot.write() = Some(svc.clone());
+                svc.spawn_provider_probe();
+                *failed = None;
+                Ok(svc)
+            }
+            Err(e) => {
+                tracing::error!(?e, "index services could not start");
+                *failed = Some((Instant::now(), e.clone()));
+                Err(e)
+            }
+        }
+    }
+}
+
 pub struct DynRetriever(pub Arc<RwLock<Option<Index>>>);
 impl Retriever for DynRetriever {
     fn retrieve(&self, q: &RetrievalQuery) -> Result<Vec<ContextChunk>> {
@@ -282,5 +331,51 @@ mod busy_tests {
         svc.ingest.hold_for_test(id);
         assert!(svc.busy(), "document import");
         assert!(crate::updater::background_busy(Some(&svc)), "the updater sees it");
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use lowk_types::test_support::CollectEventSink;
+
+    #[test]
+    fn services_that_failed_to_start_are_tried_again_later_and_say_why_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&dir.path().join("vault")).unwrap();
+        let settings = Arc::new(lowk_store::FileSettingsStore::open(dir.path()).unwrap());
+        let env = Env {
+            settings,
+            sink: Arc::new(CollectEventSink::default()),
+            keys: Arc::new(StaticKey(None)),
+            models: ModelStore::new(dir.path().join("models")),
+            embed_worker: None,
+        };
+        let in_the_way = index_path(&vault);
+        let _ = std::fs::remove_file(&in_the_way);
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        let (slot, index_slot) = (RwLock::new(None), RwLock::new(None));
+
+        let patient = Startup::new(Duration::from_secs(600));
+        let why = patient
+            .start(&slot, &index_slot, &env, &vault)
+            .map(|_| ())
+            .unwrap_err();
+        assert_ne!(why.code, ErrorCode::VaultNotOpen);
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let again = patient
+            .start(&slot, &index_slot, &env, &vault)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(again, why, "a call right after a failure does not try again");
+
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        let soon = Startup::new(Duration::ZERO);
+        assert!(soon.start(&slot, &index_slot, &env, &vault).is_err());
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let svc = soon.start(&slot, &index_slot, &env, &vault).unwrap();
+        assert!(index_slot.read().is_some(), "hints and the search see the index");
+        let same = soon.start(&slot, &index_slot, &env, &vault).unwrap();
+        assert!(Arc::ptr_eq(&svc, &same), "started once");
     }
 }

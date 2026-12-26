@@ -12,6 +12,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written.
 - When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
 - The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
+- If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.
 
 ## [0.1.3]
 
