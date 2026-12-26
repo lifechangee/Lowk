@@ -328,6 +328,9 @@ impl OpenAiClient {
             if !should_continue() {
                 return Err(Fail::fatal(AppError::new(ErrorCode::LlmCancelled)));
             }
+            if let Some(gate) = &self.cfg.gate {
+                gate().map_err(Fail::fatal)?;
+            }
             let mut emitted = false;
             let attempt_started = Instant::now();
             match self.attempt(

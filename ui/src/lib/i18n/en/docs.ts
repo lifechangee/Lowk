@@ -143,4 +143,5 @@ export const docs = {
   'transfer.sum.skipped': 'Skipped (already there): {n}',
   'transfer.sum.ids': 'Got new ids: {n}',
   'transfer.sum.merged': 'Folders merged: {n}',
+  'transfer.sum.local': 'Folders now local only, as in the imported copy: {n}',
 } as const;

@@ -230,6 +230,9 @@ pub fn run(
                 errors = 0;
                 filter_text(&raw, e - s, langs)
             }
+            Err(err) if matches!(err.code, ErrorCode::LocalOnlyBlocked | ErrorCode::LlmCancelled) => {
+                return Err(err);
+            }
             Err(err) => {
                 errors += 1;
                 tracing::warn!(code = ?err.code, "re-transcription of a chunk failed; keeping the live text");
@@ -382,6 +385,7 @@ pub struct DeepgramBatch {
     endpoint: String,
     query: String,
     agent: lowk_platform::proxy::ProxyCache<ureq::Agent>,
+    gate: Option<SendGate>,
 }
 
 impl DeepgramBatch {
@@ -395,7 +399,13 @@ impl DeepgramBatch {
             endpoint,
             query: deepgram_query(langs),
             agent: Default::default(),
+            gate: None,
         }
+    }
+
+    pub fn with_gate(mut self, gate: SendGate) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     fn agent_for(&self, url: &str) -> ureq::Agent {
@@ -428,6 +438,9 @@ impl Transcriber for DeepgramBatch {
         for attempt in 0..3 {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(500 * attempt));
+            }
+            if let Some(gate) = &self.gate {
+                gate()?;
             }
             let r = self
                 .agent_for(&url)

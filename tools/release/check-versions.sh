@@ -17,6 +17,9 @@ for f in crates/*/Cargo.toml tools/xtask/Cargo.toml; do
 done
 if [ $# -ge 1 ]; then
   [ "${1#v}" = "$ver" ] || fail "tag '$1' does not match version '$ver'"
+  if sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' CHANGELOG.md | grep -q '^ *[-*] '; then
+    fail "CHANGELOG.md still has entries under [Unreleased]: move them into [$ver]"
+  fi
 fi
 [ $bad = 0 ] && echo "versions OK: $ver"
 exit $bad

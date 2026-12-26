@@ -1,5 +1,6 @@
 use crate::docs::{split_stored, stored_name, unique_stored};
 use crate::fm;
+use crate::folder_codec;
 use crate::util::*;
 use crate::vault::{Vault, FOLDER_FILE, SERVICE_DIR};
 use lowk_types::*;
@@ -13,6 +14,7 @@ pub struct ImportReport {
     pub skipped: usize,
     pub ids_reassigned: usize,
     pub folders_merged: usize,
+    pub folders_made_local: usize,
 }
 
 fn files_in(dir: &Path, skip_service: bool, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -184,6 +186,14 @@ impl Vault {
             } else {
                 unique_path(&self.root, &sanitize_name(&name), "")
             };
+            if let (Some(mine), Some(theirs)) = (existing.and_then(|f| f.doc.as_ref()), card.as_deref()) {
+                if mine.allow_cloud && !folder_codec::parse(theirs).allow_cloud {
+                    let mut doc = mine.clone();
+                    doc.allow_cloud = false;
+                    atomic_write(&target.join(FOLDER_FILE), folder_codec::render(&doc).as_bytes())?;
+                    rep.folders_made_local += 1;
+                }
+            }
             let mut files = vec![];
             files_in(&top.path(), false, &mut files)?;
             files.sort_by_key(|f| *f != top.path().join(FOLDER_FILE));
