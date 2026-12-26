@@ -43,7 +43,6 @@
   .livebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid rgba(255, 77, 79, 0.35); background: var(--recbg); border-radius: var(--r-lg); margin-bottom: var(--s4); min-width: 0; }
   .livebar.saving { border-color: var(--line); background: var(--panel); }
   .t { font: 600 14px/20px var(--mono); }
-  .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--amber); }
   .m { color: var(--tx2); font-size: 12px; line-height: 20px; flex: 1 1 200px; min-width: 0; }
   .m.hung { color: var(--tx); }
   .ctl { display: flex; align-items: center; gap: var(--s2); margin-left: auto; flex: none; white-space: nowrap; }

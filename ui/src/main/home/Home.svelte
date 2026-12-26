@@ -50,8 +50,8 @@
     <div class="tbl">
       {#if library.live}
         <a class="tr livec" href={session.callId ? hrefs.call(session.callId) : '#/'}>
-          <div class="c1"><b class="lbl"><RecDot pulse />{tm('m.newCallTitle')}</b><small class="lbl">{tm('m.recordingIn', { folder: library.live.folder.kind === 'user' ? (library.folder(folderKey(library.live.folder))?.title ?? '') : tm('m.noFolder') })}</small></div>
-          <span class="mono">{clock(session.elapsed)}</span><span></span><span class="st lbl">{tm('m.recording')}</span><span></span>
+          <div class="c1" class:hung={session.stuck}><b class="lbl">{#if session.stuck}<i class="sdot"></i>{:else}<RecDot pulse />{/if}{tm('m.newCallTitle')}</b><small class="lbl">{session.stuck ? tm('m.stuckLine') : tm('m.recordingIn', { folder: library.live.folder.kind === 'user' ? (library.folder(folderKey(library.live.folder))?.title ?? '') : tm('m.noFolder') })}</small></div>
+          {#if !session.stuck}<span class="mono">{clock(session.elapsed)}</span><span></span><span class="st lbl">{tm('m.recording')}</span><span></span>{/if}
         </a>
       {/if}
       {#each library.recent.filter((c) => c.ended !== null).slice(0, 6) as c (c.id)}
@@ -108,6 +108,7 @@
   .tr:first-child { border-top: none; }
   .tr:hover { background: var(--hv); }
   .c1 { min-width: 0; }
+  .c1.hung { grid-column: 1 / -1; }
   .c1 b { font-weight: 550; display: block; }
   .c1 small { display: block; }
   .livec .c1 b { display: flex; gap: var(--s2); align-items: center; }

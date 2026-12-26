@@ -104,7 +104,7 @@
   .r2 { display: flex; gap: var(--s2); }
   .recpill.hung { height: auto; padding: var(--s2) var(--s3); border-color: var(--line); background: var(--panel); }
   .hline { display: flex; align-items: flex-start; gap: var(--s2); }
-  .sdot { width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; flex: none; background: var(--amber); }
+  .sdot { margin-top: 4px; }
   .stuck { margin: 0; font-size: 12px; line-height: 16px; color: var(--tx); min-width: 0; }
   .hung .r2 { flex-wrap: wrap; }
   .hung .r2 :global(button) { padding: 0 var(--s2); }

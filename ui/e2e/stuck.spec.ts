@@ -242,3 +242,19 @@ test('an unsaved document edit is reported and saved on request', async ({ page 
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__lowkStuckSaved'))).toEqual({ ticket: 7, ok: true });
   await expect.poll(reported).toBeNull();
 });
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`Home while stuck draws no live call, ru ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.goto('/main.html?lang=ru&stuck=01JC8Z3K6Q9X2M4N7R5T0V0101#/');
+    if (theme === 'light') await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+    const row = page.locator('.tr.livec');
+    await expect(row).toContainText('Прошлый звонок завис при сохранении');
+    await expect(row).not.toContainText(/\d:\d\d|идёт запись|Запись/);
+    await expect(row.locator('.sdot')).toBeVisible();
+    expect(await row.locator('small').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator('.rdot')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(/\d\d:\d\d:\d\d/);
+    await page.screenshot({ path: `${OUT}/${info.project.name}-home-ru-${theme}.png` });
+  });
+}
