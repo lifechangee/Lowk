@@ -69,7 +69,7 @@ export class OverlayStore {
   }
   typing = $state(false);
   panel = $state(0);
-  menuAbove = $state(false);
+  menuAbove = $state<boolean | null>(false);
   sentinel = $state(false);
   captureVisible = $state(false);
   holdDegraded = $state(false);

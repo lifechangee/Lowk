@@ -27,30 +27,78 @@ test('a layout older than the one on screen is ignored', async ({ page }) => {
   expect(shown).toBe(100);
 });
 
-for (const [side, l] of [
-  ['above', { bottom: true, inset: 316 }],
-  ['below', { bottom: false, limit: 300 }],
-] as const) {
-  test(`a menu without room ${side} keeps its side, is capped and scrolls`, async ({ page }) => {
-    await open(page, 'scenario=assist');
-    await page.evaluate(() => Reflect.set(window, '__ovRoom', 20));
-    await layout(page, { ...l, revision: 100 });
-    await page.waitForTimeout(300);
-    await page.locator('.head .tpl').click();
-    const menu = page.getByRole('menu');
-    const sides = new Set<boolean>();
-    for (let i = 0; i < 12; i++) {
-      sides.add(await menu.evaluate((m) => m.classList.contains('above')));
+async function openMenu(page: Page, room: number, l: object, styles = 0) {
+  await open(page, 'scenario=assist');
+  await page.evaluate(
+    ([room, styles]) => {
+      Reflect.set(window, '__ovRoom', room);
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
+      const one = s.templates[0]!;
+      if (styles) s.templates = Array.from({ length: styles }, (_, i) => (i ? { ...one, id: `own-${i}` } : one));
+    },
+    [room, styles] as const,
+  );
+  await layout(page, { ...l, revision: 100 });
+  await page.waitForTimeout(300);
+  const before = (await page.locator('.ov').boundingBox())!;
+  await page.locator('.head .tpl').click();
+  const menu = page.getByRole('menu');
+  const sides = new Set<boolean>();
+  const look = async () => {
+    for (let i = 0; i < 6; i++) {
       await page.waitForTimeout(30);
+      sides.add(await menu.evaluate((m) => m.classList.contains('above')));
     }
-    expect([...sides]).toEqual([side === 'above']);
-    const m = (await menu.boundingBox())!;
-    const panel = (await page.locator('.ov').boundingBox())!;
-    if (side === 'above') expect(m.y).toBeGreaterThanOrEqual(panel.y - 20);
-    else expect(m.y + m.height).toBeLessThanOrEqual(panel.y + panel.height);
-    expect(await menu.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto')).toBe(true);
-    await menu.getByRole('menuitemradio').last().click();
-    await expect(menu).toHaveCount(0);
+  };
+  await look();
+  await page.evaluate(() => {
+    Reflect.set(window, '__ovRoom', 2000);
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    s.layout = { ...s.layout!, above: 0, revision: s.layout!.revision + 1 };
+  });
+  await look();
+  expect(sides.size).toBe(1);
+  await expect(menu).toHaveCSS('opacity', '1');
+  return {
+    above: [...sides][0],
+    before,
+    m: (await menu.boundingBox())!,
+    panel: (await page.locator('.ov').boundingBox())!,
+    scrolls: await menu.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto'),
+    pick: async () => {
+      await menu.getByRole('menuitemradio').last().click();
+      await expect(menu).toHaveCount(0);
+    },
+  };
+}
+
+test('a bottom panel with no room above opens the whole menu below, inside the panel', async ({ page }) => {
+  const r = await openMenu(page, 20, { bottom: true });
+  expect(r.above).toBe(false);
+  expect(r.scrolls).toBe(false);
+  expect(r.m.y + r.m.height).toBeLessThanOrEqual(r.panel.y + r.panel.height);
+  await r.pick();
+});
+
+test('a low bottom panel with room above opens the whole menu above and does not move', async ({ page }) => {
+  const r = await openMenu(page, 500, { bottom: true });
+  expect(r.above).toBe(true);
+  expect(r.scrolls).toBe(false);
+  expect(r.panel).toEqual(r.before);
+  await r.pick();
+});
+
+for (const [side, room, l] of [
+  ['above', 340, { bottom: true, limit: 300 }],
+  ['below', 100, { bottom: true, limit: 300 }],
+  ['below', 20, { bottom: false, limit: 300 }],
+] as const) {
+  test(`a menu that fits neither way takes the larger side ${side} and scrolls, bottom ${l.bottom}`, async ({ page }) => {
+    const r = await openMenu(page, room, l, 20);
+    expect(r.above).toBe(side === 'above');
+    expect(r.scrolls).toBe(true);
+    if (side === 'below') expect(r.m.y + r.m.height).toBeLessThanOrEqual(r.panel.y + r.panel.height);
+    await r.pick();
   });
 }
 

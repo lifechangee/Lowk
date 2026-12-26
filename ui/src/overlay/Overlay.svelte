@@ -5,6 +5,7 @@
   import './overlay.css';
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
+  import type { OverlayLayout } from '../lib/ipc/bindings';
   import { GRID_ROWS, SCRIM_TRANSITION, blockTone, cellsToStyle, registerCellProps, scrimRowStyle, textGradient, varsToStyle } from './tone';
   import { tick, untrack } from 'svelte';
   import { panelHeight } from './fit';
@@ -100,9 +101,31 @@
     for (const c of el.children) if (c instanceof HTMLElement && !c.matches('.scrim, .ans, .rz, .sentinel')) rest += c.offsetHeight;
     return { rest, text: answer.querySelector<HTMLElement>('.bt')?.offsetHeight ?? 0 };
   }
+  function menuBox(menu: HTMLElement) {
+    const button = menu.parentElement!;
+    const top = button.getBoundingClientRect().top - root!.getBoundingClientRect().top;
+    const full = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+    return { top, full, below: top + button.offsetHeight + MENU_GAP };
+  }
+  let asked: HTMLElement | null = null;
+  async function chooseSide(layout: OverlayLayout) {
+    const menu = root!.querySelector<HTMLElement>('.menu');
+    if (!menu || menu === asked) return;
+    asked = menu;
+    turn++;
+    shrinking = false;
+    const { top, full, below } = menuBox(menu);
+    const need = Math.max(0, Math.ceil(full + 2 * MENU_GAP - top));
+    await source.fit?.(layout.height ?? store.panel, need);
+    if (!menu.isConnected) return;
+    const above = store.layout?.above ?? 0;
+    const under = (store.layout?.limit ?? 664) - below - 12;
+    store.menuAbove = above > need - 1 || (full > under && top + above - 2 * MENU_GAP > under);
+  }
   function settle() {
     const layout = store.layout;
     if (!root || !layout || resizing) return;
+    if (store.menuOpen && store.menuAbove === null) return void chooseSide(layout);
     const limit = layout.limit ?? 664;
     const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && !acted && store.menuOpen === menuWas;
     acted = false;
@@ -117,10 +140,7 @@
     let above = 0;
     const menu = root.querySelector<HTMLElement>('.menu');
     if (menu) {
-      const button = menu.parentElement!;
-      const top = button.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      const below = top + button.offsetHeight + MENU_GAP;
-      const full = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+      const { top, full, below } = menuBox(menu);
       if (store.menuAbove) above = Math.max(0, Math.ceil(full + 2 * MENU_GAP - top));
       else height = Math.max(height, below + full + 12);
       const room = store.menuAbove ? top + (layout.above ?? 0) - 2 * MENU_GAP : Math.min(height, limit) - below - 12;
@@ -180,7 +200,7 @@
     void tick().then(settle);
   });
   $effect(() => {
-    store.menuAbove = store.menuOpen && !!untrack(() => store.layout?.bottom);
+    store.menuAbove = store.menuOpen && untrack(() => store.layout?.bottom) ? null : false;
   });
   $effect(() => {
     store.grid;

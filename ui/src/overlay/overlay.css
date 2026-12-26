@@ -141,6 +141,7 @@ img.thumb { object-fit: cover; display: block; background: none; border: 0; outl
   z-index: 40; text-shadow: none; color: var(--tx); overflow-y: auto; overscroll-behavior: contain;
 }
 .menu.above { top: auto; bottom: calc(100% + 8px); }
+.menu.unplaced { opacity: 0; pointer-events: none; }
 .menu button {
   all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; gap: 8px; align-items: center;
   padding: 8px 8px 8px 12px; border-radius: 8px; font-weight: 400; color: var(--tx); font-size: 13px; line-height: 18px;
