@@ -13,6 +13,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
 - With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
 - Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
+- Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 
 ## [0.1.3]
 
