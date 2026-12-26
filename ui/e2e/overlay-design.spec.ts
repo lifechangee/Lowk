@@ -797,11 +797,11 @@ test('the style menu rings the selected item for the keyboard only', async ({ pa
   await expect(sel).toHaveCSS('outline-style', 'solid');
 });
 
-async function longAnswer(page: Page, kind: 'code' | 'reading') {
+async function longAnswer(page: Page, kind: 'code' | 'reading', own?: string) {
   await page.setViewportSize({ width: 600, height: 800 });
   await open(page, 'mode=interactive&scenario=assist', 14);
   await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0 }));
-  const text = kind === 'code' ? `Считаю по шагам.\n\n**Значения**\n\n\`\`\`js\n${Array.from({ length: 40 }, (_, i) => `const value${i} = ${i};`).join('\n')}\n\`\`\`` : `${LONG}\n\n${LONG}\n\n${LONG}`;
+  const text = own ?? (kind === 'code' ? `Считаю по шагам.\n\n**Значения**\n\n\`\`\`js\n${Array.from({ length: 40 }, (_, i) => `const value${i} = ${i};`).join('\n')}\n\`\`\`` : `${LONG}\n\n${LONG}\n\n${LONG}`);
   await page.evaluate(([text, template]) => {
     const s = Reflect.get(window, '__ovStore') as OverlayStore;
     s.applyLlm({ type: 'start', req_id: 'end', qa_id: 'q-end' as never });
@@ -832,6 +832,27 @@ for (const kind of ['code', 'reading'] as const) {
     await expect(page.locator(kind === 'code' ? '.ans .cl' : '.ans .s').last()).toBeInViewport();
   });
 }
+
+const say = (page: Page, last: number) => page.evaluate((last) => ((Reflect.get(window, '__ovStore') as OverlayStore).said = last), last);
+
+test('reading: after the last sentence, the code that follows stands at its first line', async ({ page }) => {
+  const code = Array.from({ length: 40 }, (_, i) => `const value${i} = ${i};`).join('\n');
+  await longAnswer(page, 'reading', `${LONG}\n\n\`\`\`js\n${code}\n\`\`\``);
+  await say(page, (await page.locator('.ans .s').count()) - 1);
+  await expect.poll(async () => (await scrolled(page)).top).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.ans .cl').first()).toBeInViewport();
+  expect((await scrolled(page)).left).toBeGreaterThan(40);
+});
+
+test('reading: the table after the last said sentence is not scrolled past', async ({ page }) => {
+  const table = `| Регион | Выручка |\n| --- | --- |\n${Array.from({ length: 6 }, (_, i) => `| Регион ${i} | ${i} |`).join('\n')}`;
+  await longAnswer(page, 'reading', `${LONG}\n\n${table}\n\n${LONG}\n\n${LONG}`);
+  await say(page, (await page.locator('.ans .s').count()) / 3 - 1);
+  await expect.poll(async () => (await scrolled(page)).top).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.ans table.tbl tr').first()).toBeInViewport();
+});
 
 const resize = async (page: Page, px: number) => {
   await page.evaluate((px) => ((Reflect.get(window, '__ovStore') as OverlayStore).fontPx = px), px);

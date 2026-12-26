@@ -75,7 +75,9 @@
     if (/^(Tab| |Home|End|Page|Arrow)/.test(e.key)) stop();
   }
   function keepInView() {
-    const el = body?.querySelector<HTMLElement>('.now, .cur');
+    const pieces = [...(body?.querySelectorAll<HTMLElement>('.s, .cb, .tbl') ?? [])];
+    const last = pieces.map((p) => p.classList.contains('said')).lastIndexOf(true);
+    const el = body?.querySelector<HTMLElement>('.now') ?? (last < 0 ? null : pieces[last + 1]);
     const root = body?.closest<HTMLElement>('.ov');
     if (!body || !root) return;
     stop();
