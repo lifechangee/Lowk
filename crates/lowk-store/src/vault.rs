@@ -295,7 +295,7 @@ impl VaultInner {
                 }
             }
         }
-        let bytes = fs::read(path).ok()?;
+        let bytes = read_in_use(path).ok()?;
         let hash = hash_bytes(&bytes);
         let text = fm::normalize_eol(&String::from_utf8_lossy(&bytes));
         let (front, _) = fm::split(&text);
@@ -428,8 +428,10 @@ impl VaultInner {
 
     fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<(Ulid, Option<FolderDoc>, String)> {
         let f = dir.join(FOLDER_FILE);
-        let hash = || hash_bytes(&fs::read(&f).unwrap_or_default());
-        let mut doc = match fs::read_to_string(&f) {
+        let read = read_in_use(&f);
+        let mut hash = hash_bytes(read.as_deref().unwrap_or_default());
+        let text = read.and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+        let mut doc = match text {
             Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
@@ -437,7 +439,7 @@ impl VaultInner {
             {
                 FolderDoc::new("", name)
             }
-            _ => return Ok((stand_in_id(name), None, hash())),
+            _ => return Ok((stand_in_id(name), None, hash)),
         };
         let id = match doc.id.parse::<Ulid>() {
             Ok(id) => id,
@@ -447,11 +449,13 @@ impl VaultInner {
                 if doc.title.is_empty() {
                     doc.title = name.to_string();
                 }
-                atomic_write(&f, folder_codec::render(&doc).as_bytes())?;
+                let card = folder_codec::render(&doc);
+                atomic_write(&f, card.as_bytes())?;
+                hash = hash_bytes(card.as_bytes());
                 id
             }
         };
-        Ok((id, Some(doc), hash()))
+        Ok((id, Some(doc), hash))
     }
 
     pub(crate) fn resync(&self) -> Result<()> {

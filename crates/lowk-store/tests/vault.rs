@@ -796,3 +796,49 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
     assert!(lines[0].starts_with("[00:00:03] ") && lines[0].ends_with(": Берём вариант Б"));
     assert!(lines[1].starts_with("[00:00:12] ") && lines[1].ends_with(": Согласен"));
 }
+
+#[cfg(windows)]
+#[test]
+fn a_card_held_open_for_a_moment_keeps_its_folder_and_item() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (d, v) = open();
+    let folder = v
+        .create_folder(NewFolder {
+            title: "Held".into(),
+            allow_cloud: false,
+            instructions: String::new(),
+        })
+        .unwrap()
+        .id;
+    let FolderRef::User(id) = folder else {
+        panic!("a user folder")
+    };
+    let note = lowk_types::Ulid::new();
+    let doc = d.path().join("Unsorted/note.md");
+    fs::write(&doc, format!("---\ntype: doc\nid: {note}\ntitle: Note\n---\n")).unwrap();
+    let hold = |path: &std::path::Path| {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            drop(file);
+        })
+    };
+    let card = d.path().join("Held/_folder.md");
+
+    let held = hold(&card);
+    assert!(v.folders().unwrap().iter().any(|f| f.id == folder));
+    held.join().unwrap();
+
+    let held = hold(&card);
+    assert_eq!(v.folder_allow_cloud(&id), Some(false));
+    held.join().unwrap();
+
+    let held = hold(&doc);
+    let docs = v.folder_docs(&FolderRef::Unsorted).unwrap();
+    assert!(docs.iter().any(|(found, ..)| *found == note));
+    held.join().unwrap();
+}

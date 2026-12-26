@@ -71,6 +71,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - After the "Other…" app list closes, the keyboard focus returns to the source control.
 - Settings, AI provider: where a local model is chosen, a hint says that documents need a context of at least 16 thousand tokens.
 - A folder can no longer be switched to "local only" while no speech model is installed on this computer: the switch says why and links to Settings, instead of the next call refusing to start.
+- On Windows, a file that another program (such as an antivirus or a search indexer) holds open for a moment no longer makes its folder or item look changed or missing.
 
 ## [0.1.2]
 
