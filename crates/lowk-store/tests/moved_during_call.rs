@@ -231,7 +231,7 @@ fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
 }
 
 #[test]
-fn recovery_of_an_unreadable_call_keeps_the_file_and_the_journal() {
+fn recovery_waits_for_an_unreadable_call_and_is_not_stuck_on_bad_text() {
     let (_d, v, _f, mut w) = setup();
     let id = w.id();
     say(&mut w, "last words");
@@ -240,18 +240,20 @@ fn recovery_of_an_unreadable_call_keeps_the_file_and_the_journal() {
     let root = v.root().to_path_buf();
     drop(v);
     let path = root.join(rel);
-    let good = fs::read(&path).unwrap();
-    let mut mine = good.clone();
+    let mut mine = fs::read(&path).unwrap();
     mine.push(0xff);
-    fs::write(&path, &mine).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
     let v = Vault::open(&root).unwrap();
 
     assert!(v.recover_call(&id).is_err());
-    assert_eq!(fs::read(&path).unwrap(), mine);
+    assert!(path.is_dir());
     assert_eq!(v.recoverable_calls().unwrap().len(), 1);
 
-    fs::write(&path, good).unwrap();
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, mine).unwrap();
     v.recover_call(&id).unwrap();
+    assert!(v.recoverable_calls().unwrap().is_empty());
 }
 
 #[test]

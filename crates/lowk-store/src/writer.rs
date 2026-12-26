@@ -751,9 +751,9 @@ impl Vault {
         m.doc.fm.duration_s = Some(duration as u64);
         m.doc.fm.ended = Some(ended);
         let path = self.place(&jid, &self.root.join(&rel), None, &new.folder, &rel)?;
-        match read_text_in_use(&path) {
+        match read_in_use(&path) {
             Ok(cur) => {
-                let ext = call_codec::parse(&cur);
+                let ext = call_codec::parse(&String::from_utf8_lossy(&cur));
                 if ext.fm.id == jid.to_string() {
                     let mine = std::mem::take(m.doc.blocks_mut());
                     let (ended, dur, langs) = (
