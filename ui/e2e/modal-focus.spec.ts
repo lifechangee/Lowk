@@ -79,10 +79,21 @@ test('Escape in "Other…" from the new-call popover keeps the popover and the c
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Choose an app' })).toBeHidden();
   await expect(np.getByTestId('start-listen')).toHaveAttribute('aria-pressed', 'true');
+  await expect(source).toBeFocused();
   await source.click();
   await page.keyboard.press('Escape');
   await expect(np.getByRole('listbox')).toHaveCount(0);
   await expect(np).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(np).toHaveCount(0);
+});
+
+test('after "Other…" in Settings and Escape the focus is on the source control', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/settings/general');
+  const source = page.getByRole('button', { name: 'Default audio source' });
+  await source.click();
+  await page.getByRole('option', { name: 'Other…' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(source).toBeFocused();
 });

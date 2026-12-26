@@ -26,6 +26,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
 - Escape in the "Other…" app list opened from the new-call menu closes only the list; the menu keeps your choices.
+- After the "Other…" app list closes, the keyboard focus returns to the source control.
 
 ## [0.1.3]
 

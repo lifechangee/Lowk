@@ -23,6 +23,7 @@
   let otherOpen = $state(false);
   let query = $state('');
   let root: HTMLElement | undefined = $state();
+  let trig: HTMLButtonElement | undefined = $state();
   let up = $state(false);
   let maxH = $state(360);
 
@@ -64,6 +65,7 @@
   async function showOther() {
     open = false;
     query = '';
+    trig?.focus();
     otherOpen = true;
     await sources.loadInstalled();
   }
@@ -92,7 +94,7 @@
 {/snippet}
 
 <div class="sp" bind:this={root} data-source-value={value}>
-  <button class="trig {size}" type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onclick={toggle}>
+  <button class="trig {size}" bind:this={trig} type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onclick={toggle}>
     {@render ico(current)}
     <span class="lbl">{current ? current.name : value === 'app:' ? tm('m.src.choose') : tm('m.sourceSystem')}</span>
     <Icon name="chevron-down" size={14} />
