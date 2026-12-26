@@ -3,7 +3,6 @@ pub mod download;
 pub mod hw;
 pub mod locale;
 pub mod migrate;
-pub mod notify;
 pub mod perm;
 pub mod process;
 pub mod proxy;

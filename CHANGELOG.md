@@ -31,6 +31,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Hotkeys pressed while a call is being saved no longer block the record and panic keys when saving hangs.
 - The panic key now also cancels the screen area selection, instead of bringing it back at the next press.
 - Cloud speech: silence that Soniox reports as processed, and speech recognition that has stopped for good, are no longer shown as a delay of the transcript.
+- Privacy: no system notification is shown when the overlay has to be taken off the screen; the system draws it, so it could appear in the screen share. The tray icon and the app still say why.
 
 ## [0.1.3]
 
@@ -41,7 +42,6 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.
 - Tables in answers: up to four columns are shown as a table, wider ones as short paragraphs.
 - When a second display is unplugged, the overlay moves to the same corner of the remaining one and returns when the display is back.
-- A system notification when the system refuses to hide the overlay from screen sharing and Lowk takes it off the screen.
 - "Visible to all" in the overlay header while others can see it; one click hides the overlay from them. It turns off by itself after every call.
 - The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
 
