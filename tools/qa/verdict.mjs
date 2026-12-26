@@ -21,3 +21,16 @@ export const permissionVerdicts = (log) => {
 };
 
 export const workerVersionOk = (stdout, bundleVersion) => bundleVersion !== '' && stdout.trim() === `lowk-stt-worker ${bundleVersion}`;
+
+export function savedCallProblem(md, heard) {
+  const head = /^---\n([\s\S]*?)\n---\n/.exec(md)?.[1];
+  if (!head) return 'no closed frontmatter';
+  if (!/^type: call$/m.test(head)) return 'not a call file';
+  for (const key of ['id', 'started', 'ended']) if (!new RegExp(`^${key}: .*[^"\\s]`, 'm').test(head)) return `no ${key}`;
+  if (!/^duration_s: \d+$/m.test(head)) return 'no duration_s';
+  if (!md.includes('\n## Transcript\n')) return 'no transcript section';
+  if (!md.endsWith('\n')) return 'the file is cut: no final newline';
+  if (!heard.length) return 'nothing was heard before leaving, so nothing could be lost';
+  const lost = heard.filter((text) => !md.includes(text.trim()));
+  return lost.length ? `lost ${lost.length} of ${heard.length} heard lines, first: ${lost[0].slice(0, 60)}` : null;
+}

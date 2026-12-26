@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clicksOk, drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
-import { echoMeasured, exitCode, notCheckedList, permissionVerdicts, workerVersionOk, NOT_CHECKED } from './qa/verdict.mjs';
+import { echoMeasured, exitCode, notCheckedList, permissionVerdicts, savedCallProblem, workerVersionOk, NOT_CHECKED } from './qa/verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -252,4 +252,15 @@ test('embed worker: built on every run, and a new llama.cpp tag is fetched again
   assert.equal(again.status, 0, again.stderr);
   assert.equal(staged(), 'v3\n');
   assert.equal(readFileSync(join(dir, 'workers/lowk-embed-worker/jobs'), 'utf8'), '3\n');
+});
+
+test('a saved call keeps its end, its duration and every line heard before leaving', () => {
+  const heard = ['Привет, начнём.', 'Ага.'];
+  const md = '---\nlowk: 1\ntype: call\nid: "01A"\nstarted: "2026-01-01T10:00:00+03:00"\nended: "2026-01-01T10:00:05+03:00"\nduration_s: 5\n---\n\n# Demo\n\n## Summary\n\n## Transcript\n\n[00:00:01] **Система:** Привет, начнём.\n\n[00:00:03] **Я:** Ага.\n';
+  assert.equal(savedCallProblem(md, heard), null);
+  for (let cut = 0; cut < md.length; cut++) assert.notEqual(savedCallProblem(md.slice(0, cut), heard), null, `cut at ${cut}`);
+  assert.equal(savedCallProblem(md.replace(/^ended: .*\n/m, ''), heard), 'no ended');
+  assert.equal(savedCallProblem(md.replace(/^duration_s: .*\n/m, ''), heard), 'no duration_s');
+  assert.match(savedCallProblem(md, [...heard, 'пропавшая строка']), /^lost 1 of 3/);
+  assert.match(savedCallProblem(md, []), /^nothing was heard/);
 });

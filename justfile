@@ -105,6 +105,9 @@ qa-bundle *args:
 qa-film *args:
     node tools/qa/overlay-film.mjs {{args}}
 
+qa-quit *args:
+    node tools/qa/quit-check.mjs {{args}}
+
 # Manual live check: needs a local macOS GUI session and grants. The qa-feature bundle (debug profile, qa control channel) at
 # target/debug/bundle/macos/Lowk.app, signed with the SAME identity ("Lowk Dev" by default) and bundle id as `just build`,
 # so the existing Screen Recording / Input grants apply and no new prompt appears. Never hand this build to anyone.

@@ -24,6 +24,7 @@ macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF i
 | Everything available | `just qa` | guard + UI suite + real app + report. |
 | Bundle QA | `just qa-bundle` (macOS) | Checks the bundled, signed `Lowk.app`, not a dev build (see below). |
 | Overlay film | `just qa-film` (macOS, after `just build-qa`) | Films the overlay while the menu opens, answers grow and shrink, and it is dropped across the middle; fails on any frame where the panel jumps, is cut or vanishes. Also checks that every text is really painted (lists, tables, code, menu) and that the overlay shows over a full-screen app. Needs Screen Recording; the frames are deleted. |
+| Leaving during a call | `just qa-quit` (macOS, after `just build-qa`) | Quit, SIGTERM and SIGKILL plus restart during a scripted demo call: one saved call with every heard line, no journal or process left, no error in the log. No microphone, sound or screen capture. |
 
 Playwright browsers are downloaded separately: run once, and again after every Playwright update, `pnpm --dir ui exec playwright install chromium webkit`.
 
