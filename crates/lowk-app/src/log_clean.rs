@@ -63,7 +63,7 @@ fn shapes() -> &'static Shapes {
             quoted: re(r#"^"(?:[^"\\]|\\.)*""#),
             token: re(r"^[A-Za-z0-9_.:+,µ/-]{0,100}$"),
             fault: re(
-                r"\bos error \d{1,5}\b|\bcode: \d{1,5}\b|\b(?:HTTP|status code:?|status (?:client|server) error \()[ =]?[1-5]\d\d\b|\bexit (?:status|code): -?\d{1,10}\b|\b(?:Unknown|InvalidArgument|NotFound|AlreadyExists|Unsupported|NotImplemented|Io|PermissionDenied|PermMicrophone|PermSystemAudio|PermScreenRecording|PermInputMonitoring|PermAccessibility|VaultNotOpen|VaultInvalid|FormatInvalid|SettingsInvalid|SecretStore|AudioDevice|NoAudioSource|AudioTargetLost|SttEngine|SttBacklog|EngineNotReady|DownloadFailed|Network|LlmProvider|LlmCancelled|ApiKeyMissing|ApiKeyRejected|NoVision|StealthUnavailable|SessionBusy|SessionIdle|MyAnswerEmpty|BindConflict|IngestFailed|Index|DocUnsupported|DocEncrypted|DocDuplicate|DocTooLarge|DocEmpty|OcrFailed|IngestCancelled|EmbedderMissing|EmbedFailed|LlmBadResponse|ArchiveInvalid|LocalOnlyBlocked|ImageLocalOnly|ImageTooLarge|ProviderBlocked|CpuUnsupported|EngineLoadTimeout)\b",
+                r"\bos error \d{1,5}\b|\bcode: \d{1,5}\b|\b(?:HTTP|status code:?|status (?:client|server) error \()[ =]?[1-5]\d\d\b|\bexit (?:status|code): -?\d{1,10}\b|\b(?:Unknown|InvalidArgument|NotFound|AlreadyExists|Unsupported|NotImplemented|Io|PermissionDenied|PermMicrophone|PermSystemAudio|PermScreenRecording|PermInputMonitoring|PermAccessibility|VaultNotOpen|VaultInvalid|FormatInvalid|SettingsInvalid|SecretStore|AudioDevice|NoAudioSource|AudioTargetLost|SttEngine|SttBacklog|EngineNotReady|DownloadFailed|Network|LlmProvider|LlmCancelled|ApiKeyMissing|ApiKeyRejected|NoVision|StealthUnavailable|SessionBusy|SessionIdle|MyAnswerEmpty|BindConflict|IngestFailed|Index|DocUnsupported|DocEncrypted|DocDuplicate|DocTooLarge|DocEmpty|OcrFailed|IngestCancelled|EmbedderMissing|EmbedFailed|LlmBadResponse|LlmCutOff|LlmModelMissing|ArchiveInvalid|LocalOnlyBlocked|ImageLocalOnly|ImageTooLarge|ProviderBlocked|CpuUnsupported|EngineLoadTimeout|LocalSpeechNeeded|TrashFilesMissing|CallFolderGone)\b",
             ),
             panic: re(r"^PANIC in thread '([^']*)' at (.*?\.rs:\d+:\d+):"),
             frame: re(
@@ -465,6 +465,24 @@ mod tests {
             "the source place of a panic is kept"
         );
         assert!(out.contains("   0: lowk_app_lib::f\n             at lowk-app/src/x.rs:3:4"));
+    }
+
+    #[test]
+    fn every_error_code_stays_readable() {
+        let codes: Vec<&str> = include_str!("../../lowk-types/src/error.rs")
+            .split_once("pub enum ErrorCode {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .expect("the ErrorCode enum")
+            .0
+            .lines()
+            .filter_map(|l| l.trim().strip_suffix(','))
+            .collect();
+        assert!(codes.len() > 50, "{codes:?}");
+        let lost: Vec<&str> = codes
+            .into_iter()
+            .filter(|c| faults(c) != format!(" [{c}]"))
+            .collect();
+        assert!(lost.is_empty(), "{lost:?}");
     }
 
     #[test]
