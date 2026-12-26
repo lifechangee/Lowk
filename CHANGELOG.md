@@ -28,6 +28,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A start that is refused no longer sends the previous call for transcription a second time.
 - Pause closes the sentence being spoken, so it is saved at once and words said after Resume do not join it.
 - When speech recognition stops for good during a call, the saved call now says that the end is not in the transcript.
+- Hotkeys pressed while a call is being saved no longer block the record and panic keys when saving hangs.
 
 ## [0.1.3]
 
