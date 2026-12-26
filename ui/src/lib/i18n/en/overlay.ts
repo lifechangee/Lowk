@@ -58,6 +58,7 @@ export const overlay = {
   'overlay.answer.cancel': 'Cancel',
   'overlay.answer.cancelled': 'Answer cancelled',
   'overlay.answer.slow': 'AI is taking longer than usual, {seconds} s',
+  'overlay.answer.coding': 'AI is thinking about the code, {seconds} s',
   'overlay.mic.off': 'Turn microphone off',
   'overlay.mic.on': 'Turn microphone on',
   'overlay.mic.autoOn': 'Auto: microphone on (call app is using it). Click to turn off',

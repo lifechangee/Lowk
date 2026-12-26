@@ -705,3 +705,59 @@ for (const font of [12, 14, 18]) {
     });
   }
 }
+
+for (const [bg, menu, said, mark, red] of [
+  ['dark', '26, 26, 31', 0.5, 0.3, '255, 107, 109'],
+  ['light', '237, 237, 238', 0.54, 0.42, '190, 18, 28'],
+  ['color', '53, 28, 90', 0.56, 0.4, '255, 125, 127'],
+] as const) {
+  test(`sketch values (${bg}): menu, record dot, said text, mark, caret and line heights`, async ({ page }) => {
+    await page.goto(`/overlay.html?still=1&expose=1&t=25&bare=1&bg=${bg}&lang=ru&scenario=assist&mode=interactive&menu=1`);
+    await page.waitForSelector('.menu');
+    await page.evaluate(() => {
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
+      s.fontPx = 18;
+      s.applyStt({ stream: 'system', utt: 9, rev: 0, kind: 'partial', text: 'Вопрос', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+      s.said = 0;
+    });
+    const css = (sel: string, prop: string) => page.locator(sel).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
+    const alpha = async (sel: string, prop: string) => Number((await css(sel, prop)).match(/[\d.]+/g)![3]);
+    await expect.poll(() => css('.menu', 'background-color')).toBe(`rgb(${menu})`);
+    await expect.poll(() => css('.rec i', 'background-color')).toBe(`rgb(${red})`);
+    await expect.poll(() => alpha('.ans .s.said', 'color')).toBeCloseTo(said, 2);
+    await expect.poll(() => alpha('.ans .s.cur', 'background-color')).toBeCloseTo(mark, 2);
+    await expect.poll(() => alpha('.foot .hints', 'color')).toBeCloseTo(0.6, 2);
+    expect(await page.locator('.sub .caret').evaluate((e) => {
+      const probe = e.parentElement!.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--tx)';
+      const want = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(e).backgroundColor === want;
+    })).toBe(true);
+    expect(await css('.head .shots', 'line-height')).toBe('16px');
+    expect(await css('.foot .hints kbd', 'line-height')).toBe('20px');
+  });
+}
+
+test('the status text takes its line height from the answer', async ({ page }) => {
+  await open(page, 'scenario=assist', 18);
+  await answer(page, SHORT, { cancel: true });
+  expect(await page.locator('.ans .st').evaluate((e) => getComputedStyle(e).lineHeight)).toBe('25px');
+});
+
+for (const gap of ['\n', '\n\n']) {
+  test(`live coding: 12px under the spoken intro (${gap.length} line breaks)`, async ({ page }) => {
+    await open(page, 'scenario=assist', 14);
+    await page.evaluate((text) => {
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
+      s.applyLlm({ type: 'start', req_id: 'say', qa_id: 'q-say' as never });
+      s.applyLlm({ type: 'meta', req_id: 'say', template_id: 'livecode', images: 0 } as never);
+      s.applyLlm({ type: 'delta', req_id: 'say', seq: 0, text });
+      s.applyLlm({ type: 'done', req_id: 'say', truncated: false, usage: null });
+    }, `Считаю по шагам.${gap}**Импорт**\n\n\`\`\`py\nimport os\n\`\`\``);
+    const p = page.locator('.ans .p');
+    await expect(p).toHaveCount(2);
+    const [say, title] = await p.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    expect(title!.top - say!.bottom).toBeCloseTo(12, 0);
+  });
+}

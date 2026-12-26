@@ -28,7 +28,7 @@ describe('tone', () => {
     expect(density(NaN)).toBe(0.875);
   });
   it('emits every input variable', () => {
-    const s = varsToStyle({ ...PRESETS.light, mrgb: menuRgb(PRESETS.light.rgb, PRESETS.light.fg) }, 40, 13);
+    const s = varsToStyle({ ...PRESETS.light, mrgb: menuRgb(PRESETS.light.rgb, 'light') }, 40, 13);
     for (const v of ['--rgb', '--fg', '--inv', '--int', '--mv', '--mrgb', '--floor', '--said', '--mark']) expect(s).toContain(v + ':');
   });
 });
@@ -115,6 +115,63 @@ describe('legibility', () => {
 });
 
 const toneOf = (k: 'dark' | 'light' | 'color') => ({ tone: k, rgb: PRESETS[k].rgb, fg: PRESETS[k].fg, inv: PRESETS[k].inv, int: PRESETS[k].int, mv: PRESETS[k].mv, luma: null, busy: null });
+
+describe('the sketch values', () => {
+  const screen = (tone: 'dark' | 'light' | 'color', rgb: string, fg: string) => varsToStyle(toneToVars({ tone, rgb, fg, inv: '', int: '', mv: '' }), 25, 14);
+  it.each([
+    ['dark', '12,12,15', '247,247,249', '--mrgb:26,26,31;', '--said:.5;--mark:.3;--recs:rgb(255,107,109)'],
+    ['light', '255,255,255', '10,11,15', '--mrgb:237,237,238;', '--said:.54;--mark:.42;--recs:rgb(190,18,28)'],
+    ['color', '40,14,80', '255,255,255', '--mrgb:53,28,90;', '--said:.56;--mark:.4;--recs:rgb(255,125,127)'],
+  ] as const)('%s: menu background, said text, mark and record red', (tone, rgb, fg, menu, lines) => {
+    const s = screen(tone, rgb, fg);
+    expect(s).toContain(menu);
+    expect(s).toContain(lines);
+  });
+  it('a tone read from the screen keeps the values of its theme and shifts the menu with the backdrop', () => {
+    const s = screen('color', '1,14,66', '247,247,249');
+    expect(s).toContain('--mrgb:14,28,76;');
+    expect(s).toContain('--said:.56;');
+    expect(screen('light', '8,8,8', '10,11,15')).toContain('--mrgb:0,0,0;');
+  });
+  it('quiet text is 60%', () => {
+    expect(readFileSync(new URL('./overlay.css', import.meta.url), 'utf8')).toContain('--quiet: rgba(var(--fg), calc(0.6 + var(--tra, 0)));');
+  });
+});
+
+describe('live coding', () => {
+  const start = (s: OverlayStore, req: string, template: string) => {
+    s.applyLlm({ type: 'start', req_id: req, qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: req, model: 'm', images: 0, template_id: template });
+  };
+  const html = (s: OverlayStore) => render(Answer, { props: { store: s, source } }).body;
+  it.each(['ru', 'en'] as const)('says the code is being thought about while it waits (%s)', (lang) => {
+    const s = new OverlayStore();
+    s.lang = lang;
+    s.phase = 'recording';
+    start(s, 'r1', 'livecode');
+    const note = lang === 'ru' ? 'ИИ думает над кодом, 1 с' : 'AI is thinking about the code, 1 s';
+    expect(html(s)).toContain(note);
+    expect(html(s)).not.toContain(ot('overlay.answer.thinking', lang));
+    s.backdateAsk(21_000);
+    expect(html(s)).not.toContain(ot('overlay.answer.slow', lang, { seconds: 21 }));
+    expect(html(s)).toContain(note.replace('1', '21'));
+  });
+  it('keeps the older answer on screen and drops the note with the next request', () => {
+    const s = new OverlayStore();
+    answered(s, 'r1', 'старый ответ');
+    start(s, 'r2', 'livecode');
+    expect(html(s)).toContain('старый ответ');
+    expect(html(s)).toContain('ИИ думает над кодом');
+    s.applyLlm({ type: 'start', req_id: 'r3', qa_id: 'q' });
+    expect(html(s)).not.toContain('ИИ думает над кодом');
+  });
+  it.each(['\n', '\n\n'])('marks the spoken intro, not the step title, with %j between them', (gap) => {
+    const s = new OverlayStore();
+    answered(s, 'r1', `Считаю по шагам.${gap}**Импорт**\n\n\`\`\`py\nimport os\n\`\`\``, 'livecode');
+    expect(html(s).match(/class="p[^"]*\bsay1\b[^>]*>/g)).toHaveLength(1);
+    expect(html(s)).toMatch(/class="p[^"]*\bsay1\b[^>]*>(?:(?!<\/div>).)*Считаю/s);
+  });
+});
 
 describe('adaptive grid (F5)', () => {
   const ev = (cells: ('dark' | 'light' | 'color')[]): ToneEvent => ({ ...toneOf('dark'), grid: { cols: GRID_COLS, rows: GRID_ROWS, cells: cells.map(toneOf) } });

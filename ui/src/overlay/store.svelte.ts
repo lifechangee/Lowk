@@ -121,12 +121,13 @@ export class OverlayStore {
   template = $derived(this.templates.find((x) => x.id === this.templateId) ?? this.templates[0]);
   recording = $derived(this.phase === 'recording');
   waiting = $derived(this.streaming && !this.fresh);
+  coding = $derived(this.waiting && this.#template === LIVE_CODE);
   short = $derived<'reading' | 'code' | null>(this.full || (this.streaming && this.fresh) ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
   #noteTimer: ReturnType<typeof setTimeout> | undefined;
   #next = { sources: [] as SourceRef[], withheld: 0, unsearched: false, images: 0 };
-  #template = '';
+  #template = $state('');
   #sentences: string[] = [];
   #reading: Reading = { said: -1, used: 0 };
   #before = new Map<number, number>();
@@ -227,6 +228,7 @@ export class OverlayStore {
       this.aiIssue = null;
       this.fresh = false;
       this.streaming = true;
+      this.#template = '';
       this.#askStartedAt = Date.now();
       this.slowSeconds = 0;
       clearInterval(this.#slowTimer);

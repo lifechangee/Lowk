@@ -58,6 +58,7 @@ export const overlay = {
   'overlay.answer.cancel': 'Отменить',
   'overlay.answer.cancelled': 'Ответ отменён',
   'overlay.answer.slow': 'ИИ отвечает дольше обычного, {seconds} с',
+  'overlay.answer.coding': 'ИИ думает над кодом, {seconds} с',
   'overlay.mic.off': 'Выключить микрофон',
   'overlay.mic.on': 'Включить микрофон',
   'overlay.mic.autoOn': 'Авто: микрофон включён (по приложению созвона). Нажмите, чтобы выключить',

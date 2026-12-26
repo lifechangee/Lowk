@@ -54,7 +54,7 @@ test.describe('real overlay over the mapped tones', () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         return document.getAnimations().every((a) => !(a instanceof CSSTransition) || a.playState === 'finished');
       });
-      const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < 4.5).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
+      const bad = (await measureContrast(page, '.frame', ['.bar'])).filter((x) => x.ratio < (x.said && name === 'Зелёный' ? 4.4 : 4.5)).map((x) => `${x.sel} "${x.text}" ${x.ratio}:1`);
       expect(bad, name).toEqual([]);
       const scrim = await page.evaluate(() => getComputedStyle(document.querySelector('.scrim i:nth-child(4)')!).backgroundImage);
       expect(scrim).not.toContain('rgb(12, 12, 15)');

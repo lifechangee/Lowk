@@ -28,7 +28,9 @@
     return i < 0 ? (store.cut ? '' : ot('overlay.code.done', lang)) : ot('overlay.code.step', lang, { n: i + 1, all: steps.length });
   });
   const problem = $derived(store.hasAnswered ? null : answerProblem(store));
-  const slow = $derived(store.waiting && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
+  const slow = $derived(store.waiting && !store.coding && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
+  const thinking = $derived(store.coding ? ot('overlay.answer.coding', lang, { seconds: Math.max(1, store.slowSeconds) }) : '');
+  const intro = $derived(store.codeLine === null ? -1 : blocks.findIndex((b) => b.kind === 'code') - 2);
   const label = (h: string) => (/^\p{Lu}\p{Ll}/u.test(h) ? h[0]!.toLowerCase() + h.slice(1) : h);
   const lastBlock = $derived(blocks.length - 1);
   const titleEnd = $derived(
@@ -139,11 +141,12 @@
               <tbody>{#each b.rows as r, k (k)}<tr>{#each r as c, n (n)}<td class:n={b.right[n]}>{@render pieces(c.parts)}</td>{/each}</tr>{/each}</tbody>
             </table>
           {:else if b.kind === 'item'}
-            <div class="li" class:first={b.first} class:last={b.last} class:ok={over(i)} data-m={b.mark} style:margin-left={b.depth ? `${b.depth * 16}px` : undefined}>{@render said(b.sentences, writing && i === lastBlock)}</div>
+            <div class="li" class:first={b.first} class:last={b.last} class:say1={i === intro} class:ok={over(i)} data-m={b.mark} style:margin-left={b.depth ? `${b.depth * 16}px` : undefined}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {:else}
-            <div class="p" class:gap={b.gap} class:ok={over(i)}>{@render said(b.sentences, writing && i === lastBlock)}</div>
+            <div class="p" class:gap={b.gap} class:say1={i === intro} class:ok={over(i)}>{@render said(b.sentences, writing && i === lastBlock)}</div>
           {/if}
         {/each}
+      {:else if store.coding}
       {:else if slow}<span class="empty" role="status">{slow}</span>
       {:else if problem}<span class="why" role="alert" data-testid="ans-problem">{problem.text}</span>
       {:else if store.phase !== 'idle'}<span class="empty">{ot(store.waiting ? 'overlay.answer.thinking' : 'overlay.answer.empty', lang, { key: store.keys.ask })}</span>
@@ -154,7 +157,7 @@
     {#if store.streaming}
       <div class="row">
         <button class="tb" data-blk type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
-        {#if slow && store.hasAnswered}<span class="st" data-blk role="status">{slow}</span>{/if}
+        {#if thinking || (slow && store.hasAnswered)}<span class="st" data-blk role="status">{thinking || slow}</span>{/if}
       </div>
     {:else if store.hasAnswered}
       <div class="row" data-testid="ans-footer">
