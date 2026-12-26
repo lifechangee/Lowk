@@ -4116,6 +4116,8 @@ fn the_deadline_follows_the_backlog_and_has_a_ceiling() {
     assert_eq!(crate::stuck_deadline(0), Duration::from_secs(20));
     assert_eq!(crate::stuck_deadline(60_000), Duration::from_secs(110));
     assert_eq!(crate::stuck_deadline(u32::MAX), Duration::from_secs(135));
+    let longest_cloud_stop = Duration::from_secs(15 + 1);
+    assert!(crate::stuck_deadline(0) >= longest_cloud_stop + Duration::from_secs(3));
 }
 
 type Sinks = Arc<Mutex<Vec<lowk_audio::AudioEventSink>>>;
