@@ -160,7 +160,7 @@ export function lintInPage(opts: LintOpts): Issue[] {
       const a = items[i]!, b = items[i + 1]!;
       const vOverlap = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
       const dist = b.r.left - a.r.right;
-      if ((a.chip || b.chip) && vOverlap > 4 && Math.round(dist * 10) / 10 < 2 && dist > -1 && a.r.width > 3 && b.r.width > 3) {
+      if ((a.chip || b.chip) && vOverlap > 4 && dist < 2 && dist > -1 && a.r.width > 3 && b.r.width > 3) {
         out.push({ rule: 'flex-gap', sel: name(el), msg: `no spacing between "${a.label}" and "${b.label}" (${dist.toFixed(1)}px)`, rect: rectOf(el.getBoundingClientRect()) });
       }
     }
