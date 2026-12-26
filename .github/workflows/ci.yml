@@ -129,9 +129,8 @@ jobs:
       - name: licenses (frontend)
         run: pnpm --dir ui licenses list --prod --json > /dev/null
 
-  # The Playwright suite against the mock backend (`just e2e`). Pixel baselines are local, so they are not compared here.
-  # Manual until it has been green several times; then the `if` also takes pull requests with `needs.changes.outputs.ui`.
   e2e:
+    name: e2e on the mock backend, no pixel baselines, manual until stably green
     needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

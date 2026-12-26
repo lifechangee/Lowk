@@ -76,7 +76,7 @@ lint:
     pnpm --dir ui check
     cargo deny check
 
-# The Playwright suite as GitHub runs it: every check except the machine-specific ones (pixel baselines, `@mac-fonts`).
+[doc("Playwright as GitHub runs it, without the machine-specific checks (pixel baselines, @mac-fonts)")]
 e2e *args:
     pnpm --dir ui e2e {{args}}
 

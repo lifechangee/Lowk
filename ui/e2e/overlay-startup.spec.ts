@@ -63,8 +63,8 @@ test('overlay start-up: first content <= 150 ms cold and warm, without waiting f
     cold.push(await firstContent(page, `${base}/overlay.html`));
     await expect(page.locator('.ov [data-blk]').first()).toBeVisible();
     await page.reload({ waitUntil: 'commit' });
-    await page.waitForFunction(() => (window as unknown as { __fc: number }).__fc > 0, null, { timeout: 2500 });
-    warm.push(await page.evaluate(() => (window as unknown as { __fc: number }).__fc));
+    await page.waitForFunction(() => Reflect.get(window, '__fc') > 0, null, { timeout: 2500 });
+    warm.push(await page.evaluate(() => Reflect.get(window, '__fc') as number));
     await context.close();
   }
   console.log(`overlay first content, ms: cold ${cold.map(Math.round)}, warm ${warm.map(Math.round)}`);
