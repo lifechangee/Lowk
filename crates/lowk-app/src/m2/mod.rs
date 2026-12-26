@@ -18,6 +18,7 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
@@ -101,6 +102,8 @@ pub struct Services {
     pub(crate) feed: Sender<Job>,
     pub(crate) unindexed: Mutex<HashMap<(bool, Ulid), u64>>,
     pub(crate) indexing: Mutex<()>,
+    pub(crate) writer_turn: AtomicU64,
+    pub(crate) gave_up_on: AtomicU64,
     pub(crate) ingest: ingest::Queue,
     pub(crate) embed: embed::EmbedState,
     pub(crate) readable_runs: Mutex<HashMap<CallId, Arc<AtomicBool>>>,
@@ -143,6 +146,8 @@ impl Services {
                 feed: feed_tx,
                 unindexed: Mutex::default(),
                 indexing: Mutex::default(),
+                writer_turn: AtomicU64::default(),
+                gave_up_on: AtomicU64::default(),
                 ingest: ingest_q,
                 embed: embed::EmbedState::default(),
                 readable_runs: Mutex::new(HashMap::new()),

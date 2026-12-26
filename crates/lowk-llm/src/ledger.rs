@@ -31,12 +31,19 @@ impl Entry {
     }
 }
 
-fn restore(message: String, entry: Entry, dead: &HashSet<&str>, out: &mut Vec<(String, Entry)>) {
-    if entry.replaced.iter().any(|(_, e)| e.holds(dead)) {
+fn restore(
+    message: String,
+    entry: Entry,
+    dead: &HashSet<&str>,
+    after_cut: &mut bool,
+    out: &mut Vec<(String, Entry)>,
+) {
+    if !entry.replaced.is_empty() && (*after_cut || entry.holds(dead)) {
         for (m, e) in entry.replaced {
-            restore(m, e, dead, out);
+            restore(m, e, dead, after_cut, out);
         }
     } else {
+        *after_cut |= entry.holds(dead);
         out.push((message, entry));
     }
 }
@@ -145,11 +152,12 @@ impl ChatLedger {
             return;
         }
         let mut turns = Vec::new();
+        let mut after_cut = false;
         for (m, e) in std::mem::take(&mut self.messages)
             .into_iter()
             .zip(std::mem::take(&mut self.entries))
         {
-            restore(m, e, dead, &mut turns);
+            restore(m, e, dead, &mut after_cut, &mut turns);
         }
         let first = turns
             .iter()
@@ -159,7 +167,6 @@ impl ChatLedger {
                 if let Ok(mut v) = serde_json::from_str::<Value>(&m) {
                     if v["role"] == "assistant" {
                         v["content"] = ANSWER_REMOVED.into();
-                        e.replaced.clear();
                     } else if let Some(parts) = v["content"].as_array_mut() {
                         for p in parts {
                             cut(&mut p["text"], dead);

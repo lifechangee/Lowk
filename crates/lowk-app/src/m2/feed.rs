@@ -2,6 +2,7 @@ use super::{Job, Services};
 use lowk_store::{fm, Vault};
 use lowk_types::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Weak;
 use std::time::Duration;
@@ -120,6 +121,7 @@ pub(crate) fn index_folder(vault: &Vault, f: &FolderMeta) -> IndexFolder {
 impl Services {
     pub(crate) fn run_jobs(&self, jobs: Vec<Job>) {
         let _one_writer = self.indexing.lock();
+        self.writer_turn.fetch_add(1, Ordering::SeqCst);
         if jobs.iter().any(|j| matches!(j, Job::Reconcile)) {
             if let Err(e) = self.reconcile() {
                 tracing::warn!(?e, "index reconcile failed");
@@ -152,10 +154,16 @@ impl Services {
         if waiting().is_empty() {
             return Ok(());
         }
-        let _one_writer = self
-            .indexing
-            .try_lock_for(INDEX_WAIT)
-            .ok_or_else(|| AppError::new(ErrorCode::Io).with_detail("the index is busy"))?;
+        let writer = self.writer_turn.load(Ordering::SeqCst) + 1;
+        let patience = if self.gave_up_on.load(Ordering::SeqCst) == writer {
+            Duration::ZERO
+        } else {
+            INDEX_WAIT
+        };
+        let _one_writer = self.indexing.try_lock_for(patience).ok_or_else(|| {
+            self.gave_up_on.store(writer, Ordering::SeqCst);
+            AppError::new(ErrorCode::Io).with_detail("the index is busy")
+        })?;
         for item in waiting() {
             if let Err(e) = self.index_now(item) {
                 if item.0 {

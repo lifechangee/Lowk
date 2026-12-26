@@ -1475,7 +1475,10 @@ mod tests {
         hold_summary: Arc<AtomicBool>,
         refuse_image: Arc<AtomicBool>,
         quote_no_more: Arc<AtomicBool>,
+        meanwhile: Arc<Mutex<Option<Meanwhile>>>,
     }
+
+    type Meanwhile = Box<dyn FnOnce() + Send>;
 
     fn changed(r: &Rig, kind: StoreChangeKind, id: Ulid, is_folder: bool) {
         r.svc.on_store_change(&StoreChange { kind, id, is_folder });
@@ -1552,14 +1555,22 @@ mod tests {
             let (hold, refuse) = (hold_summary.clone(), refuse_image.clone());
             let quote_no_more = Arc::new(AtomicBool::new(false));
             let quiet = quote_no_more.clone();
+            let meanwhile = Arc::new(Mutex::new(None::<Meanwhile>));
+            let hook = meanwhile.clone();
             let srv = MockServer::start(move |req, _| {
                 let body = req.json();
                 if is_summary_call(&body) {
+                    if let Some(f) = hook.lock().take() {
+                        f();
+                    }
                     while hold.load(Ordering::SeqCst) {
                         std::thread::sleep(std::time::Duration::from_millis(5));
                     }
                 }
                 if body.to_string().contains("image_url") && refuse.swap(false, Ordering::SeqCst) {
+                    if let Some(f) = hook.lock().take() {
+                        f();
+                    }
                     return Reply::json(413, "{}");
                 }
                 if quiet.load(Ordering::SeqCst) && !is_summary_call(&body) {
@@ -1585,6 +1596,7 @@ mod tests {
                 hold_summary,
                 refuse_image,
                 quote_no_more,
+                meanwhile,
             }
         }
 
@@ -1660,6 +1672,30 @@ mod tests {
             set_window(&self.r, tokens);
         }
 
+        fn delete_meanwhile(&self, id: Ulid) {
+            let (svc, vault) = (self.r.svc.clone(), self.r.vault.clone());
+            self.quote_no_more.store(true, Ordering::SeqCst);
+            *self.meanwhile.lock() = Some(Box::new(move || {
+                vault.delete_doc(&id).unwrap();
+                svc.on_store_change(&StoreChange {
+                    kind: StoreChangeKind::Trashed,
+                    id,
+                    is_folder: false,
+                });
+            }));
+        }
+
+        fn compact_until(&mut self, times: usize) {
+            for _ in 0..40 {
+                if self.r.hints.compactions().len() >= times {
+                    return;
+                }
+                self.ask_about(&"а".repeat(6_000));
+                self.r.hints.wait_compaction();
+            }
+            panic!("nothing was compacted");
+        }
+
         fn known(&self) -> Vec<(String, String)> {
             let all = self.pack("сроки гарантия связь почте прайс миллион", vec![]);
             all.instructions
@@ -1689,7 +1725,7 @@ mod tests {
 
     type Withdrawal = (&'static str, &'static str, fn(&Kit));
 
-    fn withdrawals() -> [Withdrawal; 8] {
+    fn withdrawals() -> [Withdrawal; 9] {
         [
             ("pinned file unpinned", PRICE, |k| {
                 let patch = DocPatch {
@@ -1721,6 +1757,14 @@ mod tests {
             }),
             ("found paragraph edited", FOUND, |k| {
                 save_doc(&k.r, k.found, &terms("Сроки теперь месяц."));
+            }),
+            ("pinned file moved to another folder", PRICE, |k| {
+                let to = FolderRef::User(new_folder(&k.r, "Other", true, ""));
+                let patch = DocPatch {
+                    folder: Some(to),
+                    ..Default::default()
+                };
+                patch_doc(&k.r, k.pinned, patch);
             }),
             ("instructions cleared", LIMIT, |k| {
                 let patch = lowk_store::FolderPatch {
@@ -1880,6 +1924,96 @@ mod tests {
                 "{compacted}"
             );
         }
+    }
+
+    fn first_message_withdrawals() -> [Withdrawal; 3] {
+        [
+            ("pinned file deleted", PRICE, |k| delete_doc(&k.r, k.pinned)),
+            ("pinned file edited", PRICE, |k| {
+                save_doc(&k.r, k.pinned, "Новая цена.")
+            }),
+            ("instructions edited", LIMIT, |k| {
+                let patch = lowk_store::FolderPatch {
+                    instructions: Some("Отвечай коротко.".into()),
+                    ..Default::default()
+                };
+                k.r.svc.update_folder(&k.folder, patch).unwrap();
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_change_to_the_first_message_brings_the_summarized_part_back() {
+        for (i, (name, gone, withdraw)) in first_message_withdrawals().into_iter().enumerate() {
+            for times in [1, 2] {
+                for fits in [true, false] {
+                    let case = format!("{name}, {times} compactions, fits {fits}");
+                    let mut k = Kit::new(&format!("summary-{i}-{times}-{fits}"));
+                    k.ask_about("вопрос-раз");
+                    k.ask_about("вопрос-два");
+                    k.window(16_000);
+                    k.compact_until(times);
+                    if fits {
+                        k.window(0);
+                    }
+                    let summaries_before = summaries(&k.srv);
+                    withdraw(&k);
+                    k.quote_no_more.store(true, Ordering::SeqCst);
+                    k.ask_about("после изменения");
+                    let sent = user_text(&k.last());
+                    assert!(!k.sent().contains(gone), "{case}: {}", k.sent());
+                    assert!(sent.contains("после изменения"), "{case}");
+                    if !fits {
+                        assert!(summaries(&k.srv) > summaries_before, "{case}: no new summary");
+                        continue;
+                    }
+                    for said in ["реплика номер 0", "вопрос-раз", "вопрос-два"]
+                    {
+                        assert!(sent.contains(said), "{case}: {said} is lost: {sent}");
+                    }
+                    assert!(!k.sent().contains("[Earlier in this call"), "{case}");
+                    let answer = k.last()["messages"][2].to_string();
+                    assert!(answer.contains("earlier answer removed"), "{case}: {answer}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_withdrawal_while_the_question_waits_is_noticed_before_sending() {
+        for inline in [true, false] {
+            let mut k = Kit::new(&format!("meanwhile-{inline}"));
+            (0..5).for_each(|_| k.ask_about(&"а".repeat(3_000)));
+            if inline {
+                k.window(8_000);
+            } else {
+                k.refuse_image.store(true, Ordering::SeqCst);
+                k.ask.images = vec![shot(1)];
+            }
+            k.delete_meanwhile(k.pinned);
+            let mark = k.srv.chat_requests().len();
+            k.ask_about("q");
+            assert!(
+                k.meanwhile.lock().is_none(),
+                "inline {inline}: nothing happened meanwhile"
+            );
+            assert!(!k.sent().contains(PRICE), "inline {inline}: {}", k.sent());
+            assert!(k.srv.chat_requests().len() >= mark + 2, "inline {inline}");
+        }
+    }
+
+    #[test]
+    fn a_question_waits_for_a_busy_index_once() {
+        let k = Kit::new("busy-once");
+        k.r.svc.settle().unwrap();
+        let _reconcile = k.r.svc.indexing.lock();
+        k.r.svc.unindexed.lock().insert((false, k.found), 1);
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            assert!(k.r.hints.retriever.current(&["c".into()], true).is_err());
+        }
+        let waited = started.elapsed();
+        assert!(waited < std::time::Duration::from_millis(800), "{waited:?}");
     }
 
     #[test]
