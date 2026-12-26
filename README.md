@@ -9,7 +9,7 @@
 Lowk is an open-source (AGPL-3.0-or-later) desktop copilot for calls and interviews, for macOS and Windows.
 
 - **Live transcription** of your microphone ("Me") and of the call app you pick ("System"), local by default (Nemotron streaming, with a Whisper pass that corrects finished phrases). Cloud engines (Deepgram, Soniox) are optional.
-- **Scenarios.** Every call starts as *I'm listening*, *I need help* or *I'm running the meeting*; the scenario decides which tools and which post-call result you get, and can be switched during the call.
+- **Scenarios.** Every call starts as *I'm listening*, *I need help* or *I'm running the meeting*; the scenario decides which tools and which post-call result you get.
 - **Stealth overlay** with subtitles and answers, excluded from screen sharing where the OS allows it (a setting can make it visible on recordings). It is resizable, exists only during a call, and has a tray / menu-bar icon outside calls.
 - **AI answers on a hotkey**, not automatically: one scrolling message with numbered `[n]` citations that match the source chips, copy and cancel while it streams, "Complement" for what you already said, a mark that follows you while you read aloud, and a live coding style that follows the code you type. Cloud: DeepSeek through OpenRouter or DeepSeek directly (bring your own key). Local: Ollama or LM Studio.
 - **A Markdown vault** (Obsidian-compatible): folders, calls as `.md` files, documents, hybrid search, post-call result that fits the scenario (summary, question review, meeting outcome), readable transcript text, marked moments, screenshots saved to the call, rename and move, trash with restore.
