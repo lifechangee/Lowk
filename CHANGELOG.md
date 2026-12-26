@@ -30,6 +30,8 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The pulsing record dot uses less of the processor during a call.
 
 ### Fixed
+- The small pill shown between calls now takes clicks and can be dragged; before, clicks went to the window behind it.
+- Holding the move key (Alt, Option on Mac), for example for Alt+Tab, no longer makes the overlay or the pill jump to the other display until you move the mouse.
 - On Mac the first area screenshot after each launch captured a place lower on the screen than the one selected, and the bottom of the screen could not be selected.
 - “Restarting the transcript…” in the overlay goes away once speech recognition works again, even if nobody is speaking.
 - Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".

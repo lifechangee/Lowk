@@ -61,6 +61,7 @@ pub fn build_pill(app: &AppHandle) -> Result<WebviewWindow> {
         .shadow(false)
         .resizable(false)
         .focused(false)
+        .accept_first_mouse(true)
         .visible_on_all_workspaces(true)
         .content_protected(true)
         .browser_accelerator_keys(false)

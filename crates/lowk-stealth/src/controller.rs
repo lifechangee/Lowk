@@ -26,6 +26,8 @@ pub enum WindowEventKind {
     Wake,
 }
 
+const MOVE_THRESHOLD: f64 = 4.0;
+
 struct Follow {
     stop: Arc<AtomicBool>,
     handle: std::thread::JoinHandle<()>,
@@ -37,18 +39,25 @@ impl Follow {
         main: Arc<dyn MainThread>,
         backend: Arc<dyn WindowBackend>,
         magnet: Magnet,
+        from: (f64, f64),
         cursor: Arc<dyn CursorSource>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
-        let latest = Arc::new(Mutex::new(cursor.position()));
+        let latest = Arc::new(Mutex::new(from));
         let pending = Arc::new(AtomicBool::new(false));
         let handle = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
+                let mut moved = false;
                 while !stop2.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(8));
-                    *latest.lock() = cursor.position();
+                    let at = cursor.position();
+                    moved = moved || (at.0 - from.0).hypot(at.1 - from.1) >= MOVE_THRESHOLD;
+                    if !moved {
+                        continue;
+                    }
+                    *latest.lock() = at;
                     if pending.swap(true, Ordering::SeqCst) {
                         continue;
                     }
@@ -264,13 +273,15 @@ impl OverlayCtl {
                     return;
                 }
                 let frame = self.frame();
-                let magnet = Magnet::begin((frame.x, frame.y), (frame.w, frame.h), cursor.position());
+                let from = cursor.position();
+                let magnet = Magnet::begin((frame.x, frame.y), (frame.w, frame.h), from);
                 let _ = self.input(ModeInput::MoveDown);
                 let follow = Follow::start(
                     "lowk-magnet",
                     self.main.clone(),
                     self.backend.clone(),
                     magnet,
+                    from,
                     cursor,
                 );
                 *self.follow.lock() = Some(follow);
@@ -441,10 +452,16 @@ impl PillCtl {
                 b.set_origin(x, y);
             }
         });
-        self.guard.show(PILL)
+        self.guard.show(PILL)?;
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || b.set_interaction(Interaction::Hover))
     }
     pub fn hide(&self) {
         self.stop_follow();
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || {
+            let _ = b.set_interaction(Interaction::Passive);
+        });
         self.guard.hide(PILL)
     }
     pub fn is_visible(&self) -> bool {
@@ -491,12 +508,14 @@ impl PillCtl {
                     return;
                 }
                 let f = self.frame();
-                let magnet = Magnet::begin((f.x, f.y), (f.w, f.h), cursor.position());
+                let from = cursor.position();
+                let magnet = Magnet::begin((f.x, f.y), (f.w, f.h), from);
                 let follow = Follow::start(
                     "lowk-pill-magnet",
                     self.main.clone(),
                     self.backend.clone(),
                     magnet,
+                    from,
                     cursor,
                 );
                 *self.follow.lock() = Some(follow);
@@ -988,7 +1007,8 @@ mod tests {
             .unwrap();
         let p = PillCtl::new(guard, main.clone(), fb);
         p.show(PillEdge::Right).unwrap();
-        p.move_hold(Phase::Down, Arc::new(FixedCursor(1.0, 1.0)));
+        let path = Arc::new(Path(Mutex::new(vec![(1.0, 1.0), (50.0, 50.0)])));
+        p.move_hold(Phase::Down, path);
         std::thread::sleep(Duration::from_millis(80));
         p.move_hold(Phase::Up, Arc::new(FixedCursor(1.0, 1.0)));
         assert_eq!(main.0.load(Ordering::SeqCst), 1);
@@ -1001,6 +1021,61 @@ mod tests {
         p.drag_start((310.0, 210.0));
         p.drag_to((460.0, 240.0));
         assert_eq!(fb.0.lock().origin, (450.0, 230.0));
+    }
+
+    #[test]
+    fn a_shown_pill_takes_the_mouse() {
+        let (p, fb) = pill_setup();
+        let takes = |fb: &FakeBackend| fb.ignores_mouse() == Some(false);
+        for _ in 0..2 {
+            p.show(PillEdge::Right).unwrap();
+            assert_eq!(fb.0.lock().interaction, Some(Interaction::Hover));
+            p.guard.on_policy_change();
+            assert!(takes(&fb));
+            p.hide();
+            assert!(!takes(&fb));
+        }
+    }
+
+    struct Hand(Mutex<(f64, f64)>);
+    impl CursorSource for Hand {
+        fn position(&self) -> (f64, f64) {
+            *self.0.lock()
+        }
+    }
+
+    #[test]
+    fn a_held_move_key_moves_nothing_until_the_cursor_moves() {
+        let (c, over, _) = setup();
+        let (p, pill) = pill_setup();
+        for fb in [&over, &pill] {
+            let screen = |x| Rect {
+                x,
+                y: 0.0,
+                w: 1440.0,
+                h: 900.0,
+            };
+            fb.0.lock().displays = vec![screen(0.0), screen(1440.0)];
+        }
+        c.show().unwrap();
+        p.show(PillEdge::Left).unwrap();
+        over.0.lock().origin = (100.0, 100.0);
+        pill.0.lock().origin = (0.0, 100.0);
+        let hand = Arc::new(Hand(Mutex::new((2000.0, 500.0))));
+        c.move_hold_with(Phase::Down, hand.clone());
+        p.move_hold(Phase::Down, hand.clone());
+        for at in [(2000.0, 500.0), (2002.0, 502.0)] {
+            *hand.0.lock() = at;
+            std::thread::sleep(Duration::from_millis(80));
+            assert_eq!(over.0.lock().origin, (100.0, 100.0), "{at:?}");
+            assert_eq!(pill.0.lock().origin, (0.0, 100.0), "{at:?}");
+        }
+        *hand.0.lock() = (2100.0, 500.0);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(over.0.lock().origin, (1440.0, 100.0));
+        assert_eq!(pill.0.lock().origin, (1440.0, 100.0));
+        c.move_hold_with(Phase::Up, hand.clone());
+        p.move_hold(Phase::Up, hand);
     }
 
     #[test]
