@@ -93,7 +93,7 @@
 </aside>
 
 <style>
-  .side { position: relative; z-index: 30; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--side); border-right: 1px solid var(--line); padding: var(--s3) var(--s2) var(--s2); gap: var(--s2); }
+  .side { position: relative; z-index: 30; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--side); border-right: 1px solid var(--line); padding: var(--s3) var(--s2) var(--s2); gap: var(--s2); }
   .brand { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s2); font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
   .nc { padding: 0 var(--s1); }
   .nc :global(.btn.block) { justify-content: center; padding: 0 var(--s1); }

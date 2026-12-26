@@ -71,6 +71,7 @@ for (const size of ['m', 'xl']) {
     const start = np.locator('button.btn.primary');
     const whole = async () => {
       await expect(start).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.side .foot')).toBeInViewport({ ratio: 1 });
       expect(await start.evaluate((e: HTMLElement) => e.offsetHeight)).toBe(32);
       expect(await start.evaluate((e) => e.closest('.np')!.getBoundingClientRect().bottom - e.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
     };
