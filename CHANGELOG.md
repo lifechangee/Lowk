@@ -25,7 +25,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 - Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
-- Quitting from the tray or with Cmd+Q saves an unsaved document edit first; if it cannot be saved, Lowk stays open and says so. Closing the main window keeps the edit.
+- Quitting from the tray or with Cmd+Q saves an unsaved document edit first; if it cannot be saved, Lowk stays open and says so. If the window no longer responds at all, the next Quit leaves. Closing the main window keeps the edit.
 - Escape in the "Other…" app list opened from the new-call menu closes only the list; the menu keeps your choices.
 - After the "Other…" app list closes, the keyboard focus returns to the source control.
 

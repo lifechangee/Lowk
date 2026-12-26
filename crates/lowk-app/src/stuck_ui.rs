@@ -85,6 +85,7 @@ struct Model {
     ticket: u32,
     restarting: bool,
     quit: Option<u32>,
+    unanswered: bool,
     outcome: Option<StuckOutcome>,
     for_main: Option<StuckOutcome>,
     appeared: Option<Instant>,
@@ -101,6 +102,7 @@ impl Model {
             ticket: 0,
             restarting: false,
             quit: None,
+            unanswered: false,
             outcome: None,
             for_main: None,
             appeared: None,
@@ -155,6 +157,7 @@ impl Model {
     }
 
     fn set_edit(&mut self, title: Option<String>) {
+        self.unanswered = false;
         match (title, self.save) {
             (None, Save::Running(_)) => {}
             (None, _) => {
@@ -170,7 +173,7 @@ impl Model {
     }
 
     fn quit(&mut self) -> Effect {
-        if self.edit.is_none() {
+        if self.edit.is_none() || self.unanswered {
             return Effect::Quit;
         }
         if self.quit.is_some() {
@@ -230,7 +233,17 @@ impl Model {
         }
     }
 
+    fn timed_out(&mut self, ticket: u32, now: Instant) -> Effect {
+        if self.quit != Some(ticket) && self.save != Save::Running(ticket) {
+            return Effect::Nothing;
+        }
+        let effect = self.saved(ticket, false, now);
+        self.unanswered = true;
+        effect
+    }
+
     fn saved(&mut self, ticket: u32, ok: bool, now: Instant) -> Effect {
+        self.unanswered = false;
         if self.quit == Some(ticket) {
             self.quit = None;
             if !ok {
@@ -488,6 +501,11 @@ pub fn saved(st: &Shared, ticket: u32, ok: bool) {
     run(st, effect);
 }
 
+fn timed_out(st: &Shared, ticket: u32) {
+    let effect = MODEL.lock().timed_out(ticket, Instant::now());
+    run(st, effect);
+}
+
 fn later(limit: Duration, st: &Shared, then: impl FnOnce(Shared) + Send + 'static) {
     let st = st.clone();
     std::thread::spawn(move || {
@@ -502,7 +520,7 @@ fn run(st: &Shared, effect: Effect) {
         Effect::Nothing => {}
         Effect::Save(ticket) => {
             st.emitter.to_main("stuck://save", serde_json::json!(ticket));
-            later(SAVE_LIMIT, st, move |st| saved(&st, ticket, false));
+            later(SAVE_LIMIT, st, move |st| timed_out(&st, ticket));
         }
         Effect::Restart => later(RESTART_SHOWS, st, |st| {
             if let Err(e) = crate::commands::settings::restart_stuck(&st) {
@@ -739,6 +757,42 @@ mod tests {
         m.set_edit(None);
         assert_eq!(m.saved(2, true, Instant::now()), Effect::Quit);
         assert_eq!(m.quit(), Effect::Quit);
+    }
+
+    #[test]
+    fn a_page_that_never_answers_does_not_hold_the_next_quit() {
+        let mut m = Model::default();
+        m.set_edit(Some(title()));
+        assert_eq!(m.quit(), Effect::Save(1));
+        assert_eq!(m.timed_out(1, Instant::now()), Effect::StayUnsaved);
+        assert_eq!(m.quit(), Effect::Quit);
+    }
+
+    #[test]
+    fn a_refused_save_holds_every_quit() {
+        let mut m = Model::default();
+        m.set_edit(Some(title()));
+        for ticket in 1..=2 {
+            assert_eq!(m.quit(), Effect::Save(ticket));
+            assert_eq!(m.saved(ticket, false, Instant::now()), Effect::StayUnsaved);
+            assert_eq!(m.timed_out(ticket, Instant::now()), Effect::Nothing);
+        }
+        assert_eq!(m.quit(), Effect::Save(3));
+    }
+
+    #[test]
+    fn a_sign_of_life_from_a_silent_page_makes_quit_save_first_again() {
+        for alive in [
+            |m: &mut Model| m.set_edit(Some("План".into())),
+            |m: &mut Model| assert_eq!(m.saved(1, true, Instant::now()), Effect::Nothing),
+        ] {
+            let mut m = Model::default();
+            m.set_edit(Some(title()));
+            m.quit();
+            m.timed_out(1, Instant::now());
+            alive(&mut m);
+            assert_eq!(m.quit(), Effect::Save(2));
+        }
     }
 
     #[test]
