@@ -9,7 +9,10 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
 - Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
 - The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
-- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written.
+- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written, marked "(answer cut off)".
+- What you say while an answer is still being written is no longer lost from the saved question and answer when you ask again or mark it done.
+- A search index that is only locked or unreadable for a moment is no longer deleted and rebuilt; only a damaged one is.
+- Switching the library folder can no longer be undone by something that needed search at the same moment.
 - When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
 - The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
 - If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.

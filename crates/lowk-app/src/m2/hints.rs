@@ -162,6 +162,22 @@ impl LlmHints {
                 .is_none_or(|v| v.list_docs(folder).map_or(true, |d| !d.is_empty()))
     }
 
+    fn lost_files(
+        &self,
+        req: &HintRequest,
+        pack: &ContextPack,
+        ledger: &ChatLedger,
+        built: &lowk_llm::BuiltTurn,
+    ) -> bool {
+        joins_conversation(&req.template_id)
+            && pack.unsearched
+            && !ledger
+                .blocks()
+                .chain(&built.blocks)
+                .any(|b| !b.id.starts_with("instr:"))
+            && self.has_files(&req.folder)
+    }
+
     fn route_for(&self, allows_cloud: bool, call: Option<CallId>) -> Result<route::Route> {
         let s = self.env.settings.get();
         route::resolve(
@@ -519,8 +535,11 @@ impl LlmHints {
                 (built, sent_images) = build(&conv.ledger, &pack, edges[0])?;
             }
         }
-        let unsearched = joins && pack.unsearched && self.has_files(&req.folder);
-        on_sources(built.sources.clone(), built.withheld, unsearched);
+        on_sources(
+            built.sources.clone(),
+            built.withheld,
+            self.lost_files(req, &pack, &conv.ledger, &built),
+        );
         rec.compact_ms = t_compact.elapsed().as_millis() as u64;
         rec.image_encode_ms = image_ms.get();
         rec.prompt_build_ms = build_ms.get();
@@ -559,6 +578,11 @@ impl LlmHints {
                     }
                     check(&mut conv.ledger, &mut pack);
                     (built, sent_images) = build(&conv.ledger, &pack, edges[attempt])?;
+                    on_sources(
+                        built.sources.clone(),
+                        built.withheld,
+                        self.lost_files(req, &pack, &conv.ledger, &built),
+                    );
                 }
                 r => break (r?, ledger),
             }
@@ -2116,10 +2140,37 @@ mod tests {
 
         k.ask.pack.unsearched = false;
         k.ask();
+        let mut failed_later = k.ask.clone();
+        failed_later.pack = ContextPack {
+            unsearched: true,
+            ..ContextPack::default()
+        };
+        assert!(
+            !told(&k.r.hints, &failed_later),
+            "the documents of earlier questions are still sent"
+        );
         k.r.svc
             .index
             .before_read(Box::new(|| Err(AppError::new(ErrorCode::Io))));
         assert!(told(&k.r.hints, &k.ask), "the conversation could not be checked");
+    }
+
+    #[test]
+    fn documents_dropped_by_the_check_before_a_retry_are_told_and_not_listed() {
+        let mut k = Kit::new("told-413");
+        k.ask();
+        k.ask.images = vec![shot(1)];
+        let index = k.r.svc.index.clone();
+        *k.meanwhile.lock() = Some(Box::new(move || {
+            index.before_read(Box::new(|| Err(AppError::new(ErrorCode::Io))));
+        }));
+        k.refuse_image.store(true, Ordering::SeqCst);
+        let (mut sources, mut told) = (vec![], false);
+        k.r.hints
+            .generate_ex(&k.ask, &mut |s, _, u| (sources, told) = (s, u), &mut |_| {})
+            .unwrap();
+        assert!(told, "the retry went without documents");
+        assert!(sources.is_empty(), "{sources:?}");
     }
 
     #[test]

@@ -21,6 +21,17 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
 pub const PIN_WINDOW_S: u32 = 60;
 
+fn cut_off(mut written: String, lang: UiLanguage) -> String {
+    if written.matches("```").count() % 2 == 1 {
+        written.push_str("\n```");
+    }
+    written.push_str(match lang {
+        UiLanguage::En => "\n\n(answer cut off)",
+        _ => "\n\n(ответ оборван)",
+    });
+    written
+}
+
 const UNREADABLE_CHECKS_BEFORE_CUT: u8 = 3;
 
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
@@ -102,6 +113,8 @@ struct Core {
     materialize_failing: bool,
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
+    held_answers: HashMap<QaId, CallEntry>,
+    label_lang: UiLanguage,
     folder: FolderRef,
     cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
@@ -172,6 +185,8 @@ impl Core {
             materialize_failing: false,
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
+            held_answers: HashMap::new(),
+            label_lang: UiLanguage::Ru,
             folder: FolderRef::Unsorted,
             cite_docs: vec![],
             asked: false,
@@ -254,7 +269,12 @@ impl Core {
                 (Some(c), Some(t)) => (c.offset_ns(t) / 1_000_000_000) as u32,
                 _ => 0,
             };
-            self.push_entry(CallEntry::MyAnswer { qa_id, at_s, text });
+            let entry = CallEntry::MyAnswer { qa_id, at_s, text };
+            if self.pending_q.contains_key(&qa_id) {
+                self.held_answers.insert(qa_id, entry);
+            } else {
+                self.push_entry(entry);
+            }
         }
         out.qa.extend(o.updates);
     }
@@ -855,6 +875,7 @@ impl Session {
                     let mut c = me.core();
                     c.pending_q.remove(&qa_id);
                     c.pending_origin.remove(&qa_id);
+                    c.held_answers.remove(&qa_id);
                     c.qa.discard(&qa_id);
                     drop(c);
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
@@ -1007,13 +1028,14 @@ impl Session {
                     }
                     Err(error) if !written.trim().is_empty() => {
                         me.rewind(my_gen, prev_cursor);
+                        let lang = me.core().label_lang;
                         me.qa_finish(
                             qa_id,
                             req_id,
                             QaOutcome {
                                 template: &template.id,
                                 model: &me.deps.hints.model(),
-                                answer: written,
+                                answer: cut_off(written, lang),
                                 truncated: true,
                                 usage: None,
                                 images: vec![],
@@ -1433,7 +1455,11 @@ impl Inner {
             .as_deref()
             .or((!remembered.is_empty()).then_some(remembered.as_slice()));
         let langs = lowk_types::langselect::resolve(requested, &settings.stt.languages, &engine_langs);
-        self.core().allowed_langs = langs.clone();
+        {
+            let mut c = self.core();
+            c.allowed_langs = langs.clone();
+            c.label_lang = settings.ui.language;
+        }
         let new_call = NewCall {
             title: o.title.clone().unwrap_or_else(|| default_title(wall, o.demo)),
             folder,
@@ -2037,6 +2063,9 @@ impl Inner {
                     answer: answer.clone(),
                     origin,
                 });
+                if let Some(mine) = c.held_answers.remove(&qa_id) {
+                    c.push_entry(mine);
+                }
             }
             c.qa.set_hint(&qa_id, answer);
         }

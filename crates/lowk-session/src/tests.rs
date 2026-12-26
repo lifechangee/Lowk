@@ -622,7 +622,7 @@ fn an_answer_that_breaks_off_is_saved_as_far_as_it_got_and_still_reports_the_err
             entries
                 .iter()
                 .any(|e| matches!(e, CallEntry::Qa { question, answer, .. }
-                if question == "Какая ставка?" && answer == "Начало ответа")),
+                if question == "Какая ставка?" && answer == "Начало ответа\n\n(ответ оборван)")),
             "{code:?}: {entries:?}"
         );
     }
@@ -645,6 +645,70 @@ fn a_question_that_got_no_answer_text_is_not_saved() {
         assert!(r.session.qa_records().is_empty());
         let entries = r.store.entries.lock().unwrap();
         assert!(!entries.iter().any(|e| matches!(e, CallEntry::Qa { .. })));
+    }
+}
+
+#[test]
+fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_block_is_closed() {
+    let r = rig(|d| {
+        let mut s = Settings::default();
+        s.ui.language = UiLanguage::En;
+        d.settings = Arc::new(MemSettingsStore::new(s));
+        d.hints = Arc::new(BrokenAnswer {
+            written: "```py\nx = 1",
+            code: ErrorCode::Network,
+        })
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
+            if answer == "```py\nx = 1\n```\n\n(answer cut off)")),
+        "{entries:?}"
+    );
+}
+
+struct HeldAnswer(Mutex<std::sync::mpsc::Receiver<()>>);
+impl HintGenerator for HeldAnswer {
+    fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
+        d("раз");
+        let _ = self.0.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        Ok("раз".into())
+    }
+}
+
+#[test]
+fn my_words_spoken_while_an_answer_streams_stay_with_it_when_it_is_closed_early() {
+    for close_by_done in [true, false] {
+        let (release, held) = std::sync::mpsc::channel();
+        let r = rig(|d| d.hints = Arc::new(HeldAnswer(Mutex::new(held))));
+        r.session.start(opts(false)).unwrap();
+        let first = r.session.ask(brief(Some("первый"))).unwrap();
+        let t = now_mono_ns() / 1_000_000_000 + 1;
+        r.session.inject_stt(ev(Stream::Me, 1, t, t + 1, "мой ответ"));
+        if close_by_done {
+            r.session.qa_done().unwrap();
+        } else {
+            r.session.ask(brief(Some("второй"))).unwrap();
+        }
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        let qa = entries
+            .iter()
+            .position(|e| matches!(e, CallEntry::Qa { id, .. } if *id == first));
+        let mine = entries.iter().position(|e| {
+            matches!(e, CallEntry::MyAnswer { qa_id, text, .. } if *qa_id == first && text == "мой ответ")
+        });
+        assert!(
+            qa.is_some() && mine > qa,
+            "done {close_by_done}: {qa:?} {mine:?} {entries:?}"
+        );
     }
 }
 
@@ -2951,7 +3015,7 @@ fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
         .lock()
         .unwrap()
         .iter()
-        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа")));
+        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа\n\n(ответ оборван)")));
 }
 
 #[test]

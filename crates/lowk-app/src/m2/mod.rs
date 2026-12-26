@@ -120,14 +120,21 @@ fn open_index(vault: &Vault) -> Result<Index> {
     let p = index_path(vault);
     match Index::open(&p) {
         Ok(i) => Ok(i),
-        Err(e) => {
+        Err(e) if damaged(&e) => {
             tracing::warn!(?e, "index.db unreadable; rebuilding it from the vault");
             for suffix in ["", "-wal", "-shm"] {
                 let _ = std::fs::remove_file(format!("{}{suffix}", p.display()));
             }
             Index::open(&p)
         }
+        Err(e) => Err(e),
     }
+}
+
+fn damaged(e: &AppError) -> bool {
+    e.detail
+        .as_deref()
+        .is_some_and(|d| d.contains("not a database") || d.contains("malformed"))
 }
 
 impl Services {
@@ -338,6 +345,28 @@ mod busy_tests {
 mod startup_tests {
     use super::*;
     use lowk_types::test_support::CollectEventSink;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_index_that_cannot_be_read_now_is_kept_and_a_damaged_one_is_rebuilt() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(&dir.path().join("vault")).unwrap();
+        let p = index_path(&vault);
+        drop(open_index(&vault).unwrap());
+        let mode = |m| std::fs::set_permissions(&p, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        let opened = open_index(&vault).map(|_| ());
+        assert!(p.exists(), "an index that was only unreadable is gone");
+        mode(0o644);
+        assert!(opened.is_err(), "{opened:?}");
+
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", p.display()));
+        }
+        std::fs::write(&p, "not a database at all, ".repeat(200)).unwrap();
+        open_index(&vault).unwrap();
+    }
 
     #[test]
     fn services_that_failed_to_start_are_tried_again_later_and_say_why_meanwhile() {

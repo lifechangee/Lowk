@@ -149,20 +149,16 @@ impl AppState {
         if std::env::var_os("LOWK_NO_WARMUP").is_some() {
             return;
         }
-        let session = self.session.clone();
-        let idx = self
-            .vault
-            .read()
-            .is_some()
-            .then(|| self.svc().ok())
-            .flatten()
-            .map(|s| s.index.clone());
+        let me = tauri::Manager::state::<Shared>(&self.app).inner().clone();
         let _ = std::thread::Builder::new()
             .name("lowk-ask-warm".into())
             .spawn(move || {
-                session.warm_hints(&folder.unwrap_or(FolderRef::Unsorted));
-                if let Some(ix) = idx {
-                    ix.warm_query_embedder();
+                me.session.warm_hints(&folder.unwrap_or(FolderRef::Unsorted));
+                if me.vault.read().is_none() {
+                    return;
+                }
+                if let Ok(svc) = me.svc() {
+                    svc.index.warm_query_embedder();
                 }
             });
     }
@@ -190,9 +186,9 @@ impl AppState {
     }
 
     pub fn open_vault(&self, path: Option<String>) -> Result<VaultInfo> {
+        let _open_guard = self.open_vault_lock.lock();
         let want = path.unwrap_or_else(|| self.settings.get().vault.path);
         let dir = resolve_vault_path(&want)?;
-        let _open_guard = self.open_vault_lock.lock();
         let current_path = self.vault.read().as_ref().map(|vault| vault.root().to_path_buf());
         if let Some(current_path) = current_path.as_ref().filter(|p| p.as_path() == dir) {
             if want != self.settings.get().vault.path {
