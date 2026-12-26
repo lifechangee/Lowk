@@ -3,11 +3,8 @@ use lowk_stealth::magnet;
 use lowk_stealth::placement::{Intent, Native, Placement, Step};
 use lowk_types::traits::CursorSource as _;
 use lowk_types::*;
-use std::io::Write;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
-
-const FOLLOW_TRIAL: &str = "follow-trial.csv";
 
 #[tauri::command(async)]
 #[specta::specta]
@@ -33,35 +30,6 @@ pub fn stealth_main_refused(st: State<'_, Shared>) -> bool {
 #[specta::specta]
 pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
     crate::visibility::show_to_others(&st, on, "overlay button")
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_follow_trial(
-    st: State<'_, Shared>,
-    phrase: String,
-    sentences: Vec<String>,
-    from: i32,
-    to: i32,
-) -> Result<()> {
-    let Ok(mut log) = std::fs::OpenOptions::new()
-        .append(true)
-        .open(crate::state::data_dir()?.join(FOLLOW_TRIAL))
-    else {
-        return Ok(());
-    };
-    let t = std::time::Instant::now();
-    let scores = st.svc()?.index.local_similarity(&phrase, &sentences);
-    let row: Vec<String> = [
-        phrase.split_whitespace().count().to_string(),
-        from.to_string(),
-        to.to_string(),
-        t.elapsed().as_millis().to_string(),
-    ]
-    .into_iter()
-    .chain(scores.unwrap_or_default().iter().map(|s| format!("{s:.3}")))
-    .collect();
-    writeln!(log, "{}", row.join(",")).map_err(|e| AppError::new(ErrorCode::Io).with_detail(e.to_string()))
 }
 
 #[tauri::command(async)]

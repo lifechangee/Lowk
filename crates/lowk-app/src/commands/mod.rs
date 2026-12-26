@@ -74,7 +74,6 @@ macro_rules! all_commands {
             crate::commands::stealth::overlay_capture_visible,
             crate::commands::stealth::overlay_code_at,
             crate::commands::stealth::overlay_code_follow,
-            crate::commands::stealth::overlay_follow_trial,
             crate::commands::stealth::overlay_fit,
             crate::commands::stealth::overlay_layout,
             crate::commands::stealth::overlay_resize_reset,
