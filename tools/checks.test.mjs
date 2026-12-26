@@ -238,8 +238,8 @@ test('speech worker: only what this build made is staged, wherever CARGO_TARGET_
 test('embed worker: built on every run, and a new llama.cpp tag is fetched again', () => {
   const { dir, run } = tools({}, ['tools/build-embed-worker.sh', 'workers/lowk-embed-worker/build.sh', 'tools/worker-isa-flags.sh'], {
     rustc: FAKE_RUSTC,
-    git: 'mkdir -p "${@: -1}/.git"; echo "$5" > "${@: -1}/tag"',
-    cmake: '[ "$1" = --build ] || exit 0; mkdir -p .build/out; cp .build/llama.cpp/tag .build/out/llama-server',
+    git: 'mkdir -p "${@: -1}/.git"; [ -z "${CLONE_DIES:-}" ] || exit 1; echo "$5" > "${@: -1}/tag"',
+    cmake: '[ "$1" = --build ] || exit 0; echo "${@: -1}" > jobs; mkdir -p .build/out; cp .build/llama.cpp/tag .build/out/llama-server',
   });
   const staged = () => readFileSync(join(dir, 'crates/lowk-app/binaries/lowk-embed-worker-aarch64-apple-darwin'), 'utf8');
   for (const tag of ['v1', 'v2']) {
@@ -247,4 +247,9 @@ test('embed worker: built on every run, and a new llama.cpp tag is fetched again
     assert.equal(r.status, 0, r.stderr);
     assert.equal(staged(), `${tag}\n`);
   }
+  assert.notEqual(run('tools/build-embed-worker.sh', { LLAMA_CPP_TAG: 'v3', CLONE_DIES: '1' }).status, 0);
+  const again = run('tools/build-embed-worker.sh', { LLAMA_CPP_TAG: 'v3', CARGO_BUILD_JOBS: '3' });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(staged(), 'v3\n');
+  assert.equal(readFileSync(join(dir, 'workers/lowk-embed-worker/jobs'), 'utf8'), '3\n');
 });

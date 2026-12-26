@@ -23,7 +23,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) flags+=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_OPENMP=OFF) ;;
 esac
 cmake -S "$SRC" -B .build/out "${flags[@]}"
-cmake --build .build/out --config Release --target llama-server -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+cmake --build .build/out --config Release --target llama-server -j "${CARGO_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 mkdir -p target/release
 ext=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=".exe";; esac
 bin="$(find .build/out -name "llama-server$ext" -type f | head -1)"
