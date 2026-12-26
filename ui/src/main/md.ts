@@ -24,7 +24,7 @@ const cells = (line: string): string[] => line.trim().replace(/^\|/, '').replace
 const isSep = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 
 function fenceAt(line: string): { pad: number; run: string } | null {
-  const m = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+  const m = /^(\s*(?:(?:[-*]|\d+[.)])\s+)?)(`{3,}|~{3,})(.*)$/.exec(line);
   return m && (m[2]![0] === '~' || !m[3]!.includes('`')) ? { pad: m[1]!.length, run: m[2]! } : null;
 }
 
@@ -60,14 +60,14 @@ export function blocks(md: string, comments = false): Block[] {
     }
     if (/^\s*[-*]\s+/.test(line)) {
       const items: Inline[][] = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]!)) items.push(inline(lines[i++]!.replace(/^\s*[-*]\s+/, '')));
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]!) && !fenceAt(lines[i]!)) items.push(inline(lines[i++]!.replace(/^\s*[-*]\s+/, '')));
       out.push({ k: 'ul', items });
       continue;
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: Inline[][] = [];
       const nums: number[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) {
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!) && !fenceAt(lines[i]!)) {
         nums.push(Number(/^\s*(\d+)/.exec(lines[i]!)![1]));
         items.push(inline(lines[i++]!.replace(/^\s*\d+[.)]\s+/, '')));
       }

@@ -143,4 +143,5 @@ export const docs = {
   'transfer.sum.skipped': 'Пропущено (уже есть): {n}',
   'transfer.sum.ids': 'Получили новые идентификаторы: {n}',
   'transfer.sum.merged': 'Папок объединено: {n}',
+  'transfer.sum.local': 'Папок стало «только локально», как в импортируемой копии: {n}',
 } as const;

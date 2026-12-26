@@ -11,7 +11,6 @@
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import Kbd from '../../lib/components/Kbd.svelte';
-  import { defaultAskNote } from '../os';
   import Modal from '../../lib/components/Modal.svelte';
   import Select from '../../lib/components/Select.svelte';
   import SettingRow from '../../lib/components/SettingRow.svelte';
@@ -24,7 +23,7 @@
   import { tm } from '../i18n';
   import { mouseNames } from '../names';
   import { prefs, ui } from '../state.svelte';
-  import { applyDraft, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Lang } from '../templates';
+  import { applyDraft, bindSlot, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Lang } from '../templates';
   import BindEditor from './BindEditor.svelte';
 
   const os = api.platform();
@@ -32,7 +31,6 @@
   onMount(() => void api.templateDefaults().then((list) => (builtins = list)).catch((e) => ui.notify(errText(e))));
   const all = $derived<Template[]>(prefs.value.templates ?? []);
   const list = $derived(visible(all));
-  const def = $derived(defaultId(all, prefs.value.llm?.default_template));
   const lang = $derived<Lang>(locale.lang === 'ru' ? 'ru' : 'en');
 
   let openId = $state<string | null>(null);
@@ -99,8 +97,8 @@
     confirmDelete = null;
     if (isBuiltin(t.id, builtins)) return;
     const patch: Record<string, unknown> = { templates: all.filter((x) => x.id !== t.id) };
-    if (def === t.id || prefs.value.llm?.default_template === t.id) patch.llm = { default_template: 'brief' };
-    const bound = bindSlot(t.id, '');
+    if (prefs.value.llm?.default_template === t.id) patch.llm = { default_template: 'brief' };
+    const bound = bindSlot(t.id);
     if (bindFor(prefs.value.binds, bound.action, bound.template)) patch.binds = withBind(prefs.value.binds ?? [], bound.action, null, bound.template);
     if (!(await prefs.patch(patch))) return;
     forget(t.id);
@@ -108,11 +106,10 @@
   }
 
   const reorder = (t: Template, dir: -1 | 1) => prefs.patch({ templates: move(all, t.id, dir) });
-  const makeDefault = (t: Template) => prefs.patch({ llm: { default_template: t.id } });
   async function reset() { confirmReset = false; if (!(await prefs.patch({ templates: restoreBuiltins(all, builtins) }))) return; kept = Object.fromEntries(Object.entries(kept).filter(([id]) => !isBuiltin(id, builtins))); if (draft && !isNew && isBuiltin(draft.id, builtins)) { const t = (prefs.value.templates ?? []).find((x) => x.id === draft!.id); if (t) draft = draftOf(t); } }
 
   const chip = (id: string): string[] => {
-    const s = bindSlot(id, def);
+    const s = bindSlot(id);
     const b = bindFor(prefs.value.binds, s.action, s.template);
     return b ? formatTrigger(b.trigger, os, mouseNames()) : [];
   };
@@ -134,7 +131,6 @@
         </div>
         <button class="main" aria-expanded={openId === t.id && !isNew} aria-label={tm('m.tpl.edit') + ': ' + nameOf(t, lang)} onclick={() => toggleRow(t)}>
           <span class="nm"><span class="n">{nameOf(t, lang)}</span>
-            {#if t.id === def}<Badge text={tm('m.tpl.default')} />{/if}
             {#if kept[t.id] && openId !== t.id}<Badge text={tm('docs.unsaved')} />{/if}
             {#if t.needs_my_answer}<Badge text={tm('m.tpl.myAnswer')} />{/if}
           </span>
@@ -190,8 +186,7 @@
       </SettingRow>
       {#if t}
         <div class="bind" data-testid="tpl-bindeditor">
-          <BindEditor actions={[]} templates={[{ slot: bindSlot(t.id, def), label: tm('m.tpl.bind') }]} showReset={false} hints={false} />
-          {#if t.id === def}<p class="note">{tm('m.tpl.bindDefaultHint')}</p>{/if}
+          <BindEditor actions={[]} templates={[{ slot: bindSlot(t.id), label: tm('m.tpl.bind') }]} showReset={false} hints={false} />
         </div>
       {:else}
         <p class="note">{tm('m.tpl.bindNewHint')}</p>
@@ -201,8 +196,6 @@
         <Button variant="primary" size="sm" icon="check" onclick={save}>{tm('m.tpl.save')}</Button>
         <Button size="sm" onclick={cancel}>{tm('m.tpl.cancel')}</Button>
         {#if t}
-          {#if t.id === def}<span class="isdef">{defaultAskNote()}</span>
-          {:else}<Button size="sm" icon="star" onclick={() => makeDefault(t)}>{tm('m.tpl.makeDefault')}</Button>{/if}
           <Button size="sm" icon="copy" onclick={() => dup(t)}>{tm('m.tpl.duplicate')}</Button>
           {#if builtins.length && !isBuiltin(t.id, builtins)}<Button size="sm" variant="danger" icon="trash" onclick={() => (confirmDelete = t)}>{tm('m.tpl.delete')}</Button>{/if}
         {/if}
@@ -256,7 +249,6 @@
   .errs { margin-top: var(--s2); }
   .wn { margin: 0; font-size: 12px; line-height: 16px; color: var(--warn); }
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s4); }
-  .isdef { color: var(--tx3); font-size: 12px; line-height: 16px; flex: 1 1 220px; min-width: 0; }
   .foot { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s4) 0; }
   .mp { margin: 0; color: var(--tx2); font-size: 13px; line-height: 20px; }
 </style>

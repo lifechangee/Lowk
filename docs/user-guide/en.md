@@ -86,7 +86,7 @@ Defaults on macOS (Windows: Ctrl instead of ⌘, Alt instead of ⌥). All are ch
 
 | Action | Default |
 |---|---|
-| Ask AI (template "Brief") | ⌘↵ |
+| Ask AI (the template chosen now; each call mode starts with its own) | ⌘↵ |
 | Ask AI (template "Add to my answer") | ⌘⇧↵ |
 | Screenshot (all displays) | ⌘⇧S |
 | Screenshot of a region | ⌘⇧A |

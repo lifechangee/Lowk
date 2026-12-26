@@ -522,7 +522,7 @@ fn supervise(
                         Some("error") => sink.error(SttError {
                             stream,
                             message: v["message"].as_str().unwrap_or("worker error").to_owned(),
-                            recoverable: v["fatal"] != true,
+                            recoverable: true,
                             code: None,
                         }),
                         _ => {}
@@ -631,6 +631,7 @@ fn supervise(
             code: cause,
         });
         if !recoverable {
+            sh.stats.note_acked(u64::MAX);
             while let Ok(m) = rx.recv() {
                 if matches!(m, Out::Stop) {
                     break;
@@ -1284,6 +1285,8 @@ mod tests {
     fn a_worker_that_always_crashes_ends_with_a_final_error() {
         let mut f = Fake::new("always", "echo x >> runs\nexit 3", |e| e);
         f.wait("the final error", |f| f.errors().iter().any(|e| !e.recoverable));
+        f.push(100);
+        assert_eq!(f.engine.backlog_ms(), 0);
         f.engine.stop().unwrap();
         assert_eq!((f.errors().len(), f.len("runs")), (4, 8));
     }

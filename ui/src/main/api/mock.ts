@@ -848,13 +848,13 @@ export class MockBackend implements Backend {
   async folderImport(_src: string): Promise<ImportSummary> {
     await delay(400);
     if (qp('import') === 'fail') throw appErr('archive_invalid');
-    return { files_copied: 14, skipped: 1, ids_reassigned: 2, folders_merged: 0 };
+    return { files_copied: 14, skipped: 1, ids_reassigned: 2, folders_merged: 0, folders_made_local: 0 };
   }
   async exportVault(_dest: string): Promise<number> { await delay(500); return 212; }
   async importVault(_src: string): Promise<ImportSummary> {
     await delay(500);
     if (qp('import') === 'fail') throw appErr('archive_invalid');
-    return { files_copied: 212, skipped: 0, ids_reassigned: 5, folders_merged: 3 };
+    return { files_copied: 212, skipped: 0, ids_reassigned: 5, folders_merged: 3, folders_made_local: 1 };
   }
 
   async sessionStart(opts: StartOpts): Promise<SessionState> {

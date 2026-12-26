@@ -175,3 +175,59 @@ fn an_import_that_fails_halfway_leaves_no_folder_open_to_the_cloud() {
         assert!(got.is_none_or(|f| !f.allow_cloud), "{broken}");
     }
 }
+
+const SAME: &str = "01J00000000000000000000004";
+
+fn card(allow_cloud: bool, extra: &str) -> Vec<u8> {
+    format!(
+        "---\nid: {SAME}\ntitle: Work\nallow_cloud: {allow_cloud}\n{extra}---\n\n## Instructions\n\nmine\n"
+    )
+    .into_bytes()
+}
+
+fn merged(mine: bool, theirs: bool) -> (tempfile::TempDir, Vault, ImportReport) {
+    let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    put(&source.path().join("Work/_folder.md"), &card(theirs, ""));
+    put(&source.path().join("Work/Calls/a.md"), b"their call");
+    put(
+        &target.path().join("Work/_folder.md"),
+        &card(mine, "custom: keep\n"),
+    );
+    let v = Vault::open(target.path()).unwrap();
+    let rep = v.import_vault(source.path()).unwrap();
+    (target, v, rep)
+}
+
+#[test]
+fn a_merged_folder_takes_the_stricter_cloud_rule() {
+    for (mine, theirs) in [(true, false), (false, true), (false, false), (true, true)] {
+        let (_t, v, rep) = merged(mine, theirs);
+        assert_eq!(rep.folders_merged, 1);
+        assert_eq!(rep.folders_made_local, usize::from(mine && !theirs));
+        let text = read(&v, "Work/_folder.md");
+        assert!(
+            text.contains(&format!("allow_cloud: {}\n", mine && theirs)),
+            "{mine} {theirs}: {text}"
+        );
+        assert!(text.contains("custom: keep") && text.contains("mine"), "{text}");
+        assert_eq!(read(&v, "Work/Calls/a.md"), "their call");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn calls_are_not_merged_when_the_card_cannot_be_made_local_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    put(&source.path().join("Work/_folder.md"), &card(false, ""));
+    put(&source.path().join("Work/Calls/a.md"), b"their call");
+    put(&target.path().join("Work/_folder.md"), &card(true, ""));
+    fs::create_dir_all(target.path().join("Work/Calls")).unwrap();
+    let v = Vault::open(target.path()).unwrap();
+    let dir = target.path().join("Work");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = v.import_vault(source.path());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(result.is_err());
+    assert!(!target.path().join("Work/Calls/a.md").exists());
+}

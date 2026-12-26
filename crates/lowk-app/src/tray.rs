@@ -10,6 +10,8 @@ use tauri::{App, AppHandle, Manager};
 const TRAY_ID: &str = "lowk";
 const OPEN_ID: &str = "open-lowk";
 const QUIT_ID: &str = "quit-lowk";
+#[cfg(target_os = "macos")]
+const APP_QUIT_ID: &str = "quit-lowk-app";
 
 fn tooltip(state: Indicator, ru: bool) -> &'static str {
     match (state, ru) {
@@ -149,18 +151,19 @@ pub fn stealth_changed(app: &AppHandle, status: &StealthStatus) {
     let gone = matches!(status, StealthStatus::Unavailable(_));
     if OVERLAY_GONE.swap(gone, Ordering::SeqCst) != gone {
         render(app, indicator::current());
-        if gone {
-            let ru = app
-                .try_state::<Shared>()
-                .is_some_and(|st| area::lang(&st) == "ru");
-            let text = if ru {
-                "Окно убрано с экрана. Причина в приложении"
-            } else {
-                "The window was taken off the screen. Open the app to see why"
-            };
-            lowk_platform::notify::show("Lowk", text, &app.config().identifier);
-        }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn own_quit_item(app: &App) -> tauri::Result<()> {
+    let menu = Menu::default(app.handle())?;
+    if let Some(own) = menu.items()?.first().and_then(|i| i.as_submenu()) {
+        own.remove_at(own.items()?.len().saturating_sub(1))?;
+        let quit = MenuItem::with_id(app, APP_QUIT_ID, "Quit Lowk", true, Some("Cmd+Q"))?;
+        own.append(&quit)?;
+    }
+    app.set_menu(menu)?;
+    Ok(())
 }
 
 pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Error>> {
@@ -184,11 +187,13 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
             RESTART_ID => crate::stuck_ui::press(&state_for_menu, crate::stuck_ui::Button::Restart),
             QUIT_ID => {
                 if state_for_menu.session.phase() == SessionPhase::Idle || state_for_menu.session.stuck().is_some() {
-                    app.exit(0);
+                    crate::stuck_ui::quit(&state_for_menu);
                 } else {
                     tracing::warn!(phase = ?state_for_menu.session.phase(), "ignoring tray quit request while a session is active");
                 }
             }
+            #[cfg(target_os = "macos")]
+            APP_QUIT_ID => crate::stuck_ui::quit(&state_for_menu),
             _ => {}
         });
     #[cfg(windows)]
@@ -205,6 +210,8 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
         }
     });
     builder.build(app)?;
+    #[cfg(target_os = "macos")]
+    own_quit_item(app)?;
     let app = app.handle().clone();
     indicator::subscribe(Box::new(move |indicator| render(&app, indicator)));
     Ok(())

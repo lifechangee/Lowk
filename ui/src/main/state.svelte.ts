@@ -86,14 +86,14 @@ class Library {
   async deleteFolder(key: FolderKey): Promise<boolean> {
     const f = this.folder(key);
     if (!f) return false;
-    if (this.recordingIn(key)) { ui.notify(tm('m.folderDelete.recording')); return false; }
+    if (this.recordingIn(key)) { ui.notify(tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording')); return false; }
     try {
       await api.folderDelete(key);
       await this.reload();
       ui.notify(tm('m.folderDeleted', { title: f.title }), { label: tm('m.undo'), run: () => void this.restoreFolder(key, false) });
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.folderDelete.recording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording') : errText(e));
       return false;
     }
   }
@@ -107,7 +107,7 @@ class Library {
       await this.reload();
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.rename.folderRecording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.rename.folderRecording') : errText(e));
       return false;
     }
   }
@@ -330,7 +330,6 @@ class Session {
     await library.reload().catch(() => undefined);
     ui.justFinished = call;
     router.go(hrefs.home);
-    if (!this.autoStop) void focusMainWindow();
     setTimeout(() => { if (ui.justFinished === call) ui.justFinished = null; }, 6000);
   }
   #mirrorAudio(s: SessionState): void {
@@ -429,17 +428,6 @@ class Index {
   keywordOnly = $derived(this.status !== null && this.status.semantic.state !== 'ready');
 }
 export const index = new Index();
-
-export async function focusMainWindow(): Promise<void> {
-  if (!hasTauri) return;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    const w = getCurrentWindow();
-    await w.show();
-    await w.unminimize();
-    await w.setFocus();
-  } catch { }
-}
 
 export function attachEvents(): void {
   installs.ensure();

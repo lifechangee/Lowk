@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[path = "cloud_ws.rs"]
 mod cloud_ws;
-pub use cloud_ws::CloudEngine;
+pub use cloud_ws::{CloudEngine, STOP_BUDGET};
 
 pub const SONIOX_ID: &str = "soniox";
 pub const DEEPGRAM_ID: &str = "deepgram";
@@ -210,6 +210,12 @@ impl Parser {
         if v["finished"] == true {
             self.finished = true;
         }
+        let processed = v["total_audio_proc_ms"]
+            .as_f64()
+            .filter(|ms| *ms >= 0.0 && *ms * 1_000_000.0 <= self.sent_ns as f64);
+        if let Some(ms) = processed {
+            self.covered = self.covered.max(self.end_at(ms));
+        }
         let mut interim = String::new();
         self.heard_interim = 0;
         for t in v["tokens"].as_array().into_iter().flatten() {
@@ -394,6 +400,18 @@ mod tests {
                 (SttKind::Partial, 2, 0, "Ок")
             ]
         );
+    }
+
+    #[test]
+    fn soniox_progress_that_makes_no_sense_is_ignored() {
+        let mut p = Parser::new(Vendor::Soniox, Stream::System, 0);
+        p.sent(T0, 16_000);
+        for bad in [r#""soon""#, "-5", "1e18", "null"] {
+            p.on_message(&format!(r#"{{"tokens":[],"total_audio_proc_ms":{bad}}}"#), 1);
+            assert_eq!(p.covered(), 0, "{bad}");
+        }
+        p.on_message(r#"{"tokens":[],"total_audio_proc_ms":1000}"#, 1);
+        assert_eq!(p.covered(), T0 + 1_000_000_000);
     }
 
     #[test]

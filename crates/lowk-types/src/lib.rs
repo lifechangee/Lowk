@@ -46,6 +46,8 @@ pub use traits::*;
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
+pub type SendGate = std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
 pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<AppEvent>();
     types.register_mut::<Settings>();

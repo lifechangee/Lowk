@@ -42,3 +42,15 @@ describe('a line that is only an HTML comment', () => {
     expect(blocks(md, true).at(-1)).toEqual({ k: 'p', text: [{ t: '<!-- note -->' }] });
   });
 });
+
+describe('a fence on the list line itself', () => {
+  it('closes at the indented closer and leaves the rest of the answer', () => {
+    for (const mark of ['- ', '1. ']) {
+      const pad = ' '.repeat(mark.length);
+      expect(blocks(`- a\n${mark}\`\`\`py\n${pad}def f():\n${pad}    pass\n${pad}\`\`\`\nDone`).slice(1)).toEqual([
+        { k: 'code', text: 'def f():\n    pass' },
+        { k: 'p', text: [{ t: 'Done' }] },
+      ]);
+    }
+  });
+});

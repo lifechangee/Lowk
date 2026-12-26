@@ -110,6 +110,7 @@ pub struct LlmConfig {
     pub summary_part_secs: u64,
     pub summary_notes_chars: usize,
     pub local_only: bool,
+    pub gate: Option<lowk_types::SendGate>,
 }
 
 impl std::fmt::Debug for LlmConfig {
@@ -147,6 +148,7 @@ impl LlmConfig {
             summary_part_secs: 1200,
             summary_notes_chars: 30_000,
             local_only: false,
+            gate: None,
         }
     }
 

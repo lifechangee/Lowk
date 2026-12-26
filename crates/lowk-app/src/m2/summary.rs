@@ -121,12 +121,16 @@ impl Services {
     }
 
     fn summary_route(&self, meta: &CallMeta) -> Result<route::Route> {
-        route::resolve(
+        let mut route = route::resolve(
             &self.settings().llm,
             self.local_only_call(meta),
             self.env.llm_key(self.settings().llm.provider),
             &Purpose::Summary,
-        )
+        )?;
+        if route.cloud {
+            route.cfg.gate = Some(super::call_cloud_gate(&self.vault, meta.id));
+        }
+        Ok(route)
     }
 
     fn summarize_input(&self, id: &CallId) -> Result<(CallMeta, SummarizeInput)> {
@@ -210,12 +214,16 @@ impl Services {
 
     pub fn tidy_instructions(&self, folder: Ulid, notes: &str) -> Result<String> {
         let s = self.settings().llm;
-        let route = route::resolve(
+        let folder = FolderRef::User(folder);
+        let mut route = route::resolve(
             &s,
-            !folder_allows_cloud(&self.vault, &FolderRef::User(folder)),
+            !folder_allows_cloud(&self.vault, &folder),
             self.env.llm_key(s.provider),
             &Purpose::Summary,
         )?;
+        if route.cloud {
+            route.cfg.gate = Some(super::folder_cloud_gate(&self.vault, folder));
+        }
         CloudLlm::new(route.cfg).tidy_instructions(notes)
     }
 
@@ -478,7 +486,10 @@ mod qa_tests {
 #[cfg(test)]
 mod key_tests {
     use super::*;
+    use crate::m2::fake_cloud::{self, Change};
+    use crate::m2::{Env, StaticKey};
     use lowk_llm::mock::{MockServer, Reply};
+    use lowk_store::Vault;
     use lowk_types::test_support::CollectEventSink;
 
     fn custom(url: &str) -> LlmSettings {
@@ -553,5 +564,172 @@ mod key_tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].header("authorization"), Some("Bearer or-key"));
         assert_eq!(sent[0].json()["max_tokens"], 4);
+    }
+
+    const REPLY: &str =
+        r###"{"choices":[{"message":{"content":"## Key points\n- cloud words"},"finish_reason":"stop"}]}"###;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Job {
+        Summary,
+        Readable,
+        Tidy,
+    }
+
+    struct Ran {
+        hits: usize,
+        error: Option<ErrorCode>,
+        saved: bool,
+    }
+
+    fn long_call(vault: &Vault, folder: FolderRef) -> CallId {
+        let clock = SessionClock {
+            t0_mono: 0,
+            t0_wall_ms: 0,
+        };
+        let mut w = vault
+            .begin_call_with_clock(
+                NewCall {
+                    title: "Lecture".into(),
+                    folder,
+                    started: "2026-10-24T10:00:00+03:00".into(),
+                    sources: CallSources {
+                        me: None,
+                        system: None,
+                    },
+                    stt_engine: None,
+                    languages: vec!["en".into()],
+                    speaker_me: "Me".into(),
+                    speaker_system: "Other".into(),
+                    clock: Some(clock),
+                },
+                clock,
+            )
+            .unwrap();
+        for hour in 0..3u64 {
+            w.push(CallEntry::Final {
+                event: SttEvent {
+                    stream: Stream::System,
+                    utt: hour + 1,
+                    rev: 1,
+                    kind: SttKind::Final,
+                    text: format!("part number {hour}"),
+                    lang: None,
+                    lang_src: None,
+                    t_start_ns: hour * 3_600_000_000_000 + 1_000_000_000,
+                    t_audio_end_ns: hour * 3_600_000_000_000 + 2_000_000_000,
+                    t_emit_ns: 0,
+                },
+            })
+            .unwrap();
+        }
+        let id = w.id();
+        w.finish_at("2026-10-24T13:00:00+03:00".into()).unwrap();
+        id
+    }
+
+    fn run_job(job: Job, provider: &str, status: u16, change: Option<Change>) -> Ran {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = Arc::new(lowk_store::FileSettingsStore::open(tmp.path()).unwrap());
+        let vault = Vault::open(&tmp.path().join("vault")).unwrap();
+        let folder = fake_cloud::folder(&vault, "Work", true);
+        let id = long_call(&vault, folder.clone());
+        let (to_change, of_folder) = (vault.clone(), folder.clone());
+        let (url, hits) = fake_cloud::serve(status, REPLY, move || {
+            if let Some(change) = change {
+                fake_cloud::apply(&to_change, change, id, &of_folder);
+            }
+        });
+        settings
+            .patch(SettingsPatch(serde_json::json!({
+                "llm": { "provider": provider, "base_url": url },
+                "embedder": { "mode": "off" }
+            })))
+            .unwrap();
+        let sink = Arc::new(CollectEventSink::default());
+        let env = Env {
+            settings,
+            sink: sink.clone(),
+            keys: Arc::new(StaticKey(Some("k".into()))),
+            models: lowk_platform::download::ModelStore::new(tmp.path().join("models")),
+            embed_worker: None,
+        };
+        let svc = Services::start(env, vault).unwrap();
+        let error = match job {
+            Job::Summary => {
+                svc.summarize(id).unwrap();
+                let started = std::time::Instant::now();
+                loop {
+                    let end = sink.0.lock().unwrap().iter().find_map(|e| match e {
+                        AppEvent::Summary(SummaryEvent::Done { .. }) => Some(None),
+                        AppEvent::Summary(SummaryEvent::Error { error, .. }) => Some(Some(error.code)),
+                        _ => None,
+                    });
+                    if let Some(end) = end {
+                        break end;
+                    }
+                    assert!(started.elapsed().as_secs() < 30, "no end of the summary");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            Job::Readable => svc.readable_text(id).err().map(|e| e.code),
+            Job::Tidy => {
+                let FolderRef::User(u) = folder else {
+                    unreachable!()
+                };
+                svc.tidy_instructions(u, "short answers").err().map(|e| e.code)
+            }
+        };
+        let saved = svc
+            .vault
+            .read_call(&id)
+            .is_ok_and(|c| c.md.contains("cloud words"));
+        Ran {
+            hits: hits.load(Ordering::SeqCst),
+            error,
+            saved,
+        }
+    }
+
+    #[test]
+    fn a_cloud_text_job_stops_sending_once_the_call_may_not_go_to_the_cloud() {
+        for job in [Job::Summary, Job::Readable] {
+            let ok = run_job(job, "openrouter", 200, None);
+            assert!(ok.hits >= 3 && ok.error.is_none() && ok.saved, "{job:?}");
+            for status in [200, 500] {
+                for change in fake_cloud::CHANGES {
+                    let got = run_job(job, "openrouter", status, Some(change));
+                    let why = match change {
+                        Change::Trashed => ErrorCode::LlmCancelled,
+                        _ => ErrorCode::LocalOnlyBlocked,
+                    };
+                    assert_eq!(
+                        (got.hits, got.error, got.saved),
+                        (1, Some(why), false),
+                        "{job:?} {change:?} {status}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn instructions_are_not_sent_again_after_the_folder_turns_local_only() {
+        for change in [Change::FolderLocalOnly, Change::CardUnreadable] {
+            let got = run_job(Job::Tidy, "openrouter", 500, Some(change));
+            assert_eq!(
+                (got.hits, got.error),
+                (1, Some(ErrorCode::LocalOnlyBlocked)),
+                "{change:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_job_on_a_local_model_is_not_stopped() {
+        for job in [Job::Summary, Job::Readable] {
+            let got = run_job(job, "custom", 200, Some(Change::FolderLocalOnly));
+            assert!(got.hits >= 3 && got.error.is_none() && got.saved, "{job:?}");
+        }
     }
 }

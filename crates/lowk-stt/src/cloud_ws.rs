@@ -21,7 +21,8 @@ const BACKOFF: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(10);
 const HEALTHY: Duration = Duration::from_secs(10);
 const GAP_SAMPLES: usize = 30 * 16_000;
-const STOP_BUDGET: Duration = Duration::from_secs(6);
+pub const STOP_BUDGET: Duration = Duration::from_secs(15);
+const STOP_IDLE: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
 const PONG_WAIT: Duration = Duration::from_secs(5);
@@ -44,6 +45,7 @@ struct Link {
     healthy: Duration,
     gap_samples: usize,
     stop_budget: Duration,
+    stop_idle: Duration,
     write: Duration,
     ping: Duration,
     pong_wait: Duration,
@@ -68,6 +70,7 @@ impl Link {
             healthy: HEALTHY,
             gap_samples: GAP_SAMPLES,
             stop_budget: STOP_BUDGET,
+            stop_idle: STOP_IDLE,
             write: WRITE,
             ping: PING,
             pong_wait: PONG_WAIT,
@@ -83,8 +86,17 @@ enum Out {
     Stop,
 }
 
+#[derive(Clone, Copy, Default)]
+enum Owed {
+    #[default]
+    Nothing,
+    Audio,
+    Words(Instant),
+}
+
 #[derive(Default)]
 struct Caller {
+    owed: Mutex<Owed>,
     stopped_at: OnceLock<Instant>,
     aborted: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
@@ -102,14 +114,45 @@ impl Caller {
         }
     }
 
-    fn stop(&self, tx: Option<SyncSender<Out>>, th: Option<JoinHandle<()>>, budget: Duration) {
+    fn owe(&self, audio: bool) {
+        let mut owed = self.owed.lock().unwrap();
+        if audio {
+            *owed = Owed::Audio;
+        } else if matches!(*owed, Owed::Audio) {
+            *owed = Owed::Words(Instant::now());
+        }
+    }
+
+    fn forget_owed(&self) {
+        *self.owed.lock().unwrap() = Owed::Nothing;
+    }
+
+    fn stop_end(&self, asked: Instant, idle: Duration, budget: Duration) -> Instant {
+        let quick = asked + idle.min(budget);
+        let longest = asked + budget;
+        match *self.owed.lock().unwrap() {
+            Owed::Nothing => quick,
+            Owed::Audio => longest,
+            Owed::Words(since) => quick.max(since + budget / 3).min(longest),
+        }
+    }
+
+    fn stop(
+        &self,
+        tx: Option<SyncSender<Out>>,
+        th: Option<JoinHandle<()>>,
+        idle: Duration,
+        budget: Duration,
+    ) {
         let asked = *self.stopped_at.get_or_init(Instant::now);
         if let Some(tx) = tx {
             let _ = tx.try_send(Out::Stop);
         }
         let Some(th) = th else { return };
         for (cut, after) in [(Shutdown::Write, 1), (Shutdown::Both, 2)] {
-            while !th.is_finished() && asked.elapsed() < budget + STOP_MARGIN * after {
+            while !th.is_finished()
+                && Instant::now() < self.stop_end(asked, idle, budget) + STOP_MARGIN * after
+            {
                 std::thread::sleep(POLL);
             }
             if th.is_finished() {
@@ -418,6 +461,7 @@ struct Queue {
     frames: VecDeque<(MonoNs, Vec<f32>)>,
     unconfirmed: VecDeque<(MonoNs, Vec<f32>)>,
     samples: usize,
+    gave_up: usize,
 }
 
 impl Queue {
@@ -480,7 +524,12 @@ impl Queue {
         self.cap(cap, stats);
     }
 
+    fn owes(&self) -> bool {
+        !self.frames.is_empty() || !self.unconfirmed.is_empty()
+    }
+
     fn drop_unsent(&mut self, stats: &StreamStats) {
+        self.gave_up += self.frames.len();
         stats
             .dropped_frames
             .fetch_add(self.frames.len() as u64, Ordering::Relaxed);
@@ -490,6 +539,7 @@ impl Queue {
 
     fn abandon(&mut self, stats: &StreamStats) {
         self.drop_unsent(stats);
+        self.gave_up += self.unconfirmed.len();
         stats
             .dropped_frames
             .fetch_add(self.unconfirmed.len() as u64, Ordering::Relaxed);
@@ -502,8 +552,10 @@ struct Feed {
     queue: Queue,
     flush: bool,
     stop: bool,
+    stop_idle: Duration,
     stop_budget: Duration,
-    deadline: Option<Instant>,
+    asked: Option<Instant>,
+    failed_in_stop: bool,
     caller: Arc<Caller>,
 }
 
@@ -512,7 +564,6 @@ impl Feed {
         if self.caller.aborted() {
             self.queue.abandon(stats);
             self.stop = true;
-            self.deadline = Some(Instant::now());
             return;
         }
         if self.stop {
@@ -530,14 +581,30 @@ impl Feed {
                 Out::Stop => self.stop = true,
             }
         }
-        if self.stop && self.deadline.is_none() {
+        if self.stop && self.asked.is_none() {
             let asked = self.caller.stopped_at.get().copied();
-            self.deadline = Some(asked.unwrap_or_else(Instant::now) + self.stop_budget);
+            self.asked = Some(asked.unwrap_or_else(Instant::now));
         }
     }
 
+    fn owe_while_offline(&self) {
+        if self.failed_in_stop || self.queue.frames.is_empty() {
+            self.caller.forget_owed();
+        } else {
+            self.caller.owe(true);
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        if self.caller.aborted() {
+            return Some(Instant::now());
+        }
+        let asked = self.asked?;
+        Some(self.caller.stop_end(asked, self.stop_idle, self.stop_budget))
+    }
+
     fn time_is_up(&self) -> bool {
-        self.deadline.is_some_and(|end| Instant::now() >= end)
+        self.deadline().is_some_and(|end| Instant::now() >= end)
     }
 
     fn hold(&mut self, wait: Duration, cap: usize, stats: &StreamStats) {
@@ -560,14 +627,17 @@ fn dial(
     std::thread::spawn(move || {
         let _ = tx.send(open(&to, utt_base));
     });
-    while !feed.time_is_up() {
+    loop {
+        feed.owe_while_offline();
+        if feed.time_is_up() {
+            return None;
+        }
         match opened.recv_timeout(POLL) {
             Ok(result) => return Some(result),
             Err(RecvTimeoutError::Timeout) => feed.take(Duration::ZERO, gap, stats),
             Err(RecvTimeoutError::Disconnected) => return Some(Err("connect failed".into())),
         }
     }
-    None
 }
 
 enum Ended {
@@ -593,7 +663,8 @@ fn serve(
         if link.caller.aborted() {
             return Ended::Lost(None);
         }
-        if let Some(end) = feed.deadline {
+        link.caller.owe(feed.queue.owes());
+        if let Some(end) = feed.deadline() {
             let left = end.saturating_duration_since(Instant::now());
             if left <= link.stop_budget / 3 {
                 feed.queue.drop_unsent(stats);
@@ -610,8 +681,7 @@ fn serve(
                 conn.last_tx = Instant::now();
             }
         } else if feed.stop {
-            let until = feed.deadline.unwrap_or_else(Instant::now);
-            finalize(link, conn, &mut feed.queue, until, sink, stats);
+            finalize(link, conn, feed, sink, stats);
             return Ended::Stopped;
         } else if std::mem::take(&mut feed.flush) {
             let m = match link.vendor {
@@ -664,77 +734,88 @@ fn hand_over(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
     }
 }
 
-fn finalize(
-    link: &Link,
-    conn: &mut Conn,
-    queue: &mut Queue,
-    until: Instant,
-    sink: &Arc<dyn SttSink>,
-    stats: &StreamStats,
-) {
+fn finalize(link: &Link, conn: &mut Conn, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
     let end = match link.vendor {
         Vendor::Soniox => Message::text(""),
         Vendor::Deepgram => Message::text(json!({"type":"CloseStream"}).to_string()),
     };
     if conn.ws.send(end).is_ok() {
         let mut failure = None;
-        while Instant::now() < until && pump(conn, queue, sink, stats, &mut failure) {}
+        while !feed.time_is_up() && pump(conn, &mut feed.queue, sink, stats, &mut failure) {
+            link.caller.owe(feed.queue.owes());
+        }
     }
     hand_over(conn, sink, stats);
     if conn.complete() {
-        queue.unconfirmed.clear();
+        feed.queue.unconfirmed.clear();
     }
-    queue.abandon(stats);
+    feed.queue.abandon(stats);
     let _ = conn.ws.close(None);
 }
 
 fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamStats>) {
-    let &Link {
-        vendor,
-        stream,
-        ref key,
-        ..
-    } = &link;
     let mut feed = Feed {
         rx,
         queue: Queue::default(),
         flush: false,
         stop: false,
+        stop_idle: link.stop_idle,
         stop_budget: link.stop_budget,
-        deadline: None,
+        asked: None,
+        failed_in_stop: false,
         caller: link.caller.clone(),
     };
+    talk(&link, &mut feed, &sink, &stats);
+    if feed.queue.gave_up > 0 && !link.caller.aborted() {
+        sink.error(SttError {
+            stream: link.stream,
+            message: format!("{}: stopped before the end of the audio", link.vendor.id()),
+            recoverable: false,
+            code: Some(ErrorCode::SttCloudLate),
+        });
+    }
+}
+
+fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
+    let &Link {
+        vendor,
+        stream,
+        ref key,
+        ..
+    } = link;
     let mut attempts = 0u32;
     let mut utt_base = 0u64;
     let mut last_try = false;
     loop {
-        let Some(opened) = dial(&link, utt_base, &mut feed, &stats) else {
-            feed.queue.abandon(&stats);
+        let Some(opened) = dial(link, utt_base, feed, stats) else {
+            feed.queue.abandon(stats);
             return;
         };
         let failure = match opened {
             Ok(mut conn) => {
                 *link.caller.socket.lock().unwrap() = socket(&conn.ws).and_then(|s| s.try_clone().ok());
-                let ended = serve(&link, &mut conn, &mut feed, &sink, &stats);
+                let ended = serve(link, &mut conn, feed, sink, stats);
                 *link.caller.socket.lock().unwrap() = None;
                 let Ended::Lost(failure) = ended else { return };
                 if conn.answered || conn.opened.elapsed() >= link.healthy {
                     attempts = 0;
                 }
                 utt_base += 1_000_000;
-                hand_over(&mut conn, &sink, &stats);
+                hand_over(&mut conn, sink, stats);
                 if link.caller.aborted() {
-                    feed.queue.abandon(&stats);
+                    feed.queue.abandon(stats);
                     return;
                 }
                 if conn.parser.finished {
                     feed.queue.unconfirmed.clear();
                 }
-                feed.queue.requeue(link.gap_samples, &stats);
+                link.caller.forget_owed();
+                feed.queue.requeue(link.gap_samples, stats);
                 failure.unwrap_or_else(|| "connection closed".into())
             }
             Err(e) if e.fatal => e,
             Err(e) => {
+                feed.failed_in_stop |= feed.stop;
                 tracing::warn!(vendor = vendor.id(), error = %e.message.replace(key.as_str(), "***"), "cloud stt connect failed");
                 "connect failed".into()
             }
@@ -750,6 +831,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
             });
         }
         if failure.fatal {
+            stats.note_acked(MonoNs::MAX);
             while !matches!(feed.rx.recv(), Ok(Out::Stop) | Err(_)) {}
             return;
         }
@@ -759,9 +841,9 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
             .min(link.backoff_cap);
         attempts += 1;
         stats.restarts.fetch_add(1, Ordering::Relaxed);
-        feed.hold(wait, link.gap_samples, &stats);
+        feed.hold(wait, link.gap_samples, stats);
         if feed.stop && (feed.queue.frames.is_empty() || std::mem::replace(&mut last_try, true)) {
-            feed.queue.abandon(&stats);
+            feed.queue.abandon(stats);
             return;
         }
     }
@@ -815,7 +897,8 @@ impl SttEngine for CloudEngine {
     }
 
     fn stop(&mut self) -> Result<()> {
-        self.caller.stop(self.tx.take(), self.th.take(), STOP_BUDGET);
+        self.caller
+            .stop(self.tx.take(), self.th.take(), STOP_IDLE, STOP_BUDGET);
         Ok(())
     }
 

@@ -400,6 +400,7 @@ fn a_peer_that_stops_reading_does_not_hang_stop() {
     });
     let mut rig = start(Link {
         gap_samples: usize::MAX,
+        stop_budget: ms(6000),
         ..link(Vendor::Soniox, url)
     });
     wait_until("the partial", || !rig.sink.texts().is_empty());
@@ -430,6 +431,43 @@ fn silence_the_service_has_covered_is_not_a_backlog() {
         rig.stats.acked_ns.load(Ordering::Relaxed) == 6_000_000_000
     });
     assert!(rig.sink.texts().is_empty());
+    rig.stop(ms(3000));
+}
+
+#[test]
+fn silence_soniox_has_covered_is_not_a_backlog() {
+    let (url, _) = mock(|_, mut ws| {
+        while let Ok(m) = hear(&mut ws) {
+            if matches!(m, Message::Binary(_)) {
+                say(&mut ws, json!({"tokens": [], "total_audio_proc_ms": 5000}));
+            }
+        }
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    rig.audio(0, 80_000);
+    wait_until("the covered silence", || {
+        rig.stats.acked_ns.load(Ordering::Relaxed) == 6_000_000_000
+    });
+    assert!(rig.sink.texts().is_empty());
+    rig.stop(ms(3000));
+}
+
+#[test]
+fn audio_after_a_fatal_error_is_not_a_backlog() {
+    let (url, _) = mock(|_, mut ws| {
+        let _ = ws.read();
+        let _ = ws.close(Some(CloseFrame {
+            code: CloseCode::Policy,
+            reason: "no".into(),
+        }));
+        while ws.read().is_ok() {}
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    rig.audio(0, 1600);
+    wait_until("the error", || !rig.sink.recoverable().is_empty());
+    std::thread::sleep(ms(100));
+    rig.stats.note_pushed(62_000_000_000);
+    assert_eq!(rig.stats.backlog_ms(), 0);
     rig.stop(ms(3000));
 }
 
@@ -682,7 +720,10 @@ fn a_bare_close_in_mid_call_does_not_confirm_the_audio() {
         let _ = ws.close(None);
         while ws.read().is_ok() {}
     });
-    let mut rig = start(link(Vendor::Deepgram, url));
+    let mut rig = start(Link {
+        stop_budget: ms(6000),
+        ..link(Vendor::Deepgram, url)
+    });
     for i in 0..10 {
         rig.audio(i * 100, 1600);
     }
@@ -771,7 +812,7 @@ fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration,
         write,
         ..link(Vendor::Soniox, url)
     };
-    let (caller, budget) = (link.caller.clone(), link.stop_budget);
+    let (caller, idle, budget) = (link.caller.clone(), link.stop_idle, link.stop_budget);
     let (tx, rx) = sync_channel(1000);
     let sink = Arc::new(Rec::default());
     let heard = sink.clone();
@@ -784,7 +825,7 @@ fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration,
     std::thread::sleep(ms(1000));
     let asked = Instant::now();
     asked_to_stop.store(true, Ordering::SeqCst);
-    caller.stop(Some(tx), Some(th), budget);
+    caller.stop(Some(tx), Some(th), idle, budget);
     (asked.elapsed(), sink.texts())
 }
 
@@ -951,4 +992,123 @@ fn an_aborted_stream_still_hands_over_what_it_had_recognised() {
         (last.kind, last.text.as_str()),
         (SttKind::Final, "half a sentence")
     );
+}
+
+fn words_after_the_end(delay: Option<Duration>) -> (String, Arc<AtomicUsize>) {
+    mock(move |_, mut ws| {
+        while let Ok(m) = hear(&mut ws) {
+            if let (true, Some(delay)) = (matches!(&m, Message::Text(t) if t.is_empty()), delay) {
+                std::thread::sleep(delay);
+                say(&mut ws, words("late words", 0, 100));
+                say(&mut ws, json!({"finished": true}));
+            }
+        }
+    })
+}
+
+fn patient_link(url: String) -> Link {
+    Link {
+        stop_idle: ms(300),
+        stop_budget: ms(3000),
+        ping: ms(60_000),
+        ..link(Vendor::Soniox, url)
+    }
+}
+
+impl Rec {
+    fn lost_the_end(&self) -> usize {
+        self.errors
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.code == Some(ErrorCode::SttCloudLate) && !e.recoverable)
+            .count()
+    }
+}
+
+#[test]
+fn stop_waits_longer_while_audio_is_unconfirmed_and_reports_no_loss_when_it_arrives() {
+    let (url, _) = words_after_the_end(Some(ms(1000)));
+    let mut rig = start(patient_link(url));
+    rig.audio(0, 1600);
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.texts(), ["late words"]);
+    assert_eq!(rig.sink.lost_the_end(), 0);
+}
+
+#[test]
+fn stop_that_gives_up_on_audio_says_so_once() {
+    let (url, _) = words_after_the_end(None);
+    let mut rig = start(Link {
+        stop_budget: ms(800),
+        ..patient_link(url)
+    });
+    for i in 0..10 {
+        rig.audio(i * 100, 1600);
+    }
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.lost_the_end(), 1);
+}
+
+#[test]
+fn stop_with_nothing_outstanding_does_not_wait_for_the_long_budget() {
+    let (url, connections) = words_after_the_end(None);
+    let mut rig = start(Link {
+        stop_budget: ms(30_000),
+        ..patient_link(url)
+    });
+    wait_until("the connection", || connections.load(Ordering::SeqCst) == 1);
+    std::thread::sleep(ms(200));
+    assert!(rig.stop(ms(1500)));
+    assert_eq!(rig.sink.lost_the_end(), 0);
+}
+
+fn reconnecting(second_wait: Duration, answers: bool) -> (String, Arc<AtomicUsize>) {
+    listen(move |i, c| {
+        if i == 1 {
+            std::thread::sleep(second_wait);
+        }
+        if i > 1 {
+            std::thread::sleep(ms(60_000));
+        }
+        if i == 1 && !answers {
+            return;
+        }
+        let Ok(mut ws) = tungstenite::accept(c) else {
+            return;
+        };
+        while let Ok(m) = hear(&mut ws) {
+            if i == 0 && matches!(m, Message::Binary(_)) {
+                return;
+            }
+            if matches!(&m, Message::Text(t) if t.is_empty()) {
+                say(&mut ws, words("late words", 0, 100));
+                say(&mut ws, json!({"finished": true}));
+            }
+        }
+    })
+}
+
+#[test]
+fn stop_during_a_reconnect_waits_for_it_and_delivers_the_queued_audio() {
+    let (url, connections) = reconnecting(ms(800), true);
+    let mut rig = start(patient_link(url));
+    rig.audio(0, 1600);
+    wait_until("the reconnect", || connections.load(Ordering::SeqCst) == 2);
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.texts(), ["late words"]);
+    assert_eq!(rig.sink.lost_the_end(), 0);
+}
+
+#[test]
+fn stop_with_the_network_gone_ends_soon_after_the_try_fails_and_reports_the_loss_once() {
+    let (url, connections) = reconnecting(ms(800), false);
+    let mut rig = start(Link {
+        stop_budget: ms(30_000),
+        ..patient_link(url)
+    });
+    rig.audio(0, 1600);
+    wait_until("the reconnect", || connections.load(Ordering::SeqCst) == 2);
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.lost_the_end(), 1);
 }

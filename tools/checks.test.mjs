@@ -158,3 +158,23 @@ test('updater signature: the key, the file and the version must all match', () =
   assert.equal(signature('installer\n', OTHER_PUBKEY, '0.1.3'), 1);
   assert.equal(signature('installer\n', PUBKEY, '0.1.4'), 1);
 });
+
+test('release check: a tagged version is refused while [Unreleased] has entries', () => {
+  const release = (unreleased, ...tag) => {
+    const dir = tree({
+      'Cargo.toml': '[workspace.package]\nversion = "1.0.0"\n',
+      'ui/package.json': '{\n  "version": "1.0.0",\n}\n',
+      'workers/w/Cargo.toml': '[package]\nversion = "1.0.0"\n',
+      'crates/c/Cargo.toml': '[package]\nversion.workspace = true\n',
+      'tools/xtask/Cargo.toml': '[package]\nversion.workspace = true\n',
+      'CHANGELOG.md': `# Changelog\n\n## [Unreleased]\n${unreleased}\n## [1.0.0]\n\n- shipped\n`,
+    }, ['tools/release/check-versions.sh']);
+    return bash(dir, ['tools/release/check-versions.sh', ...tag]);
+  };
+  const left = release('\n### Fixed\n- not in any version\n', 'v1.0.0');
+  assert.equal(left.status, 1);
+  assert.match(left.stderr, /Unreleased/);
+  assert.equal(release('', 'v1.0.0').status, 0);
+  assert.equal(release('\n### Added\n\n', 'v1.0.0').status, 0);
+  assert.equal(release('\n- not in any version\n').status, 0);
+});

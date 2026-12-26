@@ -110,6 +110,8 @@ test('the switch that shows the overlay in recordings works only during a call',
   await expect(page.getByText('Turn on to make the overlay visible in screenshots and screen sharing. It is hidden by default.')).toBeVisible();
   await toggle.click();
   await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
 });
 
 test('a check without a screen grab says the screen was not looked at', async ({ page }) => {
@@ -118,4 +120,15 @@ test('a check without a screen grab says the screen was not looked at', async ({
   await page.getByTestId('stealth-popover').getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByTestId('stealth-report')).toContainText('was not checked');
   await expect(badge(page)).toHaveAttribute('data-level', 'safe');
+});
+
+test('in Russian the hint under the recordings switch during a call says what it does', async ({ page }) => {
+  await page.goto('/main.html?lang=ru#/');
+  await page.locator('.side .nc button.btn.primary').click();
+  await page.getByTestId('start-listen').click();
+  await page.locator('.np button.btn.primary').click();
+  await page.waitForSelector('.recpill');
+  await page.evaluate(() => (location.hash = '#/settings/general'));
+  await expect(page.getByText('Включите, чтобы оверлей был виден в скриншотах и при показе экрана. По умолчанию он скрыт.')).toBeVisible();
+  await expect(page.getByText('Работает только во время созвона.')).toHaveCount(0);
 });
