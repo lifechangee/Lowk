@@ -81,12 +81,6 @@ async fn tokio_sleep(ms: u64) {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn overlay_set_mode(st: State<'_, Shared>, mode: OverlayMode) -> Result<()> {
-    st.stealth()?.controller.set_mode(mode)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn overlay_escape(st: State<'_, Shared>) -> Result<()> {
     st.stealth()?.overlay.escape();
     Ok(())

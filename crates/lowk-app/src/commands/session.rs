@@ -192,18 +192,6 @@ pub fn session_stop(st: State<'_, Shared>) -> Result<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn session_pause(st: State<'_, Shared>) -> Result<()> {
-    st.session.pause()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn session_resume(st: State<'_, Shared>) -> Result<()> {
-    st.session.resume()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn session_state(st: State<'_, Shared>) -> SessionState {
     st.session.state()
 }
@@ -230,12 +218,6 @@ pub fn demo_start_inner(st: &AppState) -> Result<SessionState> {
             languages: None,
         },
     )
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn demo_start(st: State<'_, Shared>) -> Result<SessionState> {
-    demo_start_inner(&st)
 }
 
 #[tauri::command(async)]
@@ -347,12 +329,6 @@ pub fn llm_ask(st: State<'_, Shared>, typed_text: Option<String>) -> Result<QaId
 pub fn llm_cancel(st: State<'_, Shared>) -> Result<()> {
     st.session.cancel_ask();
     Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn qa_done(st: State<'_, Shared>) -> Result<()> {
-    st.session.qa_done()
 }
 
 #[tauri::command(async)]

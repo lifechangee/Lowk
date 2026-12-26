@@ -790,7 +790,10 @@ mod tests {
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }
-        assert!(!source("probe.rs").contains("set_panic("), "probe.rs calls set_panic(");
+        assert!(
+            !source("probe.rs").contains("set_panic("),
+            "probe.rs calls set_panic("
+        );
         for file in [
             "actions.rs",
             "area.rs",
