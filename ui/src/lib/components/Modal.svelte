@@ -5,6 +5,16 @@
   let { open, title, width = 480, align = 'center', closeLabel, onclose, children, footer }: Props = $props();
   let node: HTMLElement | undefined;
   let back: Element | null = null;
+  const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+  const reachable = (el: HTMLElement) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0;
+  const onTop = () => [...document.querySelectorAll('[role=dialog][aria-modal=true]')].at(-1) === node;
+
+  function giveBack(from: Element | null) {
+    for (let n = from; n && n !== document.body; n = n.parentElement) {
+      const to = [n, ...n.querySelectorAll(FOCUSABLE)].find((el): el is HTMLElement => el instanceof HTMLElement && el.matches(FOCUSABLE) && reachable(el));
+      if (to) return to.focus();
+    }
+  }
 
   $effect.pre(() => { if (open) back = document.activeElement; });
 
@@ -14,15 +24,14 @@
     return {
       destroy() {
         const at = document.activeElement;
-        if ((at === document.body || el.contains(at)) && back instanceof HTMLElement && back.isConnected) back.focus();
+        if ((at === document.body || el.contains(at)) && back?.isConnected) giveBack(back);
       },
     };
   }
 
   function tab(e: KeyboardEvent) {
-    if (!node || [...document.querySelectorAll('[role=dialog][aria-modal=true]')].at(-1) !== node) return;
-    const els = [...node.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex]')]
-      .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+    if (!node) return;
+    const els = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(reachable);
     const n = els.length;
     const i = els.indexOf(document.activeElement as HTMLElement);
     const to = i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? n - 1 : 1)) % n;
@@ -31,7 +40,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!open) return;
+    if (!open || e.defaultPrevented || !onTop()) return;
     if (e.key === 'Tab') tab(e);
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); }
   }

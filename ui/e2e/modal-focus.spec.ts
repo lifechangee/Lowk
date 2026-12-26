@@ -41,3 +41,28 @@ test('a dialog leaves the focus in the field it opens with', async ({ page }) =>
   await page.keyboard.press('Escape');
   await expect(plus).toBeFocused();
 });
+
+test('Escape closes only the dialog on top', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/home');
+  await page.getByRole('button', { name: 'New folder' }).first().click();
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('dialog')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+for (const item of ['Rename', 'Delete folder']) {
+  test(`after ${item} from a folder menu and Escape the focus is on the folder row`, async ({ page }) => {
+    await page.goto('/main.html?lang=en#/home');
+    const row = page.getByTestId('folder-row').first();
+    await row.hover();
+    await row.getByTestId('folder-row-menu').click();
+    await page.getByRole('menuitem', { name: item }).click();
+    await page.mouse.move(700, 400);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(row.getByRole('link')).toBeFocused();
+  });
+}
