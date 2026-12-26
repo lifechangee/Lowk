@@ -1,38 +1,51 @@
 use lowk_store::Vault;
 use lowk_types::*;
+use parking_lot::Mutex;
 
-pub const AFTER_STUCK: &str = "--after-stuck-stop";
-const LINES_LOST: &str = "--lines-lost";
+pub const AFTER_STUCK_ENV: &str = "LOWK_AFTER_STUCK";
+pub const WAIT_ENV: &str = "LOWK_WAIT_STDIN";
+const PARTLY: &str = ",partly";
+
+static RECEIVED: Mutex<Option<AfterStuck>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AfterStuck {
     pub call: Option<Ulid>,
-    pub lost_lines: bool,
+    pub partly: bool,
 }
 
 impl AfterStuck {
-    pub fn to_args(self) -> Vec<String> {
-        let mut args = vec![match self.call {
-            Some(id) => format!("{AFTER_STUCK}={id}"),
-            None => AFTER_STUCK.into(),
-        }];
-        if self.lost_lines {
-            args.push(LINES_LOST.into());
-        }
-        args
+    pub fn note(self) -> String {
+        let call = self.call.map(|id| id.to_string()).unwrap_or_default();
+        format!("{call}{}", if self.partly { PARTLY } else { "" })
     }
 
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> Option<Self> {
-        let (mut found, mut lost_lines) = (None, false);
-        for a in args {
-            if a == LINES_LOST {
-                lost_lines = true;
-            } else if let Some(rest) = a.strip_prefix(AFTER_STUCK) {
-                found = Some(rest.strip_prefix('=').and_then(|id| id.parse().ok()));
-            }
+    fn from_note(note: &str) -> Self {
+        let call = note.strip_suffix(PARTLY);
+        Self {
+            partly: call.is_some(),
+            call: call.unwrap_or(note).parse().ok(),
         }
-        found.map(|call| Self { call, lost_lines })
     }
+}
+
+fn read_once(mut old_process: impl std::io::Read) -> Option<AfterStuck> {
+    let note = std::env::var(AFTER_STUCK_ENV).ok();
+    let wait = std::env::var_os(WAIT_ENV).is_some();
+    std::env::remove_var(AFTER_STUCK_ENV);
+    std::env::remove_var(WAIT_ENV);
+    if wait {
+        let _ = std::io::copy(&mut old_process, &mut std::io::sink());
+    }
+    note.map(|n| AfterStuck::from_note(&n))
+}
+
+pub fn receive() {
+    *RECEIVED.lock() = read_once(std::io::stdin().lock());
+}
+
+pub fn received() -> Option<AfterStuck> {
+    RECEIVED.lock().take()
 }
 
 pub fn outcome(vault: &Vault, after: AfterStuck, recovered: &mut Vec<RecoveredCall>) -> StuckOutcome {
@@ -67,7 +80,7 @@ pub fn outcome(vault: &Vault, after: AfterStuck, recovered: &mut Vec<RecoveredCa
             id,
             title: r.title,
             duration_s: r.duration_s,
-            partly: after.lost_lines || journal_left,
+            partly: after.partly || journal_left,
         },
         None => {
             tracing::warn!("the call was not recovered after the stuck stop");
@@ -117,25 +130,30 @@ mod tests {
             .expect("the call file")
     }
 
-    fn run(vault: &Vault, call: Ulid, lost_lines: bool) -> (StuckOutcome, Vec<RecoveredCall>) {
+    fn run(vault: &Vault, call: Ulid, partly: bool) -> (StuckOutcome, Vec<RecoveredCall>) {
         let mut done = vault.reconcile_recordings().unwrap();
         let after = AfterStuck {
             call: Some(call),
-            lost_lines,
+            partly,
         };
         (outcome(vault, after, &mut done), done)
     }
 
     #[test]
-    fn the_arguments_survive_the_restart() {
+    fn a_second_start_from_the_same_process_does_not_carry_the_note() {
         for call in [Some(Ulid::from_parts(5, 7)), None] {
-            for lost_lines in [false, true] {
-                let after = AfterStuck { call, lost_lines };
-                let args = std::iter::once("lowk".to_string()).chain(after.to_args());
-                assert_eq!(AfterStuck::from_args(args), Some(after));
+            for partly in [false, true] {
+                let after = AfterStuck { call, partly };
+                let exe = std::path::Path::new("lowk");
+                let new = crate::commands::settings::replacement(exe, &after.note());
+                for (k, v) in new.get_envs() {
+                    std::env::set_var(k, v.unwrap());
+                }
+                assert_eq!(read_once(std::io::empty()), Some(after));
+                assert_eq!(read_once(std::io::empty()), None);
+                assert!(std::env::var_os(WAIT_ENV).is_none());
             }
         }
-        assert_eq!(AfterStuck::from_args(["lowk".into(), LINES_LOST.into()]), None);
     }
 
     #[test]
@@ -197,7 +215,7 @@ mod tests {
         let mut none = vec![];
         let after = AfterStuck {
             call: None,
-            lost_lines: false,
+            partly: false,
         };
         assert!(matches!(
             outcome(&vault, after, &mut none),

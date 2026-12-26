@@ -128,7 +128,7 @@ impl AppState {
             watcher_stop: Mutex::new(None),
             open_vault_lock: Mutex::new(()),
             recovered: Mutex::new(vec![]),
-            after_stuck: Mutex::new(AfterStuck::from_args(std::env::args())),
+            after_stuck: Mutex::new(crate::stuck::received()),
             stuck_outcome: Mutex::new(None),
         }
     }

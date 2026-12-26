@@ -92,7 +92,7 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
 }
 
 pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
-    match st.session.state().phase {
+    match st.session.phase() {
         SessionPhase::Idle => start(
             st,
             StartOpts {

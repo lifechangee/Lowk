@@ -186,6 +186,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("overlay hidden: other hotkeys released", "kept"),
     ("overlay hover hold", "phase overlay_visible"),
     ("overlay is hidden but the setting could not be saved (it may come back visible after a restart)", ""),
+    ("the old process did not exit in time, forcing it", ""),
     ("the switch that hides the main window could not be turned off", ""),
     ("the main window cannot be hidden from screen sharing", "in_call"),
     ("overlay is still visible to others after the call", ""),

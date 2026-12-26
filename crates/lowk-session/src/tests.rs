@@ -3837,3 +3837,106 @@ fn the_deadline_follows_the_backlog_and_has_a_ceiling() {
     assert_eq!(crate::stuck_deadline(60_000), Duration::from_secs(110));
     assert_eq!(crate::stuck_deadline(u32::MAX), Duration::from_secs(135));
 }
+
+type Sinks = Arc<Mutex<Vec<lowk_audio::AudioEventSink>>>;
+struct KeepsSinks(Sinks);
+struct NoHandle;
+impl lowk_audio::CaptureHandle for NoHandle {}
+impl lowk_audio::AudioBackend for KeepsSinks {
+    fn list_apps(&self) -> Result<Vec<AudioApp>> {
+        Ok(vec![])
+    }
+    fn list_mics(&self) -> Result<Vec<DeviceInfo>> {
+        Ok(vec![])
+    }
+    fn start(
+        &mut self,
+        _cfg: &lowk_audio::CaptureConfig,
+        _sink: lowk_audio::FrameSink,
+        ev: lowk_audio::AudioEventSink,
+    ) -> Result<Box<dyn lowk_audio::CaptureHandle>> {
+        self.0.lock().unwrap().push(ev);
+        Ok(Box::new(NoHandle))
+    }
+}
+
+#[test]
+fn a_capture_thread_left_behind_cannot_warn_about_the_next_call() {
+    let sinks = Sinks::default();
+    let r = rig(|d| d.audio = Arc::new(Mutex::new(KeepsSinks(sinks.clone()))));
+    r.session.start(opts(false)).unwrap();
+    r.session.stop().unwrap();
+    r.session.start(opts(false)).unwrap();
+    let (old, new) = {
+        let s = sinks.lock().unwrap();
+        (s[0].clone(), s[1].clone())
+    };
+    old(lowk_audio::AudioEvent::TargetLost);
+    old(lowk_audio::AudioEvent::Mic(Some(MicIssue::NotFound)));
+    let s = r.session.state();
+    assert_eq!((s.audio_lost, s.mic_issue), (false, None));
+    new(lowk_audio::AudioEvent::TargetLost);
+    assert!(r.session.state().audio_lost);
+}
+
+#[test]
+fn the_phase_is_answered_while_a_write_holds_the_session() {
+    let gate = Gate::default();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(entered_tx);
+    let g2 = gate.clone();
+    let r = rig(|d| {
+        d.store = Arc::new(PushStore(Arc::new(move || {
+            let _ = entered_tx.lock().unwrap().send(());
+            pass(&g2);
+            Ok(())
+        })));
+    });
+    r.session.start(opts(false)).unwrap();
+    std::thread::scope(|sc| {
+        let _open = OpenGate(gate.clone());
+        sc.spawn(|| r.session.inject_stt(ev(Stream::Me, 1, 1, 2, "запись зависла")));
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = &r.session;
+        sc.spawn(move || tx.send(session.phase()));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Ok(SessionPhase::Recording)
+        );
+    });
+}
+
+#[test]
+fn only_a_stop_that_reached_the_store_has_heard_everything() {
+    for (step, all) in [
+        ("audio", false),
+        ("engine", false),
+        ("corrector", false),
+        ("store", true),
+    ] {
+        let gate = Gate::default();
+        let (reached_tx, reached) = std::sync::mpsc::channel();
+        let reached_tx = Mutex::new(reached_tx);
+        let r = rig(|d| {
+            hang_at(d, step, &gate);
+            let hang = d.on_stop_step.clone();
+            d.on_stop_step = Arc::new(move |s| {
+                if s == step {
+                    let _ = reached_tx.lock().unwrap().send(());
+                }
+                hang(s);
+            });
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        std::thread::scope(|sc| {
+            let _open = OpenGate(gate.clone());
+            sc.spawn(|| r.session.stop());
+            reached.recv_timeout(Duration::from_secs(5)).unwrap();
+            wait_stuck(&rx);
+            assert_eq!(r.session.all_heard(), all, "{step}");
+            assert_eq!(r.session.phase(), SessionPhase::Stopping);
+        });
+    }
+}

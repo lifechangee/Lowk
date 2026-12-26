@@ -149,7 +149,7 @@ fn init_tracing() {
 }
 
 pub fn run() {
-    commands::settings::wait_for_the_old_process();
+    stuck::receive();
     capture_local_offset();
     datadir::startup();
     init_tracing();

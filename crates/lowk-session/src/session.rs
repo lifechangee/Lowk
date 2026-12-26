@@ -289,6 +289,7 @@ struct Inner {
     seen: Mutex<SessionState>,
     peek: Mutex<Weak<HashMap<Stream, SharedEngine>>>,
     lost_lines: Arc<AtomicBool>,
+    capture_gen: AtomicU64,
 }
 
 struct Watch {
@@ -407,6 +408,7 @@ impl Session {
                 seen,
                 peek: Mutex::new(Weak::new()),
                 lost_lines,
+                capture_gen: AtomicU64::new(0),
             }),
         }
     }
@@ -440,6 +442,20 @@ impl Session {
             }
         }
         self.inner.core().state.clone()
+    }
+
+    pub fn phase(&self) -> SessionPhase {
+        if self.stuck().is_some() {
+            return SessionPhase::Stopping;
+        }
+        match self.inner.core.try_lock() {
+            Ok(c) => c.state.phase,
+            Err(_) => self.inner.seen.lock().unwrap().phase,
+        }
+    }
+
+    pub fn all_heard(&self) -> bool {
+        self.inner.watch.lock().unwrap().step == "store"
     }
 
     pub fn stuck(&self) -> Option<Stuck> {
@@ -1204,8 +1220,20 @@ impl Inner {
     fn flush(&self, mut out: Out) {
         for ev in &mut out.events {
             if let AppEvent::Session(s) = ev {
-                self.seen.lock().unwrap().clone_from(s);
-                s.stuck = self.watch.lock().unwrap().stuck;
+                let (stopping, stuck) = {
+                    let w = self.watch.lock().unwrap();
+                    (w.stops > 0, w.stuck)
+                };
+                let mut seen = self.seen.lock().unwrap();
+                let stale = stopping
+                    && seen.phase == SessionPhase::Stopping
+                    && matches!(s.phase, SessionPhase::Recording | SessionPhase::Paused);
+                if stale {
+                    s.clone_from(&seen);
+                } else {
+                    seen.clone_from(s);
+                }
+                s.stuck = stuck;
             }
         }
         self.bus.emit_all(out.events);
@@ -1278,8 +1306,11 @@ impl Inner {
             w.step
         };
         tracing::error!(step, lost_lines = stuck.lost_lines, "call stop: stuck");
-        let mut state = self.seen.lock().unwrap().clone();
-        state.phase = SessionPhase::Stopping;
+        let mut state = {
+            let mut seen = self.seen.lock().unwrap();
+            seen.phase = SessionPhase::Stopping;
+            seen.clone()
+        };
         state.stuck = Some(stuck);
         self.bus.emit(AppEvent::Session(state));
     }
@@ -1700,7 +1731,12 @@ impl Inner {
             }
         });
         let weak = Arc::downgrade(self);
+        let gen = self.capture_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let current = self.weak.clone();
         let ev_sink = Arc::new(move |e: AudioEvent| match e {
+            _ if current
+                .upgrade()
+                .is_none_or(|i| i.capture_gen.load(Ordering::SeqCst) != gen) => {}
             AudioEvent::Level { me, sys } => {
                 if let Some(i) = weak.upgrade() {
                     i.bus.emit(AppEvent::Level(AudioLevel { me, sys }));
@@ -2297,6 +2333,31 @@ fn default_title_at(wall_ms: i64, demo: bool, offset: ::time::UtcOffset) -> Stri
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
+
+    #[test]
+    fn a_state_built_before_stop_does_not_come_back_after_stopping() {
+        let session = Session::new(SessionDeps::new(
+            Arc::new(lowk_types::fakes::InlineMainThread),
+            Arc::new(lowk_types::fakes::NoopRetriever),
+            Arc::new(lowk_types::fakes::MemSettingsStore::default()),
+        ));
+        let send = |phase| {
+            let mut state = session.inner.core().state.clone();
+            state.phase = phase;
+            session.inner.flush(Out {
+                events: vec![AppEvent::Session(state)],
+                qa: vec![],
+            });
+        };
+        let rx = session.subscribe();
+        let _stopping = session.inner.arm_stop_guard();
+        send(SessionPhase::Stopping);
+        send(SessionPhase::Recording);
+        assert_eq!(session.state().phase, SessionPhase::Stopping);
+        assert!(rx
+            .try_iter()
+            .all(|e| matches!(e, AppEvent::Session(s) if s.phase == SessionPhase::Stopping)));
+    }
 
     #[test]
     fn no_stop_guard_is_armed_while_an_automatic_stop_is_not_due() {
