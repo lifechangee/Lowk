@@ -10,6 +10,7 @@
     "allow-app-about",
     "allow-app-quit",
     "allow-app-relaunch",
+    "allow-stuck-restart",
     "allow-binds-get",
     "allow-binds-record-start",
     "allow-binds-record-stop",
@@ -131,6 +132,7 @@
     "allow-update-status",
     "allow-vault-info",
     "allow-recovered-take",
+    "allow-stuck-outcome-take",
     "allow-vault-open"
   ]
 }

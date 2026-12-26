@@ -25,28 +25,31 @@ pub fn name(sig: i32) -> &'static str {
 }
 
 pub fn close_call(session: &Arc<Session>, limit: Duration) -> bool {
+    if session.stuck().is_some() {
+        return false;
+    }
     let events = session.subscribe();
     let session = session.clone();
     let (done, closed) = channel();
     std::thread::spawn(move || {
-        while session.stop().is_err_and(|e| e.code == ErrorCode::SessionBusy) {
+        while session.stuck().is_none() && session.stop().is_err_and(|e| e.code == ErrorCode::SessionBusy) {
             let settled = events.iter().any(|e| {
                 matches!(e, AppEvent::Session(s)
-                    if !matches!(s.phase, SessionPhase::Starting | SessionPhase::Stopping))
+                    if s.stuck.is_some() || !matches!(s.phase, SessionPhase::Starting | SessionPhase::Stopping))
             });
             if !settled {
                 break;
             }
         }
-        let _ = done.send(());
+        let _ = done.send(session.stuck().is_none());
     });
-    closed.recv_timeout(limit).is_ok()
+    closed.recv_timeout(limit).unwrap_or(false)
 }
 
 pub fn on_exit<R: Runtime>(handle: &AppHandle<R>) {
     if let Some(session) = handle.try_state::<Arc<Session>>() {
         if !close_call(&session, CLOSE_LIMIT) {
-            tracing::warn!("closing the call timed out, leaving anyway");
+            tracing::warn!("the call could not be closed, leaving anyway");
         }
     }
     lowk_index::embedder::local::stop_workers();
@@ -81,7 +84,9 @@ pub fn install(handle: AppHandle, session: Arc<Session>) {
                 lowk_index::embedder::local::stop_workers();
                 std::process::exit(0);
             });
-            let _ = session.stop();
+            if session.stuck().is_none() {
+                let _ = session.stop();
+            }
             handle.exit(0);
             return;
         })
@@ -162,6 +167,10 @@ mod tests {
     }
 
     fn rig(begin: Option<Hold>) -> Rig {
+        rig_with(begin, |_| {})
+    }
+
+    fn rig_with(begin: Option<Hold>, configure: impl FnOnce(&mut SessionDeps)) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(lowk_store::FileSettingsStore::open(dir.path()).unwrap());
         let (entered_tx, entered) = channel();
@@ -175,6 +184,7 @@ mod tests {
         };
         deps.store = Arc::new(GateStore(Mutex::new(Some(gate)), Mutex::new(begin)));
         deps.record_demo = true;
+        configure(&mut deps);
         let session = Arc::new(Session::new(deps));
         Rig {
             session,
@@ -267,5 +277,42 @@ mod tests {
             settings,
         )));
         assert!(close_call(&session, Duration::from_secs(8)));
+    }
+
+    #[test]
+    fn leaving_does_not_wait_for_a_stop_known_to_be_stuck() {
+        let r = rig_with(None, |d| d.stuck_after = |_| Duration::from_millis(100));
+        r.session.start(demo()).unwrap();
+        let s = r.session.clone();
+        let stopping = std::thread::spawn(move || s.stop());
+        r.entered.recv().unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while r.session.stuck().is_none() {
+            assert!(std::time::Instant::now() < until, "never reported stuck");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let t0 = std::time::Instant::now();
+        let closed = close_call(&r.session, CLOSE_LIMIT);
+        let waited = t0.elapsed();
+        r.release.send(()).unwrap();
+        stopping.join().unwrap().unwrap();
+        assert!(!closed);
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+    }
+
+    #[test]
+    fn a_quit_already_waiting_leaves_as_soon_as_the_stop_is_reported_stuck() {
+        let r = rig_with(None, |d| d.stuck_after = |_| Duration::from_millis(500));
+        r.session.start(demo()).unwrap();
+        let s = r.session.clone();
+        let stopping = std::thread::spawn(move || s.stop());
+        r.entered.recv().unwrap();
+        let t0 = std::time::Instant::now();
+        let closed = close_call(&r.session, CLOSE_LIMIT);
+        let waited = t0.elapsed();
+        r.release.send(()).unwrap();
+        stopping.join().unwrap().unwrap();
+        assert!(!closed);
+        assert!(waited < Duration::from_secs(4), "{waited:?}");
     }
 }

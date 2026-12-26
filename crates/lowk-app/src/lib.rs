@@ -23,6 +23,7 @@ mod qa;
 mod sigterm;
 pub mod soak;
 mod state;
+mod stuck;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
 pub mod updater;
@@ -148,6 +149,7 @@ fn init_tracing() {
 }
 
 pub fn run() {
+    commands::settings::wait_for_the_old_process();
     capture_local_offset();
     datadir::startup();
     init_tracing();
