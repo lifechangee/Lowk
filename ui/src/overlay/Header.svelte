@@ -93,7 +93,7 @@
       <svg class="caret-d" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
     </button>
     {#if store.menuOpen}
-      <div class="menu" class:above={store.menuAbove} role="menu" tabindex="-1" use:choose onkeydown={arrows}>
+      <div class="menu" class:above={store.menuAbove} class:unplaced={store.menuAbove === null} role="menu" tabindex="-1" use:choose onkeydown={arrows}>
         {#each store.templates as tpl (tpl.id)}
           <button type="button" role="menuitemradio" aria-checked={tpl.id === store.templateId} class:sel={tpl.id === store.templateId} onclick={() => pick(tpl.id)}>
             <span class="ck">{tpl.id === store.templateId ? '✓' : ''}</span>
