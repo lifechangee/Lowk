@@ -833,14 +833,68 @@ for (const kind of ['code', 'reading'] as const) {
   });
 }
 
-test('after the end, a scroll by hand stays when the window changes', async ({ page }) => {
-  await longAnswer(page, 'reading');
-  await step(page, 'reading', 'end');
+const resize = async (page: Page, px: number) => {
+  await page.evaluate((px) => ((Reflect.get(window, '__ovStore') as OverlayStore).fontPx = px), px);
+  await page.waitForTimeout(500);
+};
+async function pinnedAtEnd(page: Page, kind: 'code' | 'reading') {
+  await longAnswer(page, kind);
+  await step(page, kind, 'end');
   await expect.poll(async () => (await scrolled(page)).left).toBeLessThanOrEqual(1);
+  await page.waitForTimeout(600);
+}
+
+for (const kind of ['code', 'reading'] as const) {
+  test(`${kind}: at the end, the end stays in view when the text size changes`, async ({ page }) => {
+    await pinnedAtEnd(page, kind);
+    for (const px of [18, 12]) {
+      await resize(page, px);
+      expect((await scrolled(page)).left).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+test('after the end, a new long answer stands at its first line', async ({ page }) => {
+  await pinnedAtEnd(page, 'reading');
+  const llm = (e: object) => page.evaluate((e) => (Reflect.get(window, '__ovStore') as OverlayStore).applyLlm(e as never), e);
+  await llm({ type: 'start', req_id: 'next', qa_id: 'q-next' });
+  for (const seq of [0, 1, 2]) {
+    await llm({ type: 'delta', req_id: 'next', seq, text: `${LONG}\n\n${LONG}\n\n` });
+    await page.waitForTimeout(300);
+    expect((await scrolled(page)).top).toBe(0);
+  }
+  await llm({ type: 'done', req_id: 'next', truncated: false, usage: null });
+  await page.waitForTimeout(500);
+  expect((await scrolled(page)).top).toBe(0);
+  await resize(page, 18);
+  expect((await scrolled(page)).top).toBe(0);
+  expect((await scrolled(page)).left).toBeGreaterThan(40);
+});
+
+test('after the end, a scroll by hand stays when the window changes', async ({ page }) => {
+  await pinnedAtEnd(page, 'reading');
+  await resize(page, 15);
+  expect((await scrolled(page)).left).toBeLessThanOrEqual(1);
   await page.getByTestId('ans-body').hover();
   await page.mouse.wheel(0, -200);
   await expect.poll(async () => (await scrolled(page)).left).toBeGreaterThan(100);
-  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).fontPx = 16));
-  await page.waitForTimeout(500);
+  await resize(page, 16);
   expect((await scrolled(page)).left).toBeGreaterThan(100);
 });
+
+for (const key of ['ArrowDown', 'PageUp', 'Tab']) {
+  test(`after the end, scrolling with ${key} stays when the window changes`, async ({ page }) => {
+    await pinnedAtEnd(page, 'code');
+    const first = page.locator('.ans button.cl').first();
+    await first.focus();
+    await resize(page, 15);
+    expect((await scrolled(page)).left).toBeLessThanOrEqual(1);
+    await first.blur();
+    await first.focus();
+    await expect.poll(async () => (await scrolled(page)).left).toBeGreaterThan(100);
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    await resize(page, 16);
+    expect((await scrolled(page)).left).toBeGreaterThan(100);
+  });
+}

@@ -71,6 +71,9 @@
     run++;
     atEnd = false;
   }
+  function scrollKey(e: KeyboardEvent) {
+    if (/^(Tab| |Home|End|Page|Arrow)/.test(e.key)) stop();
+  }
   function keepInView() {
     const el = body?.querySelector<HTMLElement>('.now, .cur');
     const root = body?.closest<HTMLElement>('.ov');
@@ -128,6 +131,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={scrollKey} />
 
 {#snippet pieces(parts: Cell['parts'])}{#each parts as p, j (j)}{#if p.cite !== undefined}<button class="cite" data-blk type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else}{#each inlineCode(p.text) as c, n (n)}{#if c.code}<code>{c.text}</code>{:else if p.bold}<b>{c.text}</b>{:else}{c.text}{/if}{/each}{/if}{/each}{/snippet}
 
