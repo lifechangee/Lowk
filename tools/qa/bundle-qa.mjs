@@ -177,12 +177,15 @@ if (holdBad.length) grant('hold / modifier-only binds (move, click-through) need
 else if (applied) pass('hold / modifier-only binds are active');
 
 const logNow = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '');
+const AREA_CHECK = 'area picker: the first open after launch covers its display exactly';
 const key = has('--silent')
   ? { status: 1, stderr: '--silent: no key presses' }
   : run('osascript', ['-e', 'tell application "System Events" to key code 15 using {command down, shift down}']);
 if (has('--silent')) {
   rec('SKIP', 'real key presses (⌘⇧R / ⌘⇧S / ⌘⇧A)', '--silent: run without it when the keyboard may be used');
+  rec('SKIP', AREA_CHECK, '--silent: opening the picker needs a real ⌘⇧A');
 } else if (key.status !== 0) {
+  grant(AREA_CHECK, 'opening the picker needs a real ⌘⇧A (Accessibility for this terminal)');
   grant('real key press into the bundle (⌘⇧R, Record)', `this terminal/host app has no Accessibility, so it cannot synthesize keys: ${key.stderr.trim().slice(0, 100)}`);
 } else {
   await sleep(2500);
@@ -207,6 +210,16 @@ if (has('--silent')) {
     check(s.length === 1 && s[0] === 'Screenshot', 'S2: real ⌘⇧S fires exactly Screenshot (all monitors)', `fired: ${s.join(',') || 'nothing'}`);
     const a = await press(0);
     check(a.length === 1 && a[0] === 'ScreenshotArea', 'S2: real ⌘⇧A fires exactly ScreenshotArea', `fired: ${a.join(',') || 'nothing'}`);
+    const placed = /area window placed dx=(-?\d+) dy=(-?\d+) dw=(-?\d+) dh=(-?\d+)/.exec(logNow());
+    if (!/screen_recording=Granted/.test(logNow())) {
+      grant(AREA_CHECK, 'the picker does not open without Screen Recording');
+    } else {
+      check(!!placed && placed.slice(1).every((v) => Math.abs(Number(v)) <= 1), AREA_CHECK, placed ? placed[0] : 'the picker did not open');
+    }
+    if (placed) {
+      run('osascript', ['-e', 'tell application "System Events" to key code 53']);
+      await sleep(500);
+    }
 
     const kbd = join(work, 'kbd');
     const built = run('swiftc', ['-O', '-o', kbd, join(root, 'tools/qa/kbd.swift')]);

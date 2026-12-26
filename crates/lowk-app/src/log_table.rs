@@ -16,6 +16,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("an audio thread did not end, going on without it", ""),
     ("area screenshot failed", ""),
     ("area selection timed out", ""),
+    ("area window placed", "dx dy dw dh"),
     ("ask conversation compacted", "summarized"),
     ("ask conversation compacted inline", "summarized"),
     ("ask timing", "qa template outcome first_turn reasoning max_tokens provider model pool attempts fallback got_token ask_to_first_token_ms ask_to_done_ms ours_ms net_ms pre_ms preflight_ms shots_ms retrieval_ms route_ms image_encode_ms prompt_build_ms compact_ms pre_other_ms serialize_ms retry_ms connect_ms headers_ms wait_first_token_ms gen_ms est_prompt_tokens prompt_chars body_bytes turn_chars sections system_chars history_msgs history_chars history_screenshots transcript_lines transcript_chars chunks screenshots screenshot_bytes prompt_tokens cached_tokens output_tokens output_chars"),

@@ -78,10 +78,24 @@ fn place(w: &tauri::WebviewWindow, d: &AreaDisplay) {
     #[cfg(not(windows))]
     {
         use tauri::{LogicalPosition, LogicalSize};
-        let _ = w.set_position(LogicalPosition::new(d.points.x, d.points.y));
         let _ = w.set_size(LogicalSize::new(d.points.w, d.points.h));
+        let _ = w.set_position(LogicalPosition::new(d.points.x, d.points.y));
     }
     let _ = w.set_cursor_icon(tauri::CursorIcon::Default);
+}
+
+fn log_placed(w: &tauri::WebviewWindow, d: &AreaDisplay) {
+    let (Ok(p), Ok(z), Ok(s)) = (w.outer_position(), w.outer_size(), w.scale_factor()) else {
+        return;
+    };
+    let off = |got: f64, want: f64| (got / s - want).round() as i64;
+    tracing::info!(
+        dx = off(f64::from(p.x), d.points.x),
+        dy = off(f64::from(p.y), d.points.y),
+        dw = off(f64::from(z.width), d.points.w),
+        dh = off(f64::from(z.height), d.points.h),
+        "area window placed"
+    );
 }
 
 pub fn open(st: &Arc<AppState>) -> Result<()> {
@@ -111,6 +125,7 @@ pub fn open(st: &Arc<AppState>) -> Result<()> {
     let gen = GEN.fetch_add(1, Ordering::SeqCst);
     *slot = Some(Open { display, gen });
     drop(slot);
+    log_placed(&w, &display);
     let _ = w.emit(
         "area://open",
         serde_json::json!({ "lang": lang(st), "keys": keys, "w": display.points.w, "h": display.points.h }),
