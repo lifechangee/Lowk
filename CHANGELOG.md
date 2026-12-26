@@ -32,6 +32,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The panic key now also cancels the screen area selection, instead of bringing it back at the next press.
 - Cloud speech: silence that Soniox reports as processed, and speech recognition that has stopped for good, are no longer shown as a delay of the transcript.
 - Privacy: no system notification is shown when the overlay has to be taken off the screen; the system draws it, so it could appear in the screen share. The tray icon and the app still say why.
+- Settings: "Make default" for answer templates is gone, it had no effect on calls. The ask key uses the template selected now, and each call mode starts with its own.
 
 ## [0.1.3]
 

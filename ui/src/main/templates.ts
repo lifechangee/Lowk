@@ -8,13 +8,7 @@ export const visible = (all: Template[]): Template[] => all.filter((t) => !HIDDE
 
 export const nameOf = (t: Template, lang: Lang): string => (lang === 'ru' ? t.names.ru : t.names.en) || t.names.ru || t.names.en || t.id;
 
-export function defaultId(all: Template[], want: string | undefined): string {
-  const vis = visible(all);
-  return [want ?? '', 'brief'].find((i) => vis.some((t) => t.id === i)) ?? vis[0]?.id ?? 'brief';
-}
-
-export function bindSlot(id: string, def: string): Slot {
-  if (id === def) return { action: 'ask_brief' };
+export function bindSlot(id: string): Slot {
   const a = TEMPLATE_ACTIONS[id];
   return a && a !== 'ask_brief' ? { action: a } : { action: 'ask_template', template: id };
 }

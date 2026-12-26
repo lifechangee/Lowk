@@ -101,7 +101,7 @@ impl AppState {
             index_slot,
             shots,
         } = init;
-        let template = settings.get().llm.default_template;
+        let template = start_template(&settings.get());
         let want = crate::visibility::Want::new(settings.get().overlay.visibility);
         Self {
             app,
@@ -318,9 +318,23 @@ pub fn resolve_vault_path(p: &str) -> Result<PathBuf> {
     }
 }
 
+fn start_template(s: &Settings) -> String {
+    let scenario = s.audio.last_scenario.unwrap_or(Scenario::Assist);
+    scenario.template().into()
+}
+
 #[cfg(test)]
 mod recovered_tests {
     use super::*;
+
+    #[test]
+    fn a_saved_default_template_does_not_replace_the_one_of_the_mode() {
+        let mut s = Settings::default();
+        s.llm.default_template = "complement".into();
+        assert_eq!(start_template(&s), "brief");
+        s.audio.last_scenario = Some(Scenario::Listen);
+        assert_eq!(start_template(&s), "explain");
+    }
 
     fn rc(n: u8, secs: u64) -> RecoveredCall {
         RecoveredCall {
