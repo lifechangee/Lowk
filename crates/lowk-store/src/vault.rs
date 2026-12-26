@@ -553,6 +553,27 @@ impl VaultInner {
         }
     }
 
+    pub fn folder_allow_cloud(&self, id: &Ulid) -> Option<bool> {
+        let last = self
+            .known
+            .lock()
+            .get(id)
+            .filter(|k| k.is_folder)
+            .map(|k| k.rel.clone());
+        if let Some(name) = last {
+            let dir = self.root.join(&name);
+            if dir.is_dir() {
+                if let Ok((found, doc, _)) = self.load_or_adopt_folder(&dir, &name) {
+                    if found == *id {
+                        return Some(doc.is_some_and(|d| d.allow_cloud));
+                    }
+                }
+            }
+        }
+        let folder = self.find_folder(id).ok()?;
+        Some(folder.doc.is_some_and(|d| d.allow_cloud))
+    }
+
     pub fn folders(&self) -> Result<Vec<FolderMeta>> {
         let sc = self.scan()?;
         let count = |r: &FolderRef| {
