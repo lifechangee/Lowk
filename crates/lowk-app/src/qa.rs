@@ -381,8 +381,7 @@ fn run(st: &Shared, line: &str) -> String {
         }
         "stuck" => serde_json::to_string(&st.session.stuck()).unwrap_or_default(),
         "stuck-restart" => {
-            use tauri::Manager as _;
-            format!("{:?}", crate::commands::settings::stuck_restart(st.app.state()))
+            format!("{:?}", crate::commands::settings::restart_stuck(st))
         }
         "stuck-window" => crate::stuck_ui::qa_state(st),
         "stuck-outcome" => serde_json::to_string(&st.stuck_outcome_take()).unwrap_or_default(),
