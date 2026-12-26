@@ -21,18 +21,28 @@ impl PhaseWatcher {
         Self(st, parking_lot::Mutex::new((SessionPhase::Idle, None)))
     }
 }
+fn track(
+    seen: &mut (SessionPhase, Option<CallId>),
+    phase: SessionPhase,
+    call: Option<CallId>,
+) -> (SessionPhase, Option<CallId>) {
+    let prev = seen.0;
+    seen.0 = phase;
+    if call.is_some() {
+        seen.1 = call;
+    }
+    let ended = if phase == SessionPhase::Idle {
+        seen.1.take()
+    } else {
+        None
+    };
+    (prev, ended)
+}
+
 impl EventSink for PhaseWatcher {
     fn emit(&self, ev: AppEvent) {
         let AppEvent::Session(s) = ev else { return };
-        let (prev, call) = {
-            let mut g = self.1.lock();
-            let prev = g.0;
-            g.0 = s.phase;
-            if s.call.is_some() {
-                g.1 = s.call;
-            }
-            (prev, g.1)
-        };
+        let (prev, call) = track(&mut self.1.lock(), s.phase, s.call);
         if let Some(st) = self.0.upgrade() {
             let st2 = st.clone();
             if let Some(svc) = st.m2.read().clone() {
@@ -638,5 +648,23 @@ mod migration_tests {
     #[test]
     fn current_defaults_without_a_pin_need_no_migration() {
         assert!(llm_migration(&Settings::default().llm).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_start_does_not_bring_the_previous_call_back() {
+        let mut seen = (SessionPhase::Idle, None);
+        let mut step = |phase, call| track(&mut seen, phase, call);
+        let id = Some(CallId::from_parts(1, 1));
+        step(SessionPhase::Starting, None);
+        step(SessionPhase::Recording, id);
+        step(SessionPhase::Stopping, id);
+        assert_eq!(step(SessionPhase::Idle, None), (SessionPhase::Stopping, id));
+        step(SessionPhase::Starting, None);
+        assert_eq!(step(SessionPhase::Idle, None), (SessionPhase::Starting, None));
     }
 }
