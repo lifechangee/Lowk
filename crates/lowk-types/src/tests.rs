@@ -444,6 +444,7 @@ fn m2_contracts_roundtrip() {
         req_id: Ulid::new(),
         sources: vec![src.clone()],
         withheld: 0,
+        unsearched: false,
     });
     assert_eq!(ev.name(), events::LLM_SOURCES);
     let j = serde_json::to_string(&ev).unwrap();

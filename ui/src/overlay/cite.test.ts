@@ -74,7 +74,7 @@ describe('answer footer chips', () => {
 describe('call-level citation map', () => {
   const turn = (s: OverlayStore, req: string, refs: SourceRef[]) => {
     s.applyLlm({ type: 'start', req_id: req, qa_id: `q-${req}` });
-    s.applyLlm({ type: 'sources', req_id: req, sources: refs, withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: req, sources: refs, withheld: 0, unsearched: false });
     s.applyLlm({ type: 'done', req_id: req, truncated: false, usage: null });
   };
   it('survives the next answer, picks up new documents and resets with the call', () => {

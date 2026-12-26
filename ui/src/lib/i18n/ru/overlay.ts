@@ -45,6 +45,7 @@ export const overlay = {
   'overlay.code.step': 'Шаг {n} из {all}',
   'overlay.code.done': 'Готово',
   'overlay.src.page': 'стр. {n}',
+  'overlay.src.unsearched': 'Без файлов: поиск не сработал',
   'overlay.src.withheld': 'скрыто (только локально): {n}',
   'overlay.pill.start': 'Начать запись',
   'overlay.captureVisible': 'Виден всем',

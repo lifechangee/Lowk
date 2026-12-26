@@ -233,7 +233,7 @@ describe('what stays true', () => {
       const s = new OverlayStore();
       s.lang = 'ru';
       s.applyLlm({ type: 'start', req_id: 'a', qa_id: 'q' });
-      s.applyLlm({ type: 'sources', req_id: 'a', sources: [{ kind: 'doc', id: 'd', folder: { kind: 'unsorted' }, title: 'D', at_s: null, page: null, heading_path: [], chunk_id: null, pinned: false, cite: 1 }], withheld: 0 });
+      s.applyLlm({ type: 'sources', req_id: 'a', sources: [{ kind: 'doc', id: 'd', folder: { kind: 'unsorted' }, title: 'D', at_s: null, page: null, heading_path: [], chunk_id: null, pinned: false, cite: 1 }], withheld: 0, unsearched: false });
       s.applyLlm({ type: 'delta', req_id: 'a', text: '```\nx = 1\n```' });
       s.applyLlm({ type: 'done', req_id: 'a', truncated, usage: null });
       const noFiles = render(Answer, { props: { store: s } }).body.includes('ans-no-files');

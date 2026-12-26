@@ -366,6 +366,7 @@ export type ContextPack = {
 	relevant: ContextChunk[],
 	withheld: number,
 	pinned_dropped: number,
+	unsearched?: boolean,
 };
 
 export type DataDirInfo = {
@@ -630,7 +631,7 @@ export type KeyCheck = "works" | "saved";
 
 export type KeyCode = string;
 
-export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number; template_id: string };
+export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number; unsearched: boolean } | { type: "meta"; req_id: Ulid; model: string; images: number; template_id: string };
 
 export type LlmProvider = "openrouter" | "deepseek" | "ollama" | "lmstudio" | "llama_server" | "custom";
 

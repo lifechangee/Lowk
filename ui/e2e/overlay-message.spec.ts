@@ -18,7 +18,7 @@ async function start(page: Page, px: number, refs = sources) {
     s.layout = { bottom: false, limit: window.innerHeight, own: null, height: window.innerHeight, above: 0, inset: 0 };
     s.applyLlm({ type: 'start', req_id: 'b19', qa_id: 'q-b19' });
     s.applyLlm({ type: 'delta', req_id: 'b19', text, seq: 0 });
-    s.applyLlm({ type: 'sources', req_id: 'b19', sources: refs, withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'b19', sources: refs, withheld: 0, unsearched: false });
   }, { px, refs, text: LONG });
   await expect(page.getByTestId('ans-cancel')).toBeVisible();
 }

@@ -83,6 +83,7 @@ impl Retriever for FakeRetriever {
             },
             relevant: self.retrieve(q)?,
             withheld: 0,
+            unsearched: false,
             pinned_dropped: 0,
         })
     }

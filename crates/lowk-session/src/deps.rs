@@ -212,7 +212,7 @@ pub trait HintGenerator: Send + Sync {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         let answer = self.generate(req, on_delta)?;
