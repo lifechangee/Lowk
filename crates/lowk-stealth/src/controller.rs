@@ -12,6 +12,7 @@ pub const OVERLAY: &str = "overlay";
 pub const MAIN: &str = "main";
 pub const PILL: &str = "pill";
 pub const AREA: &str = "area";
+pub const STUCK: &str = "stuck";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowEventKind {
@@ -505,6 +506,45 @@ impl PillCtl {
                 let _ = self.guard.apply(PILL);
             }
         }
+    }
+}
+
+pub struct StuckCtl {
+    guard: StealthGuard,
+    main: Arc<dyn MainThread>,
+    backend: Arc<dyn WindowBackend>,
+}
+
+impl StuckCtl {
+    pub fn new(guard: StealthGuard, main: Arc<dyn MainThread>, backend: Arc<dyn WindowBackend>) -> Self {
+        Self { guard, main, backend }
+    }
+    pub fn show(&self) -> Result<()> {
+        self.guard.show(STUCK)?;
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || b.set_interaction(Interaction::Hover))
+    }
+    pub fn hide(&self) {
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || {
+            let _ = b.set_interaction(Interaction::Passive);
+        });
+        self.guard.hide(STUCK);
+    }
+    pub fn is_visible(&self) -> bool {
+        self.guard.is_visible(STUCK)
+    }
+    pub fn frame(&self) -> Rect {
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || b.frame())
+    }
+    pub fn display_frames(&self) -> Vec<Rect> {
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || b.display_frames())
+    }
+    pub fn set_origin(&self, x: f64, y: f64) {
+        let b = self.backend.clone();
+        run_main_sync(&self.main, move || b.set_origin(x, y));
     }
 }
 

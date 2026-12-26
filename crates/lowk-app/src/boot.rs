@@ -55,6 +55,7 @@ impl EventSink for PhaseWatcher {
                 }
                 visibility::phase(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
+                crate::stuck_ui::session(&st2);
                 if ended {
                     visibility::follow_code(&st2, &[]);
                     visibility::session_ended(&st2);
@@ -183,6 +184,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         }));
     }
     app.manage(state.clone());
+    let after_stuck = state.restarted_after_stuck();
     {
         let weak = Arc::downgrade(&state);
         emitter.set_store_tap(Box::new(move |c| {
@@ -198,12 +200,14 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     let overlay = windows::build_overlay(&handle)?;
     let pill = windows::build_pill(&handle)?;
     let area = windows::build_area(&handle)?;
+    let stuck = windows::build_stuck(&handle)?;
     let s = settings.get();
     let raws = RawWindows {
         overlay: Some(windows::raw_window(&overlay)?),
         main: None,
         pill: Some(windows::raw_window(&pill)?),
         area: Some(windows::raw_window(&area)?),
+        stuck: Some(windows::raw_window(&stuck)?),
     };
     let tone_emitter = emitter.clone();
     match create_stealth(
@@ -275,7 +279,20 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let st2 = state.clone();
     state.driver.run(move || visibility::settle(&st2));
-    windows::open_main(&handle);
+    if after_stuck {
+        let st2 = state.clone();
+        std::thread::spawn(move || {
+            if let Some(outcome) = st2.stuck_outcome_take() {
+                crate::stuck_ui::outcome(&st2, outcome);
+            }
+        });
+    }
+    if after_stuck && s.onboarding.done {
+        #[cfg(target_os = "macos")]
+        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    } else {
+        windows::open_main(&handle);
+    }
     Ok(())
 }
 

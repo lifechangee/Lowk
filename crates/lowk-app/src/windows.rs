@@ -1,5 +1,5 @@
 use crate::state::{AppState, Shared};
-use lowk_stealth::{RawWindow, AREA, MAIN, OVERLAY, PILL};
+use lowk_stealth::{RawWindow, AREA, MAIN, OVERLAY, PILL, STUCK};
 use lowk_types::*;
 use raw_window_handle::HasWindowHandle;
 use std::sync::atomic::Ordering;
@@ -85,6 +85,28 @@ pub fn build_area(app: &AppHandle) -> Result<WebviewWindow> {
         .visible_on_all_workspaces(true)
         .content_protected(true)
         .browser_accelerator_keys(false)
+        .build()
+        .map_err(err)
+}
+
+pub fn build_stuck(app: &AppHandle) -> Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, STUCK, WebviewUrl::App("stuck.html".into()))
+        .title("Lowk")
+        .inner_size(crate::stuck_ui::WIDTH, 160.0)
+        .position(0.0, 0.0)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .focused(false)
+        .accept_first_mouse(true)
+        .visible_on_all_workspaces(true)
+        .content_protected(true)
+        .browser_accelerator_keys(false)
+        .zoom_hotkeys_enabled(false)
         .build()
         .map_err(err)
 }
@@ -249,6 +271,16 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 crate::visibility::close(&st);
             }
         }
+        WindowEvent::CloseRequested { api, .. } if label == STUCK => {
+            api.prevent_close();
+            if let Some(st) = app.try_state::<Shared>() {
+                crate::stuck_ui::press(&st, crate::stuck_ui::Button::Later);
+            }
+        }
+        WindowEvent::CloseRequested { api, .. } if label == MAIN && crate::stuck_ui::holds_edit() => {
+            api.prevent_close();
+            let _ = window.hide();
+        }
         WindowEvent::CloseRequested { api, .. } if label == AREA => {
             api.prevent_close();
             if let Some(st) = app.try_state::<Shared>() {
@@ -264,6 +296,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             }
         }
         WindowEvent::Destroyed if label == MAIN => {
+            if let Some(st) = app.try_state::<Shared>() {
+                crate::stuck_ui::edit(&st, None);
+            }
             if let Some(st) = app.try_state::<Shared>() {
                 if let Ok(s) = st.stealth() {
                     s.unregister_main();
@@ -314,7 +349,7 @@ fn forward_to_stealth(app: &AppHandle, label: &str, event: &WindowEvent) {
     if label == MAIN && !matches!(kind, K::Focused(_)) {
         return;
     }
-    if label == OVERLAY || label == MAIN || label == PILL {
+    if label == OVERLAY || label == MAIN || label == PILL || label == STUCK {
         s.on_window_event(label, kind);
     }
 }

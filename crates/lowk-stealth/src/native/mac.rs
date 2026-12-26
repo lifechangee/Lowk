@@ -229,7 +229,7 @@ impl WindowBackend for Win {
             let p = self.panel();
             p.setBecomesKeyOnlyIfNeeded(false);
             self.win.setOpaque(false);
-            self.win.setHasShadow(false);
+            self.win.setHasShadow(policy.role == WindowRole::Stuck);
             self.win.setIgnoresMouseEvents(true);
         }
         Ok(())

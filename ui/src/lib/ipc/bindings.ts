@@ -19,6 +19,15 @@ export const commands = {
 	appRelaunch: () => __TAURI_INVOKE<void>("app_relaunch"),
 	stuckRestart: () => typedError<null, AppError>(__TAURI_INVOKE("stuck_restart")),
 	mainOpen: () => __TAURI_INVOKE<void>("main_open"),
+	stuckScreen: () => __TAURI_INVOKE<{
+	view: View,
+	light: boolean,
+	ru: boolean,
+} | null>("stuck_screen"),
+	stuckPress: (button: Button) => __TAURI_INVOKE<void>("stuck_press", { button }),
+	stuckFit: (height: number | null) => __TAURI_INVOKE<void>("stuck_fit", { height }),
+	stuckEdit: (title: string | null) => __TAURI_INVOKE<void>("stuck_edit", { title }),
+	stuckEditSaved: (ticket: number, ok: boolean) => __TAURI_INVOKE<void>("stuck_edit_saved", { ticket, ok }),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
 	updateCheck: (manual: boolean) => typedError<UpdateStatus, AppError>(__TAURI_INVOKE("update_check", { manual })),
 	updateInstall: () => __TAURI_INVOKE<UpdateStatus>("update_install"),
@@ -288,6 +297,8 @@ export type BindsState_Serialize = {
 	binds: BindSpec_Serialize[],
 	report: BindReport_Serialize,
 };
+
+export type Button = "restart" | "discard_edit" | "later" | "open_document" | "open" | "close" | "show_file";
 
 export type CallDetail = {
 	meta: CallMeta,
@@ -1208,6 +1219,12 @@ export type Stuck = {
 
 export type StuckOutcome = { kind: "recovered"; id: Ulid; title: string; duration_s: number; partly: boolean } | { kind: "failed"; file: string };
 
+export type StuckScreen = {
+	view: View,
+	light: boolean,
+	ru: boolean,
+};
+
 export type Summary = {
 	call: Ulid,
 	key_points: string[],
@@ -1347,6 +1364,8 @@ export type VaultSettings = {
 	unsorted_dir?: string,
 	trash_dir?: string,
 };
+
+export type View = { kind: "stuck"; lost_lines: boolean } | { kind: "unsaved"; title: string; lost_lines: boolean } | { kind: "saving"; title: string; lost_lines: boolean } | { kind: "save_failed"; title: string } | { kind: "restarting" } | { kind: "recovered"; title: string; duration_s: number; partly: boolean } | { kind: "failed" };
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

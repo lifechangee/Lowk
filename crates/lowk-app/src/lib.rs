@@ -24,6 +24,7 @@ mod sigterm;
 pub mod soak;
 mod state;
 mod stuck;
+mod stuck_ui;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
 pub mod updater;

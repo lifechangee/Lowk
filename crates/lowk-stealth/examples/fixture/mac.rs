@@ -120,6 +120,7 @@ pub fn main() {
             main: Some(raw(&main_win)),
             pill: None,
             area: None,
+            stuck: None,
         },
         Arc::new(Main),
         StealthConfig::default(),

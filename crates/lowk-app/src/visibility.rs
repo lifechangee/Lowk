@@ -21,12 +21,14 @@ pub struct Want {
     base: Base,
     panic: bool,
     panic_before_start: bool,
+    stuck: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OnScreen {
     pub overlay: bool,
     pub pill: bool,
+    pub stuck: bool,
 }
 
 pub(crate) fn live(phase: SessionPhase) -> bool {
@@ -47,6 +49,7 @@ pub fn desired(w: Want) -> OnScreen {
     OnScreen {
         overlay: call && !w.panic && shown,
         pill: !call && !w.panic && w.setting == OverlayVisibility::Pill,
+        stuck: !w.panic && w.stuck,
     }
 }
 
@@ -58,6 +61,7 @@ impl Want {
             base: Base::NotAsked,
             panic: false,
             panic_before_start: false,
+            stuck: false,
         }
     }
 
@@ -118,6 +122,8 @@ pub struct Ports<'a> {
     pub ctl: &'a dyn OverlayController,
     pub show_pill: &'a dyn Fn(),
     pub hide_pill: &'a dyn Fn(),
+    pub show_stuck: &'a dyn Fn(),
+    pub hide_stuck: &'a dyn Fn(),
 }
 
 pub fn put(want: Want, ports: &Ports) {
@@ -128,6 +134,9 @@ pub fn put(want: Want, ports: &Ports) {
     if !on.pill {
         (ports.hide_pill)();
     }
+    if !on.stuck {
+        (ports.hide_stuck)();
+    }
     ports.guard.set_panic(want.panic);
     if on.overlay {
         if let Err(e) = ports.ctl.show() {
@@ -136,6 +145,9 @@ pub fn put(want: Want, ports: &Ports) {
     }
     if on.pill {
         (ports.show_pill)();
+    }
+    if on.stuck {
+        (ports.show_stuck)();
     }
 }
 
@@ -164,6 +176,18 @@ fn reconcile(st: &AppState) {
             hide_pill: &|| {
                 if let Some(p) = &stealth.pill {
                     p.hide();
+                }
+            },
+            show_stuck: &|| {
+                if let Some(w) = &stealth.stuck {
+                    if let Err(e) = w.show() {
+                        tracing::error!(%e, "stuck Stop window not shown (failed closed)");
+                    }
+                }
+            },
+            hide_stuck: &|| {
+                if let Some(w) = &stealth.stuck {
+                    w.hide();
                 }
             },
         },
@@ -244,6 +268,11 @@ pub fn phase(st: &AppState, phase: SessionPhase) {
             },
         },
     );
+}
+
+pub fn stuck_window(st: &AppState, wanted: bool) {
+    st.want.lock().stuck = wanted;
+    settle(st);
 }
 
 pub fn setting(st: &AppState, visibility: OverlayVisibility) {
@@ -378,7 +407,7 @@ pub fn session_ended(st: &AppState) {
 mod tests {
     use super::*;
     use lowk_stealth::backend::fake::FakeBackend;
-    use lowk_stealth::{OverlayCtl, WindowPolicy, OVERLAY, PILL};
+    use lowk_stealth::{OverlayCtl, WindowPolicy, OVERLAY, PILL, STUCK};
     use lowk_types::fakes::InlineMainThread;
     use std::sync::Arc;
     use OverlayVisibility as V;
@@ -423,6 +452,7 @@ mod tests {
                             base,
                             panic,
                             panic_before_start: false,
+                            stuck: false,
                         };
                         assert!(!desired(w).overlay, "{w:?}");
                         assert_eq!(desired(w).pill, setting == V::Pill && !panic, "{w:?}");
@@ -440,6 +470,9 @@ mod tests {
 
     impl Rig {
         fn new(setting: V) -> Self {
+            Self::with_stuck(setting, FakeBackend::new())
+        }
+        fn with_stuck(setting: V, stuck: FakeBackend) -> Self {
             let main: Arc<dyn MainThread> = Arc::new(InlineMainThread);
             let guard = StealthGuard::new(main.clone());
             let window = Arc::new(FakeBackend::new());
@@ -449,6 +482,7 @@ mod tests {
             guard
                 .protect_backend(PILL, WindowPolicy::pill(false), Arc::new(FakeBackend::new()))
                 .unwrap();
+            let _ = guard.protect_backend(STUCK, WindowPolicy::STUCK, Arc::new(stuck));
             let ctl = OverlayCtl::new(guard.clone(), main, window);
             let rig = Rig {
                 want: Want::new(setting),
@@ -469,6 +503,10 @@ mod tests {
                     ctl: &*self.ctl,
                     show_pill: &|| self.guard.show(PILL).unwrap(),
                     hide_pill: &|| self.guard.hide(PILL),
+                    show_stuck: &|| {
+                        let _ = self.guard.show(STUCK);
+                    },
+                    hide_stuck: &|| self.guard.hide(STUCK),
                 },
             );
         }
@@ -586,6 +624,34 @@ mod tests {
             })
             .collect();
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn panic_hides_the_stuck_stop_window_and_gives_it_back() {
+        let mut rig = Rig::new(V::RecordingOnly);
+        rig.phases(&[P::Starting, P::Recording, P::Stopping]);
+        rig.want.stuck = true;
+        rig.put();
+        assert!(rig.guard.is_visible(STUCK));
+        assert!(!rig.screen().0, "the overlay stays hidden after Stop");
+        rig.panic_key();
+        assert!(!rig.guard.is_visible(STUCK));
+        rig.panic_key();
+        assert!(rig.guard.is_visible(STUCK));
+        rig.want.stuck = false;
+        rig.put();
+        assert!(!rig.guard.is_visible(STUCK));
+    }
+
+    #[test]
+    fn a_stuck_stop_window_that_cannot_be_hidden_is_not_shown() {
+        let backend = FakeBackend::new();
+        backend.0.lock().refuse_flag = true;
+        let mut rig = Rig::with_stuck(V::RecordingOnly, backend.clone());
+        rig.want.stuck = true;
+        rig.put();
+        assert!(!rig.guard.is_visible(STUCK));
+        assert!(!backend.0.lock().visible);
     }
 
     #[test]

@@ -92,6 +92,9 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
 }
 
 pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
+    if crate::stuck_ui::bring_back(st) {
+        return Ok(());
+    }
     match st.session.phase() {
         SessionPhase::Idle => start(
             st,
@@ -106,7 +109,17 @@ pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
             },
         )
         .map(|_| ()),
-        SessionPhase::Recording | SessionPhase::Paused => st.session.stop(),
+        SessionPhase::Recording | SessionPhase::Paused => {
+            let session = st.session.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = session.stop() {
+                    if e.code != ErrorCode::SessionIdle {
+                        tracing::warn!(action = ?ActionId::ToggleRecord, %e, "bind action failed");
+                    }
+                }
+            });
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -167,6 +180,9 @@ pub fn session_start(
     st: State<'_, Shared>,
     opts: StartOpts,
 ) -> Result<SessionState> {
+    if webview.label() == lowk_stealth::PILL && crate::stuck_ui::bring_back(&st) {
+        return Ok(st.session.state());
+    }
     let langs = opts.languages.clone();
     let state = start(&st, opts).inspect_err(|e| {
         if webview.label() == lowk_stealth::PILL {

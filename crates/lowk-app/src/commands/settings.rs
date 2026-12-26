@@ -135,6 +135,10 @@ const LAST_WORDS: std::time::Duration = std::time::Duration::from_secs(1);
 #[tauri::command]
 #[specta::specta]
 pub fn stuck_restart(st: State<'_, Shared>) -> Result<()> {
+    restart_stuck(&st)
+}
+
+pub fn restart_stuck(st: &Shared) -> Result<()> {
     let Some(stuck) = st.session.stuck() else {
         return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("no stuck stop"));
     };
@@ -259,7 +263,7 @@ fn explorer_arg(p: &std::path::Path) -> String {
     }
 }
 
-fn reveal(p: &std::path::Path) -> Result<()> {
+pub(crate) fn reveal(p: &std::path::Path) -> Result<()> {
     if !p.exists() {
         return Err(AppError::new(ErrorCode::NotFound).with_detail(p.display().to_string()));
     }

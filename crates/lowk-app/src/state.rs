@@ -177,6 +177,10 @@ impl AppState {
         std::mem::take(&mut *self.recovered.lock())
     }
 
+    pub fn restarted_after_stuck(&self) -> bool {
+        self.after_stuck.lock().is_some()
+    }
+
     pub fn stuck_outcome_take(&self) -> Option<StuckOutcome> {
         let waiting = self.after_stuck.lock().is_some();
         if waiting {
