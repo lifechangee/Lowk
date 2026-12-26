@@ -32,10 +32,14 @@ export function blocks(md: string): Block[] {
     if (!line.trim() || /^<!--.*-->\s*$/.test(line)) { i++; continue; }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) { out.push({ k: 'h', level: h[1]!.length, text: inline(h[2]!.trim()) }); i++; continue; }
-    if (line.startsWith('```')) {
+    const fence = /^(\s*)```/.exec(line);
+    if (fence) {
+      const pad = fence[1]!.length;
+      const indent = new RegExp(`^\\s{0,${pad}}`);
+      const close = new RegExp(`^\\s{0,${pad + 3}}\`\`\``);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !lines[i]!.startsWith('```')) body.push(lines[i++]!);
+      while (i < lines.length && !close.test(lines[i]!)) body.push(lines[i++]!.replace(indent, ''));
       i++;
       out.push({ k: 'code', text: body.join('\n') });
       continue;
@@ -71,7 +75,7 @@ export function blocks(md: string): Block[] {
       continue;
     }
     const para = [lines[i++]!.trim()];
-    while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|```|\s*[-*]\s|\s*\d+[.)]\s|>|\|)/.test(lines[i]!) && !/^<!--.*-->\s*$/.test(lines[i]!)) para.push(lines[i++]!.trim());
+    while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|\s*```|\s*[-*]\s|\s*\d+[.)]\s|>|\|)/.test(lines[i]!) && !/^<!--.*-->\s*$/.test(lines[i]!)) para.push(lines[i++]!.trim());
     out.push({ k: 'p', text: inline(para.join(' ')) });
   }
   return out;

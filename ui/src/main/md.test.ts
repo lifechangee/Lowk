@@ -9,3 +9,11 @@ describe('J5 a line with | that is not a table', () => {
     expect(text('|x| is the absolute value')).toEqual(['|x| is the absolute value']);
   });
 });
+
+describe('code under a list item', () => {
+  it('is a code block that keeps the indentation inside its fence', () => {
+    const got = blocks('1. Step:\n   ```py\n   def f():\n       return 1\n   ```\nDone');
+    expect(got[1]).toEqual({ k: 'code', text: 'def f():\n    return 1' });
+    expect(got.map((b) => b.k)).toEqual(['ol', 'code', 'p']);
+  });
+});
