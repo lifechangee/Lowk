@@ -65,6 +65,7 @@ struct Win {
     prev_front_pid: Mutex<Option<i32>>,
     spare: Arc<Mutex<Spare>>,
     aim: Mutex<Option<Retained<NSTimer>>>,
+    polls: AtomicBool,
     rejoining: Arc<AtomicBool>,
 }
 
@@ -72,6 +73,10 @@ struct Win {
 struct Spare {
     above: f64,
     below: f64,
+}
+
+fn polls_the_pointer(role: WindowRole) -> bool {
+    role == WindowRole::Overlay
 }
 
 fn catch_only_the_panel(win: &NSWindow, spare: Spare) {
@@ -111,6 +116,7 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
         prev_front_pid: Mutex::new(None),
         spare: Arc::default(),
         aim: Mutex::new(None),
+        polls: AtomicBool::new(false),
         rejoining: Arc::default(),
     }))
 }
@@ -145,7 +151,7 @@ impl Win {
             t.invalidate();
         }
         self.win.setIgnoresMouseEvents(!on);
-        if !on {
+        if !on || !self.polls.load(Ordering::SeqCst) {
             return;
         }
         catch_only_the_panel(&self.win, *self.spare.lock());
@@ -210,6 +216,7 @@ impl Win {
 
 impl WindowBackend for Win {
     fn prepare(&self, policy: &WindowPolicy) -> Result<()> {
+        self.polls.store(polls_the_pointer(policy.role), Ordering::SeqCst);
         if policy.hidden_from_switchers {
             let is_panel = self.win.isKindOfClass(NSPanel::class());
             if !is_panel {
@@ -459,6 +466,19 @@ mod tests {
                 probe.ivars().get(),
                 "must send YES, independent of key eligibility"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_overlay_polls_the_pointer() {
+        assert!(polls_the_pointer(WindowRole::Overlay));
+        for role in [
+            WindowRole::Pill,
+            WindowRole::Stuck,
+            WindowRole::Area,
+            WindowRole::Main,
+        ] {
+            assert!(!polls_the_pointer(role), "{role:?}");
         }
     }
 
