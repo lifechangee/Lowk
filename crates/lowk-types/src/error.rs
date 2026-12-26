@@ -51,6 +51,8 @@ pub enum ErrorCode {
     SttEngine,
     #[error("speech engine backlog")]
     SttBacklog,
+    #[error("the cloud did not answer before the stop")]
+    SttCloudLate,
     #[error("speech engine is not installed or has no key")]
     EngineNotReady,
     #[error("engine asset download failed")]

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[path = "cloud_ws.rs"]
 mod cloud_ws;
-pub use cloud_ws::CloudEngine;
+pub use cloud_ws::{CloudEngine, STOP_BUDGET};
 
 pub const SONIOX_ID: &str = "soniox";
 pub const DEEPGRAM_ID: &str = "deepgram";

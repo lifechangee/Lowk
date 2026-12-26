@@ -21,7 +21,7 @@ const BACKOFF: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(10);
 const HEALTHY: Duration = Duration::from_secs(10);
 const GAP_SAMPLES: usize = 30 * 16_000;
-const STOP_BUDGET: Duration = Duration::from_secs(15);
+pub const STOP_BUDGET: Duration = Duration::from_secs(15);
 const STOP_IDLE: Duration = Duration::from_secs(6);
 const WRITE: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(2);
@@ -137,14 +137,22 @@ impl Caller {
         }
     }
 
-    fn stop(&self, tx: Option<SyncSender<Out>>, th: Option<JoinHandle<()>>, idle: Duration, budget: Duration) {
+    fn stop(
+        &self,
+        tx: Option<SyncSender<Out>>,
+        th: Option<JoinHandle<()>>,
+        idle: Duration,
+        budget: Duration,
+    ) {
         let asked = *self.stopped_at.get_or_init(Instant::now);
         if let Some(tx) = tx {
             let _ = tx.try_send(Out::Stop);
         }
         let Some(th) = th else { return };
         for (cut, after) in [(Shutdown::Write, 1), (Shutdown::Both, 2)] {
-            while !th.is_finished() && Instant::now() < self.stop_end(asked, idle, budget) + STOP_MARGIN * after {
+            while !th.is_finished()
+                && Instant::now() < self.stop_end(asked, idle, budget) + STOP_MARGIN * after
+            {
                 std::thread::sleep(POLL);
             }
             if th.is_finished() {
@@ -547,6 +555,7 @@ struct Feed {
     stop_idle: Duration,
     stop_budget: Duration,
     asked: Option<Instant>,
+    failed_in_stop: bool,
     caller: Arc<Caller>,
 }
 
@@ -575,6 +584,14 @@ impl Feed {
         if self.stop && self.asked.is_none() {
             let asked = self.caller.stopped_at.get().copied();
             self.asked = Some(asked.unwrap_or_else(Instant::now));
+        }
+    }
+
+    fn owe_while_offline(&self) {
+        if self.failed_in_stop || self.queue.frames.is_empty() {
+            self.caller.forget_owed();
+        } else {
+            self.caller.owe(true);
         }
     }
 
@@ -610,14 +627,17 @@ fn dial(
     std::thread::spawn(move || {
         let _ = tx.send(open(&to, utt_base));
     });
-    while !feed.time_is_up() {
+    loop {
+        feed.owe_while_offline();
+        if feed.time_is_up() {
+            return None;
+        }
         match opened.recv_timeout(POLL) {
             Ok(result) => return Some(result),
             Err(RecvTimeoutError::Timeout) => feed.take(Duration::ZERO, gap, stats),
             Err(RecvTimeoutError::Disconnected) => return Some(Err("connect failed".into())),
         }
     }
-    None
 }
 
 enum Ended {
@@ -748,6 +768,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
         stop_idle: link.stop_idle,
         stop_budget: link.stop_budget,
         asked: None,
+        failed_in_stop: false,
         caller: link.caller.clone(),
     };
     talk(&link, &mut feed, &sink, &stats);
@@ -756,7 +777,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
             stream: link.stream,
             message: format!("{}: stopped before the end of the audio", link.vendor.id()),
             recoverable: false,
-            code: Some(ErrorCode::SttBacklog),
+            code: Some(ErrorCode::SttCloudLate),
         });
     }
 }
@@ -800,6 +821,7 @@ fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamSta
             }
             Err(e) if e.fatal => e,
             Err(e) => {
+                feed.failed_in_stop |= feed.stop;
                 tracing::warn!(vendor = vendor.id(), error = %e.message.replace(key.as_str(), "***"), "cloud stt connect failed");
                 "connect failed".into()
             }

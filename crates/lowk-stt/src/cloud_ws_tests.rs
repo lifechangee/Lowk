@@ -1018,7 +1018,7 @@ impl Rec {
             .lock()
             .unwrap()
             .iter()
-            .filter(|e| e.code == Some(ErrorCode::SttBacklog) && !e.recoverable)
+            .filter(|e| e.code == Some(ErrorCode::SttCloudLate) && !e.recoverable)
             .count()
     }
 }
@@ -1058,4 +1058,52 @@ fn stop_with_nothing_outstanding_does_not_wait_for_the_long_budget() {
     std::thread::sleep(ms(200));
     assert!(rig.stop(ms(1500)));
     assert_eq!(rig.sink.lost_the_end(), 0);
+}
+
+fn reconnecting(second_wait: Duration, answers: bool) -> (String, Arc<AtomicUsize>) {
+    listen(move |i, c| {
+        if i == 1 {
+            std::thread::sleep(second_wait);
+        }
+        if i > 1 {
+            std::thread::sleep(ms(60_000));
+        }
+        if i == 1 && !answers {
+            return;
+        }
+        let Ok(mut ws) = tungstenite::accept(c) else { return };
+        while let Ok(m) = hear(&mut ws) {
+            if i == 0 && matches!(m, Message::Binary(_)) {
+                return;
+            }
+            if matches!(&m, Message::Text(t) if t.is_empty()) {
+                say(&mut ws, words("late words", 0, 100));
+                say(&mut ws, json!({"finished": true}));
+            }
+        }
+    })
+}
+
+#[test]
+fn stop_during_a_reconnect_waits_for_it_and_delivers_the_queued_audio() {
+    let (url, connections) = reconnecting(ms(800), true);
+    let mut rig = start(patient_link(url));
+    rig.audio(0, 1600);
+    wait_until("the reconnect", || connections.load(Ordering::SeqCst) == 2);
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.texts(), ["late words"]);
+    assert_eq!(rig.sink.lost_the_end(), 0);
+}
+
+#[test]
+fn stop_with_the_network_gone_ends_soon_after_the_try_fails_and_reports_the_loss_once() {
+    let (url, connections) = reconnecting(ms(800), false);
+    let mut rig = start(Link {
+        stop_budget: ms(30_000),
+        ..patient_link(url)
+    });
+    rig.audio(0, 1600);
+    wait_until("the reconnect", || connections.load(Ordering::SeqCst) == 2);
+    assert!(rig.stop(ms(2500)));
+    assert_eq!(rig.sink.lost_the_end(), 1);
 }

@@ -359,7 +359,7 @@ impl SttSink for SessionSink {
                 let mut c = i.core();
                 if !e.recoverable && !c.cut_off.contains(&e.stream) {
                     c.cut_off.push(e.stream);
-                    let at_s = if e.code == Some(ErrorCode::SttBacklog) {
+                    let at_s = if matches!(e.code, Some(ErrorCode::SttBacklog | ErrorCode::SttCloudLate)) {
                         let lines = c.transcript.lines();
                         let last = lines.iter().rev().find(|l| l.stream == e.stream);
                         last.map_or(0, |l| l.offset_s)
