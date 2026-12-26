@@ -17,6 +17,7 @@ fn ms(n: u64) -> Duration {
 struct Rec {
     events: Mutex<Vec<SttEvent>>,
     errors: Mutex<Vec<SttError>>,
+    recovered: AtomicUsize,
 }
 
 impl SttSink for Rec {
@@ -25,6 +26,9 @@ impl SttSink for Rec {
     }
     fn error(&self, e: SttError) {
         self.errors.lock().unwrap().push(e);
+    }
+    fn recovered(&self, _: Stream) {
+        self.recovered.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -208,6 +212,22 @@ fn a_request_timeout_is_not_fatal() {
     wait_until("text after the timeout", || !rig.sink.texts().is_empty());
     assert_eq!(rig.sink.recoverable(), vec![true]);
     assert_eq!(rig.sink.texts(), vec!["back"]);
+    assert!(rig.stop(ms(3000)));
+}
+
+#[test]
+fn a_silent_reconnect_reports_recovery() {
+    let (url, _) = mock(|i, mut ws| {
+        let _ = ws.read();
+        if i == 0 {
+            return fail(ws, 503, "service_unavailable");
+        }
+        drain(ws);
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    wait_until("the recovery", || rig.sink.recovered.load(Ordering::SeqCst) == 1);
+    assert_eq!(rig.sink.recoverable(), vec![true]);
+    assert!(rig.sink.texts().is_empty());
     assert!(rig.stop(ms(3000)));
 }
 

@@ -19,6 +19,7 @@ export const EVENTS = {
   storeChanged: 'store://changed',
   settingsChanged: 'settings://changed',
   sttError: 'stt://error',
+  sttRecovered: 'stt://recovered',
   sttLoading: 'stt://loading',
   sttBehind: 'stt://behind',
   appNotice: 'app://notice',

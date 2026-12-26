@@ -377,6 +377,11 @@ impl SttSink for SessionSink {
             i.bus.emit(AppEvent::SttError(e));
         }
     }
+    fn recovered(&self, stream: Stream) {
+        if let Some(i) = self.0.upgrade() {
+            i.bus.emit(AppEvent::SttRecovered(stream));
+        }
+    }
 }
 
 fn language_outside(lang: Option<&str>, chosen: &[String]) -> bool {

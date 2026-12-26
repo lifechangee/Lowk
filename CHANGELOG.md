@@ -31,6 +31,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ### Fixed
 - On Mac the first area screenshot after each launch captured a place lower on the screen than the one selected, and the bottom of the screen could not be selected.
+- “Restarting the transcript…” in the overlay goes away once speech recognition works again, even if nobody is speaking.
 - Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
 - In a small window the new call menu no longer hides its Start button below the edge; the lists inside it scroll.
 - The key hint on the sidebar's new call button no longer sticks out of the button; a long one is shortened with “…”.

@@ -13,6 +13,7 @@ impl CursorSource for FixedCursor {
 pub struct CollectSttSink {
     pub events: Mutex<Vec<SttEvent>>,
     pub errors: Mutex<Vec<SttError>>,
+    pub recovered: Mutex<Vec<Stream>>,
 }
 impl SttSink for CollectSttSink {
     fn emit(&self, ev: SttEvent) {
@@ -20,6 +21,9 @@ impl SttSink for CollectSttSink {
     }
     fn error(&self, e: SttError) {
         self.errors.lock().unwrap().push(e)
+    }
+    fn recovered(&self, stream: Stream) {
+        self.recovered.lock().unwrap().push(stream)
     }
 }
 

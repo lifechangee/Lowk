@@ -379,6 +379,10 @@ impl Conn {
         }
     }
 
+    fn works(&self) -> bool {
+        self.answered || self.pings.len() < self.ping_id as usize
+    }
+
     fn dead(&self, wait: Duration) -> bool {
         self.pings.front().is_some_and(|ping| {
             let unanswered = ping.2.elapsed();
@@ -651,6 +655,7 @@ fn serve(
     feed: &mut Feed,
     sink: &Arc<dyn SttSink>,
     stats: &StreamStats,
+    broken: &mut bool,
 ) -> Ended {
     let mut failure = None;
     loop {
@@ -706,7 +711,12 @@ fn serve(
                 return lost(conn, &mut feed.queue, sink, stats, e);
             }
         }
-        if !pump(conn, &mut feed.queue, sink, stats, &mut failure) {
+        let open = pump(conn, &mut feed.queue, sink, stats, &mut failure);
+        if *broken && conn.works() {
+            *broken = false;
+            sink.recovered(link.stream);
+        }
+        if !open {
             return Ended::Lost(failure);
         }
         if conn.dead(link.pong_wait) {
@@ -786,6 +796,7 @@ fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamSta
     let mut attempts = 0u32;
     let mut utt_base = 0u64;
     let mut last_try = false;
+    let mut broken = false;
     loop {
         let Some(opened) = dial(link, utt_base, feed, stats) else {
             feed.queue.abandon(stats);
@@ -794,13 +805,14 @@ fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamSta
         let failure = match opened {
             Ok(mut conn) => {
                 *link.caller.socket.lock().unwrap() = socket(&conn.ws).and_then(|s| s.try_clone().ok());
-                let ended = serve(link, &mut conn, feed, sink, stats);
+                let ended = serve(link, &mut conn, feed, sink, stats, &mut broken);
                 *link.caller.socket.lock().unwrap() = None;
                 let Ended::Lost(failure) = ended else { return };
                 if conn.answered || conn.opened.elapsed() >= link.healthy {
                     attempts = 0;
                 }
                 utt_base += 1_000_000;
+                broken &= !conn.works();
                 hand_over(&mut conn, sink, stats);
                 if link.caller.aborted() {
                     feed.queue.abandon(stats);
@@ -822,7 +834,8 @@ fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamSta
         };
         let reason = failure.message.replace(key.as_str(), "***");
         tracing::warn!(vendor = vendor.id(), %reason, "cloud stt connection ended");
-        if failure.fatal || attempts == 0 {
+        if failure.fatal || !broken {
+            broken = true;
             sink.error(SttError {
                 stream,
                 message: format!("{}: {reason}", vendor.id()),

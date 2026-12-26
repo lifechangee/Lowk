@@ -123,6 +123,7 @@ pub fn register_types(types: &mut specta::Types) {
 pub mod events {
     pub const STT_SEGMENT: &str = "stt://segment";
     pub const STT_ERROR: &str = "stt://error";
+    pub const STT_RECOVERED: &str = "stt://recovered";
     pub const STT_LOADING: &str = "stt://loading";
     pub const STT_BEHIND: &str = "stt://behind";
     pub const APP_NOTICE: &str = "app://notice";

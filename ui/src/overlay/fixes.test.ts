@@ -142,6 +142,15 @@ describe('F5: a speech error belongs to its stream', () => {
     emit(EVENTS.sttSegment, { ...text('me'), utt: 2 });
     expect(problems(store)).toEqual([]);
   });
+  it('a recovered stream drops its notice without words, a failed one keeps it', () => {
+    const { store } = live();
+    emit(EVENTS.sttError, { stream: 'me', recoverable: true });
+    emit(EVENTS.sttRecovered, { stream: 'me' });
+    expect(problems(store)).toEqual([]);
+    emit(EVENTS.sttError, { stream: 'me', recoverable: false });
+    emit(EVENTS.sttRecovered, { stream: 'me' });
+    expect(problems(store).map((p) => p.id)).toEqual(['stt-failed']);
+  });
 });
 
 describe('UI follow-ups', () => {

@@ -36,6 +36,7 @@ fn payload(ev: &AppEvent) -> Value {
         AppEvent::Level(e) => v(serde_json::to_value(e)),
         AppEvent::MyAnswer(e) => v(serde_json::to_value(e)),
         AppEvent::SttError(e) => v(serde_json::to_value(e)),
+        AppEvent::SttRecovered(stream) => json!({ "stream": stream }),
         AppEvent::SttLoading(l) => json!({ "loading": l }),
         AppEvent::EngineProgress(e) => v(serde_json::to_value(e)),
         AppEvent::SttBehind(b) => v(serde_json::to_value(b)),
