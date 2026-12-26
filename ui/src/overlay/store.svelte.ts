@@ -3,7 +3,7 @@ import type { Lang } from '../lib/i18n';
 import { ot } from './i18n';
 import { keyLabels, type KeyLabels } from './keys';
 import { answerBlocks, blockSentences } from './blocks';
-import { splitBold } from './cite';
+import { fences, splitBold } from './cite';
 import { readOn, words, type Reading } from './reading';
 import { GRID_COLS, GRID_ROWS, PRESETS, parseGrid, toneToVars, type ToneEvent, type ToneVars } from './tone';
 
@@ -121,7 +121,7 @@ export class OverlayStore {
   template = $derived(this.templates.find((x) => x.id === this.templateId) ?? this.templates[0]);
   recording = $derived(this.phase === 'recording');
   waiting = $derived(this.streaming && !this.fresh);
-  coding = $derived(this.waiting && this.#template === LIVE_CODE);
+  coding = $derived(this.streaming && this.#template === LIVE_CODE && !(this.fresh && fences(this.answer.split('\n')).includes('open')));
   short = $derived<'reading' | 'code' | null>(this.full || (this.streaming && this.fresh) ? null : this.codeLine !== null ? (this.codeLine >= 3 ? 'code' : null) : this.said >= 1 ? 'reading' : null);
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
@@ -198,7 +198,6 @@ export class OverlayStore {
     this.full = false;
     this.#dropCode();
     this.askSeq++;
-    clearInterval(this.#slowTimer);
   }
 
   #finish(): void {
@@ -233,7 +232,7 @@ export class OverlayStore {
       this.slowSeconds = 0;
       clearInterval(this.#slowTimer);
       this.#slowTimer = setInterval(() => {
-        if (this.waiting) this.slowSeconds = Math.floor((Date.now() - this.#askStartedAt) / 1000);
+        if (this.waiting || this.coding) this.slowSeconds = Math.floor((Date.now() - this.#askStartedAt) / 1000);
       }, 250);
     } else if (e.type === 'meta') {
       if (this.#req !== e.req_id) return;
@@ -254,6 +253,7 @@ export class OverlayStore {
       }
       if (!this.fresh) this.#show();
       this.answer += e.text;
+      if (!this.coding) clearInterval(this.#slowTimer);
     } else if (e.type === 'done') {
       if (!this.streaming || this.#req !== e.req_id) return;
       if (!this.fresh) this.#show();

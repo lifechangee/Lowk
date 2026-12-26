@@ -30,7 +30,11 @@
   const problem = $derived(store.hasAnswered ? null : answerProblem(store));
   const slow = $derived(store.waiting && !store.coding && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
   const thinking = $derived(store.coding ? ot('overlay.answer.coding', lang, { seconds: Math.max(1, store.slowSeconds) }) : '');
-  const intro = $derived(store.codeLine === null ? -1 : blocks.findIndex((b) => b.kind === 'code') - 2);
+  const intro = $derived.by(() => {
+    const at = blocks.findIndex((b) => b.kind === 'code') - 1;
+    if (store.codeLine === null || at < 0) return -1;
+    return blockParts(blocks[at]!).every((p) => p.bold || !/\p{L}/u.test(p.text)) ? at - 1 : at;
+  });
   const label = (h: string) => (/^\p{Lu}\p{Ll}/u.test(h) ? h[0]!.toLowerCase() + h.slice(1) : h);
   const lastBlock = $derived(blocks.length - 1);
   const titleEnd = $derived(
@@ -115,6 +119,8 @@
 
 {#snippet pieces(parts: Cell['parts'])}{#each parts as p, j (j)}{#if p.cite !== undefined}<button class="cite" data-blk type="button" data-testid="cite" title={store.citeRefs[p.cite]?.title} onclick={() => source?.openSource?.(store.citeRefs[p.cite!]!)}>{p.cite}</button>{:else}{#each inlineCode(p.text) as c, n (n)}{#if c.code}<code>{c.text}</code>{:else if p.bold}<b>{c.text}</b>{:else}{c.text}{/if}{/each}{/if}{/each}{/snippet}
 
+{#snippet ticking(note: string)}{@const at = note.lastIndexOf(', ')}{note.slice(0, at)}<span aria-hidden="true">{note.slice(at)}</span>{/snippet}
+
 {#snippet said(list: Sentence[], end: boolean)}
   {#each list as s, k (s.i)}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{@render pieces(s.parts)}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{/each}
 {/snippet}
@@ -147,7 +153,7 @@
           {/if}
         {/each}
       {:else if store.coding}
-      {:else if slow}<span class="empty" role="status">{slow}</span>
+      {:else if slow}<span class="empty" role="status">{@render ticking(slow)}</span>
       {:else if problem}<span class="why" role="alert" data-testid="ans-problem">{problem.text}</span>
       {:else if store.phase !== 'idle'}<span class="empty">{ot(store.waiting ? 'overlay.answer.thinking' : 'overlay.answer.empty', lang, { key: store.keys.ask })}</span>
       {/if}
@@ -157,7 +163,7 @@
     {#if store.streaming}
       <div class="row">
         <button class="tb" data-blk type="button" data-testid="ans-cancel" onclick={() => source?.cancelAnswer?.()}>{ot('overlay.answer.cancel', lang)}</button>
-        {#if thinking || (slow && store.hasAnswered)}<span class="st" data-blk role="status">{thinking || slow}</span>{/if}
+        {#if thinking || (slow && store.hasAnswered)}<span class="st" data-blk role="status"><span class="lbl">{@render ticking(thinking || slow)}</span></span>{/if}
       </div>
     {:else if store.hasAnswered}
       <div class="row" data-testid="ans-footer">

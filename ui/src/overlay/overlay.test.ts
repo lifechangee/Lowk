@@ -144,32 +144,102 @@ describe('live coding', () => {
     s.applyLlm({ type: 'meta', req_id: req, model: 'm', images: 0, template_id: template });
   };
   const html = (s: OverlayStore) => render(Answer, { props: { store: s, source } }).body;
+  const seen = (s: OverlayStore) => html(s).replace(/<[^>]*>/g, '');
   it.each(['ru', 'en'] as const)('says the code is being thought about while it waits (%s)', (lang) => {
     const s = new OverlayStore();
     s.lang = lang;
     s.phase = 'recording';
     start(s, 'r1', 'livecode');
     const note = lang === 'ru' ? 'ИИ думает над кодом, 1 с' : 'AI is thinking about the code, 1 s';
-    expect(html(s)).toContain(note);
-    expect(html(s)).not.toContain(ot('overlay.answer.thinking', lang));
+    expect(seen(s)).toContain(note);
+    expect(seen(s)).not.toContain(ot('overlay.answer.thinking', lang));
     s.backdateAsk(21_000);
-    expect(html(s)).not.toContain(ot('overlay.answer.slow', lang, { seconds: 21 }));
-    expect(html(s)).toContain(note.replace('1', '21'));
+    expect(seen(s)).not.toContain(ot('overlay.answer.slow', lang, { seconds: 21 }));
+    expect(seen(s)).toContain(note.replace('1', '21'));
   });
   it('keeps the older answer on screen and drops the note with the next request', () => {
     const s = new OverlayStore();
     answered(s, 'r1', 'старый ответ');
     start(s, 'r2', 'livecode');
-    expect(html(s)).toContain('старый ответ');
-    expect(html(s)).toContain('ИИ думает над кодом');
+    expect(seen(s)).toContain('старый ответ');
+    expect(seen(s)).toContain('ИИ думает над кодом');
     s.applyLlm({ type: 'start', req_id: 'r3', qa_id: 'q' });
-    expect(html(s)).not.toContain('ИИ думает над кодом');
+    expect(seen(s)).not.toContain('ИИ думает над кодом');
   });
-  it.each(['\n', '\n\n'])('marks the spoken intro, not the step title, with %j between them', (gap) => {
+  const delta = (s: OverlayStore, text: string) => s.applyLlm({ type: 'delta', req_id: 'r1', text });
+  const note = (n: number) => `ИИ думает над кодом, ${n} с`;
+  const waiting = () => {
+    vi.useFakeTimers();
     const s = new OverlayStore();
-    answered(s, 'r1', `Считаю по шагам.${gap}**Импорт**\n\n\`\`\`py\nimport os\n\`\`\``, 'livecode');
-    expect(html(s).match(/class="p[^"]*\bsay1\b[^>]*>/g)).toHaveLength(1);
-    expect(html(s)).toMatch(/class="p[^"]*\bsay1\b[^>]*>(?:(?!<\/div>).)*Считаю/s);
+    start(s, 'r1', 'livecode');
+    delta(s, 'Считаю по шагам.\n\n**Импорт**\n\n');
+    return s;
+  };
+  it('stays with growing seconds under the spoken intro until the code starts', () => {
+    try {
+      const s = waiting();
+      expect(seen(s)).toContain('Считаю по шагам.');
+      expect(seen(s)).toContain(note(1));
+      vi.advanceTimersByTime(3_000);
+      expect(seen(s)).toContain(note(3));
+      vi.advanceTimersByTime(5_000);
+      expect(seen(s)).toContain(note(8));
+      expect(seen(s)).not.toContain('дольше обычного');
+      delta(s, '```py\n');
+      expect(seen(s)).not.toContain('ИИ думает над кодом');
+      expect(seen(s)).not.toContain('дольше обычного');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each([
+    ['done without code', (s: OverlayStore) => s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null })],
+    ['cancel', (s: OverlayStore) => failed(s, 'r1', 'llm_cancelled')],
+    ['error', (s: OverlayStore) => failed(s, 'r1', 'llm_offline')],
+    ['reset', (s: OverlayStore) => s.reset()],
+  ] as const)('goes away with its timer on %s', (_, end) => {
+    try {
+      const s = waiting();
+      expect(seen(s)).toContain(note(1));
+      end(s);
+      expect(seen(s)).not.toContain('ИИ думает над кодом');
+      expect(s.streaming).toBe(false);
+      expect(s.codeLine).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('keeps the changing seconds of both waiting lines out of the announcement', () => {
+    const hidden = (words: string, tail: string) => new RegExp(`role="status"[^>]*>(?:<[^>]*>)*${words}(?:<!--[^>]*-->)*<span aria-hidden="true">(?:<!--[^>]*-->)*, ${tail}`);
+    const code = new OverlayStore();
+    start(code, 'r1', 'livecode');
+    expect(html(code)).toMatch(hidden('ИИ думает над кодом', '1 с'));
+    const usual = new OverlayStore();
+    usual.phase = 'recording';
+    start(usual, 'r1', 'brief');
+    usual.backdateAsk(8_000);
+    expect(html(usual)).toMatch(hidden('ИИ отвечает дольше обычного', '8 с'));
+    answered(usual, 'r2', 'старый ответ');
+    start(usual, 'r3', 'brief');
+    usual.backdateAsk(8_000);
+    expect(html(usual)).toMatch(hidden('ИИ отвечает дольше обычного', '8 с'));
+  });
+  const spoken = (text: string) => {
+    const s = new OverlayStore();
+    answered(s, 'r1', `${text}\n\n\`\`\`py\nimport os\n\`\`\``, 'livecode');
+    return [...html(s).matchAll(/<div class="(?:p|li)\b[^"]*\bsay1\b[^>]*>(.*?)<\/div>/gs)].map((m) => m[1]!.replace(/<[^>]*>/g, '').trim());
+  };
+  it.each([
+    ['intro and code', 'Считаю по шагам.', ['Считаю по шагам.']],
+    ['two paragraphs and code', 'Первое.\n\nВторое.', ['Второе.']],
+    ['two paragraphs, title and code', 'Первое.\n\nВторое.\n\n**Импорт**', ['Второе.']],
+    ['title right after the intro', 'Считаю по шагам.\n**Импорт**', ['Считаю по шагам.']],
+    ['no intro', '**Импорт**', []],
+    ['code alone', '', []],
+  ])('puts the 12 px mark after the spoken intro: %s', (_, text, want) => {
+    expect(spoken(text)).toEqual(want);
   });
 });
 
