@@ -296,9 +296,8 @@ impl OverlayController for OverlayCtl {
         if self.guard.is_visible(OVERLAY) {
             return Ok(());
         }
-        self.guard.show(OVERLAY)?;
-        *self.applied.lock() = Interaction::Passive;
-        self.sync_style()
+        self.input(ModeInput::Hidden)?;
+        self.guard.show(OVERLAY)
     }
 
     fn hide(&self) {
@@ -666,6 +665,21 @@ mod tests {
         c.hide();
         c.show().unwrap();
         assert!(fb.0.lock().visible);
+    }
+
+    #[test]
+    fn typing_mode_does_not_outlive_a_hide_the_guard_made_itself() {
+        let (c, fb, _) = setup();
+        c.show().unwrap();
+        c.set_mode(OverlayMode::Interactive).unwrap();
+        fb.0.lock().refuse_flag = true;
+        fb.0.lock().excluded = false;
+        c.guard.on_policy_change();
+        assert!(!fb.0.lock().visible, "the guard hid it");
+        fb.0.lock().refuse_flag = false;
+        c.show().unwrap();
+        assert_eq!(c.mode(), OverlayMode::Passive);
+        assert_ne!(fb.0.lock().interaction, Some(Interaction::Interactive));
     }
 
     #[test]
