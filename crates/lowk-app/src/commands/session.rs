@@ -94,13 +94,20 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
 static STOPPING_BY_KEY: AtomicBool = AtomicBool::new(false);
 static TOGGLE_WAITING: AtomicBool = AtomicBool::new(false);
 
+fn waits_for_stop(by_key: bool, stuck: bool) -> bool {
+    by_key && !stuck
+}
+
 fn saving(st: &AppState) -> bool {
-    st.session.stuck().is_none()
-        && (STOPPING_BY_KEY.load(Ordering::SeqCst) || st.session.phase() == SessionPhase::Stopping)
+    waits_for_stop(
+        STOPPING_BY_KEY.load(Ordering::SeqCst),
+        st.session.stuck().is_some(),
+    )
 }
 
 fn wait_turn(
     waiting: &'static AtomicBool,
+    quitting: &'static AtomicBool,
     saving: impl Fn() -> bool + Send + 'static,
     then: impl FnOnce() + Send + 'static,
 ) -> bool {
@@ -112,7 +119,9 @@ fn wait_turn(
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         waiting.store(false, Ordering::SeqCst);
-        then();
+        if !quitting.load(Ordering::SeqCst) {
+            then();
+        }
     });
     true
 }
@@ -125,6 +134,7 @@ pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
         let (watched, next) = (st.clone(), st.clone());
         wait_turn(
             &TOGGLE_WAITING,
+            &crate::sigterm::QUITTING,
             move || saving(&watched),
             move || {
                 crate::actions::dispatch(
@@ -429,14 +439,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_stop_made_by_the_record_key_queues_the_next_press() {
+        assert!(waits_for_stop(true, false));
+        assert!(
+            !waits_for_stop(true, true),
+            "a stuck Stop brings the window back instead"
+        );
+        assert!(
+            !waits_for_stop(false, false),
+            "stopped from the window or by itself"
+        );
+    }
+
+    #[test]
     fn a_record_key_during_saving_takes_its_turn_once() {
         static WAITING: AtomicBool = AtomicBool::new(false);
+        static QUITTING: AtomicBool = AtomicBool::new(false);
         let saving = Arc::new(AtomicBool::new(true));
         let (ran, runs) = std::sync::mpsc::channel();
         let press = || {
             let (saving, ran) = (saving.clone(), ran.clone());
             wait_turn(
                 &WAITING,
+                &QUITTING,
                 move || saving.load(Ordering::SeqCst),
                 move || ran.send(()).unwrap(),
             )
@@ -449,5 +474,12 @@ mod tests {
         runs.recv_timeout(second).unwrap();
         assert!(runs.recv_timeout(second / 4).is_err());
         assert!(press(), "the next press may wait again");
+        runs.recv_timeout(second).unwrap();
+        QUITTING.store(true, Ordering::SeqCst);
+        assert!(press());
+        assert!(
+            runs.recv_timeout(second / 4).is_err(),
+            "no call starts while quitting"
+        );
     }
 }

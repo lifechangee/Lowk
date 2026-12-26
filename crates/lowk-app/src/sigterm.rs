@@ -1,12 +1,13 @@
 use lowk_session::Session;
 use lowk_types::{AppEvent, ErrorCode, SessionPhase};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 static GOT: AtomicI32 = AtomicI32::new(0);
+pub static QUITTING: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(sig: libc::c_int) {
     GOT.store(sig, Ordering::SeqCst);
@@ -47,6 +48,7 @@ pub fn close_call(session: &Arc<Session>, limit: Duration) -> bool {
 }
 
 pub fn on_exit<R: Runtime>(handle: &AppHandle<R>) {
+    QUITTING.store(true, Ordering::SeqCst);
     if let Some(session) = handle.try_state::<Arc<Session>>() {
         if !close_call(&session, CLOSE_LIMIT) {
             tracing::warn!("the call could not be closed, leaving anyway");
