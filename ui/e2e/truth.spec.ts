@@ -171,7 +171,7 @@ test('a vault that could not be moved is not reported as changed', async ({ page
   await patchApi(page, "api.pickVaultDir = async () => '/tmp/other';");
   await refuse(page, 'settingsPatch');
   await page.getByRole('button', { name: 'Change' }).first().click();
-  await expect(page.getByText(IO)).toBeVisible();
+  await expect(page.getByTestId('settings-unsaved')).toBeVisible();
   await expect(page.getByText('Storage location changed')).toHaveCount(0);
 });
 

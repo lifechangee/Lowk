@@ -33,6 +33,7 @@ export const overlay = {
   'overlay.answer.error': 'Не удалось получить ответ',
   'overlay.answer.blocked': 'OpenRouter отклонил запрос: нужен VPN или прокси',
   'overlay.answer.noKey': 'Не задан ключ OpenRouter',
+  'overlay.answer.badKey': 'Провайдер не принял ключ',
   'overlay.answer.openSettings': 'Открыть настройки',
   'overlay.answer.localOnly': 'Папка только локальная, а локальная модель не подключена',
   'overlay.answer.noVision': 'Модель не читает изображения. Скриншоты ждут в очереди',
@@ -87,5 +88,9 @@ export const overlay = {
   'overlay.moment': 'Момент отмечен · {time}',
   'overlay.pinned': 'Момент закреплён',
   'overlay.needsPerm': 'Нужен доступ: {name}',
+  'overlay.answer.cut': 'Ответ оборван',
+  'overlay.sys.denied': 'Нет доступа к звуку звонка',
+  'overlay.sys.failed': 'Звук звонка не записывается',
+  'overlay.sys.silent': 'Пока не слышно звука звонка',
   'overlay.shotFailed': 'Нет доступа к записи экрана',
 } as const;

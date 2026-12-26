@@ -12,7 +12,7 @@ export class LazyTauriSource implements OverlaySource {
   #loaded: Promise<void> | undefined;
   ask!: () => void;
   screenshot!: () => void;
-  submitText!: (text: string) => void;
+  submitText!: (text: string) => Promise<boolean>;
   setTemplate!: (id: string) => void;
   toggleRecord!: () => void;
 
@@ -21,7 +21,7 @@ export class LazyTauriSource implements OverlaySource {
       Reflect.set(this, m, (...a: unknown[]) => {
         const call = () => (Reflect.get(this.#real!, m) as (...x: unknown[]) => unknown).apply(this.#real, a);
         if (this.#real) return call();
-        this.#pending.push(call);
+        return new Promise((resolve) => this.#pending.push(() => resolve(call())));
       });
     }
   }

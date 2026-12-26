@@ -1,6 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { EVENTS, on, commands } from '../lib/ipc';
-import type { AiIssue, SourceRef, BindReport, ActionId, LlmEvent, OverlayLayout, OverlayMode, QueueState, SessionState, Settings, SttEvent } from '../lib/ipc/bindings';
+import type { AiIssue, SourceRef, BindReport, ActionId, LlmEvent, OverlayLayout, OverlayMode, QueueState, SessionState, Settings, SttError, SttEvent } from '../lib/ipc/bindings';
 import { bindFor, triggerText } from '../main/binds';
 import { et, ot, resolveOverlayLang } from './i18n';
 import type { AppError } from '../lib/ipc/bindings';
@@ -54,7 +54,7 @@ export class TauriSource implements OverlaySource {
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
     add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
     add(on<{ issue: AiIssue | null }>(EVENTS.aiHealth, (e) => (store.aiIssue = e.issue)));
-    add(on<{ recoverable: boolean }>(EVENTS.sttError, (e) => (store.sttError = { recoverable: e.recoverable })));
+    add(on<SttError>(EVENTS.sttError, (e) => store.applySttError(e)));
     for (const n of ['start', 'sources', 'meta', 'delta', 'done', 'error'] as const) {
       add(on<Omit<LlmEvent, 'type'>>(`llm://${n}`, (e) => store.applyLlm({ ...e, type: n } as LlmEvent)));
     }
@@ -66,6 +66,7 @@ export class TauriSource implements OverlaySource {
     add(on<QueueState>(EVENTS.queueChanged, (e) => store.setQueue(e.shots, e.thumbs)));
     const holdOff = (r: BindReport) => (store.holdDegraded = r.entries.some((e) => (e.action === 'move_hold' || e.action === 'click_hold') && e.status.state !== 'active'));
     add(on<BindReport>('binds://report', holdOff));
+    add(on<{ id: string }>('overlay://template', (e) => store.selectTemplate(e.id)));
     add(on('session://moment-marked', () => store.say(ot('overlay.moment', store.lang, { time: formatElapsed(store.elapsedMs) }))));
     add(on('session://moment-pinned', () => store.say(ot('overlay.pinned', store.lang))));
     add(on('binds://copy-answer', () => this.copyAnswer()));
@@ -110,16 +111,22 @@ export class TauriSource implements OverlaySource {
     if (e.phase === 'recording' && store.phase !== 'recording') {
       this.#t0 = Date.now();
       store.elapsedMs = 0;
+      if (store.phase !== 'paused') store.scenario = null;
       store.reset();
       this.#action(commands.queueClear());
       store.micIssue = null;
       if (store.captureVisible) store.say(ot('overlay.captureVisible.on', store.lang), true);
     }
     if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
+    if (store.phase === 'idle' && e.phase !== 'idle') {
+      store.notice = null;
+      store.draft = '';
+    }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.audioLost = e.audio_lost ?? false;
     store.cloudCut = e.cloud_cut ?? false;
+    store.systemIssue = e.system_issue ?? null;
     store.micOn = e.mic_on ?? true;
     const issue = store.micOn ? (e.mic_issue ?? null) : null;
     if (issue !== store.micIssue) {
@@ -182,7 +189,11 @@ export class TauriSource implements OverlaySource {
   resizeReset = () => this.#action(commands.overlayResizeReset());
   codeAt = (line: number) => this.#action(commands.overlayCodeAt(line));
   clearQueue = () => this.#action(commands.queueClear());
-  submitText = (text: string) => this.#action(commands.overlayInputSubmit(text));
+  submitText = (text: string) =>
+    commands.overlayInputSubmit(text).then(
+      (r) => r.status === 'ok' || (this.#failure(r.error), false),
+      (error) => (this.#failure(error), false),
+    );
   setTemplate = (id: string) => this.#action(commands.llmSetTemplate(id));
   toggleRecord = () => {
     const recording = this.#store?.phase === 'recording' || this.#store?.phase === 'paused';

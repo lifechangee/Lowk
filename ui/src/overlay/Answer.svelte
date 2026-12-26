@@ -18,14 +18,14 @@
   const cited = $derived(blocks.flatMap((b) => blockParts(b).flatMap((p) => (p.cite === undefined ? [] : [p.cite]))));
     const isFile = (r?: SourceRef) => !!r && r.kind !== 'instructions';
   const ready = $derived(store.hasAnswered && !store.streaming);
-  const noFiles = $derived(ready && !store.cancelled && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
+  const noFiles = $derived(ready && !store.cancelled && !store.cut && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
   const sources = $derived(noFiles || store.cancelled || store.codeLine !== null ? [] : answerChips(store.sources, store.citeRefs, cited, lang));
   const steps = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [Math.max(...b.lines.map((l) => l.n ?? -1))] : [])).filter((n) => n >= 0));
   const step = $derived.by(() => {
     const at = store.codeLine;
     if (at === null || at < 0 || !ready || store.cancelled) return '';
     const i = steps.findIndex((last) => at <= last);
-    return i < 0 ? ot('overlay.code.done', lang) : ot('overlay.code.step', lang, { n: i + 1, all: steps.length });
+    return i < 0 ? (store.cut ? '' : ot('overlay.code.done', lang)) : ot('overlay.code.step', lang, { n: i + 1, all: steps.length });
   });
   const problem = $derived(store.hasAnswered ? null : answerProblem(store));
   const slow = $derived(store.waiting && store.slowSeconds >= 6 ? ot('overlay.answer.slow', lang, { seconds: store.slowSeconds }) : '');
@@ -161,7 +161,8 @@
         <button class="stop" data-blk type="button" data-testid="ans-copy" title={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} aria-label={ot(store.copied ? 'overlay.answer.copied' : 'overlay.answer.copy', lang)} onclick={copy}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">{#if store.copied}<path d="M3 8.5l3.5 3.5L13 4.5" />{:else}<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" />{/if}</svg>
         </button>
-        {#if store.cancelled}<span class="st" data-blk role="status">{ot('overlay.answer.cancelled', lang)}</span>{/if}
+        {#if store.cancelled}<span class="st" data-blk role="status">{ot('overlay.answer.cancelled', lang)}</span>
+        {:else if store.cut}<span class="st" data-blk role="status" data-testid="ans-cut">{ot('overlay.answer.cut', lang)}</span>{/if}
         {#if store.imagesSent > 0}<span class="st" data-blk data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
         {#if step}<span class="st" data-blk data-testid="ans-step">{step}</span>{/if}
         {#if sources.length || store.withheld || noFiles}

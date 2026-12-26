@@ -66,7 +66,7 @@ impl CloudEmbedder {
             .read_to_string()
             .map_err(|e| AppError::new(ErrorCode::Network).with_detail(e.to_string()))?;
         if status == 401 || status == 403 {
-            return Err(AppError::new(ErrorCode::ApiKeyMissing).with_param("status", status));
+            return Err(AppError::new(ErrorCode::ApiKeyRejected).with_param("status", status));
         }
         if !(200..300).contains(&status) {
             return Err(AppError::new(ErrorCode::EmbedFailed)
@@ -198,7 +198,7 @@ mod tests {
         let e = CloudEmbedder::new(&url, "k", "m", 2);
         assert_eq!(
             e.embed_docs(&["a".into()]).unwrap_err().code,
-            ErrorCode::ApiKeyMissing
+            ErrorCode::ApiKeyRejected
         );
         let e = CloudEmbedder::new("http://127.0.0.1:1", "", "m", 2);
         assert_eq!(

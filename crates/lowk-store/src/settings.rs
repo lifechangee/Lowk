@@ -286,6 +286,10 @@ impl FileSettingsStore {
         self.warning.lock().clone()
     }
 
+    pub fn dismiss_warning(&self) {
+        *self.warning.lock() = None;
+    }
+
     pub fn reload(&self) -> Result<Settings> {
         let mut cur = self.cur.lock();
         let text = fs::read_to_string(&self.path)?;
