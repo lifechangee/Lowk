@@ -6,6 +6,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ### Fixed
 - Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
+- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 
 ## [0.1.3]
 

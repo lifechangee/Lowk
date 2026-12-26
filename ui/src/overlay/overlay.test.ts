@@ -472,6 +472,10 @@ describe('subtitle history (O6)', () => {
   it('always ends with the newest line, corrections update in place', () => {
     const s = new OverlayStore();
     s.applyStt(stt('system', 5, 'final', 'старая'));
+    s.applyStt(stt('me', 3, 'partial', 'эхо'));
+    s.applyStt(stt('me', 3, 'final', ''));
+    s.applyStt(stt('me', 4, 'partial', ''));
+    expect(s.lines.map((l) => l.stream)).toEqual(['system']);
     s.applyStt(stt('system', 6, 'partial', 'нов'));
     s.applyStt(stt('system', 5, 'final', 'старая (исправлено)', 1));
     expect(s.lines.map((l) => l.text)).toEqual(['старая (исправлено)', 'нов']);

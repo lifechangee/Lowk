@@ -148,6 +148,10 @@ export class OverlayStore {
         break;
       }
     }
+    if (!e.text) {
+      if (i >= 0) this.lines.splice(i, 1);
+      return;
+    }
     if (i >= 0) {
       const cur = this.lines[i]!;
       if (e.rev < cur.rev || (partial && !cur.partial)) return;

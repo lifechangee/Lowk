@@ -1,8 +1,7 @@
 use lowk_types::{MonoNs, Stream, SttEvent};
 use std::collections::VecDeque;
 
-const BEFORE_NS: u64 = 3_000_000_000;
-const AFTER_NS: u64 = 5_000_000_000;
+const OVERLAP_NS: u64 = 1_000_000_000;
 const KEEP_NS: u64 = 60_000_000_000;
 const COVERAGE: f32 = 0.6;
 const FUZZY_MIN: usize = 4;
@@ -68,6 +67,26 @@ fn sentences(text: &str) -> Vec<&str> {
     out
 }
 
+fn take_echo(sentence: &str, pool: &mut Vec<&String>) -> bool {
+    let mine = words(sentence);
+    if mine.len() < 2 {
+        return false;
+    }
+    let used: Vec<usize> = mine
+        .iter()
+        .filter_map(|w| pool.iter().position(|p| same_word(w, p)))
+        .collect();
+    let echo = used.len() as f32 / mine.len() as f32 >= COVERAGE;
+    if echo {
+        let mut i = 0;
+        pool.retain(|_| {
+            i += 1;
+            !used.contains(&(i - 1))
+        });
+    }
+    echo
+}
+
 impl EchoGuard {
     pub fn note_system(&mut self, ev: &SttEvent) {
         if ev.stream != Stream::System {
@@ -89,34 +108,45 @@ impl EchoGuard {
         }
     }
 
-    fn is_echo(&self, sentence: &str, t0: MonoNs, t1: MonoNs) -> bool {
-        let mine = words(sentence);
-        if mine.len() < 2 {
-            return false;
-        }
-        let pool: Vec<&String> = self
-            .sys
+    fn overlapping(
+        &self,
+        t0: MonoNs,
+        t1: MonoNs,
+    ) -> impl Iterator<Item = &(u64, MonoNs, MonoNs, Vec<String>)> {
+        self.sys
             .iter()
-            .filter(|e| e.2 + BEFORE_NS >= t0 && e.1 <= t1 + AFTER_NS)
-            .flat_map(|e| e.3.iter())
-            .collect();
-        if pool.is_empty() {
-            return false;
+            .filter(move |e| e.1 <= t1 && e.2 >= t0 + OVERLAP_NS)
+    }
+
+    pub fn screen(&self, ev: SttEvent) -> Option<SttEvent> {
+        let kept = self.filter_me(&ev);
+        if kept.as_ref().is_some_and(|k| k.text == ev.text) {
+            return kept;
         }
-        let hit = mine
-            .iter()
-            .filter(|w| pool.iter().any(|p| same_word(w, p)))
-            .count();
-        hit as f32 / mine.len() as f32 >= COVERAGE
+        let overlap_ms = self
+            .overlapping(ev.t_start_ns, ev.t_audio_end_ns)
+            .map(|e| (e.2.min(ev.t_audio_end_ns).saturating_sub(ev.t_start_ns)) / 1_000_000)
+            .max()
+            .unwrap_or(0);
+        if kept.is_some() {
+            tracing::info!(utt = ev.utt, kind = ?ev.kind, overlap_ms, "echo guard trimmed Me speech");
+        } else {
+            tracing::info!(utt = ev.utt, kind = ?ev.kind, chars = ev.text.chars().count(), overlap_ms, "echo guard dropped Me speech");
+        }
+        kept
     }
 
     pub fn filter_me(&self, ev: &SttEvent) -> Option<SttEvent> {
         if ev.stream != Stream::Me {
             return Some(ev.clone());
         }
+        let mut pool: Vec<&String> = self
+            .overlapping(ev.t_start_ns, ev.t_audio_end_ns)
+            .flat_map(|e| e.3.iter())
+            .collect();
         let kept: Vec<&str> = sentences(&ev.text)
             .into_iter()
-            .filter(|s| !self.is_echo(s, ev.t_start_ns, ev.t_audio_end_ns))
+            .filter(|s| !take_echo(s, &mut pool))
             .collect();
         if kept.is_empty() {
             return None;
@@ -204,5 +234,24 @@ mod tests {
         let mut p = ev(Stream::Me, 3, 1, 2, "Хорошо, давай сразу");
         p.kind = SttKind::Partial;
         assert!(g.filter_me(&p).is_none());
+    }
+
+    const QUESTION: &str = "Почему вы ушли с прошлой работы?";
+
+    #[test]
+    fn a_question_repeated_after_it_was_asked_stays() {
+        let mut g = EchoGuard::default();
+        g.note_system(&ev(Stream::System, 1, 0, 3, QUESTION));
+        let mut repeat = ev(Stream::Me, 1, 3, 6, QUESTION);
+        repeat.t_start_ns += S * 3 / 10;
+        assert_eq!(g.filter_me(&repeat).unwrap().text, QUESTION);
+    }
+
+    #[test]
+    fn echo_and_repeat_in_one_utterance_keep_one_copy() {
+        let mut g = EchoGuard::default();
+        g.note_system(&ev(Stream::System, 1, 0, 3, QUESTION));
+        let both = ev(Stream::Me, 1, 0, 8, &format!("{QUESTION} {QUESTION}"));
+        assert_eq!(g.filter_me(&both).unwrap().text, QUESTION);
     }
 }
