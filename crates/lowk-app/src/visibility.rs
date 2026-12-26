@@ -2,6 +2,7 @@ use crate::follow_code::Seen;
 use crate::state::{AppState, Shared};
 use lowk_stealth::{CaptureSwitch, StealthGuard};
 use lowk_types::*;
+use parking_lot::Mutex;
 use std::sync::mpsc::Receiver;
 use tauri::Manager;
 
@@ -201,27 +202,48 @@ pub fn show_pill(st: &AppState, stealth: &lowk_stealth::Stealth, ov: &OverlaySet
     }
 }
 
+pub struct Boundary<'a> {
+    pub want: &'a Mutex<Want>,
+    pub shared: &'a dyn Fn() -> bool,
+    pub stop_sharing: &'a dyn Fn(&'static str),
+    pub settle: &'a dyn Fn(),
+    pub check_main: &'a dyn Fn(),
+}
+
+pub fn enter_phase(next: SessionPhase, ports: &Boundary) {
+    let was = ports.want.lock().phase;
+    if call_boundary(was, next) && (ports.shared)() {
+        (ports.stop_sharing)(if live(next) { "call started" } else { "call ended" });
+    }
+    ports.want.lock().phase(next);
+    (ports.settle)();
+    if was == SessionPhase::Idle && next != SessionPhase::Idle {
+        (ports.check_main)();
+    }
+}
+
 pub fn phase(st: &AppState, phase: SessionPhase) {
-    let was = st.want.lock().phase;
-    let shared =
-        st.settings.get().stealth.overlay_capture_visible || st.stealth().is_ok_and(|s| s.capture.applied());
-    if call_boundary(was, phase) && shared {
-        let source = if phase == SessionPhase::Idle {
-            "call ended"
-        } else {
-            "call started"
-        };
-        if let Err(e) = show_to_others(st, false, source) {
-            tracing::warn!(%e, "overlay is still visible to others after the call");
-        }
-    }
-    st.want.lock().phase(phase);
-    settle(st);
-    if was == SessionPhase::Idle && phase != SessionPhase::Idle {
-        crate::commands::stealth::on_main(st, |st| {
-            crate::windows::enforce_main(st);
-        });
-    }
+    enter_phase(
+        phase,
+        &Boundary {
+            want: &st.want,
+            shared: &|| {
+                st.settings.get().stealth.overlay_capture_visible
+                    || st.stealth().is_ok_and(|s| s.capture.applied())
+            },
+            stop_sharing: &|source| {
+                if let Err(e) = show_to_others(st, false, source) {
+                    tracing::warn!(%e, "overlay is still visible to others after the call");
+                }
+            },
+            settle: &|| settle(st),
+            check_main: &|| {
+                crate::commands::stealth::on_main(st, |st| {
+                    crate::windows::enforce_main(st);
+                });
+            },
+        },
+    );
 }
 
 pub fn setting(st: &AppState, visibility: OverlayVisibility) {
@@ -287,7 +309,7 @@ fn share(
 }
 
 fn call_boundary(was: SessionPhase, next: SessionPhase) -> bool {
-    (was == SessionPhase::Idle) != (next == SessionPhase::Idle)
+    live(was) != live(next)
 }
 
 pub fn follow_code(st: &AppState, lines: &[String]) {
@@ -437,8 +459,11 @@ mod tests {
             rig
         }
         fn put(&self) {
+            self.put_want(self.want);
+        }
+        fn put_want(&self, want: Want) {
             put(
-                self.want,
+                want,
                 &Ports {
                     guard: &self.guard,
                     ctl: &*self.ctl,
@@ -665,16 +690,56 @@ mod tests {
     #[test]
     fn sharing_ends_where_a_call_begins_and_ends() {
         assert!(call_boundary(P::Idle, P::Starting));
-        assert!(call_boundary(P::Stopping, P::Idle));
+        assert!(call_boundary(P::Recording, P::Stopping));
         assert!(call_boundary(P::Starting, P::Idle));
         for (a, b) in [
             (P::Idle, P::Idle),
             (P::Starting, P::Recording),
             (P::Recording, P::Paused),
-            (P::Recording, P::Stopping),
+            (P::Stopping, P::Idle),
         ] {
             assert!(!call_boundary(a, b), "{a:?} {b:?}");
         }
+    }
+
+    #[test]
+    fn a_call_starts_and_ends_hidden_from_others_and_checks_the_main_window() {
+        let rig = Rig::new(V::Pill);
+        let capture = CaptureSwitch::new(rig.guard.clone(), true);
+        let want = Mutex::new(rig.want);
+        let log = std::cell::RefCell::new(Vec::new());
+        let enter = |next| {
+            enter_phase(
+                next,
+                &Boundary {
+                    want: &want,
+                    shared: &|| capture.applied(),
+                    stop_sharing: &|source| {
+                        log.borrow_mut().push(source);
+                        share(&capture, false, &|| next, source, &|_| Ok(())).unwrap();
+                    },
+                    settle: &|| {
+                        log.borrow_mut().push("settle");
+                        assert!(!capture.applied() || live(next), "shown to others outside a call");
+                        rig.put_want(*want.lock());
+                    },
+                    check_main: &|| log.borrow_mut().push("main"),
+                },
+            );
+            std::mem::take(&mut *log.borrow_mut())
+        };
+        let shown_to_others = || capture.change(true, &|| true, "bind", &|_| Ok(())).unwrap();
+
+        shown_to_others();
+        assert_eq!(enter(P::Starting), ["call started", "settle", "main"]);
+        assert!(!capture.applied() && rig.screen().0);
+        shown_to_others();
+        assert_eq!(enter(P::Recording), ["settle"]);
+        assert!(capture.applied(), "sharing lasts through the call");
+        assert_eq!(enter(P::Stopping), ["call ended", "settle"]);
+        assert!(!capture.applied() && rig.screen().1);
+        assert_eq!(enter(P::Idle), ["settle"]);
+        assert_eq!(enter(P::Starting), ["settle", "main"]);
     }
 
     #[test]
@@ -683,7 +748,8 @@ mod tests {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("src")
                 .join(f);
-            std::fs::read_to_string(path).unwrap().replace([' ', '\n'], "")
+            let code = std::fs::read_to_string(path).unwrap().replace([' ', '\n'], "");
+            code.split("#[cfg(test)]").next().unwrap().to_owned()
         };
         for (file, call) in [
             ("boot.rs", "visibility::phase(&st2,s.phase)"),
@@ -709,6 +775,17 @@ mod tests {
             ),
             ("boot.rs", "windows::enforce_main(st)"),
             ("visibility.rs", "crate::windows::enforce_main(st)"),
+            ("visibility.rs", "settle:&||settle(st),"),
+            (
+                "visibility.rs",
+                "crate::boot::apply_binds(&st2);reconcile_follow(&st2);",
+            ),
+            ("windows.rs", "crate::area::closed_by_window(&st.driver,"),
+            (
+                "boot.rs",
+                "new.stealth.overlay_capture_visible&&!visibility::live",
+            ),
+            ("boot.rs", "guard.on_unshielded("),
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }
