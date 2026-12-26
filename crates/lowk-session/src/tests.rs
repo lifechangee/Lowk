@@ -3821,3 +3821,335 @@ fn a_transcript_cut_off_at_stop_says_so_where_it_ends() {
         "the mark sits where the recognised speech ends: {entries:?}"
     );
 }
+
+type Gate = Arc<(Mutex<bool>, std::sync::Condvar)>;
+
+fn pass(gate: &Gate) {
+    let (m, cv) = &**gate;
+    let mut open = m.lock().unwrap();
+    while !*open {
+        open = cv.wait(open).unwrap();
+    }
+}
+
+fn hang_at(d: &mut SessionDeps, step: &'static str, gate: &Gate) {
+    let gate = gate.clone();
+    d.stuck_after = |_| Duration::from_millis(100);
+    d.on_stop_step = Arc::new(move |s| {
+        if s == step {
+            pass(&gate);
+        }
+    });
+}
+
+fn wait_stuck(rx: &Receiver<AppEvent>) -> Stuck {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left).expect("the stuck Stop was never reported") {
+            AppEvent::Session(s) if s.stuck.is_some() => {
+                assert_eq!(s.phase, SessionPhase::Stopping);
+                return s.stuck.unwrap();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn last_session(rx: &Receiver<AppEvent>) -> SessionState {
+    rx.try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Session(s) => Some(s),
+            _ => None,
+        })
+        .last()
+        .expect("a session event")
+}
+
+fn assert_reported_stuck(r: &Rig, rx: &Receiver<AppEvent>, lost_lines: bool) {
+    assert_eq!(wait_stuck(rx), Stuck { lost_lines });
+    let s = r.session.state();
+    assert_eq!(
+        (s.phase, s.stuck),
+        (SessionPhase::Stopping, Some(Stuck { lost_lines }))
+    );
+    assert_eq!(r.session.stuck(), Some(Stuck { lost_lines }));
+}
+
+fn assert_over(r: &Rig, rx: &Receiver<AppEvent>) {
+    let s = r.session.state();
+    assert_eq!((s.phase, s.stuck), (SessionPhase::Idle, None));
+    assert_eq!(r.session.stuck(), None);
+    let s = last_session(rx);
+    assert_eq!((s.phase, s.stuck), (SessionPhase::Idle, None));
+}
+
+#[test]
+fn a_stop_hanging_at_any_step_is_reported_and_the_report_goes_away_if_it_ends() {
+    for step in ["audio", "engine", "corrector", "threads", "store"] {
+        let gate = Gate::default();
+        let _open = OpenGate(gate.clone());
+        let r = rig(|d| hang_at(d, step, &gate));
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        std::thread::scope(|sc| {
+            let _open = OpenGate(gate.clone());
+            let stopper = sc.spawn(|| r.session.stop());
+            assert_reported_stuck(&r, &rx, false);
+            assert_eq!(r.session.snapshot().state.phase, SessionPhase::Stopping, "{step}");
+            drop(OpenGate(gate.clone()));
+            stopper.join().unwrap().unwrap();
+        });
+        assert_over(&r, &rx);
+    }
+}
+
+#[test]
+fn a_slow_stop_that_ends_in_time_is_never_reported() {
+    let r = rig(|d| {
+        d.stuck_after = |_| Duration::from_secs(5);
+        d.on_stop_step = Arc::new(|_| std::thread::sleep(Duration::from_millis(30)));
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.stop().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(rx
+        .try_iter()
+        .all(|e| !matches!(e, AppEvent::Session(s) if s.stuck.is_some())));
+    assert_eq!(r.session.stuck(), None);
+}
+
+#[test]
+fn an_automatic_stop_that_hangs_is_reported_too() {
+    let gate = Gate::default();
+    let _open = OpenGate(gate.clone());
+    let r = rig(|d| {
+        hang_at(d, "store", &gate);
+        d.lost_stop_unit = LOST_UNIT;
+        let mut s = d.settings.get();
+        s.audio.stop_after_lost_min = 1;
+        d.settings = Arc::new(MemSettingsStore::new(s));
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    lose(&r);
+    assert_reported_stuck(&r, &rx, false);
+    drop(OpenGate(gate.clone()));
+    wait_idle(&r);
+}
+
+#[test]
+fn finals_delivered_while_stopping_are_journaled_before_the_step_that_hangs() {
+    let gate = Gate::default();
+    let _open = OpenGate(gate.clone());
+    let engine = Gate::new((Mutex::new(true), Default::default()));
+    let r = rig(|d| {
+        hang_at(d, "corrector", &gate);
+        let mut reg = lowk_stt::EngineRegistry::default();
+        reg.register(Box::new(SlowStopFactory(engine.clone())));
+        d.stt = Arc::new(reg);
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    std::thread::scope(|sc| {
+        let _open = OpenGate(gate.clone());
+        let stopper = sc.spawn(|| r.session.stop());
+        assert_reported_stuck(&r, &rx, false);
+        assert!(r
+            .store
+            .entries
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, CallEntry::Final { event } if event.text == TAIL_FINAL)));
+        drop(OpenGate(gate.clone()));
+        stopper.join().unwrap().unwrap();
+    });
+}
+
+struct PushStore(Arc<dyn Fn() -> Result<()> + Send + Sync>);
+struct PushRecorder(Arc<dyn Fn() -> Result<()> + Send + Sync>);
+impl CallStore for PushStore {
+    fn folder_allows_cloud(&self, _: &FolderRef) -> Option<bool> {
+        Some(true)
+    }
+    fn begin_call(&self, _new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
+        Ok((Ulid::new(), Box::new(PushRecorder(self.0.clone()))))
+    }
+}
+impl CallRecorder for PushRecorder {
+    fn push(&mut self, e: CallEntry) -> Result<()> {
+        match e {
+            CallEntry::Final { .. } => (self.0)(),
+            _ => Ok(()),
+        }
+    }
+    fn materialize(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn finish(self: Box<Self>) -> Result<Option<CallMeta>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_failed_journal_write_is_said_with_the_stuck_stop() {
+    let gate = Gate::default();
+    let _open = OpenGate(gate.clone());
+    let r = rig(|d| {
+        hang_at(d, "store", &gate);
+        d.store = Arc::new(PushStore(Arc::new(|| Err(AppError::new(ErrorCode::Io)))));
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.inject_stt(ev(Stream::Me, 1, 1, 2, "потерянная строка"));
+    std::thread::scope(|sc| {
+        let _open = OpenGate(gate.clone());
+        let stopper = sc.spawn(|| r.session.stop());
+        assert_reported_stuck(&r, &rx, true);
+        drop(OpenGate(gate.clone()));
+        stopper.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_stop_that_cannot_even_reach_the_session_is_reported_and_state_still_answers() {
+    let gate = Gate::default();
+    let _open = OpenGate(gate.clone());
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(entered_tx);
+    let g2 = gate.clone();
+    let r = rig(|d| {
+        d.stuck_after = |_| Duration::from_millis(100);
+        d.store = Arc::new(PushStore(Arc::new(move || {
+            let _ = entered_tx.lock().unwrap().send(());
+            pass(&g2);
+            Ok(())
+        })));
+    });
+    let rx = r.session.subscribe();
+    let call = r.session.start(opts(false)).unwrap();
+    std::thread::scope(|sc| {
+        let _open = OpenGate(gate.clone());
+        let writer = sc.spawn(|| r.session.inject_stt(ev(Stream::Me, 1, 1, 2, "запись зависла")));
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stopper = sc.spawn(|| r.session.stop());
+        assert_reported_stuck(&r, &rx, false);
+        assert_eq!(r.session.state().call, Some(call));
+        drop(OpenGate(gate.clone()));
+        writer.join().unwrap();
+        stopper.join().unwrap().unwrap();
+    });
+    assert_over(&r, &rx);
+}
+
+#[test]
+fn the_deadline_follows_the_backlog_and_has_a_ceiling() {
+    assert_eq!(crate::stuck_deadline(0), Duration::from_secs(20));
+    assert_eq!(crate::stuck_deadline(60_000), Duration::from_secs(110));
+    assert_eq!(crate::stuck_deadline(u32::MAX), Duration::from_secs(135));
+}
+
+type Sinks = Arc<Mutex<Vec<lowk_audio::AudioEventSink>>>;
+struct KeepsSinks(Sinks);
+struct NoHandle;
+impl lowk_audio::CaptureHandle for NoHandle {}
+impl lowk_audio::AudioBackend for KeepsSinks {
+    fn list_apps(&self) -> Result<Vec<AudioApp>> {
+        Ok(vec![])
+    }
+    fn list_mics(&self) -> Result<Vec<DeviceInfo>> {
+        Ok(vec![])
+    }
+    fn start(
+        &mut self,
+        _cfg: &lowk_audio::CaptureConfig,
+        _sink: lowk_audio::FrameSink,
+        ev: lowk_audio::AudioEventSink,
+    ) -> Result<Box<dyn lowk_audio::CaptureHandle>> {
+        self.0.lock().unwrap().push(ev);
+        Ok(Box::new(NoHandle))
+    }
+}
+
+#[test]
+fn a_capture_thread_left_behind_cannot_warn_about_the_next_call() {
+    let sinks = Sinks::default();
+    let r = rig(|d| d.audio = Arc::new(Mutex::new(KeepsSinks(sinks.clone()))));
+    r.session.start(opts(false)).unwrap();
+    r.session.stop().unwrap();
+    r.session.start(opts(false)).unwrap();
+    let (old, new) = {
+        let s = sinks.lock().unwrap();
+        (s[0].clone(), s[1].clone())
+    };
+    old(lowk_audio::AudioEvent::TargetLost);
+    old(lowk_audio::AudioEvent::Mic(Some(MicIssue::NotFound)));
+    let s = r.session.state();
+    assert_eq!((s.audio_lost, s.mic_issue), (false, None));
+    new(lowk_audio::AudioEvent::TargetLost);
+    assert!(r.session.state().audio_lost);
+}
+
+#[test]
+fn the_phase_is_answered_while_a_write_holds_the_session() {
+    let gate = Gate::default();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(entered_tx);
+    let g2 = gate.clone();
+    let r = rig(|d| {
+        d.store = Arc::new(PushStore(Arc::new(move || {
+            let _ = entered_tx.lock().unwrap().send(());
+            pass(&g2);
+            Ok(())
+        })));
+    });
+    r.session.start(opts(false)).unwrap();
+    std::thread::scope(|sc| {
+        let _open = OpenGate(gate.clone());
+        sc.spawn(|| r.session.inject_stt(ev(Stream::Me, 1, 1, 2, "запись зависла")));
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = &r.session;
+        sc.spawn(move || tx.send(session.phase()));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Ok(SessionPhase::Recording)
+        );
+    });
+}
+
+#[test]
+fn only_a_stop_that_reached_the_store_has_heard_everything() {
+    for (step, all) in [
+        ("audio", false),
+        ("engine", false),
+        ("corrector", false),
+        ("store", true),
+    ] {
+        let gate = Gate::default();
+        let (reached_tx, reached) = std::sync::mpsc::channel();
+        let reached_tx = Mutex::new(reached_tx);
+        let r = rig(|d| {
+            hang_at(d, step, &gate);
+            let hang = d.on_stop_step.clone();
+            d.on_stop_step = Arc::new(move |s| {
+                if s == step {
+                    let _ = reached_tx.lock().unwrap().send(());
+                }
+                hang(s);
+            });
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        std::thread::scope(|sc| {
+            let _open = OpenGate(gate.clone());
+            sc.spawn(|| r.session.stop());
+            reached.recv_timeout(Duration::from_secs(5)).unwrap();
+            wait_stuck(&rx);
+            assert_eq!(r.session.all_heard(), all, "{step}");
+            assert_eq!(r.session.phase(), SessionPhase::Stopping);
+        });
+    }
+}

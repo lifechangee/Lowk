@@ -169,6 +169,11 @@ for (const px of PX) {
     expect(g.firstTop).toBeLessThan(g.line);
     expect(g.more).toBe(true);
     expect(g.overlap).toBe(false);
+    const body = page.getByTestId('ans-body');
+    const fade = () => body.evaluate((e) => getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage);
+    expect(await fade()).toContain('gradient');
+    await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    await expect.poll(fade).toBe('none');
   });
 }
 
@@ -425,6 +430,23 @@ for (const px of PX) {
     });
     expect(g.n).toBeGreaterThan(4);
     expect(g.cut).toBe(0);
+  });
+}
+
+const ROWS = [
+  ['assist', 'passive', ['клик', 'двигать', 'ответ', 'дополни', 'скриншот', 'текст']],
+  ['run', 'passive', ['клик', 'двигать', 'ответ', 'дополни', 'скриншот', 'текст']],
+  ['listen', 'passive', ['клик', 'двигать', 'ответ', 'момент', 'скриншот', 'текст']],
+  ['assist', 'interactive', ['двигать', 'ответ', 'дополни', 'скриншот']],
+] as const;
+for (const [scenario, mode, row] of ROWS) {
+  test(`hints: the key row of ${scenario}, ${mode}`, async ({ page }) => {
+    await open(page, `scenario=${scenario}&mode=${mode}`, 14);
+    await page.evaluate(() => {
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
+      s.keysOverride = { ...s.keys, pin: 'Ctrl+Shift+P', recap: 'Ctrl+Shift+M' };
+    });
+    await expect(page.locator('.foot .hints.keys .lbl')).toHaveText([...row]);
   });
 }
 

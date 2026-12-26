@@ -10,6 +10,7 @@
     "allow-app-about",
     "allow-app-quit",
     "allow-app-relaunch",
+    "allow-stuck-restart",
     "allow-binds-get",
     "allow-call-delete",
     "allow-call-get",
@@ -122,6 +123,7 @@
     "allow-update-status",
     "allow-vault-info",
     "allow-recovered-take",
+    "allow-stuck-outcome-take",
     "allow-vault-open"
   ]
 }

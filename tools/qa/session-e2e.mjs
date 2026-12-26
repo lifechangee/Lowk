@@ -101,7 +101,7 @@ async function stageLive(o = {}) {
       const s = await a.ev('overlay', probe).catch(() => null);
       if (s) samples.push({ t, ...s });
       if (s?.sub && firstSub === null) { firstSub = t; const n = await a.shot('overlay', P + 'live-subtitle.png'); if (n) shots.push(n); }
-      if (!ask1 && t > 9000 && s?.caret && /^(Система|System)/i.test(s.sub ?? '')) {
+      if (!ask1 && t > 9000 && s?.caret && /^(Звонок|Call)/i.test(s.sub ?? '')) {
         const before = s.sub;
         const tA = Date.now();
         await a.cmd('bind ask down'); await a.cmd('bind ask up');
@@ -125,6 +125,7 @@ async function stageLive(o = {}) {
 
     const tStop = Date.now();
     await a.cmd('nav #/settings/general');
+    const before = JSON.parse(await a.cmd('win main'));
     await a.ev('overlay', `(()=>{const b=document.querySelector('button.stop');if(!b)return false;b.click();return true})()`).catch(() => false);
     let stopMs = null;
     for (let i = 0; i < 150; i++) {
@@ -137,7 +138,7 @@ async function stageLive(o = {}) {
     let hash = await a.ev('main', 'location.hash').catch(() => '?');
     let homeAfter = 800;
     for (; hash !== '#/' && hash !== '' && homeAfter < 5000; homeAfter += 250) { await sleep(250); hash = await a.ev('main', 'location.hash').catch(() => '?'); }
-    add({ name: P + 'stop (overlay button) ends the call; the main window goes to library home', ok: stopMs !== null && (hash === '#/' || hash === ''), detail: `idle after ${stopMs} ms; main visible=${w.visible} hash=${hash} (home reached ${homeAfter} ms after idle); session://ended events seen by the main webview: ${JSON.stringify(await a.ev('main', 'window.__ended').catch(() => null))}` });
+    add({ name: P + 'stop (overlay button) ends the call; the open main window stays and goes to library home', ok: stopMs !== null && before.visible && w.visible && (hash === '#/' || hash === ''), detail: `idle after ${stopMs} ms; main visible=${w.visible} hash=${hash} (home reached ${homeAfter} ms after idle); session://ended events seen by the main webview: ${JSON.stringify(await a.ev('main', 'window.__ended').catch(() => null))}` });
 
     const events = await a.ev('main', 'window.__ev');
     const llm = await a.ev('main', 'window.__llm');
@@ -145,8 +146,8 @@ async function stageLive(o = {}) {
 
     const subs = samples.filter((s) => s.sub);
     const distinct = new Set(subs.map((s) => s.sub)).size;
-    const labels = new Set(subs.map((s) => (s.sub.match(/^(Я|Система|Me|System)/i) ?? [''])[0].toLowerCase()));
-    add({ name: P + 'live subtitles appear in the overlay as the file plays (both speakers)', ok: firstSub !== null && distinct > 20 && labels.has('система') && (labels.has('я') || !!o.noMic), detail: `first subtitle after ${firstSub} ms; ${distinct} distinct lines; speakers ${[...labels].join('/')}`, shots });
+    const labels = new Set(subs.map((s) => (s.sub.match(/^(Вы|Звонок|You|Call)/i) ?? [''])[0].toLowerCase()));
+    add({ name: P + 'live subtitles appear in the overlay as the file plays (both speakers)', ok: firstSub !== null && distinct > 20 && (labels.has('звонок') || labels.has('call')) && (labels.has('вы') || labels.has('you') || !!o.noMic), detail: `first subtitle after ${firstSub} ms; ${distinct} distinct lines; speakers ${[...labels].join('/')}`, shots });
 
     const first = new Map();
     for (const s of samples) if (s.sub && !first.has(s.sub)) first.set(s.sub, s.t);
@@ -178,7 +179,7 @@ async function stageLive(o = {}) {
     const qline = lines.filter((l) => /lowk-qa|\[!qa|вопрос|Question/i.test(l)).slice(0, 3);
     const askMd = md;
     const qText = (askMd.match(/\*\*(?:Вопрос|Question):\*\* ([^\n]+)/) ?? [])[1] ?? '';
-    const shownTxt = (ask1?.shown ?? '').replace(/^(СИСТЕМА|SYSTEM)/i, '').toLowerCase();
+    const shownTxt = (ask1?.shown ?? '').replace(/^(Звонок|Call)\s*/i, '').toLowerCase();
     add({ name: P + 'Ask sent while the System utterance was still a partial: the question is that live text (snapshot_for_ask includes the partial)', ok: !!ask1 && qa.length >= 1 && qText.length > 0 && qText.toLowerCase().startsWith(shownTxt.slice(0, 3)), detail: `ask #1 at ${ask1?.tA} ms with on screen: "${(ask1?.shown ?? '').slice(0, 80)}"; question stored: "${qText.slice(0, 120)}"; qa blocks ${qline.length}` });
 
     const hasMy = /Мой ответ|My answer|my-answer|lowk-my/i.test(md);

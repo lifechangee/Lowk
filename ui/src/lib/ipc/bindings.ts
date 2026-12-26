@@ -17,6 +17,7 @@ export const commands = {
 	secretDelete: (providerId: string) => typedError<null, AppError>(__TAURI_INVOKE("secret_delete", { providerId })),
 	appQuit: () => __TAURI_INVOKE<void>("app_quit"),
 	appRelaunch: () => __TAURI_INVOKE<void>("app_relaunch"),
+	stuckRestart: () => typedError<null, AppError>(__TAURI_INVOKE("stuck_restart")),
 	mainOpen: () => __TAURI_INVOKE<void>("main_open"),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
 	updateCheck: (manual: boolean) => typedError<UpdateStatus, AppError>(__TAURI_INVOKE("update_check", { manual })),
@@ -32,6 +33,7 @@ export const commands = {
 	path: string,
 } | null>("vault_info"),
 	recoveredTake: () => __TAURI_INVOKE<RecoveredCall[]>("recovered_take"),
+	stuckOutcomeTake: () => __TAURI_INVOKE<{ kind: "recovered"; id: Ulid; title: string; duration_s: number; partly: boolean } | { kind: "failed"; file: string } | null>("stuck_outcome_take"),
 	folderList: () => typedError<FolderMeta[], AppError>(__TAURI_INVOKE("folder_list")),
 	folderGet: (id: FolderRef) => typedError<FolderDetail, AppError>(__TAURI_INVOKE("folder_get", { id })),
 	folderCreate: (folder: NewFolder) => typedError<FolderMeta, AppError>(__TAURI_INVOKE("folder_create", { folder })),
@@ -1022,6 +1024,7 @@ export type SessionState = {
 	cloud_cut?: boolean,
 	cloud_folder?: FolderRef | null,
 	auto_stop?: AutoStop | null,
+	stuck?: Stuck | null,
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -1199,6 +1202,12 @@ export type SttSettings = {
 };
 
 export type SttTier = "local_high" | "local_light" | "cloud";
+
+export type Stuck = {
+	lost_lines: boolean,
+};
+
+export type StuckOutcome = { kind: "recovered"; id: Ulid; title: string; duration_s: number; partly: boolean } | { kind: "failed"; file: string };
 
 export type Summary = {
 	call: Ulid,

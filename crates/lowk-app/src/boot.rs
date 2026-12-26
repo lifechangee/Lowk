@@ -108,6 +108,10 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     );
     let shots = Arc::new(crate::commands::capture::ShotQueue::new(emitter.clone()));
     deps.shots = shots.clone();
+    #[cfg(feature = "qa")]
+    {
+        deps.on_stop_step = Arc::new(crate::qa::stop_step);
+    }
     deps.hints = Arc::new(crate::m2::hints::LlmHints::new(
         m2_env.clone(),
         vault.clone(),

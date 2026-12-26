@@ -287,6 +287,13 @@ pub struct SessionDeps {
     pub presend_every: std::time::Duration,
     pub lost_stop_unit: std::time::Duration,
     pub presend_max_wait: std::time::Duration,
+    pub stuck_after: fn(u32) -> std::time::Duration,
+    pub on_stop_step: Arc<dyn Fn(&'static str) + Send + Sync>,
+}
+
+pub fn stuck_deadline(backlog_ms: u32) -> std::time::Duration {
+    (lowk_stt::sidecar::stop_grace(backlog_ms) + std::time::Duration::from_secs(15))
+        .min(std::time::Duration::from_secs(135))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -334,6 +341,8 @@ impl SessionDeps {
             presend_every: std::time::Duration::from_secs(120),
             lost_stop_unit: std::time::Duration::from_secs(60),
             presend_max_wait: std::time::Duration::from_secs(15 * 60),
+            stuck_after: stuck_deadline,
+            on_stop_step: Arc::new(|_| {}),
         }
     }
 }

@@ -106,6 +106,7 @@ export interface OverlayState {
   q: Record<string, string>;
   pill?: boolean;
   keys?: string[];
+  run?: string;
   full: boolean;
   bgs?: Bg[];
 }
@@ -125,5 +126,6 @@ export const OVERLAY_STATES: OverlayState[] = [
   { id: 'adaptive', title: 'Adaptive tone grid (dark left, light right, bright bottom)', q: { still: '1' }, full: false, bgs: ['split'] },
   { id: 'adaptive-moving', title: 'Adaptive grid + moving badge', q: { still: '1', mode: 'moving' }, full: false, bgs: ['split'] },
   { id: 'capture-visible', title: 'B8: overlay visible to others (amber badge in the header)', q: { still: '1', capvis: '1' }, full: false },
+  { id: 'notice', title: 'A notice above a problem line', q: { still: '1', expose: '1' }, run: "s.audioLost = true; s.say('Момент отмечен · 00:47')", full: false },
   { id: 'pill-capture-visible', title: 'B8: pill visible to capture (amber dot)', q: { still: '1', view: 'pill', capvis: '1' }, pill: true, full: false },
 ];

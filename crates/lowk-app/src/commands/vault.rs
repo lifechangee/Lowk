@@ -41,6 +41,12 @@ pub fn recovered_take(st: State<'_, Shared>) -> Vec<RecoveredCall> {
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn stuck_outcome_take(st: State<'_, Shared>) -> Option<StuckOutcome> {
+    st.stuck_outcome_take()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn vault_info(st: State<'_, Shared>) -> Option<VaultInfo> {
     st.vault.read().as_ref().map(|v| VaultInfo {
         path: v.root().display().to_string(),
