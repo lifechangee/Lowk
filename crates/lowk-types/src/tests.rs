@@ -40,7 +40,8 @@ fn settings_defaults_reflect_brief() {
     assert_eq!(s.stt.languages, vec!["ru", "en"]);
     assert_eq!(s.templates[0].id, "brief");
     assert_eq!(s.hold_delay_ms, 250);
-    assert!(s.templates[1].needs_my_answer);
+    assert_eq!(s.templates[1].id, TEMPLATE_LIVE_CODE);
+    assert!(s.templates[2].needs_my_answer);
     assert_eq!(s.llm.default_template, s.templates[0].id);
     assert!(!s.onboarding.recording_notice_ack);
 }
@@ -217,8 +218,13 @@ fn events_roundtrip_and_names() {
             mic_on: true,
             mic_mode: MicMode::On,
             mic_auto_unsupported: false,
+            mic_issue: None,
+            system_issue: None,
             audio_lost: false,
+            cloud_cut: false,
+            cloud_folder: None,
             auto_stop: None,
+            stuck: None,
         }),
         AppEvent::Llm(LlmEvent::Delta {
             req_id: Ulid::new(),
@@ -438,6 +444,7 @@ fn m2_contracts_roundtrip() {
         req_id: Ulid::new(),
         sources: vec![src.clone()],
         withheld: 0,
+        unsearched: false,
     });
     assert_eq!(ev.name(), events::LLM_SOURCES);
     let j = serde_json::to_string(&ev).unwrap();
@@ -568,20 +575,18 @@ fn old_settings_file_migrates_to_gradient_off_and_mic_on() {
 
 #[test]
 fn new_call_source_is_explicit_then_last_used_then_default() {
+    assert_eq!(AudioSettings::default().start_source(None), Target::WholeSystem);
     let mut a = AudioSettings {
         default_source: Some(Target::App("ktalk.exe".into())),
         ..AudioSettings::default()
     };
-    assert_eq!(a.start_source(None), Some(Target::App("ktalk.exe".into())));
-    assert_eq!(
-        a.start_source(Some(&Target::WholeSystem)),
-        Some(Target::WholeSystem)
-    );
+    assert_eq!(a.start_source(None), Target::App("ktalk.exe".into()));
+    assert_eq!(a.start_source(Some(&Target::WholeSystem)), Target::WholeSystem);
     a.last_source = Some(Target::WholeSystem);
-    assert_eq!(a.start_source(None), Some(Target::WholeSystem));
+    assert_eq!(a.start_source(None), Target::WholeSystem);
     assert_eq!(
         a.start_source(Some(&Target::App("x".into()))),
-        Some(Target::App("x".into()))
+        Target::App("x".into())
     );
 }
 
@@ -670,6 +675,7 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
     let of = |e: AppError| AiIssue::of(&e);
     assert_eq!(of(AppError::new(ErrorCode::Network)), Some(AiIssue::Offline));
     assert_eq!(of(AppError::new(ErrorCode::ApiKeyMissing)), Some(AiIssue::Key));
+    assert_eq!(of(AppError::new(ErrorCode::ApiKeyRejected)), Some(AiIssue::Key));
     assert_eq!(of(http(402)), Some(AiIssue::Credit));
     assert_eq!(of(http(404)), Some(AiIssue::Unavailable));
     assert_eq!(of(http(503)), Some(AiIssue::Unavailable));
@@ -678,4 +684,31 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
     assert_eq!(of(AppError::new(ErrorCode::LlmCancelled)), None);
     assert_eq!(of(AppError::new(ErrorCode::LocalOnlyBlocked)), None);
     assert_eq!(of(AppError::new(ErrorCode::ImageTooLarge)), None);
+}
+
+#[test]
+fn a_saved_placeholder_source_does_not_beat_a_real_default() {
+    let a = AudioSettings {
+        default_source: Some(Target::App("us.zoom.xos".into())),
+        last_source: Some(Target::App("choose a source".into())),
+        ..AudioSettings::default()
+    };
+    assert_eq!(a.start_source(None), Target::App("us.zoom.xos".into()));
+}
+
+#[test]
+fn built_in_templates_the_app_puts_back_cannot_be_deleted() {
+    for id in [
+        "brief",
+        "complement",
+        "summary",
+        "say",
+        "recap",
+        "explain",
+        TEMPLATE_LIVE_CODE,
+    ] {
+        let mut s = Settings::default();
+        s.templates.retain(|t| t.id != id);
+        assert!(s.validate_templates().is_err(), "{id} was deleted");
+    }
 }

@@ -66,7 +66,14 @@ export function lintInPage(opts: LintOpts): Issue[] {
     return res;
   };
 
-  const texts: { el: Element; r: DOMRect }[] = [];
+  const lineRects = (el: Element): DOMRect[] =>
+    [...el.childNodes].flatMap((n) => {
+      if (n.nodeType !== 3 || !n.textContent?.trim()) return [];
+      const rg = document.createRange();
+      rg.selectNodeContents(n);
+      return [...rg.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1);
+    });
+  const texts: { el: Element; r: DOMRect; lines: DOMRect[] }[] = [];
   for (const el of all) {
     const tr = textRect(el);
     if (!tr) continue;
@@ -97,7 +104,8 @@ export function lintInPage(opts: LintOpts): Issue[] {
     if (clippedBy) out.push({ rule: 'overflow', sel: name(el), msg: `text exceeds clipping ancestor ${clippedBy}`, rect: rectOf(tr) });
     if (vis.r - vis.l < 1 || vis.b - vis.t < 1) continue;
     if (vis.r > vw + 1 || vis.b > vh + 1 || vis.l < -1 || vis.t < -1) out.push({ rule: 'outside', sel: name(el), msg: `text outside the viewport ${vw}x${vh}`, rect: rectOf(tr) });
-    texts.push({ el, r: new DOMRect(vis.l, vis.t, vis.r - vis.l, vis.b - vis.t) });
+    const lines = lineRects(el).map((q) => new DOMRect(Math.max(q.left, vis.l), Math.max(q.top, vis.t), Math.min(q.right, vis.r) - Math.max(q.left, vis.l), Math.min(q.bottom, vis.b) - Math.max(q.top, vis.t)));
+    texts.push({ el, r: new DOMRect(vis.l, vis.t, vis.r - vis.l, vis.b - vis.t), lines });
   }
 
   for (let i = 0; i < texts.length; i++) {
@@ -106,9 +114,8 @@ export function lintInPage(opts: LintOpts): Issue[] {
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
       const pop = '.menu, [role=menu], [role=dialog], [role=listbox], .modal, .pop';
       if (a.el.closest(pop) !== b.el.closest(pop)) continue;
-      const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-      const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-      if (w > 2 && h > 3) out.push({ rule: 'text-overlap', sel: `${name(a.el)}  <>  ${name(b.el)}`, msg: `text boxes overlap ${Math.round(w)}x${Math.round(h)}px`, rect: rectOf(a.r) });
+      const hit = a.lines.flatMap((p) => b.lines.map((q) => ({ w: Math.min(p.right, q.right) - Math.max(p.left, q.left), h: Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) }))).find((x) => x.w > 2 && x.h > 3);
+      if (hit) out.push({ rule: 'text-overlap', sel: `${name(a.el)}  <>  ${name(b.el)}`, msg: `text boxes overlap ${Math.round(hit.w)}x${Math.round(hit.h)}px`, rect: rectOf(a.r) });
     }
   }
 
@@ -118,9 +125,8 @@ export function lintInPage(opts: LintOpts): Issue[] {
     for (let i = 0; i < kids.length; i++) {
       for (let j = i + 1; j < kids.length; j++) {
         const a = kids[i]!.getBoundingClientRect(), b = kids[j]!.getBoundingClientRect();
-        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-        if (w > 1.5 && h > 1.5) out.push({ rule: 'box-overlap', sel: `${name(kids[i]!)}  <>  ${name(kids[j]!)}`, msg: `sibling boxes overlap ${Math.round(w)}x${Math.round(h)}px`, rect: rectOf(a) });
+        const hit = [...kids[i]!.getClientRects()].flatMap((p) => [...kids[j]!.getClientRects()].map((q) => ({ w: Math.min(p.right, q.right) - Math.max(p.left, q.left), h: Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) }))).find((x) => x.w > 1.5 && x.h > 1.5);
+        if (hit) out.push({ rule: 'box-overlap', sel: `${name(kids[i]!)}  <>  ${name(kids[j]!)}`, msg: `sibling boxes overlap ${Math.round(hit.w)}x${Math.round(hit.h)}px`, rect: rectOf(a) });
       }
     }
   }

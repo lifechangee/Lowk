@@ -4,6 +4,79 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.3]
+
+### Added
+- A new overlay: it is as tall as its content, grows down at the top of the screen and up at the bottom, and shrinks smoothly when it is no longer needed.
+- Reading aloud: the sentences you have said dim, the next one is marked, and a long answer shrinks to the part you are reading.
+- Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent. Any keyboard layout works.
+- The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.
+- Tables in answers: up to four columns are shown as a table, wider ones as short paragraphs.
+- When a second display is unplugged, the overlay moves to the same corner of the remaining one and returns when the display is back.
+- "Visible to all" in the overlay header while others can see it; one click hides the overlay from them. It turns off by itself after every call.
+- The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button. Your original text can be restored.
+- When saving a call hangs after Stop, a small window (hidden from screen sharing) says so, offers to restart Lowk and saves an unsaved document edit first. After the restart it says whether the call was recovered. The tray icon gets a dot, and the main window shows the same line with a Restart button.
+
+### Changed
+- A problem no longer removes the answer you are reading: the old answer stays until the first word of the new one, and the problem gets its own line with one button.
+- While the overlay is hidden by hand, only the hotkeys for showing it, recording and marking a moment work; the rest are free for other apps.
+- The transparency slider works along its whole length, and text stays readable at any value. The same number now looks different: if you moved the slider before, check it in Settings, Appearance.
+- A new call records the whole system unless you chose an app, and a lecture starts with the microphone off.
+- After Stop the main window no longer opens by itself.
+- The "My answer" block and the scenario menu left the overlay. What you say is still saved next to each question.
+- General questions (a term, a theory, common practice) are answered from general knowledge; facts about your own project still come only from your files. A folder instruction that says "only the documents" is respected.
+- An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.
+- Settings: "Make default" for answer templates is gone, it had no effect on calls. The ask key uses the template selected now, and each call mode starts with its own.
+- The pulsing record dot uses less of the processor during a call.
+
+### Fixed
+- Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
+- In a small window the new call menu no longer hides its Start button below the edge; the lists inside it scroll.
+- The key hint on the sidebar's new call button no longer sticks out of the button; a long one is shortened with “…”.
+- The home page of the main window scrolls to the end on Mac again.
+- The overlay no longer keeps resizing after the mouse button is released.
+- On Mac the overlay comes back by itself when the system leaves it out of a full-screen app's desktop.
+- Asking again after the transcript was corrected sends the corrected wording.
+- Answers no longer assume that your files are about a project: a résumé or a contract is called what it is.
+- The overlay can no longer be dragged partly off the screen.
+- Browser shortcuts such as Ctrl+J no longer open browser windows from the overlay on Windows.
+- A call that could not start no longer leaves an empty record in the library.
+- When the system refuses to hide the overlay from screen sharing, the main window and the tray icon say that the overlay was removed and why.
+- Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
+- A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
+- Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
+- The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
+- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written, marked "(answer cut off)"; so is an answer that hit the model's length limit.
+- What you say while an answer is still being written is no longer lost from the saved question and answer when you ask again or mark it done.
+- A search index that is only locked or unreadable for a moment is no longer deleted and rebuilt; only a damaged one is.
+- Switching the library folder can no longer be undone by something that needed search at the same moment.
+- When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
+- The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
+- If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.
+- Settings: the switch that shows the overlay in screen recordings is greyed out outside a call instead of turning itself off without a word.
+- The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
+- With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
+- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
+- Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
+- Code in a saved answer on the call page keeps its indentation; long lines scroll.
+- Privacy: a summary, readable text or cloud re-transcription that is already running sends nothing more, retries included, once the folder turns local only, the call is moved into such a folder or to the trash, or the folder card cannot be read. The earlier text stays.
+- Privacy: importing a "local only" folder into the same folder that allows the cloud now makes it local only, before any call is copied.
+- Re-transcription with Deepgram no longer starts while Soniox is the chosen cloud speech service; Lowk asks for a Deepgram key instead.
+- A start that is refused no longer sends the previous call for transcription a second time.
+- Pause closes the sentence being spoken, so it is saved at once and words said after Resume do not join it.
+- When speech recognition stops for good during a call, the saved call now says that the end is not in the transcript.
+- Hotkeys pressed while a call is being saved no longer block the record and panic keys when saving hangs.
+- The panic key now also cancels the screen area selection, instead of bringing it back at the next press.
+- Cloud speech: silence that Soniox reports as processed, and speech recognition that has stopped for good, are no longer shown as a delay of the transcript.
+- Cloud speech: Stop waits up to 15 seconds for the last words while audio is still on its way, and the saved call says so when the end was still lost.
+- Quitting from the tray or with Cmd+Q saves an unsaved document edit first; if it cannot be saved, Lowk stays open and says so. If the window no longer responds at all, the next Quit leaves. Closing the main window keeps the edit.
+- Escape in the "Other…" app list opened from the new-call menu closes only the list; the menu keeps your choices.
+- After the "Other…" app list closes, the keyboard focus returns to the source control.
+- Settings, AI provider: where a local model is chosen, a hint says that documents need a context of at least 16 thousand tokens.
+- A folder can no longer be switched to "local only" while no speech model is installed on this computer: the switch says why and links to Settings, instead of the next call refusing to start.
+- On Windows, a file that another program (such as an antivirus or a search indexer) holds open for a moment no longer makes its folder or item look changed or missing.
+- Recovering a call after a crash no longer overwrites its file when the file cannot be read; the file stays as it is and the call can be recovered later.
+
 ## [0.1.2]
 
 ### Added
@@ -69,6 +142,8 @@ First public release (macOS 14.4+ on Apple Silicon, Windows 11; Windows 10 with 
 - Installers are not signed or notarized (see the README for the Gatekeeper and SmartScreen steps).
 - No speaker diarization, vault encryption or sync.
 
-[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/lifechangee/Lowk/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/lifechangee/Lowk/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/lifechangee/Lowk/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/lifechangee/Lowk/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lifechangee/Lowk/releases/tag/v0.1.0

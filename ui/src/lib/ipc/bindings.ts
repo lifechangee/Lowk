@@ -6,6 +6,9 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
+	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
+	settingsWarning: () => __TAURI_INVOKE<boolean>("settings_warning"),
+	settingsWarningDismiss: () => __TAURI_INVOKE<void>("settings_warning_dismiss"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),
@@ -15,6 +18,15 @@ export const commands = {
 	appQuit: () => __TAURI_INVOKE<void>("app_quit"),
 	appRelaunch: () => __TAURI_INVOKE<void>("app_relaunch"),
 	mainOpen: () => __TAURI_INVOKE<void>("main_open"),
+	stuckScreen: () => __TAURI_INVOKE<{
+	view: View,
+	light: boolean,
+	ru: boolean,
+} | null>("stuck_screen"),
+	stuckPress: (button: Button) => __TAURI_INVOKE<void>("stuck_press", { button }),
+	stuckFit: (height: number | null) => __TAURI_INVOKE<void>("stuck_fit", { height }),
+	stuckEdit: (title: string | null) => __TAURI_INVOKE<void>("stuck_edit", { title }),
+	stuckEditSaved: (ticket: number, ok: boolean) => __TAURI_INVOKE<void>("stuck_edit_saved", { ticket, ok }),
 	updateStatus: () => __TAURI_INVOKE<UpdateStatus>("update_status"),
 	updateCheck: (manual: boolean) => typedError<UpdateStatus, AppError>(__TAURI_INVOKE("update_check", { manual })),
 	updateInstall: () => __TAURI_INVOKE<UpdateStatus>("update_install"),
@@ -29,6 +41,7 @@ export const commands = {
 	path: string,
 } | null>("vault_info"),
 	recoveredTake: () => __TAURI_INVOKE<RecoveredCall[]>("recovered_take"),
+	stuckOutcomeTake: () => __TAURI_INVOKE<{ kind: "recovered"; id: Ulid; title: string; duration_s: number; partly: boolean } | { kind: "failed"; file: string } | null>("stuck_outcome_take"),
 	folderList: () => typedError<FolderMeta[], AppError>(__TAURI_INVOKE("folder_list")),
 	folderGet: (id: FolderRef) => typedError<FolderDetail, AppError>(__TAURI_INVOKE("folder_get", { id })),
 	folderCreate: (folder: NewFolder) => typedError<FolderMeta, AppError>(__TAURI_INVOKE("folder_create", { folder })),
@@ -41,49 +54,45 @@ export const commands = {
 	callGet: (id: Ulid) => typedError<CallDetail, AppError>(__TAURI_INVOKE("call_get", { id })),
 	callImage: (id: Ulid, relPath: string) => typedError<string, AppError>(__TAURI_INVOKE("call_image", { id, relPath })),
 	callGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("call_get_md", { id })),
-	callSaveMd: (id: Ulid, md: string) => typedError<null, AppError>(__TAURI_INVOKE("call_save_md", { id, md })),
 	callMove: (id: Ulid, to: FolderRef) => typedError<CallMeta, AppError>(__TAURI_INVOKE("call_move", { id, to })),
 	callDelete: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("call_delete", { id })),
 	callRestore: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("call_restore", { id })),
 	callRename: (id: Ulid, title: string) => typedError<CallMeta, AppError>(__TAURI_INVOKE("call_rename", { id, title })),
 	trashEmpty: () => typedError<number, AppError>(__TAURI_INVOKE("trash_empty")),
-	trashDeleteForever: (id: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("trash_delete_forever", { id })),
 	exportVault: (dest: string, includeService: boolean) => typedError<number, AppError>(__TAURI_INVOKE("export_vault", { dest, includeService })),
 	importVault: (src: string) => typedError<ImportSummary, AppError>(__TAURI_INVOKE("import_vault", { src })),
 	stealthStatus: () => __TAURI_INVOKE<StealthStatus>("stealth_status"),
+	stealthMainRefused: () => __TAURI_INVOKE<boolean>("stealth_main_refused"),
 	stealthSelftest: () => typedError<SelfTestReport, AppError>(__TAURI_INVOKE("stealth_selftest")),
-	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
-	overlayShow: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_show")),
-	overlayHide: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_hide")),
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
 	overlayDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_start")),
-	overlayDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to", { dx, dy })),
+	overlayDragTo: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_to")),
 	overlayDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_drag_end")),
-	overlayResizeStart: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_start")),
-	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
+	overlayCaptureVisible: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("overlay_capture_visible", { on })),
+	overlayCodeAt: (line: number) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_at", { line })),
+	overlayCodeFollow: (lines: string[]) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_follow", { lines })),
+	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
+	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
+	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),
+	overlayResizeStart: (height: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_start", { height })),
+	overlayResizeTo: (dw: number | null, dh: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_resize_to", { dw, dh })),
 	overlayResizeEnd: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_end")),
 	pillDragStart: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_start")),
-	pillDragTo: (dx: number | null, dy: number | null) => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to", { dx, dy })),
+	pillDragTo: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_to")),
 	pillDragEnd: () => typedError<null, AppError>(__TAURI_INVOKE("pill_drag_end")),
 	overlayInputSubmit: (text: string) => typedError<Ulid, AppError>(__TAURI_INVOKE("overlay_input_submit", { text })),
 	overlayTone: () => typedError<Tone, AppError>(__TAURI_INVOKE("overlay_tone")),
 	stealthCaptureApplied: () => __TAURI_INVOKE<boolean>("stealth_capture_applied"),
 	bindsGet: () => __TAURI_INVOKE<BindsState_Serialize>("binds_get"),
-	bindsSet: (binds: BindSpec_Deserialize[]) => typedError<BindsState_Serialize, AppError>(__TAURI_INVOKE("binds_set", { binds })),
-	bindsRecordStart: () => typedError<{ kind: "combo"; mods: Mods; key: KeyCode } | { kind: "modifier_only"; mods: Mods } | { kind: "mouse"; button: MouseBtn; mods: Mods } | null, AppError>(__TAURI_INVOKE("binds_record_start")),
-	bindsRecordStop: () => __TAURI_INVOKE<void>("binds_record_stop"),
 	permStatus: () => __TAURI_INVOKE<Partial<{ [key in PermKind]: PermState }>>("perm_status"),
 	permRequest: (kind: PermKind) => typedError<PermState, AppError>(__TAURI_INVOKE("perm_request", { kind })),
 	permOpenSettings: (kind: PermKind) => __TAURI_INVOKE<void>("perm_open_settings", { kind }),
 	hwProbe: () => typedError<HwProbe, AppError>(__TAURI_INVOKE("hw_probe")),
-	hwBench: () => typedError<null, AppError>(__TAURI_INVOKE("hw_bench")),
 	sessionStart: (opts: StartOpts) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_start", { opts })),
 	sessionStop: () => typedError<null, AppError>(__TAURI_INVOKE("session_stop")),
-	sessionPause: () => typedError<null, AppError>(__TAURI_INVOKE("session_pause")),
 	sessionSetScenario: (scenario: Scenario) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_scenario", { scenario })),
 	sessionSetMic: (on: boolean) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_mic", { on })),
 	sessionSetMicMode: (mode: MicMode) => typedError<SessionState, AppError>(__TAURI_INVOKE("session_set_mic_mode", { mode })),
-	sessionResume: () => typedError<null, AppError>(__TAURI_INVOKE("session_resume")),
 	sessionState: () => __TAURI_INVOKE<SessionState>("session_state"),
 	sessionSnapshot: () => __TAURI_INVOKE<SessionSnapshot>("session_snapshot"),
 	sourceList: () => typedError<SourceInfo[], AppError>(__TAURI_INVOKE("source_list")),
@@ -102,10 +111,8 @@ export const commands = {
 	backend: string | null,
 	cpu_fallback: boolean,
 } | null>("stt_diagnostics"),
-	demoStart: () => typedError<SessionState, AppError>(__TAURI_INVOKE("demo_start")),
 	llmAsk: (typedText: string | null) => typedError<Ulid, AppError>(__TAURI_INVOKE("llm_ask", { typedText })),
 	llmCancel: () => typedError<null, AppError>(__TAURI_INVOKE("llm_cancel")),
-	qaDone: () => typedError<null, AppError>(__TAURI_INVOKE("qa_done")),
 	llmSetTemplate: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("llm_set_template", { id })),
 	captureScreenshot: () => typedError<number, AppError>(__TAURI_INVOKE("capture_screenshot")),
 	queueClear: () => typedError<null, AppError>(__TAURI_INVOKE("queue_clear")),
@@ -114,6 +121,7 @@ export const commands = {
 	docList: (folder: FolderRef) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_list", { folder })),
 	docGet: (id: Ulid) => typedError<Document, AppError>(__TAURI_INVOKE("doc_get", { id })),
 	docImport: (files: NewDocument[]) => typedError<Document[], AppError>(__TAURI_INVOKE("doc_import", { files })),
+	fileSizes: (paths: string[]) => __TAURI_INVOKE<number[]>("file_sizes", { paths }),
 	docFindDuplicates: (files: NewDocument[]) => typedError<DuplicateHit[], AppError>(__TAURI_INVOKE("doc_find_duplicates", { files })),
 	docGetMd: (id: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("doc_get_md", { id })),
 	docSaveMd: (id: Ulid, md: string) => typedError<Document, AppError>(__TAURI_INVOKE("doc_save_md", { id, md })),
@@ -131,12 +139,14 @@ export const commands = {
 	embedderInstallCancel: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install_cancel")),
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
+	navTake: () => __TAURI_INVOKE<{ kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | { kind: "notice"; code: ErrorCode } | { kind: "engine"; need: EngineNeeded } | null>("nav_take"),
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
+	llmTidyInstructions: (folder: Ulid, notes: string) => typedError<string, AppError>(__TAURI_INVOKE("llm_tidy_instructions", { folder, notes })),
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
 	llmReadableTextCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_readable_text_cancel", { call })),
 	llmSummarizeCancel: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize_cancel", { call })),
 	llmProviderStatus: () => typedError<LlmProviderStatus, AppError>(__TAURI_INVOKE("llm_provider_status")),
-	llmKeyTest: () => typedError<null, AppError>(__TAURI_INVOKE("llm_key_test")),
+	llmKeyTest: (providerId: string) => typedError<KeyCheck, AppError>(__TAURI_INVOKE("llm_key_test", { providerId })),
 	llmModels: () => typedError<string[], AppError>(__TAURI_INVOKE("llm_models")),
 	llmDetectLocal: () => typedError<LocalServer[], AppError>(__TAURI_INVOKE("llm_detect_local")),
 	retxStatus: (call: Ulid) => typedError<RetxStatus, AppError>(__TAURI_INVOKE("retx_status", { call })),
@@ -207,6 +217,7 @@ export type AudioLevel = {
 export type AudioSettings = {
 	default_source?: Target | null,
 	last_source?: Target | null,
+	last_scenario?: Scenario | null,
 	mic_device?: string | null,
 	aec?: AecMode,
 	keep_audio?: boolean,
@@ -286,6 +297,8 @@ export type BindsState_Serialize = {
 	report: BindReport_Serialize,
 };
 
+export type Button = "restart" | "discard_edit" | "later" | "open_document" | "open" | "close" | "show_file";
+
 export type CallDetail = {
 	meta: CallMeta,
 	summary: string | null,
@@ -352,6 +365,7 @@ export type ContextPack = {
 	relevant: ContextChunk[],
 	withheld: number,
 	pinned_dropped: number,
+	unsearched?: boolean,
 };
 
 export type DataDirInfo = {
@@ -464,6 +478,13 @@ export type EngineInfo = {
 
 export type EngineKind = "local" | "cloud";
 
+export type EngineNeeded = {
+	engine: string,
+	kind: string,
+	size_mb: number,
+	downloading: boolean,
+};
+
 export type EngineProgress = {
 	engine: string,
 	file: string,
@@ -473,7 +494,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "stt_cloud_late" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "api_key_rejected" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing" | "call_folder_gone";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -545,6 +566,7 @@ export type ImportSummary = {
 	skipped: number,
 	ids_reassigned: number,
 	folders_merged: number,
+	folders_made_local: number,
 };
 
 export type IndexFolder = {
@@ -605,9 +627,11 @@ export type IngestWarningCode = "ocr_used" | "ocr_low_confidence" | "pages_skipp
 
 export type InstallPhase = "downloading" | "retrying" | "verifying" | "repairing" | "ready" | "failed";
 
+export type KeyCheck = "works" | "saved";
+
 export type KeyCode = string;
 
-export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number } | { type: "meta"; req_id: Ulid; model: string; images: number };
+export type LlmEvent = { type: "start"; req_id: Ulid; qa_id: Ulid } | { type: "delta"; req_id: Ulid; text: string } | { type: "done"; req_id: Ulid; truncated: boolean; usage: LlmUsage | null } | { type: "error"; req_id: Ulid; error: AppError } | { type: "sources"; req_id: Ulid; sources: SourceRef[]; withheld: number; unsearched: boolean } | { type: "meta"; req_id: Ulid; model: string; images: number; template_id: string };
 
 export type LlmProvider = "openrouter" | "deepseek" | "ollama" | "lmstudio" | "llama_server" | "custom";
 
@@ -634,6 +658,7 @@ export type LlmSettings = {
 	local_vision_model?: string,
 	ask_context_tokens?: number,
 	presend?: boolean,
+	saved_models?: Partial<{ [key in LlmProvider]: ModelNames }>,
 };
 
 export type LlmUsage = {
@@ -660,9 +685,16 @@ export type LocalizedName = {
 	en: string,
 };
 
+export type MicIssue = "not_found" | "no_permission";
+
 export type MicMode = "on" | "off" | "auto";
 
 export type MicPreset = "inherit" | "on" | "off" | "auto";
+
+export type ModelNames = {
+	model: string,
+	summary_model: string,
+};
 
 export type Mods = {
 	ctrl?: boolean,
@@ -679,6 +711,8 @@ export type MoveProgress = {
 };
 
 export type MyAnswerState = "before_first_ask" | "listening" | "paused" | "limit" | "closed";
+
+export type NavRoute = { kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | { kind: "notice"; code: ErrorCode } | { kind: "engine"; need: EngineNeeded };
 
 export type NetworkCheck = {
 	ok: boolean,
@@ -734,25 +768,62 @@ export type Os = "macos" | "windows" | "linux";
 
 export type OverlayEvent = { type: "mode"; data: OverlayMode } | { type: "tone"; data: Tone };
 
-export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
-
-export type OverlayPos = {
-	x: number | null,
-	y: number | null,
+export type OverlayLayout = {
+	bottom: boolean,
+	height: number | null,
+	above: number | null,
+	limit: number | null,
+	own: number | null,
+	inset: number | null,
+	revision: number,
 };
 
-export type OverlaySettings = {
+export type OverlayMode = "passive" | "interactive" | "moving" | "hover";
+
+export type OverlayPos = OverlayPos_Serialize | OverlayPos_Deserialize;
+
+export type OverlayPos_Deserialize = {
+	x: number | null,
+	y: number | null,
+	bottom?: boolean | null,
+	screen?: Rect | null,
+};
+
+export type OverlayPos_Serialize = {
+	x: number | null,
+	y: number | null,
+	bottom?: boolean | null,
+	screen?: Rect | null,
+};
+
+export type OverlaySettings = OverlaySettings_Serialize | OverlaySettings_Deserialize;
+
+export type OverlaySettings_Deserialize = {
 	opacity?: number,
 	font_px?: number,
 	display?: string,
-	positions?: { [key in string]: OverlayPos },
-	pill_positions?: { [key in string]: OverlayPos },
+	positions?: { [key in string]: OverlayPos_Deserialize },
+	pill_positions?: { [key in string]: OverlayPos_Deserialize },
 	size?: OverlaySize | null,
 	visibility?: OverlayVisibility,
 	pill_edge?: PillEdge,
 	tone_mode?: ToneMode,
 	accent?: string,
 	adaptive_scrim?: boolean,
+};
+
+export type OverlaySettings_Serialize = {
+	opacity: number,
+	font_px: number,
+	display: string,
+	positions: { [key in string]: OverlayPos_Serialize },
+	pill_positions: { [key in string]: OverlayPos_Serialize },
+	size: OverlaySize | null,
+	visibility: OverlayVisibility,
+	pill_edge: PillEdge,
+	tone_mode: ToneMode,
+	accent: string,
+	adaptive_scrim: boolean,
 };
 
 export type OverlaySize = {
@@ -929,6 +1000,7 @@ export type SearchResults = {
 
 export type SelfTestReport = {
 	overlay_hidden: boolean,
+	pixels_checked: boolean,
 	main_visible: boolean,
 	details: string,
 };
@@ -957,8 +1029,13 @@ export type SessionState = {
 	mic_on?: boolean,
 	mic_mode?: MicMode,
 	mic_auto_unsupported?: boolean,
+	mic_issue?: MicIssue | null,
+	system_issue?: SystemIssue | null,
 	audio_lost?: boolean,
+	cloud_cut?: boolean,
+	cloud_folder?: FolderRef | null,
 	auto_stop?: AutoStop | null,
+	stuck?: Stuck | null,
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -975,7 +1052,7 @@ export type Settings_Deserialize = {
 	llm?: LlmSettings,
 	embedder?: EmbedderSettings,
 	docs?: DocsSettings,
-	overlay?: OverlaySettings,
+	overlay?: OverlaySettings_Deserialize,
 	capture?: CaptureSettings,
 	binds?: BindSpec_Deserialize[],
 	hold_delay_ms?: number,
@@ -995,7 +1072,7 @@ export type Settings_Serialize = {
 	llm: LlmSettings,
 	embedder: EmbedderSettings,
 	docs: DocsSettings,
-	overlay: OverlaySettings,
+	overlay: OverlaySettings_Serialize,
 	capture: CaptureSettings,
 	binds: BindSpec_Serialize[],
 	hold_delay_ms: number,
@@ -1137,6 +1214,18 @@ export type SttSettings = {
 
 export type SttTier = "local_high" | "local_light" | "cloud";
 
+export type Stuck = {
+	lost_lines: boolean,
+};
+
+export type StuckOutcome = { kind: "recovered"; id: Ulid; title: string; duration_s: number; partly: boolean } | { kind: "failed"; file: string };
+
+export type StuckScreen = {
+	view: View,
+	light: boolean,
+	ru: boolean,
+};
+
 export type Summary = {
 	call: Ulid,
 	key_points: string[],
@@ -1165,6 +1254,8 @@ export type SummaryTask = {
 	who: string | null,
 	what: string,
 };
+
+export type SystemIssue = "no_permission" | "silent" | "failed";
 
 export type Target = { kind: "app"; id: string } | { kind: "whole_system" };
 
@@ -1274,6 +1365,8 @@ export type VaultSettings = {
 	unsorted_dir?: string,
 	trash_dir?: string,
 };
+
+export type View = { kind: "stuck"; lost_lines: boolean } | { kind: "unsaved"; title: string; lost_lines: boolean } | { kind: "saving"; title: string; lost_lines: boolean } | { kind: "save_failed"; title: string } | { kind: "restarting" } | { kind: "recovered"; title: string; duration_s: number; partly: boolean } | { kind: "failed" };
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

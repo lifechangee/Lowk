@@ -64,7 +64,7 @@ impl Row {
     }
 }
 
-const ROW_SQL: &str =
+pub(crate) const ROW_SQL: &str =
     "SELECT c.id, c.cid, c.fid, c.ord, c.kind, c.start_s, c.page, c.heading, c.text, c.n_tokens,
     f.id, f.kind, f.folder, f.title, f.tags, f.when_ts, f.when_ms, f.pinned
     FROM chunks c JOIN files f ON f.fid=c.fid";
@@ -162,22 +162,7 @@ pub(crate) struct Cand {
 
 impl Inner {
     pub(crate) fn semantic_ready(&self) -> bool {
-        if self.embedder.read().is_none() || self.override_state.lock().is_some() {
-            return false;
-        }
-        let g = self.generation.load(std::sync::atomic::Ordering::Relaxed);
-        let mut cache = self.ready_cache.lock();
-        if let Some((cg, ready)) = *cache {
-            if cg == g {
-                return ready;
-            }
-        }
-        let ready = self
-            .counts()
-            .map(|c| c.pending_vecs == 0 && c.total_vecs_needed > 0)
-            .unwrap_or(false);
-        *cache = Some((g, ready));
-        ready
+        self.embedder.read().is_some() && !self.vecs.read().is_empty()
     }
 
     pub(crate) fn candidates(
@@ -187,6 +172,7 @@ impl Inner {
         mode: SearchMode,
         per_list: usize,
         no_cloud_query: bool,
+        word_skip: (&str, &[Value]),
     ) -> Result<(Vec<Cand>, SearchMode)> {
         let stems = query_stems(text);
         if stems.is_empty() {
@@ -201,13 +187,23 @@ impl Inner {
             match self.embedder.read().clone() {
                 Some(emb) => match emb.embed_query(&emb.format_query(text)) {
                     Ok(mut q) => {
+                        if self.failed() {
+                            self.notify();
+                        }
                         normalize(&mut q);
                         Some(q)
                     }
                     Err(e) => {
                         tracing::warn!(code = ?e.code, "query embedding failed; keyword only");
                         *self.last_error.lock() = Some(e);
-                        return self.candidates(text, filters, SearchMode::Keyword, per_list, no_cloud_query);
+                        return self.candidates(
+                            text,
+                            filters,
+                            SearchMode::Keyword,
+                            per_list,
+                            no_cloud_query,
+                            word_skip,
+                        );
                     }
                 },
                 None => None,
@@ -218,11 +214,19 @@ impl Inner {
         let r = self.r.lock();
         let mut fused: HashMap<i64, f32> = HashMap::new();
         if used != SearchMode::Semantic {
-            let (cond, params) = filter_sql(filters, false);
+            let (mut cond, mut params) = filter_sql(filters, false);
+            cond.push_str(word_skip.0);
+            params.extend_from_slice(word_skip.1);
             let ids = self.fts_ranked(&r, &stems, &cond, &params, per_list)?;
             let cov = coverage(&r, &ids, &stems)?;
+            let vecs = self.vecs.read();
             for (rank, (id, c)) in ids.into_iter().zip(cov).enumerate() {
-                *fused.entry(id).or_default() += w_fts * c * c / (RRF_K + rank as f32 + 1.0);
+                let stand_in = if query_vec.is_some() && !vecs.contains(id) {
+                    w_vec
+                } else {
+                    0.0
+                };
+                *fused.entry(id).or_default() += (w_fts * c * c + stand_in) / (RRF_K + rank as f32 + 1.0);
             }
         }
         if let Some(q) = query_vec {
@@ -381,7 +385,7 @@ impl Inner {
 
     pub(crate) fn search(&self, q: &SearchQuery) -> Result<SearchResults> {
         let t0 = Instant::now();
-        let (cands, used) = self.candidates(&q.text, &q.filters, q.mode, TOP_EACH, false)?;
+        let (cands, used) = self.candidates(&q.text, &q.filters, q.mode, TOP_EACH, false, ("", &[]))?;
         let qstems: HashSet<String> = query_stems(&q.text).into_iter().collect();
 
         struct Group {

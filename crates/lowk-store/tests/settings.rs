@@ -73,7 +73,7 @@ fn defaults_written_patch_persists_and_notifies() {
     let d = tempfile::tempdir().unwrap();
     let s = FileSettingsStore::open(d.path()).unwrap();
     assert!(d.path().join("settings.toml").exists());
-    assert_eq!(s.get().templates.len(), 6);
+    assert_eq!(s.get().templates.len(), 7);
     let rx = s.subscribe();
     let out = s
         .patch(SettingsPatch(
@@ -107,6 +107,8 @@ fn unknown_keys_survive_and_corrupt_file_is_backed_up() {
     assert!(s.load_warning().is_some());
     assert!(d.path().join("settings.toml.bad").exists());
     assert_eq!(s.get().ui.font_px, Settings::default().ui.font_px);
+    s.dismiss_warning();
+    assert_eq!(s.load_warning(), None);
 }
 
 #[test]
@@ -125,7 +127,7 @@ fn external_edit_reload_notifies() {
 #[test]
 fn templates() {
     let mut t = TemplateSet::defaults();
-    assert_eq!(t.all().len(), 6);
+    assert_eq!(t.all().len(), 7);
     assert!(t.get("brief").unwrap().instruction.contains("Кратко ответь"));
     assert!(t.get("complement").unwrap().needs_my_answer);
     assert_eq!(t.get(TEMPLATE_SUMMARY).unwrap().names.ru, "Резюме");
@@ -162,10 +164,10 @@ fn templates() {
     })
     .unwrap();
     let out = s.set_templates(&t).unwrap();
-    assert_eq!(out.templates.len(), 7);
+    assert_eq!(out.templates.len(), 8);
     assert_eq!(
         FileSettingsStore::open(d.path()).unwrap().get().templates.len(),
-        7
+        8
     );
 }
 
@@ -382,6 +384,7 @@ fn template_crud_persists_and_keeps_order() {
         ids(&s),
         [
             "brief",
+            "livecode",
             "complement",
             "summary",
             "explain",
@@ -402,6 +405,7 @@ fn template_crud_persists_and_keeps_order() {
         [
             "a2",
             "brief",
+            "livecode",
             "complement",
             "summary",
             "explain",
@@ -423,7 +427,16 @@ fn template_crud_persists_and_keeps_order() {
     s.set_templates(&t).unwrap();
     assert_eq!(
         ids(&s),
-        ["a2", "brief", "complement", "summary", "explain", "say", "recap"]
+        [
+            "a2",
+            "brief",
+            "livecode",
+            "complement",
+            "summary",
+            "explain",
+            "say",
+            "recap"
+        ]
     );
     assert!(t.remove("complement").is_err());
 }
@@ -455,7 +468,7 @@ fn template_patch_validation() {
         s.patch(SettingsPatch(only_custom)).is_err(),
         "built-ins cannot be deleted"
     );
-    assert_eq!(s.get().templates.len(), 6, "nothing was written");
+    assert_eq!(s.get().templates.len(), 7, "nothing was written");
     with(mine("n", "Новый", "New")).unwrap();
 }
 
@@ -520,4 +533,380 @@ fn hold_delay_migration_preserves_custom_values_and_persists() {
             expected
         );
     }
+}
+
+#[test]
+fn cleared_options_stay_cleared_and_unknown_keys_stay() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(
+        &p,
+        "future_key = 7\n[audio]\nmic_device = \"invented-mic\"\nnew_audio_key = 1\n",
+    )
+    .unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    assert_eq!(s.get().audio.mic_device.as_deref(), Some("invented-mic"));
+    s.patch(SettingsPatch(serde_json::json!({"audio": {"mic_device": null}})))
+        .unwrap();
+    let again = FileSettingsStore::open(d.path()).unwrap();
+    assert_eq!(again.get().audio.mic_device, None);
+    let t = fs::read_to_string(&p).unwrap();
+    assert!(
+        t.contains("future_key = 7") && t.contains("new_audio_key = 1"),
+        "{t}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_is_never_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let text = "[ui]\nfont_px = 20\n";
+    fs::write(&p, text).unwrap();
+    let mode = |m| fs::set_permissions(&p, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    mode(0o600);
+    assert!(s.load_warning().is_some());
+    nothing_leaves_unasked(&s.get());
+    assert!(s
+        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), text);
+    s.reload().unwrap();
+    s.patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .unwrap();
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get().ui.font_px, 18);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_backed_up_and_can_be_changed() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let bytes: &[u8] = b"[ui]\nfont_px = 20\n# \xff\xfe\n";
+    fs::write(&p, bytes).unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    assert_eq!(s.get().llm.provider, LlmProvider::Ollama);
+    assert_eq!(fs::read(d.path().join("settings.toml.bad")).unwrap(), bytes);
+    s.patch(SettingsPatch(serde_json::json!({"onboarding": {"step": 3}})))
+        .unwrap();
+    assert_eq!(
+        FileSettingsStore::open(d.path()).unwrap().get().onboarding.step,
+        3
+    );
+}
+
+#[test]
+fn concurrent_patches_never_leave_a_stale_file() {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    for round in 0..40u32 {
+        std::thread::scope(|scope| {
+            for i in 0..4u32 {
+                let s = &s;
+                let value = 10 + (round + i) % 8;
+                scope.spawn(move || {
+                    let patch = match i {
+                        0 => serde_json::json!({"ui": {"font_px": value}}),
+                        1 => serde_json::json!({"overlay": {"opacity": 40 + value}}),
+                        2 => serde_json::json!({"hold_delay_ms": 200 + value}),
+                        _ => serde_json::json!({"audio": {"mic_device": format!("mic-{value}")}}),
+                    };
+                    s.patch(SettingsPatch(patch)).unwrap();
+                });
+            }
+        });
+        assert_eq!(
+            FileSettingsStore::open(d.path()).unwrap().get(),
+            s.get(),
+            "round {round}"
+        );
+    }
+}
+
+#[test]
+fn a_second_broken_file_keeps_the_first_copy() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    for text in ["first = [broken", "second = [broken"] {
+        fs::write(&p, text).unwrap();
+        FileSettingsStore::open(d.path()).unwrap();
+    }
+    let mut copies: Vec<String> = fs::read_dir(d.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("settings.toml.bad"))
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect();
+    copies.sort();
+    assert_eq!(copies, ["first = [broken", "second = [broken"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_file_that_cannot_be_copied_is_not_overwritten() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(&p, "this is = not [toml").unwrap();
+    let mode = |m| fs::set_permissions(d.path(), fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let opened = FileSettingsStore::open(d.path());
+    mode(0o700);
+    let s = opened.unwrap();
+    assert!(s
+        .patch(SettingsPatch(serde_json::json!({"ui": {"font_px": 18}})))
+        .is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), "this is = not [toml");
+}
+
+fn from_a_newer_version() -> String {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    s.patch(SettingsPatch(serde_json::json!({
+        "llm": {"provider": "lmstudio", "local_model": "invented", "data_collection_deny": true},
+        "stt": {"vocab_hints": ["Lowk"]},
+        "stealth": {"hide_main": true},
+        "audio": {"record_mic": "off"},
+    })))
+    .unwrap();
+    let text = fs::read_to_string(s.path()).unwrap();
+    let text = text
+        .replace("provider = \"lmstudio\"", "provider = \"mlx\"")
+        .replace("data_collection_deny = true", "data_collection_deny = \"strict\"")
+        .replace("hide_main = true", "hide_main = \"always\"")
+        .replace("record_mic = \"off\"", "record_mic = \"push_to_talk\"");
+    format!("{text}\n[[binds]]\naction = \"teleport\"\ntrigger = {{ kind = \"none\" }}\n")
+}
+
+#[test]
+fn values_from_a_newer_version_cost_only_themselves_and_stay_private() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let text = from_a_newer_version();
+    fs::write(&p, &text).unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let got = s.get();
+    assert_eq!(got.stt.vocab_hints, ["Lowk"]);
+    assert_eq!(got.llm.local_model, "");
+    assert_eq!(got.binds, Settings::default().binds);
+    assert_eq!(got.templates.len(), 7);
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+    assert!(got.llm.data_collection_deny);
+    assert!(got.stealth.hide_main);
+    assert_eq!(got.audio.record_mic, MicMode::Off);
+    assert!(s.load_warning().unwrap().contains("llm ignored"));
+    assert_eq!(
+        fs::read_to_string(d.path().join("settings.toml.bad")).unwrap(),
+        text
+    );
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), got);
+
+    fs::write(&p, &text).unwrap();
+    assert_eq!(s.reload().unwrap().llm.provider, LlmProvider::Ollama);
+    assert_eq!(
+        fs::read_to_string(d.path().join("settings.toml.bad2")).unwrap(),
+        text
+    );
+}
+
+#[test]
+fn only_an_unreadable_privacy_value_is_replaced() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("settings.toml"),
+        "schema_version = 3\n[llm]\npresend = \"smart\"\n[audio]\nrecord_mic = true\n[ui]\nlanguage = \"eo\"\n",
+    )
+    .unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    assert!(!got.llm.presend);
+    assert_eq!(got.audio.record_mic, MicMode::On);
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+}
+
+#[test]
+fn an_unreadable_section_is_dropped_whole_but_what_was_made_by_hand_stays() {
+    let d = tempfile::tempdir().unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    s.patch(SettingsPatch(serde_json::json!({
+        "stt": {"vocab_hints": ["Lowk"], "hallucination_phrases": ["invented"], "cloud_vendor": "deepgram", "background_correction": false},
+        "ui": {"font_px": 19},
+    })))
+    .unwrap();
+    let mut own = s.get();
+    own.binds[0].swallow = !own.binds[0].swallow;
+    let mut template = own.templates[0].clone();
+    template.id = "mine".into();
+    template.names.ru = "Мой".into();
+    template.names.en = "Mine".into();
+    template.instruction = "invented".into();
+    own.templates.push(template);
+    s.patch(SettingsPatch(
+        serde_json::json!({"binds": own.binds, "templates": own.templates}),
+    ))
+    .unwrap();
+    let saved = s.get();
+    let text = fs::read_to_string(s.path())
+        .unwrap()
+        .replace("cloud_vendor = \"deepgram\"", "cloud_vendor = 7");
+    let text = format!(
+        "{text}\n[[binds]]\naction = \"teleport\"\ntrigger = {{ kind = \"none\" }}\n\n[[templates]]\nid = 5\n"
+    );
+    fs::write(s.path(), text).unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    assert_eq!(got.stt.vocab_hints, ["Lowk"]);
+    assert_eq!(got.stt.hallucination_phrases, ["invented"]);
+    assert_eq!(got.stt.cloud_vendor, Settings::default().stt.cloud_vendor);
+    assert!(got.stt.background_correction);
+    assert_eq!(got.binds, saved.binds);
+    assert_eq!(got.templates, saved.templates);
+    assert_eq!(got.ui.font_px, 19);
+}
+
+#[test]
+fn a_dropped_value_is_not_written_back() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    fs::write(
+        &p,
+        "schema_version = 3\n[overlay.positions.main]\nx = 1.0\ny = 2.0\nscreen = \"left\"\n",
+    )
+    .unwrap();
+    for start in 1..=4 {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        assert_eq!(s.load_warning().is_some(), start == 1, "start {start}");
+    }
+    assert!(d.path().join("settings.toml.bad").exists());
+    assert!(!d.path().join("settings.toml.bad2").exists());
+    assert!(!fs::read_to_string(&p).unwrap().contains("left"));
+}
+
+fn nothing_leaves_unasked(got: &Settings) {
+    assert_eq!(got.llm.provider, LlmProvider::Ollama);
+    assert_eq!(got.llm.base_url, lowk_types::DEFAULT_OPENROUTER_URL);
+    assert!(!got.llm.presend);
+    assert!(got.llm.data_collection_deny);
+    assert_eq!(got.stt.engine, "nemotron-local");
+    assert!(!got.stt.retranscribe_cloud);
+    assert!(got.stealth.hide_main);
+    assert!(!got.stealth.overlay_capture_visible);
+    assert_eq!(got.audio.record_mic, MicMode::Off);
+    assert_eq!(
+        got.audio.start_source(None),
+        Target::App("choose a source".into())
+    );
+}
+
+#[test]
+fn broken_toml_loads_with_the_private_values() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("settings.toml"), "this is = not [toml").unwrap();
+    let got = FileSettingsStore::open(d.path()).unwrap().get();
+    nothing_leaves_unasked(&got);
+    assert_eq!(got.templates.len(), 7);
+    assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), got);
+}
+
+#[test]
+fn a_cloud_provider_picked_after_a_lost_llm_section_is_reached_at_its_own_address() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("settings.toml"), "[llm]\nmodel = 5").unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let got = s
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "openrouter" } }),
+        ))
+        .unwrap();
+    assert_eq!(got.llm.base_url, lowk_types::DEFAULT_OPENROUTER_URL);
+}
+
+#[test]
+fn a_lost_engine_or_source_does_not_widen_what_is_heard_or_sent() {
+    for (text, engine, source) in [
+        ("[stt]\nengine = 5", "nemotron-local", Target::WholeSystem),
+        (
+            "[audio]\nrecord_mic = \"push_to_talk\"",
+            "",
+            Target::App("choose a source".into()),
+        ),
+        (
+            "[audio.last_source]\nkind = \"window\"",
+            "",
+            Target::App("choose a source".into()),
+        ),
+        (
+            "[audio.default_source]\nkind = \"app\"\nid = \"invented\"\n[audio.last_source]\nkind = \"window\"",
+            "",
+            Target::App("invented".into()),
+        ),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("schema_version = 3\n{text}\n");
+        fs::write(d.path().join("settings.toml"), &text).unwrap();
+        let got = FileSettingsStore::open(d.path()).unwrap().get();
+        assert_eq!(got.stt.engine, engine, "{text}");
+        assert_eq!(got.audio.start_source(None), source, "{text}");
+    }
+}
+
+#[test]
+fn a_direct_deepseek_settings_file_of_0_1_2_gets_a_deepseek_model_and_keeps_the_openrouter_one() {
+    let dir = tempfile::tempdir().unwrap();
+    FileSettingsStore::open(dir.path()).unwrap();
+    let path = dir.path().join("settings.toml");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let old = written
+        .replace("provider = \"openrouter\"", "provider = \"deepseek\"")
+        .replace("[llm.saved_models]\n", "");
+    std::fs::write(&path, old).unwrap();
+
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(store.get().llm.model, "deepseek-flash");
+    let back = store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "openrouter" } }),
+        ))
+        .unwrap();
+    assert_eq!(back.llm.model, DEFAULT_LLM_MODEL);
+    drop(store);
+    let again = FileSettingsStore::open(dir.path()).unwrap();
+    assert_eq!(again.get().llm, back.llm);
+}
+
+#[test]
+fn reloading_a_direct_deepseek_file_replaces_a_name_deepseek_would_reject() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileSettingsStore::open(dir.path()).unwrap();
+    store
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "deepseek" } }),
+        ))
+        .unwrap();
+    let written = std::fs::read_to_string(store.path()).unwrap();
+    let edited = written.replacen("model = \"deepseek-flash\"", "model = \"llama3:8b\"", 1);
+    assert_ne!(edited, written);
+    std::fs::write(store.path(), edited).unwrap();
+
+    assert_eq!(store.reload().unwrap().llm.model, "deepseek-flash");
+    let kept = std::fs::read_to_string(store.path()).unwrap();
+    assert!(!kept.contains("llama3:8b"), "the file is rewritten too");
+}
+
+#[test]
+fn a_user_with_an_own_live_coding_style_can_still_save_styles() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = FileSettingsStore::open(d.path()).unwrap();
+        let mut old = s.get();
+        old.templates.retain(|t| t.id != "livecode");
+        old.templates.push(mine("own", "Лайвкодинг", "Live coding"));
+        fs::write(s.path(), toml::to_string(&old).unwrap()).unwrap();
+    }
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let mut t = TemplateSet::from_settings(&s.get());
+    t.upsert(mine("new", "Новый", "New")).unwrap();
+    s.set_templates(&t).unwrap();
+    assert!(s.get().templates.iter().any(|t| t.id == "livecode"));
 }

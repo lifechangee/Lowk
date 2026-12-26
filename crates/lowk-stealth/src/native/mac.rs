@@ -9,16 +9,24 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSString,
+    MainThreadMarker, NSArray, NSDictionary, NSNotification, NSOperationQueue, NSPoint, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 use parking_lot::Mutex;
 use raw_window_handle::RawWindowHandle;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 const SCREEN_SAVER_LEVEL: isize = 1000;
+const EVERYWHERE: NSWindowCollectionBehavior = NSWindowCollectionBehavior(
+    NSWindowCollectionBehavior::CanJoinAllSpaces.0
+        | NSWindowCollectionBehavior::Stationary.0
+        | NSWindowCollectionBehavior::IgnoresCycle.0
+        | NSWindowCollectionBehavior::FullScreenAuxiliary.0,
+);
 
 extern "C" {
     fn object_setClass(obj: *mut c_void, cls: *const c_void) -> *const c_void;
@@ -33,7 +41,7 @@ define_class!(
     #[name = "LowkPanel"]
     struct LowkPanel;
 
-    // SAFETY: LowkPanel only overrides the two window-key predicates and adds no state.
+    // SAFETY: LowkPanel only overrides the two window-key predicates and the screen constraint and adds no state.
     unsafe impl NSObjectProtocol for LowkPanel {}
 
     impl LowkPanel {
@@ -45,12 +53,39 @@ define_class!(
         fn can_become_main_window(&self) -> bool {
             false
         }
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
+            frame
+        }
     }
 );
 
 struct Win {
     win: Retained<NSWindow>,
     prev_front_pid: Mutex<Option<i32>>,
+    spare: Arc<Mutex<Spare>>,
+    aim: Mutex<Option<Retained<NSTimer>>>,
+    rejoining: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Spare {
+    above: f64,
+    below: f64,
+}
+
+fn catch_only_the_panel(win: &NSWindow, spare: Spare) {
+    if NSEvent::pressedMouseButtons() != 0 {
+        return;
+    }
+    let (p, f) = (NSEvent::mouseLocation(), win.frame());
+    let inside = p.x >= f.origin.x
+        && p.x < f.origin.x + f.size.width
+        && p.y >= f.origin.y + spare.below
+        && p.y < f.origin.y + f.size.height - spare.above;
+    if win.ignoresMouseEvents() == inside {
+        win.setIgnoresMouseEvents(!inside);
+    }
 }
 // SAFETY: only touched on the main thread (guaranteed by the guard / controller).
 unsafe impl Send for Win {}
@@ -74,6 +109,9 @@ pub fn make_backend(w: &RawWindow) -> Result<Arc<dyn WindowBackend>> {
     Ok(Arc::new(Win {
         win,
         prev_front_pid: Mutex::new(None),
+        spare: Arc::default(),
+        aim: Mutex::new(None),
+        rejoining: Arc::default(),
     }))
 }
 
@@ -102,6 +140,24 @@ impl Win {
         unsafe { &*(Retained::as_ptr(&self.win) as *const NSPanel) }
     }
 
+    fn aim(&self, on: bool) {
+        if let Some(t) = self.aim.lock().take() {
+            t.invalidate();
+        }
+        self.win.setIgnoresMouseEvents(!on);
+        if !on {
+            return;
+        }
+        catch_only_the_panel(&self.win, *self.spare.lock());
+        let (win, spare) = (self.win.clone(), self.spare.clone());
+        let tick = RcBlock::new(move |_: NonNull<NSTimer>| catch_only_the_panel(&win, *spare.lock()));
+        // SAFETY: the timer lives on the main run loop and its block only touches the window there.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.008, true, &tick) };
+        // SAFETY: called on the main thread with a valid timer and mode.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        *self.aim.lock() = Some(timer);
+    }
+
     fn sharing_state(&self) -> Option<bool> {
         let num = self.win.windowNumber() as u32;
         // SAFETY: CF "copy" function returns +1 or null; we release it.
@@ -120,19 +176,16 @@ impl Win {
 
     fn assert_stealth_attrs(&self) {
         let w = &self.win;
-        w.setLevel(SCREEN_SAVER_LEVEL);
-        w.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::Stationary
-                | NSWindowCollectionBehavior::IgnoresCycle
-                | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        );
-        w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
-        prevent_panel_activation(&**w);
         let p = self.panel();
         p.setFloatingPanel(true);
         p.setHidesOnDeactivate(false);
+        w.setLevel(SCREEN_SAVER_LEVEL);
+        if !self.rejoining.load(Ordering::SeqCst) {
+            w.setCollectionBehavior(EVERYWHERE);
+        }
+        w.setStyleMask(w.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        // OS: setStyleMask does not update the WindowServer prevents-activation tag of a window class-swapped to NSPanel (FB16484811) https://developer.apple.com/documentation/appkit/nswindow/stylemask
+        prevent_panel_activation(&**w);
         w.setCanHide(false);
     }
 
@@ -163,7 +216,7 @@ impl WindowBackend for Win {
                 let cls = mtm().alloc::<LowkPanel>();
                 let _ = cls;
                 let target = LowkPanel::class();
-                // SAFETY: LowkPanel only overrides two methods and adds no ivars,
+                // SAFETY: LowkPanel only overrides three methods and adds no ivars,
                 // so the instance layout is identical (spike-proven).
                 unsafe {
                     object_setClass(
@@ -176,7 +229,7 @@ impl WindowBackend for Win {
             let p = self.panel();
             p.setBecomesKeyOnlyIfNeeded(false);
             self.win.setOpaque(false);
-            self.win.setHasShadow(false);
+            self.win.setHasShadow(policy.role == WindowRole::Stuck);
             self.win.setIgnoresMouseEvents(true);
         }
         Ok(())
@@ -219,6 +272,25 @@ impl WindowBackend for Win {
         self.win.isVisible()
     }
 
+    fn rejoin_desktops(&self) -> bool {
+        let missing = self.win.isVisible() && !self.win.isOnActiveSpace();
+        if !missing || self.rejoining.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.win
+            .setCollectionBehavior(NSWindowCollectionBehavior::Default);
+        let (win, rejoining) = (self.win.clone(), self.rejoining.clone());
+        let join = RcBlock::new(move |_: NonNull<NSTimer>| {
+            win.setCollectionBehavior(EVERYWHERE);
+            rejoining.store(false, Ordering::SeqCst);
+        });
+        // SAFETY: the timer lives on the main run loop and its block only touches the window there.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.1, false, &join) };
+        // SAFETY: called on the main thread with a valid timer and mode.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        true
+    }
+
     fn set_interaction(&self, i: Interaction) -> Result<()> {
         let key = Retained::as_ptr(&self.win) as usize;
         match i {
@@ -227,21 +299,21 @@ impl WindowBackend for Win {
                 *self.prev_front_pid.lock() = NSWorkspace::sharedWorkspace()
                     .frontmostApplication()
                     .map(|a| a.processIdentifier());
-                self.win.setIgnoresMouseEvents(false);
+                self.aim(true);
                 self.win.makeKeyAndOrderFront(None);
                 if !self.win.isKeyWindow() {
                     CAN_KEY.lock().remove(&key);
-                    self.win.setIgnoresMouseEvents(true);
+                    self.aim(false);
                     return Err(unavailable("overlay could not become key window"));
                 }
             }
             Interaction::Hover => {
                 CAN_KEY.lock().remove(&key);
-                self.win.setIgnoresMouseEvents(false);
+                self.aim(true);
             }
             Interaction::Passive => {
                 CAN_KEY.lock().remove(&key);
-                self.win.setIgnoresMouseEvents(true);
+                self.aim(false);
                 if self.win.isKeyWindow() {
                     let _ = self.win.makeFirstResponder(None);
                     self.win.orderBack(None);
@@ -255,12 +327,13 @@ impl WindowBackend for Win {
 
     fn frame(&self) -> Rect {
         let f = self.win.frame();
+        let spare = *self.spare.lock();
         crate::magnet::flip_y(
             Rect {
                 x: f.origin.x,
-                y: f.origin.y,
+                y: f.origin.y + spare.below,
                 w: f.size.width,
-                h: f.size.height,
+                h: f.size.height - spare.above - spare.below,
             },
             primary_height(),
         )
@@ -269,8 +342,24 @@ impl WindowBackend for Win {
     fn set_origin(&self, x: f64, y: f64) {
         self.win.setFrameTopLeftPoint(NSPoint {
             x,
-            y: primary_height() - y,
+            y: primary_height() - y + self.spare.lock().above,
         });
+    }
+
+    fn set_frame(&self, panel: Rect, window: Rect, _clip: bool) {
+        *self.spare.lock() = Spare {
+            above: panel.y - window.y,
+            below: window.y + window.h - panel.y - panel.h,
+        };
+        let f = crate::magnet::flip_y(window, primary_height());
+        let f = NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h));
+        if self.win.frame() != f {
+            self.win.setFrame_display(f, true);
+            let got = self.win.frame();
+            if got != f {
+                tracing::warn!(?got, want = ?f, "overlay window was not placed as asked");
+            }
+        }
     }
 
     fn display_frames(&self) -> Vec<Rect> {
@@ -301,10 +390,15 @@ impl WindowBackend for Win {
     }
 }
 
-pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
+pub fn install_observers(
+    _overlay: &RawWindow,
+    on_change: Arc<dyn Fn() + Send + Sync>,
+    on_displays: Arc<dyn Fn() + Send + Sync>,
+) {
     let add = |center: &objc2_foundation::NSNotificationCenter,
-               name: &objc2_foundation::NSNotificationName| {
-        let cb = on_change.clone();
+               name: &objc2_foundation::NSNotificationName,
+               then: &Arc<dyn Fn() + Send + Sync>| {
+        let cb = then.clone();
         let block = RcBlock::new(move |_n: NonNull<NSNotification>| cb());
         // SAFETY: block is valid for the observer's life (leaked: observers live for the process).
         unsafe {
@@ -322,12 +416,12 @@ pub fn install_observers(on_change: Arc<dyn Fn() + Send + Sync>) {
     // SAFETY: notification-name statics are valid for the process lifetime.
     unsafe {
         let ws = NSWorkspace::sharedWorkspace().notificationCenter();
-        add(&ws, NSWorkspaceActiveSpaceDidChangeNotification);
-        add(&ws, NSWorkspaceDidWakeNotification);
-        add(
-            &objc2_foundation::NSNotificationCenter::defaultCenter(),
-            NSApplicationDidChangeScreenParametersNotification,
-        );
+        add(&ws, NSWorkspaceActiveSpaceDidChangeNotification, &on_change);
+        add(&ws, NSWorkspaceDidWakeNotification, &on_change);
+        let app = objc2_foundation::NSNotificationCenter::defaultCenter();
+        for then in [&on_change, &on_displays] {
+            add(&app, NSApplicationDidChangeScreenParametersNotification, then);
+        }
     }
 }
 

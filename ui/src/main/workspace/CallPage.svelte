@@ -22,7 +22,7 @@
   import RunResult from './RunResult.svelte';
   import { chatText } from './meeting';
   import { pointsMarkdown, reviewText } from './review';
-  import { library, ui } from '../state.svelte';
+  import { library, session, ui } from '../state.svelte';
 
   let { id, at = null, match = null }: { id: string; at?: number | null; match?: string | null } = $props();
 
@@ -206,10 +206,8 @@
   }
   async function trashCall() {
     if (!detail) return;
-    await api.callTrash(detail.meta.id);
-    await library.reload();
-    ui.notify(tm('m.movedToTrash'));
-    router.go(hrefs.folder(folderKey(detail.meta.folder)));
+    const back = hrefs.folder(folderKey(detail.meta.folder));
+    if (await library.trashCall(detail.meta.id)) router.go(back);
   }
   function moveCall() {
     const r = document.querySelector('[data-testid=call-menu]')?.getBoundingClientRect();
@@ -261,10 +259,8 @@
     { id: 'shots' as const, label: tm('main.screenshots'), count: detail?.shots.length ?? 0 },
     { id: 'sources' as const, label: tm('main.sources'), count: sources.length },
   ]);
-  const bold = (s: string): { b: boolean; t: string }[] => s.split(/\*\*(.+?)\*\*/g).map((t, i) => ({ b: i % 2 === 1, t })).filter((x) => x.t);
 </script>
 
-{#snippet answer(text: string)}{#each bold(text) as p, i (i)}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}{/snippet}
 {#snippet srcs(list: SourceRef[] | undefined, held: number | undefined)}
   {#if (list?.length ?? 0) > 0 || (held ?? 0) > 0}
     <div class="srcs" data-testid="answer-sources">
@@ -302,7 +298,7 @@
         <div class="retx" data-testid="retx-bar">
           {#if retx.running}
             <div class="rp" role="status">
-              <span class="lbl rt" data-testid="retx-state">{retx.paused ? tm('m.retx.paused') : retx.total_s > 0 ? tm('m.retx.progress', { done: clock(retx.done_s), total: clock(retx.total_s), pct: retxPct }) : tm('m.retx.starting')}</span>
+              <span class="lbl rt" data-testid="retx-state">{retx.paused ? tm(session.stuck ? 'm.stuckLine' : 'm.retx.paused') : retx.total_s > 0 ? tm('m.retx.progress', { done: clock(retx.done_s), total: clock(retx.total_s), pct: retxPct }) : tm('m.retx.starting')}</span>
               <span class="bar" role="progressbar" aria-label={tm('m.retx.title')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={retxPct} data-testid="retx-progress"><i style:width="{retxPct}%"></i></span>
             </div>
             <Button size="sm" onclick={retxCancel}>{tm('common.cancel')}</Button>
@@ -340,7 +336,7 @@
               {@const q = detail.qa[it.i]!}
               <div class="qa ind">
                 <div class="q"><Icon name="sparkle" size={12} /><span class="lbl">{tm('m.aiHint')} · {q.template} · {clock(q.at_s)}</span></div>
-                <p>{@render answer(q.answer)}</p>
+                <div class="said"><Md md={q.answer} comments /></div>
                 {@render srcs(q.sources, q.withheld)}
                 {#if q.my_answer}<div class="mine"><div class="q"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><i>«{q.my_answer}»</i></div>{/if}
               </div>
@@ -376,7 +372,7 @@
             {:else}
               {#if sum.phase === 'error' && sum.error}
                 <div class="err" role="alert" data-testid="summary-error"><Icon name="alert" size={16} /><span>{appErrorText(sum.error)}</span>
-                  {#if sum.error.code === 'api_key_missing' || sum.error.code === 'llm_provider'}<a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a>{/if}
+                  {#if sum.error.code === 'api_key_missing' || sum.error.code === 'api_key_rejected' || sum.error.code === 'llm_provider'}<a class="lk" href={hrefs.settings('providers')}>{tm('summary.openSettings')}</a>{/if}
                   <Button size="sm" icon="refresh" disabled={summaryNotice?.kind === 'blocked'} onclick={summarize}>{tm('common.retry')}</Button></div>
               {/if}
               {#if detail.summary}
@@ -402,7 +398,7 @@
           {#each detail.qa as q (q.id)}
             <div class="chain3">
               <div class="st q"><div class="lab"><span class="lbl">{tm('m.question')} · {clock(q.at_s)} · {speaker(q.question_stream)}</span></div><div class="box">{q.question}</div></div>
-              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box">{@render answer(q.answer)}{@render srcs(q.sources, q.withheld)}</div></div>
+              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box"><div class="said"><Md md={q.answer} comments /></div>{@render srcs(q.sources, q.withheld)}</div></div>
               <div class="st mine"><div class="lab"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><div class="box">{q.my_answer ? `«${q.my_answer}»` : tm('m.noMyAnswer')}</div></div>
             </div>
           {:else}
@@ -480,7 +476,9 @@
   .ind { margin-left: 148px; }
   .qa { margin-top: var(--s2); margin-bottom: var(--s2); border: 1px solid var(--line); border-left: 2px solid var(--ac); border-radius: 4px 12px 12px 4px; background: var(--panel); padding: var(--s3) var(--s4); }
   .qa .q { font: 600 var(--fs-xs) var(--font); letter-spacing: 0.03em; color: var(--ac); margin-bottom: var(--s2); display: flex; gap: var(--s2); align-items: center; }
-  .qa p { margin: 0 0 var(--s1); }
+  .said { margin: 0 0 var(--s1); min-width: 0; }
+  .said :global(.md) { color: inherit; font-size: inherit; line-height: inherit; }
+  .said :global(.md > :last-child) { margin-bottom: 0; }
   .srcs { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; margin-top: var(--s2); }
   .sl { font: 600 var(--fs-xs) var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx3); margin-right: var(--s1); }
   .held { display: inline-flex; align-items: center; gap: var(--s1); height: 24px; padding: 0 var(--s2); border-radius: var(--r-sm); border: 1px dashed var(--line-strong); color: var(--tx2); font-size: 12px; max-width: 280px; }

@@ -1,11 +1,12 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { EVENTS, on, commands } from '../lib/ipc';
-import type { AiIssue, SourceRef, BindReport, ActionId, LlmEvent, OverlayMode, QaUpdate, QueueState, SessionState, Settings, SttEvent } from '../lib/ipc/bindings';
+import type { AiIssue, SourceRef, BindReport, ActionId, LlmEvent, OverlayLayout, OverlayMode, QueueState, SessionState, Settings, SttError, SttEvent } from '../lib/ipc/bindings';
 import { bindFor, triggerText } from '../main/binds';
-import { et, resolveOverlayLang } from './i18n';
+import { et, ot, resolveOverlayLang } from './i18n';
 import type { AppError } from '../lib/ipc/bindings';
-import type { OverlayStore } from './store.svelte';
+import { formatElapsed, type OverlayStore } from './store.svelte';
 import type { OverlaySource } from './source';
+import type { SettingsPage } from './problem';
 import type { ToneEvent } from './tone';
 import { copyPlainAnswer } from './clipboard';
 
@@ -25,7 +26,7 @@ export class TauriSource implements OverlaySource {
     const key = `error.${app?.code ?? 'unknown'}` as Parameters<typeof et>[0];
     const message = et(key, store.lang);
     const fallback = et('error.unknown', store.lang);
-    store.flash((message === key ? fallback : message).replace(/\{(\w+)\}/g, (match, name: string) => app?.params?.[name] ?? match));
+    store.say((message === key ? fallback : message).replace(/\{(\w+)\}/g, (match, name: string) => app?.params?.[name] ?? match), true);
   }
 
   #action(p: Promise<unknown>): void {
@@ -38,8 +39,10 @@ export class TauriSource implements OverlaySource {
     this.stop();
     const gen = ++this.#gen;
     this.#store = store;
-    store.serverMyAnswer = true;
     store.pillWindow = location.hash === '#pill';
+    if (!store.pillWindow) {
+      store.onCode = (lines) => this.#action(commands.overlayCodeFollow(lines));
+    }
     const add = (p: Promise<UnlistenFn>) =>
       void p.then((u) => {
         if (gen === this.#gen) this.#un.push(u);
@@ -50,28 +53,28 @@ export class TauriSource implements OverlaySource {
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
     add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
     add(on<{ issue: AiIssue | null }>(EVENTS.aiHealth, (e) => (store.aiIssue = e.issue)));
-    add(on<{ recoverable: boolean }>(EVENTS.sttError, (e) => (store.sttError = { recoverable: e.recoverable })));
+    add(on<SttError>(EVENTS.sttError, (e) => store.applySttError(e)));
     for (const n of ['start', 'sources', 'meta', 'delta', 'done', 'error'] as const) {
       add(on<Omit<LlmEvent, 'type'>>(`llm://${n}`, (e) => store.applyLlm({ ...e, type: n } as LlmEvent)));
     }
     add(on<{ mode: OverlayMode } | OverlayMode>(EVENTS.overlayMode, (e) => store.setMode(typeof e === 'string' ? e : e.mode)));
     add(on<ToneEvent>(EVENTS.overlayTone, (e) => store.applyTone(e)));
-    add(on<boolean>(EVENTS.stealthCapture, (v) => (store.captureVisible = v === true)));
+    add(on<boolean>(EVENTS.stealthCapture, (v) => this.#captureVisible(v === true)));
+    add(on<OverlayLayout>(EVENTS.overlayLayout, (e) => (store.layout = e)));
+    add(on<number | null>(EVENTS.codeLine, (n) => store.setCodeLine(n)));
     add(on<QueueState>(EVENTS.queueChanged, (e) => store.setQueue(e.shots, e.thumbs)));
-    add(on<QaUpdate>(EVENTS.myAnswer, (e) => {
-      store.applyQa(e);
-    }));
     const holdOff = (r: BindReport) => (store.holdDegraded = r.entries.some((e) => (e.action === 'move_hold' || e.action === 'click_hold') && e.status.state !== 'active'));
     add(on<BindReport>('binds://report', holdOff));
-    add(on('session://moment-marked', () => store.flash(store.lang === 'ru' ? 'Момент отмечен' : 'Moment marked')));
-    add(on('session://moment-pinned', () => store.flash(store.lang === 'ru' ? 'Зафиксировано' : 'Pinned')));
+    add(on<{ id: string }>('overlay://template', (e) => store.selectTemplate(e.id)));
+    add(on('session://moment-marked', () => store.say(ot('overlay.moment', store.lang, { time: formatElapsed(store.elapsedMs) }))));
+    add(on('session://moment-pinned', () => store.say(ot('overlay.pinned', store.lang))));
     add(on('binds://copy-answer', () => this.copyAnswer()));
     void commands.bindsGet().then((b) => holdOff(b.report)).catch(() => {});
     add(on<{ perm: string }>('binds://failed', (e) => {
       const ru = store.lang === 'ru';
       const names: Record<string, [string, string]> = { screen_recording: ['Запись экрана', 'Screen Recording'], input_monitoring: ['Мониторинг ввода', 'Input Monitoring'], accessibility: ['Универсальный доступ', 'Accessibility'], microphone: ['Микрофон', 'Microphone'], system_audio: ['Системный звук', 'System Audio'] };
       const n = names[e.perm]?.[ru ? 0 : 1] ?? e.perm;
-      store.flash(ru ? `Нужно разрешение «${n}» (Lowk → Разрешения)` : `Needs “${n}” permission (Lowk → Permissions)`);
+      store.say(ot('overlay.needsPerm', store.lang, { name: n }), true, 'permissions');
     }));
     add(on<boolean>('overlay://sentinel', (on_) => (store.sentinel = on_)));
     add(on<Settings>(EVENTS.settingsChanged, (s) => this.#applySettings(s)));
@@ -83,7 +86,23 @@ export class TauriSource implements OverlaySource {
     void commands.settingsGet().then((s) => this.#applySettings(s)).catch(() => {});
     void commands.stealthCaptureApplied().then((v) => (store.captureVisible = v)).catch(() => {});
     void commands.overlayTone().then((r) => r.status === 'ok' && store.applyTone(r.data)).catch(() => {});
+    void this.#layout(commands.overlayLayout());
     void commands.sessionState().then((s) => this.#session(s)).catch(() => {});
+  }
+
+  #captureVisible(v: boolean): void {
+    const store = this.#store!;
+    const was = store.captureVisible;
+    store.captureVisible = v;
+    if (was !== v && store.phase !== 'idle') store.say(ot(v ? 'overlay.captureVisible.on' : 'overlay.captureVisible.off', store.lang), v, v ? null : 'show');
+  }
+
+  async #layout(p: ReturnType<typeof commands.overlayLayout>): Promise<void> {
+    try {
+      const r = await p;
+      if (r.status === 'ok' && this.#store) this.#store.layout = r.data;
+    } catch {
+    }
   }
 
   #session(e: SessionState): void {
@@ -91,14 +110,28 @@ export class TauriSource implements OverlaySource {
     if (e.phase === 'recording' && store.phase !== 'recording') {
       this.#t0 = Date.now();
       store.elapsedMs = 0;
+      if (store.phase !== 'paused') store.scenario = null;
       store.reset();
       this.#action(commands.queueClear());
+      store.micIssue = null;
+      if (store.captureVisible) store.say(ot('overlay.captureVisible.on', store.lang), true);
     }
     if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
+    if (store.phase === 'idle' && e.phase !== 'idle') {
+      store.notice = null;
+      store.draft = '';
+    }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.audioLost = e.audio_lost ?? false;
+    store.cloudCut = e.cloud_cut ?? false;
+    store.systemIssue = e.system_issue ?? null;
     store.micOn = e.mic_on ?? true;
+    const issue = store.micOn ? (e.mic_issue ?? null) : null;
+    if (issue !== store.micIssue) {
+      store.micIssue = issue;
+      if (store.phase !== 'idle') store.micWarning();
+    }
     store.micAuto = e.mic_mode === 'auto' && !e.mic_auto_unsupported;
   }
 
@@ -140,23 +173,26 @@ export class TauriSource implements OverlaySource {
   copyAnswer = () => {
     const store = this.#store;
     if (!store?.hasAnswered || !store.answer) return;
-    void copyPlainAnswer(store.answer).then(() => store.markCopied()).catch(() => store.flash(store.lang === 'ru' ? 'Не удалось скопировать' : 'Could not copy'));
+    void copyPlainAnswer(store.answer).then(() => store.markCopied()).catch(() => store.say(ot('overlay.answer.copyFailed', store.lang), true));
   };
   cancelAnswer = () => this.#action(commands.llmCancel());
-  doneMyAnswer = () => this.#action(commands.qaDone());
   screenshot = () => {
     void commands.captureScreenshot().then((r) => {
-      if (r.status === 'error') this.#store?.flash(this.#store.lang === 'ru' ? 'Нет доступа к записи экрана' : 'No Screen Recording access');
-      else this.#store?.flash(this.#store.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added');
+      if (r.status === 'error') this.#store?.say(ot('overlay.shotFailed', this.#store.lang), true, 'permissions');
     }).catch((error) => this.#failure(error));
   };
   openSource = (s: SourceRef) => this.#action(commands.sourceOpen(s));
-  openSettings = () => this.#action(commands.settingsOpen('providers'));
+  openSettings = (page: SettingsPage = 'providers') => this.#action(commands.settingsOpen(page));
+  showToOthers = (on: boolean) => this.#action(commands.overlayCaptureVisible(on));
+  fit = (height: number, above: number) => this.#layout(commands.overlayFit(height, above));
+  resizeReset = () => this.#action(commands.overlayResizeReset());
+  codeAt = (line: number) => this.#action(commands.overlayCodeAt(line));
   clearQueue = () => this.#action(commands.queueClear());
-  submitText = (text: string) => this.#action(commands.overlayInputSubmit(text));
-  setScenario = (scenario: import('../lib/ipc/bindings').Scenario) => {
-    void commands.sessionSetScenario(scenario).then((r) => { if (r.status === 'ok') this.#session(r.data); else this.#failure(r.error); }).catch((error) => this.#failure(error));
-  };
+  submitText = (text: string) =>
+    commands.overlayInputSubmit(text).then(
+      (r) => r.status === 'ok' || (this.#failure(r.error), false),
+      (error) => (this.#failure(error), false),
+    );
   setTemplate = (id: string) => this.#action(commands.llmSetTemplate(id));
   toggleRecord = () => {
     const recording = this.#store?.phase === 'recording' || this.#store?.phase === 'paused';
@@ -171,12 +207,12 @@ export class TauriSource implements OverlaySource {
   };
   escape = () => this.#action(commands.overlayEscape());
   dragStart = () => this.#action(commands.overlayDragStart());
-  dragTo = (dx: number, dy: number) => this.#action(commands.overlayDragTo(dx, dy));
+  dragTo = () => this.#action(commands.overlayDragTo());
   dragEnd = () => this.#action(commands.overlayDragEnd());
-  resizeStart = () => this.#action(commands.overlayResizeStart());
-  resizeTo = (dw: number, dh: number) => this.#action(commands.overlayResizeTo(dw, dh));
+  resizeStart = (height: number) => this.#layout(commands.overlayResizeStart(height));
+  resizeTo = (dw: number, dh: number) => this.#layout(commands.overlayResizeTo(dw, dh));
   resizeEnd = () => this.#action(commands.overlayResizeEnd());
   pillDragStart = () => this.#action(commands.pillDragStart());
-  pillDragTo = (dx: number, dy: number) => this.#action(commands.pillDragTo(dx, dy));
+  pillDragTo = () => this.#action(commands.pillDragTo());
   pillDragEnd = () => this.#action(commands.pillDragEnd());
 }

@@ -1,4 +1,4 @@
-use crate::call_codec::{self, CallDoc, CallFm};
+use crate::call_codec::{self, Block, CallDoc, CallFm};
 use crate::fm;
 use crate::folder_codec::{self, FolderDoc};
 use crate::util::*;
@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 pub const SERVICE_DIR: &str = ".lowk";
 pub const FOLDER_FILE: &str = "_folder.md";
-const CALLS_SUBDIR: &str = "Calls";
+pub(crate) const CALLS_SUBDIR: &str = "Calls";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +34,8 @@ pub struct TrashItem {
     pub orig_path: String,
     pub deleted_at: String,
     pub names: Vec<String>,
+    #[serde(default)]
+    pub folder: Option<Ulid>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,6 +58,7 @@ pub(crate) struct FileRec {
     pub title: String,
     pub hash: String,
     pub deleted: bool,
+    pub spoken: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +67,7 @@ pub(crate) struct FolderRec {
     pub dir: String,
     pub doc: Option<FolderDoc>,
     pub hash: String,
+    pub card_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -118,6 +123,31 @@ fn mtime_ns(m: &fs::Metadata) -> u128 {
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0)
+}
+
+pub(crate) fn user_id(folder: &FolderRef) -> Option<Ulid> {
+    match folder {
+        FolderRef::User(id) => Some(*id),
+        _ => None,
+    }
+}
+
+type LoadedFolder = (Ulid, Option<FolderDoc>, String, Option<std::io::Error>);
+
+fn create_new_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::File::create_new(path)?;
+    let res = f.write_all(data).and_then(|()| f.sync_all());
+    if res.is_err() {
+        drop(f);
+        let _ = fs::remove_file(path);
+    }
+    res
+}
+
+fn stand_in_id(dir_name: &str) -> Ulid {
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&blake3::hash(dir_name.as_bytes()).as_bytes()[..16]);
+    Ulid::from_parts(0, u128::from_be_bytes(b))
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -185,6 +215,7 @@ impl Vault {
             live: Arc::new(Mutex::new(HashSet::new())),
             pending_titles: Mutex::new(HashMap::new()),
         }));
+        v.rename_deferred();
         v.resync()?;
         Ok(v)
     }
@@ -246,6 +277,10 @@ impl VaultInner {
     pub(crate) fn trash_root(&self) -> PathBuf {
         self.root.join(TRASH_DIR)
     }
+    pub fn journal_path(&self, id: &Ulid) -> PathBuf {
+        self.live_dir().join(format!("{id}.jsonl"))
+    }
+
     pub(crate) fn live_dir(&self) -> PathBuf {
         self.service().join("state").join("live")
     }
@@ -274,7 +309,7 @@ impl VaultInner {
                 }
             }
         }
-        let bytes = fs::read(path).ok()?;
+        let bytes = read_in_use(path).ok()?;
         let hash = hash_bytes(&bytes);
         let text = fm::normalize_eol(&String::from_utf8_lossy(&bytes));
         let (front, _) = fm::split(&text);
@@ -285,8 +320,17 @@ impl VaultInner {
                 "call" => {
                     let doc = call_codec::parse(&text);
                     let meta = meta_of(&doc, &rel, folder.clone(), deleted)?;
+                    let spoken = doc
+                        .blocks()
+                        .iter()
+                        .map(|b| match b {
+                            Block::Turn { text, .. } | Block::Marker { text, .. } => text.len(),
+                            _ => 0,
+                        })
+                        .sum();
                     Some(FileRec {
                         id,
+                        spoken,
                         kind: ItemKind::Call,
                         title: doc.fm.title.clone(),
                         rel: rel.clone(),
@@ -298,6 +342,7 @@ impl VaultInner {
                 }
                 "doc" => Some(FileRec {
                     id,
+                    spoken: 0,
                     kind: ItemKind::Doc,
                     title: f.get("title").map(fm::scalar).unwrap_or_default(),
                     rel: rel.clone(),
@@ -326,13 +371,11 @@ impl VaultInner {
                 continue;
             }
             let dir = e.path();
-            let (fref, doc, hash) = if name == UNSORTED_DIR {
-                (FolderRef::Unsorted, None, String::new())
+            let (fref, doc, hash, card_error) = if name == UNSORTED_DIR {
+                (FolderRef::Unsorted, None, String::new(), None)
             } else {
-                match self.load_or_adopt_folder(&dir, &name)? {
-                    Some((id, doc, hash)) => (FolderRef::User(id), Some(doc), hash),
-                    None => continue,
-                }
+                let (id, doc, hash, card_error) = self.load_or_adopt_folder(&dir, &name)?;
+                (FolderRef::User(id), doc, hash, card_error)
             };
             if let FolderRef::User(id) = &fref {
                 if !seen.insert(*id) {
@@ -346,6 +389,12 @@ impl VaultInner {
                 if let Some(rec) = self.read_rec(&f, &fref, false, rel) {
                     if seen.insert(rec.id) {
                         sc.files.push(rec);
+                    } else if let Some(shown) = sc
+                        .files
+                        .iter_mut()
+                        .find(|f| f.id == rec.id && f.spoken < rec.spoken)
+                    {
+                        *shown = rec;
                     }
                 }
             }
@@ -354,6 +403,7 @@ impl VaultInner {
                 dir: name,
                 doc,
                 hash,
+                card_error: card_error.map(|e| format!("{:?} os={:?}", e.kind(), e.raw_os_error())),
             });
         }
         let tr = self.trash_root();
@@ -373,11 +423,49 @@ impl VaultInner {
         Ok(sc)
     }
 
-    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<Option<(Ulid, FolderDoc, String)>> {
+    pub(crate) fn active_copies(&self, id: &Ulid) -> Result<Vec<(PathBuf, String)>> {
+        let mut files = vec![];
+        for e in fs::read_dir(&self.root)?.flatten() {
+            if !is_hidden(&e.file_name().to_string_lossy()) {
+                walk_md(&e.path(), &mut files);
+            }
+        }
+        let id = id.to_string();
+        Ok(files
+            .into_iter()
+            .filter_map(|f| {
+                let bytes = read_in_use(&f).ok()?;
+                (call_codec::parse(&String::from_utf8_lossy(&bytes)).fm.id == id)
+                    .then(|| (f, hash_bytes(&bytes)))
+            })
+            .collect())
+    }
+
+    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<LoadedFolder> {
+        self.load_or_adopt_folder_then(dir, name, || ())
+    }
+
+    fn load_or_adopt_folder_then(
+        &self,
+        dir: &Path,
+        name: &str,
+        before_write: impl FnOnce(),
+    ) -> Result<LoadedFolder> {
         let f = dir.join(FOLDER_FILE);
-        let (mut doc, existing) = match fs::read_to_string(&f) {
-            Ok(t) => (folder_codec::parse(&t), true),
-            Err(_) => (FolderDoc::new("", name), false),
+        let read = read_in_use(&f);
+        let mut hash = hash_bytes(read.as_deref().unwrap_or_default());
+        let text = read.and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+        let mut missing = false;
+        let mut doc = match text {
+            Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && !dir.join(format!(".{FOLDER_FILE}.icloud")).exists() =>
+            {
+                missing = true;
+                FolderDoc::new("", name)
+            }
+            other => return Ok((stand_in_id(name), None, hash, other.err())),
         };
         let id = match doc.id.parse::<Ulid>() {
             Ok(id) => id,
@@ -387,13 +475,26 @@ impl VaultInner {
                 if doc.title.is_empty() {
                     doc.title = name.to_string();
                 }
-                let _ = existing;
-                atomic_write(&f, folder_codec::render(&doc).as_bytes())?;
+                let card = folder_codec::render(&doc);
+                before_write();
+                if !missing {
+                    write_in_place(&f, card.as_bytes())?;
+                } else if let Err(e) = create_new_file(&f, card.as_bytes()) {
+                    return match e.kind() {
+                        std::io::ErrorKind::AlreadyExists if read_in_use(&f).is_ok() => {
+                            self.load_or_adopt_folder(dir, name)
+                        }
+                        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound => {
+                            Ok((stand_in_id(name), None, hash, Some(e)))
+                        }
+                        _ => Err(e.into()),
+                    };
+                }
+                hash = hash_bytes(card.as_bytes());
                 id
             }
         };
-        let hash = hash_bytes(&fs::read(&f).unwrap_or_default());
-        Ok(Some((id, doc, hash)))
+        Ok((id, Some(doc), hash, None))
     }
 
     pub(crate) fn resync(&self) -> Result<()> {
@@ -434,7 +535,7 @@ impl VaultInner {
     pub fn rescan(&self) -> Result<Vec<StoreChange>> {
         let _g = self.op.lock();
         if let Err(e) = self.adopt_external_docs_locked() {
-            tracing::warn!("adopting external documents failed: {e}");
+            tracing::warn!(%e, "adopting external documents failed");
         }
         let sc = self.scan()?;
         let now = Self::snapshot(&sc);
@@ -495,8 +596,32 @@ impl VaultInner {
         }
     }
 
+    pub fn folder_allow_cloud(&self, id: &Ulid) -> Option<bool> {
+        let last = self
+            .known
+            .lock()
+            .get(id)
+            .filter(|k| k.is_folder)
+            .map(|k| k.rel.clone());
+        if let Some(name) = last {
+            let dir = self.root.join(&name);
+            if dir.is_dir() {
+                if let Ok((found, doc, ..)) = self.load_or_adopt_folder(&dir, &name) {
+                    if found == *id {
+                        return Some(doc.is_some_and(|d| d.allow_cloud));
+                    }
+                }
+            }
+        }
+        let folder = self.find_folder(id).ok()?;
+        Some(folder.doc.is_some_and(|d| d.allow_cloud))
+    }
+
     pub fn folders(&self) -> Result<Vec<FolderMeta>> {
-        let sc = self.scan()?;
+        Ok(Self::folder_metas(&self.scan()?))
+    }
+
+    fn folder_metas(sc: &Scan) -> Vec<FolderMeta> {
         let count = |r: &FolderRef| {
             sc.files
                 .iter()
@@ -515,9 +640,12 @@ impl VaultInner {
                     d.retx,
                 ),
                 None => (
-                    "Unsorted".into(),
+                    match f.fref {
+                        FolderRef::Unsorted => "Unsorted".into(),
+                        _ => f.dir.clone(),
+                    },
                     vec![],
-                    true,
+                    f.fref == FolderRef::Unsorted,
                     None,
                     MicPreset::Inherit,
                     RetxPreset::Inherit,
@@ -546,7 +674,7 @@ impl VaultInner {
             path: TRASH_DIR.into(),
             call_count: count(&FolderRef::Trash),
         });
-        Ok(out)
+        out
     }
 
     pub fn create_folder(&self, f: NewFolder) -> Result<FolderMeta> {
@@ -559,14 +687,29 @@ impl VaultInner {
         let mut doc = FolderDoc::new(&id.to_string(), f.title.trim());
         doc.allow_cloud = f.allow_cloud;
         doc.set_instructions(&f.instructions);
-        fs::create_dir_all(dir.join(CALLS_SUBDIR))?;
-        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&doc).as_bytes())?;
+        self.make_folder(&dir, folder_codec::render(&doc).as_bytes())?;
         self.resync()?;
         let fid = FolderRef::User(id);
-        self.folders()?
+        let sc = self.scan()?;
+        Self::folder_metas(&sc)
             .into_iter()
             .find(|m| m.id == fid)
-            .ok_or_else(|| err(ErrorCode::Io, "created folder not found"))
+            .ok_or_else(|| {
+                let made = dir.file_name().unwrap_or_default().to_string_lossy();
+                let seen = match sc.folders.iter().find(|f| f.dir == made) {
+                    None => "its directory was not listed".to_string(),
+                    Some(FolderRec {
+                        card_error: Some(e), ..
+                    }) => format!("its card was unreadable: {e}"),
+                    Some(FolderRec { doc: None, .. }) => "its card had no front matter".to_string(),
+                    Some(_) => "its card was read with another id".to_string(),
+                };
+                let listed = sc.folders.len();
+                err(
+                    ErrorCode::Io,
+                    format!("created folder not found: {seen}; {listed} listed"),
+                )
+            })
     }
 
     pub fn folder_doc(&self, id: &Ulid) -> Result<FolderDoc> {
@@ -762,10 +905,20 @@ impl VaultInner {
             .ok_or_else(|| err(ErrorCode::NotFound, "call"))
     }
 
-    pub(crate) fn rename_finished(&self, id: &Ulid) -> Result<()> {
-        let _g = self.op.lock();
+    pub(crate) fn rename_finished(&self, id: &Ulid) -> Result<bool> {
         self.pending_titles.lock().remove(id);
+        let Some(_g) = self.op.try_lock_for(Duration::from_secs(1)) else {
+            return Ok(false);
+        };
+        self.rename_finished_locked(id)?;
+        Ok(true)
+    }
+
+    pub(crate) fn rename_finished_locked(&self, id: &Ulid) -> Result<()> {
         let rec = self.find(id)?;
+        if rec.deleted {
+            return Ok(());
+        }
         let path = self.root.join(&rec.rel);
         let doc = call_codec::parse(&fs::read_to_string(&path)?);
         self.rename_to_title(&path, &doc.fm)?;
@@ -874,6 +1027,17 @@ impl VaultInner {
             };
         }
         let tdir = self.trash_root().join(id.to_string());
+        if self
+            .trash_items()?
+            .iter()
+            .any(|i| i.id == *id && tdir.join(&i.names[0]).exists())
+        {
+            return Err(err(
+                ErrorCode::AlreadyExists,
+                "another copy of this item is in the trash",
+            ));
+        }
+        let mut folder = None;
         let (kind, title, orig, names, moves): (
             ItemKind,
             String,
@@ -884,6 +1048,7 @@ impl VaultInner {
             if f.deleted {
                 return Ok(());
             }
+            folder = user_id(&f.folder);
             let src = self.root.join(&f.rel);
             let stem = src
                 .file_stem()
@@ -915,7 +1080,10 @@ impl VaultInner {
                     ));
                 }
             }
-            let t = fo.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
+            let t = fo
+                .doc
+                .as_ref()
+                .map_or_else(|| fo.dir.clone(), |d| d.title.clone());
             (
                 ItemKind::Folder,
                 t,
@@ -926,10 +1094,6 @@ impl VaultInner {
         } else {
             return Err(err(ErrorCode::NotFound, format!("no item {id}")));
         };
-        fs::create_dir_all(&tdir)?;
-        for (s, d) in moves {
-            fs::rename(s, d)?;
-        }
         let item = TrashItem {
             id: *id,
             kind,
@@ -937,10 +1101,35 @@ impl VaultInner {
             orig_path: orig,
             deleted_at: fmt_rfc3339(::time::OffsetDateTime::now_utc()),
             names,
+            folder,
         };
-        let json = serde_json::to_vec_pretty(&item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
-        atomic_write(&self.trash_root().join(format!("{id}.trash.json")), &json)?;
+        self.record_then_move(&item, &moves)?;
         self.resync()
+    }
+
+    fn record_path(&self, id: &Ulid) -> PathBuf {
+        self.trash_root().join(format!("{id}.trash.json"))
+    }
+
+    pub(crate) fn record_then_move(&self, item: &TrashItem, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+        let json = serde_json::to_vec_pretty(item).map_err(|e| err(ErrorCode::Io, e.to_string()))?;
+        atomic_write(&self.record_path(&item.id), &json)?;
+        fs::create_dir_all(self.trash_root().join(item.id.to_string()))?;
+        for (i, (from, to)) in moves.iter().enumerate() {
+            if let Err(e) = fs::rename(from, to) {
+                if i == 0 {
+                    fs::remove_file(self.record_path(&item.id))?;
+                }
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn forget_record(&self, id: &Ulid) -> Result<()> {
+        let _ = fs::remove_dir(self.trash_root().join(id.to_string()));
+        fs::remove_file(self.record_path(id))?;
+        Ok(())
     }
 
     pub fn folder_counts(&self, id: &Ulid) -> Result<(u32, u32)> {
@@ -1027,54 +1216,144 @@ impl VaultInner {
         if item.kind == ItemKind::Doc {
             return self.restore_doc_locked(&item);
         }
+        self.ensure_findable(&item)?;
         let tdir = self.trash_root().join(id.to_string());
-        let orig = self.root.join(&item.orig_path);
-        let parent = orig.parent().unwrap_or(&self.root).to_path_buf();
-        fs::create_dir_all(&parent)?;
+        let name = &item.names[0];
         match item.kind {
             ItemKind::Folder => {
-                let dst = unique_path(&parent, &item.names[0], "");
-                fs::rename(tdir.join(&item.names[0]), dst)?;
+                if tdir.join(name).is_dir() {
+                    fs::rename(tdir.join(name), unique_path(&self.root, name, ""))?;
+                }
             }
             _ => {
-                let md_name = &item.names[0];
-                let stem = md_name.strip_suffix(".md").unwrap_or(md_name);
-                let dst = unique_path(&parent, stem, "md");
-                let nstem = dst
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                fs::rename(tdir.join(md_name), &dst)?;
-                if let Some(a) = item.names.get(1) {
-                    fs::rename(tdir.join(a), parent.join(format!("{nstem}.assets")))?;
-                }
-                if nstem != stem {
-                    if let Ok(t) = fs::read_to_string(&dst) {
-                        let n = t.replace(&format!("![[{stem}.assets/"), &format!("![[{nstem}.assets/"));
-                        atomic_write(&dst, n.as_bytes())?;
+                let assets = item.names.get(1).filter(|a| tdir.join(a).is_dir());
+                if tdir.join(name).is_file() {
+                    let parent = self.restore_dir(&item)?;
+                    let stem = name.strip_suffix(".md").unwrap_or(name);
+                    let nstem = (1..)
+                        .map(|n| match n {
+                            1 => stem.to_string(),
+                            _ => format!("{stem} ({n})"),
+                        })
+                        .find(|s| {
+                            !parent.join(format!("{s}.md")).exists()
+                                && (assets.is_none() || !parent.join(format!("{s}.assets")).exists())
+                        })
+                        .expect("unbounded range");
+                    let dst = parent.join(format!("{nstem}.md"));
+                    fs::rename(tdir.join(name), &dst)?;
+                    if let Some(a) = assets {
+                        fs::rename(tdir.join(a), parent.join(format!("{nstem}.assets")))?;
+                    }
+                    if nstem != stem {
+                        if let Ok(t) = fs::read_to_string(&dst) {
+                            let n = t.replace(&format!("![[{stem}.assets/"), &format!("![[{nstem}.assets/"));
+                            atomic_write(&dst, n.as_bytes())?;
+                        }
+                    }
+                } else if let Some(a) = assets {
+                    let parent = self.restore_dir(&item)?;
+                    if !parent.join(a).exists() {
+                        fs::rename(tdir.join(a), parent.join(a))?;
                     }
                 }
             }
         }
-        let _ = fs::remove_dir_all(&tdir);
-        fs::remove_file(self.trash_root().join(format!("{id}.trash.json")))?;
+        self.forget_record(id)?;
         self.resync()
+    }
+
+    pub(crate) fn ensure_findable(&self, item: &TrashItem) -> Result<()> {
+        let tdir = self.trash_root().join(item.id.to_string());
+        let first = &item.names[0];
+        let sc = self.scan()?;
+        let found = if item.kind == ItemKind::Folder {
+            tdir.join(first).is_dir() || sc.folders.iter().any(|f| f.fref == FolderRef::User(item.id))
+        } else {
+            let original = self.root.join(&item.orig_path);
+            let home = original.parent().unwrap_or(&self.root);
+            let missing = item.names[1..]
+                .iter()
+                .any(|n| !tdir.join(n).exists() && !home.join(n).exists());
+            let stray = fs::read_dir(&tdir).into_iter().flatten().flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                !is_hidden(&name) && !item.names.contains(&name)
+            });
+            (tdir.join(first).is_file() || sc.files.iter().any(|f| f.id == item.id && !f.deleted))
+                && !(missing && stray)
+        };
+        if found {
+            return Ok(());
+        }
+        Err(AppError::new(ErrorCode::TrashFilesMissing).with_param("path", tdir.display()))
+    }
+
+    pub(crate) fn restore_dir(&self, item: &TrashItem) -> Result<PathBuf> {
+        let mut rel = Path::new(&item.orig_path).components();
+        let orig = rel
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .ok_or_else(|| err(ErrorCode::FormatInvalid, "trash record has no path"))?;
+        let dir = self
+            .root
+            .join(self.restore_home(item.folder, &orig)?)
+            .join(rel.as_path().parent().unwrap_or(Path::new("")));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn restore_home(&self, folder: Option<Ulid>, orig: &str) -> Result<String> {
+        let folders = self.scan()?.folders;
+        if let Some(f) = folder.and_then(|id| folders.iter().find(|f| f.fref == FolderRef::User(id))) {
+            return Ok(f.dir.clone());
+        }
+        if orig == UNSORTED_DIR || (folder.is_none() && self.root.join(orig).is_dir()) {
+            return Ok(orig.into());
+        }
+        let mut name = orig.to_string();
+        let mut n = 1;
+        loop {
+            match folders.iter().find(|f| f.dir == name) {
+                Some(f) if f.doc.as_ref().is_none_or(|d| !d.allow_cloud) => return Ok(name),
+                None if !self.root.join(&name).exists() => break,
+                _ => {}
+            }
+            n += 1;
+            name = format!("{orig} ({n})");
+        }
+        self.create_local_only(&self.root.join(&name))?;
+        Ok(name)
+    }
+
+    pub(crate) fn create_local_only(&self, dir: &Path) -> Result<()> {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let mut card = FolderDoc::new(&Ulid::new().to_string(), &name);
+        card.allow_cloud = false;
+        self.make_folder(dir, folder_codec::render(&card).as_bytes())
+    }
+
+    pub(crate) fn make_folder(&self, dir: &Path, card: &[u8]) -> Result<()> {
+        let stage = self.service().join("tmp").join(format!("folder-{}", Ulid::new()));
+        let res = (|| -> Result<()> {
+            fs::create_dir_all(stage.join(CALLS_SUBDIR))?;
+            atomic_write(&stage.join(FOLDER_FILE), card)?;
+            rename_dir(&stage, dir)?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = fs::remove_dir_all(&stage);
+        }
+        res
     }
 
     pub fn empty_trash(&self) -> Result<usize> {
         let _g = self.op.lock();
         let items = self.trash_items()?;
-        let n = items.len();
         for it in &items {
-            self.purge_item_files(it);
+            self.purge_item(it)?;
         }
-        let t = self.trash_root();
-        if t.exists() {
-            fs::remove_dir_all(&t)?;
-        }
-        fs::create_dir_all(&t)?;
         self.resync()?;
-        Ok(n)
+        Ok(items.len())
     }
 
     pub fn delete_forever(&self, id: &Ulid) -> Result<()> {
@@ -1084,13 +1363,18 @@ impl VaultInner {
             .into_iter()
             .find(|i| i.id == *id)
             .ok_or_else(|| err(ErrorCode::NotFound, format!("{id} is not in the trash")))?;
-        self.purge_item_files(&item);
-        let _ = fs::remove_dir_all(self.trash_root().join(id.to_string()));
-        fs::remove_file(self.trash_root().join(format!("{id}.trash.json")))?;
+        self.purge_item(&item)?;
         self.resync()
     }
 
-    fn purge_item_files(&self, it: &TrashItem) {
+    fn purge_item(&self, it: &TrashItem) -> Result<()> {
+        self.purge_item_files(it)?;
+        let _ = fs::remove_dir_all(self.trash_root().join(it.id.to_string()));
+        fs::remove_file(self.record_path(&it.id))?;
+        Ok(())
+    }
+
+    fn purge_item_files(&self, it: &TrashItem) -> Result<()> {
         let svc = self.service();
         let mut ids = vec![it.id];
         fn walk(dir: &Path, ids: &mut Vec<Ulid>) {
@@ -1117,11 +1401,25 @@ impl VaultInner {
         if it.kind == ItemKind::Folder {
             walk(&self.trash_root().join(it.id.to_string()), &mut ids);
         }
-        for id in ids {
+        let mut kept = vec![];
+        for other in self.trash_items()?.into_iter().filter(|i| i.id != it.id) {
+            walk(&self.trash_root().join(other.id.to_string()), &mut kept);
+        }
+        let live: HashSet<Ulid> = self
+            .scan()?
+            .files
+            .iter()
+            .filter(|f| !f.deleted)
+            .map(|f| f.id)
+            .chain(kept)
+            .collect();
+        for id in ids.into_iter().filter(|id| !live.contains(id)) {
             for d in ["audio", "revisions"] {
                 let _ = fs::remove_dir_all(svc.join(d).join(id.to_string()));
             }
+            self.forget_finished_journal(&id);
         }
+        Ok(())
     }
 
     pub fn folder_docs(&self, folder: &FolderRef) -> Result<Vec<(Ulid, String, String)>> {
@@ -1138,10 +1436,6 @@ impl VaultInner {
         self.find(id).ok().and_then(|r| r.meta)
     }
 
-    pub(crate) fn scan_find_path(&self, id: &Ulid) -> Option<PathBuf> {
-        self.find(id).ok().map(|r| self.root.join(r.rel))
-    }
-
     pub(crate) fn op_lock(&self) -> parking_lot::MutexGuard<'_, ()> {
         self.op.lock()
     }
@@ -1149,4 +1443,76 @@ impl VaultInner {
 
 pub(crate) fn wall_ms() -> i64 {
     (::time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_written_during_adoption_survives() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let dir = d.path().join("Secret");
+        fs::create_dir(&dir).unwrap();
+        let id = Ulid::new();
+        let mut real = FolderDoc::new(&id.to_string(), "Secret");
+        real.allow_cloud = false;
+        real.set_instructions("keep it here");
+        let card = folder_codec::render(&real);
+
+        let (found, doc, ..) = v
+            .load_or_adopt_folder_then(&dir, "Secret", || {
+                atomic_write(&dir.join(FOLDER_FILE), card.as_bytes()).unwrap();
+            })
+            .unwrap();
+
+        let doc = doc.unwrap();
+        assert_eq!(found, id);
+        assert!(!doc.allow_cloud);
+        assert_eq!(doc.instructions(), "keep it here");
+        assert_eq!(fs::read_to_string(dir.join(FOLDER_FILE)).unwrap(), card);
+    }
+
+    #[test]
+    fn adoption_does_not_bring_back_a_folder_that_is_gone() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let dir = d.path().join("Old name");
+        fs::create_dir(&dir).unwrap();
+
+        let (_, doc, ..) = v
+            .load_or_adopt_folder_then(&dir, "Old name", || fs::remove_dir(&dir).unwrap())
+            .unwrap();
+
+        assert!(doc.is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_scan_never_sees_a_new_folder_without_its_card() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for f in v.folders().unwrap() {
+                        assert!(!matches!(f.id, FolderRef::User(_)) || !f.allow_cloud);
+                    }
+                }
+            });
+            let made: Vec<_> = (0..20)
+                .map(|n| {
+                    v.create_folder(NewFolder {
+                        title: format!("Secret {n}"),
+                        allow_cloud: false,
+                        instructions: "keep it here".into(),
+                    })
+                })
+                .collect();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(made.iter().all(Result::is_ok));
+        });
+    }
 }

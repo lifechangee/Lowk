@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 
-const DIR = process.env.GALLERY_DIR ?? '/private/tmp/claude-501/s/025459540078/scratchpad/gallery';
+const DIR = process.env.GALLERY_DIR ?? 'e2e/out/gallery';
 const SIZES = [14, 18] as const;
 
 test.skip(process.env.GALLERY !== '1', 'manual gallery: set GALLERY=1');
@@ -60,7 +60,6 @@ const STATES: State[] = [
   { id: 'listen-quiet', group: 'Scenarios', title: 'Listen (quiet, subtitles)', query: 'scenario=listen', setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'Давайте посмотрим на итоги третьего квартала. Выручка выросла на 18% к прошлому кварталу, а маржа осталась стабильной.' : 'Let us look at the Q3 results. Revenue grew 18% over the previous quarter while the margin stayed stable.'); } },
   { id: 'assist-default', group: 'Scenarios', title: 'Assist (default, preloaded)', query: 'scenario=assist' },
   { id: 'run-default', group: 'Scenarios', title: 'Run (default, preloaded)', query: 'scenario=run' },
-  { id: 'scenario-prompt', group: 'Scenarios', title: '«Что делаем?» prompt right after start', query: 'scenario=null&mode=interactive', setup: (s) => s.reset(), en: true },
   { id: 'mode-passive', group: 'Modes', title: 'Click-through (passive)', query: 'mode=passive' },
   { id: 'mode-interactive', group: 'Modes', title: 'Interactive (Ask input row)', query: 'mode=interactive', en: true },
   { id: 'mode-moving', group: 'Modes', title: 'Moving badge', query: 'mode=moving' },
@@ -68,8 +67,8 @@ const STATES: State[] = [
   { id: 'answer-empty', group: 'Answer', title: 'Empty (no ask yet)', setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'А что у нас по EBITDA margin за третий квартал?' : 'What about the EBITDA margin for Q3?'); } },
   { id: 'answer-streaming', group: 'Answer', title: 'Streaming (cancel button)', query: 'mode=interactive', setup: (s, a, h) => h.ask(s, a.long.slice(0, 160), false), en: true },
   { id: 'answer-slow-6s', group: 'Answer', title: 'Slow, 6 s', setup: (s) => { s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.backdateAsk(6000); } },
-  { id: 'answer-slow-20s', group: 'Answer', title: 'Slow, 20 s (retry hint)', query: 'mode=interactive', setup: (s) => { s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.backdateAsk(20000); } },
-  { id: 'answer-long-cites', group: 'Answer', title: 'Finished long answer, citations, 6 sources', query: 'mode=interactive', setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'Какая у нас ставка и сроки оплаты?' : 'What is our rate and payment term?'); s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 0 }); h.ask(s, a.long, true); }, en: true },
+  { id: 'answer-slow-20s', group: 'Answer', title: 'Slow, 20 s', query: 'mode=interactive', setup: (s) => { s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.backdateAsk(20000); } },
+  { id: 'answer-long-cites', group: 'Answer', title: 'Finished long answer, citations, 6 sources', query: 'mode=interactive', setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'Какая у нас ставка и сроки оплаты?' : 'What is our rate and payment term?'); s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 0, unsearched: false }); h.ask(s, a.long, true); }, en: true },
   { id: 'answer-cancelled', group: 'Answer', title: 'Cancelled (partial text kept)', query: 'mode=interactive', setup: (s, a, h) => { h.ask(s, a.long.slice(0, 140), false); s.applyLlm({ type: 'error', req_id: 'g', error: { code: 'llm_cancelled', params: {}, detail: null } as never }); } },
   { id: 'answer-images-sent', group: 'Answer', title: 'Finished answer with «screenshots sent» chip', setup: (s, a, h) => { s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.applyLlm({ type: 'meta', req_id: 'g', model: 'deepseek/deepseek-v4.1-flash', images: 2 } as never); h.ask(s, a.long.slice(0, 200), true); } },
   { id: 'err-api-key-missing', group: 'Answer errors', title: 'api_key_missing', query: 'mode=interactive', setup: (s, _a, h) => h.err(s, 'api_key_missing') },
@@ -79,35 +78,29 @@ const STATES: State[] = [
   { id: 'err-no-vision', group: 'Answer errors', title: 'no_vision', query: 'mode=interactive', setup: (s, _a, h) => h.err(s, 'no_vision') },
   { id: 'err-generic', group: 'Answer errors', title: 'generic error', query: 'mode=interactive', setup: (s, _a, h) => h.err(s, 'generic') },
   { id: 'err-my-answer-empty', group: 'Answer errors', title: 'complement refusal (my_answer_empty)', setup: (s, _a, h) => h.err(s, 'my_answer_empty') },
-  { id: 'my-before-first-ask', group: 'Мой ответ', title: 'before_first_ask', query: 'my=before_first_ask', setup: (s) => s.applyQa({ qa_id: null, state: 'before_first_ask', text: '', partial_text: '', elapsed_ms: 0, char_count: 0 }) },
-  { id: 'my-listening', group: 'Мой ответ', title: 'listening', query: 'my=listening&mode=interactive', en: true },
-  { id: 'my-paused', group: 'Мой ответ', title: 'paused', query: 'my=paused&mode=interactive' },
-  { id: 'my-limit', group: 'Мой ответ', title: 'limit', query: 'my=limit' },
-  { id: 'my-closed', group: 'Мой ответ', title: 'closed (saved)', query: 'my=closed' },
-  { id: 'my-listening-long', group: 'Мой ответ', title: 'listening, long text', query: 'my=listening&mode=interactive&myText=' + encodeURIComponent('Я заранее подготовил ответ: ставка пять процентов, скидка действует до конца квартала, срок оплаты тридцать дней после приёмки, штраф ноль целых одна десятая процента в день, и ещё мы можем согласовать график поставок на следующей неделе.') },
   { id: 'shots-x2', group: 'Header & notices', title: 'Screenshots queued x2 chip', setup: (s) => { s.setQueue(2, []); } },
-  { id: 'capture-visible', group: 'Header & notices', title: '«Виден на записи» badge', query: 'capvis=1&mode=interactive' },
-  { id: 'toast-audio-lost', group: 'Header & notices', title: 'Audio-lost toast', setup: (s) => { s.audioLost = true; } },
-  { id: 'toast-flash', group: 'Header & notices', title: 'Flash toast', setup: (s, a) => { s.toast = a.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added'; } },
+  { id: 'capture-visible', group: 'Header & notices', title: '«Виден всем» badge', query: 'capvis=1&mode=interactive' },
+  { id: 'audio-lost', group: 'Header & notices', title: 'Audio-lost line', setup: (s) => { s.audioLost = true; } },
+  { id: 'note', group: 'Header & notices', title: 'Notice line', setup: (s, a) => { s.say(a.lang === 'ru' ? 'Момент отмечен · 00:47' : 'Moment marked · 00:47'); } },
   { id: 'hold-degraded', group: 'Header & notices', title: 'Hold-degraded warning', setup: (s) => { s.holdDegraded = true; } },
-  { id: 'answer-long-cites-end', group: 'Answer', title: 'Same, scrolled to the end (source chips)', query: 'mode=interactive', scrollEnd: true, setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'Какая у нас ставка и сроки оплаты?' : 'What is our rate and payment term?'); s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 0 }); h.ask(s, a.long, true); } },
-  { id: 'densest', group: 'Densest', title: 'Interactive + Assist «Мой ответ» listening + long answer + 6 sources + screenshot chip + capture badge + toast', query: 'mode=interactive&my=listening&capvis=1', en: true,
+  { id: 'answer-long-cites-end', group: 'Answer', title: 'Same, scrolled to the end (source chips)', query: 'mode=interactive', scrollEnd: true, setup: (s, a, h) => { s.reset(); h.say(s, 'system', 1, a.lang === 'ru' ? 'Какая у нас ставка и сроки оплаты?' : 'What is our rate and payment term?'); s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never }); s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 0, unsearched: false }); h.ask(s, a.long, true); } },
+  { id: 'densest', group: 'Densest', title: 'Interactive + Assist long answer + 6 sources + screenshot chip + capture badge + notice', query: 'mode=interactive&capvis=1', en: true,
     setup: (s, a, h) => {
       s.setQueue(2, []);
       s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
       s.applyLlm({ type: 'meta', req_id: 'g', model: 'deepseek/deepseek-v4.1-flash', images: 2 } as never);
-      s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 1 });
+      s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 1, unsearched: false });
       h.ask(s, a.long, true);
-      s.toast = a.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added';
+      s.say(a.lang === 'ru' ? 'Момент отмечен · 00:47' : 'Moment marked · 00:47');
     } },
-  { id: 'densest-end', group: 'Densest', title: 'Densest, answer scrolled to the end (source chips)', query: 'mode=interactive&my=listening&capvis=1', scrollEnd: true,
+  { id: 'densest-end', group: 'Densest', title: 'Densest, answer scrolled to the end (source chips)', query: 'mode=interactive&capvis=1', scrollEnd: true,
     setup: (s, a, h) => {
       s.setQueue(2, []);
       s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
       s.applyLlm({ type: 'meta', req_id: 'g', model: 'deepseek/deepseek-v4.1-flash', images: 2 } as never);
-      s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 1 });
+      s.applyLlm({ type: 'sources', req_id: 'g', sources: a.refs, withheld: 1, unsearched: false });
       h.ask(s, a.long, true);
-      s.toast = a.lang === 'ru' ? 'Скриншот добавлен' : 'Screenshot added';
+      s.say(a.lang === 'ru' ? 'Момент отмечен · 00:47' : 'Moment marked · 00:47');
     } },
 ];
 

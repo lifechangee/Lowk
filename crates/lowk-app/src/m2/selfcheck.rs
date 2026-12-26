@@ -178,7 +178,7 @@ fn hint_req(
             exclude: vec![],
             cloud_provider: cloud,
             pinned_budget_tokens: s.docs.pinned_budget_tokens,
-            include_folder_context: first,
+            include_folder_context: true,
             include_previous_calls: true,
         })
         .expect("retrieve_pack");
@@ -193,10 +193,10 @@ fn hint_req(
             offset_s: 65,
             text: text.into(),
             is_final: true,
+            correction: false,
         }],
         pack,
         first_turn: first,
-        sent_chunk_ids: vec![],
         cite_docs: vec![],
         folder: folder.clone(),
         folder_allows_cloud: cloud,
@@ -485,10 +485,10 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             .iter()
             .map(|h| h.chunk_id.clone())
             .collect();
-        (!a.is_empty()).then_some(a)
+        (a == before).then_some(())
     });
     r.add(
-        after.as_ref() == Some(&before) && !before.is_empty(),
+        after.is_some() && !before.is_empty(),
         "index rebuilds from the vault (deleted index.db, same chunk ids)",
         format!("{} chunks", before.len()),
     );
@@ -542,11 +542,16 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
                 { "id": "say", "names": { "ru": "Что сказать?", "en": "What to say?" }, "instruction": "Подскажи, что сказать." },
                 { "id": "recap", "names": { "ru": "Рекап", "en": "Recap" }, "instruction": "Перескажи кратко." },
                 { "id": "explain", "names": { "ru": "Объясни", "en": "Explain" }, "instruction": "Объясни простыми словами." },
+                { "id": "livecode", "names": { "ru": "Лайвкодинг", "en": "Live coding" }, "instruction": "Пиши код по шагам." },
                 { "id": "pirate", "names": { "ru": "Пират", "en": "Pirate" }, "instruction": "Отвечай как пират, одним предложением." }
             ]
         }),
     );
-    let hints = LlmHints::new(ctx.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+    let hints = LlmHints::new(
+        ctx.env.clone(),
+        Arc::new(RwLock::new(Some(vault.clone()))),
+        Arc::new(svc.index.clone()),
+    );
     let req = hint_req(
         &svc,
         &docs,
@@ -560,7 +565,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     let order = std::cell::RefCell::new(vec![]);
     let out = hints.generate_ex(
         &req,
-        &mut |s, _| {
+        &mut |s, _, _| {
             order.borrow_mut().push("sources");
             srcs = s;
         },
@@ -629,7 +634,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         &nokey,
         serde_json::json!({ "llm": { "base_url": srv.base_url() } }),
     );
-    let h2 = LlmHints::new(nokey.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+    let h2 = LlmHints::new(
+        nokey.env.clone(),
+        Arc::new(RwLock::new(Some(vault.clone()))),
+        Arc::new(svc.index.clone()),
+    );
     r.add(
         h2.preflight(&docs).err().map(|e| e.code) == Some(ErrorCode::ApiKeyMissing),
         "no API key: the ask is refused with ApiKeyMissing",
@@ -653,7 +662,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         format!("{preflight:?}"),
     );
     let req = hint_req(&svc, &private, "расскажи про квазар", "brief", true, false);
-    let gen = hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {});
+    let gen = hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {});
     r.add(
         gen.err().map(|e| e.code) == Some(ErrorCode::LocalOnlyBlocked) && srv.chat_requests().len() == n_chat,
         "local-only ask sends nothing to the cloud",
@@ -694,7 +703,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     let n_chat = srv.chat_requests().len();
     let req = hint_req(&svc, &private, "расскажи про квазар", "brief", true, false);
     let mut got = String::new();
-    let res = hints.generate_ex(&req, &mut |_, _| {}, &mut |d| got.push_str(d));
+    let res = hints.generate_ex(&req, &mut |_, _, _| {}, &mut |d| got.push_str(d));
     let last = srv.chat_requests().into_iter().nth(n_chat);
     r.add(
         res.is_ok()
@@ -819,7 +828,11 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         None => r.skip("live ask (OpenRouter)", "no key given"),
         Some(k) => {
             let live = make_ctx(&tmp.join("live"), Some(k.clone()), models.clone());
-            let h = LlmHints::new(live.env.clone(), Arc::new(RwLock::new(Some(vault.clone()))));
+            let h = LlmHints::new(
+                live.env.clone(),
+                Arc::new(RwLock::new(Some(vault.clone()))),
+                Arc::new(svc.index.clone()),
+            );
             let mut req = hint_req(
                 &svc,
                 &docs,
@@ -833,7 +846,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             let mut first: Option<Duration> = None;
             let mut n = 0;
             let mut srcs = 0;
-            let res = h.generate_ex(&req, &mut |s, _| srcs = s.len(), &mut |_| {
+            let res = h.generate_ex(&req, &mut |s, _, _| srcs = s.len(), &mut |_| {
                 n += 1;
                 first.get_or_insert_with(|| t0.elapsed());
             });

@@ -43,12 +43,16 @@ pub enum ErrorCode {
     SecretStore,
     #[error("audio device error")]
     AudioDevice,
+    #[error("neither the call audio nor a microphone was found")]
+    NoAudioSource,
     #[error("audio target lost")]
     AudioTargetLost,
     #[error("speech engine failed")]
     SttEngine,
     #[error("speech engine backlog")]
     SttBacklog,
+    #[error("the cloud did not answer before the stop")]
+    SttCloudLate,
     #[error("speech engine is not installed or has no key")]
     EngineNotReady,
     #[error("engine asset download failed")]
@@ -61,6 +65,8 @@ pub enum ErrorCode {
     LlmCancelled,
     #[error("api key missing")]
     ApiKeyMissing,
+    #[error("api key rejected")]
+    ApiKeyRejected,
     #[error("model has no vision support")]
     NoVision,
     #[error("stealth could not be verified")]
@@ -97,6 +103,10 @@ pub enum ErrorCode {
     EmbedFailed,
     #[error("llm returned an unusable answer")]
     LlmBadResponse,
+    #[error("llm answer was cut off before the end")]
+    LlmCutOff,
+    #[error("no model is chosen for this provider")]
+    LlmModelMissing,
     #[error("archive is invalid")]
     ArchiveInvalid,
     #[error("folder is local-only and no local model is configured")]
@@ -111,6 +121,12 @@ pub enum ErrorCode {
     CpuUnsupported,
     #[error("the speech engine did not become ready in time")]
     EngineLoadTimeout,
+    #[error("folder is local-only and no local speech model is installed")]
+    LocalSpeechNeeded,
+    #[error("the deleted files are not where the trash record says")]
+    TrashFilesMissing,
+    #[error("the folder of the call was moved or deleted while it was recorded")]
+    CallFolderGone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -137,9 +153,6 @@ impl AppError {
     pub fn with_param(mut self, k: impl Into<String>, v: impl ToString) -> Self {
         self.params.insert(k.into(), v.to_string());
         self
-    }
-    pub fn not_implemented() -> Self {
-        Self::new(ErrorCode::NotImplemented)
     }
 }
 impl From<ErrorCode> for AppError {

@@ -1,0 +1,57 @@
+import type { AiIssue, SystemIssue } from '../lib/ipc/bindings';
+import { et, ot, type OKey } from './i18n';
+import type { OverlayStore } from './store.svelte';
+
+export type SettingsPage = 'providers' | 'network' | 'permissions';
+export interface Problem {
+  id: string;
+  text: string;
+  settings?: SettingsPage;
+  retry?: boolean;
+}
+
+const REFUSED: Record<string, [OKey, SettingsPage?]> = {
+  api_key_missing: ['overlay.answer.noKey', 'providers'],
+  api_key_rejected: ['overlay.answer.badKey', 'providers'],
+  provider_blocked: ['overlay.answer.blocked', 'network'],
+  local_only_blocked: ['overlay.answer.localOnly', 'providers'],
+  image_local_only: ['overlay.answer.imageLocalOnly', 'providers'],
+  image_too_large: ['overlay.answer.imageTooLarge'],
+  no_vision: ['overlay.answer.noVision', 'providers'],
+};
+const SYSTEM: Record<SystemIssue, OKey> = { no_permission: 'overlay.sys.denied', failed: 'overlay.sys.failed', silent: 'overlay.sys.silent' };
+const ISSUE_IN_SETTINGS: AiIssue[] = ['key', 'credit', 'unavailable'];
+
+export function answerProblem(store: OverlayStore): Problem | null {
+  const lang = store.lang;
+  const code = store.answerError ? store.errorCode : null;
+  const id = 'answer';
+  if (code === 'my_answer_empty') return { id, text: et('error.my_answer_empty', lang) };
+  const refused = code ? REFUSED[code] : undefined;
+  if (refused) return { id, text: ot(refused[0], lang), settings: refused[1] };
+  const offline = ot(store.hasAnswered ? 'overlay.answer.offline' : 'overlay.answer.offlineFirst', lang);
+  if (store.aiIssue === 'offline' || code === 'network') return { id, text: offline, retry: true };
+  if (store.aiIssue) return { id, text: et(`ai.down.${store.aiIssue}`, lang), ...(ISSUE_IN_SETTINGS.includes(store.aiIssue) ? { settings: 'providers' as const } : { retry: true }) };
+  return code ? { id, text: ot('overlay.answer.error', lang), retry: true } : null;
+}
+
+export function problems(store: OverlayStore): Problem[] {
+  const lang = store.lang;
+  const out: Problem[] = [];
+  const answer = store.hasAnswered ? answerProblem(store) : null;
+  if (store.audioLost) {
+    const gone = ot('overlay.audioLost', lang);
+    const next = store.stopAfterLostMin > 0 ? ot('overlay.audioLostAutoStop', lang, { n: store.stopAfterLostMin }) : ot('overlay.audioLostStop', lang);
+    out.push({ id: 'audio-lost', text: answer ? gone : `${gone}. ${next}` });
+  }
+  if (answer) out.push(answer);
+  if (store.systemIssue && !store.audioLost) out.push({ id: 'system-sound', text: ot(SYSTEM[store.systemIssue], lang), ...(store.systemIssue === 'no_permission' ? { settings: 'permissions' as const } : {}) });
+  if (store.cloudCut) out.push({ id: 'cloud-cut', text: ot('overlay.cloudCut', lang) });
+  else if (store.sttError && !store.sttError.recoverable) out.push({ id: 'stt-failed', text: ot('overlay.sttFailed', lang), settings: 'providers' });
+  else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });
+  if (store.sttDropped && !store.cloudCut) out.push({ id: 'stt-dropped', text: ot('overlay.sttDropped', lang) });
+  if (store.notice) out.push({ id: 'app-notice', text: et(`error.${store.notice}` as Parameters<typeof et>[0], lang) });
+  if (store.followOff) out.push({ id: 'follow-off', text: ot('overlay.followOff', lang), settings: 'permissions' });
+  if (store.holdDegraded) out.push({ id: 'hold-degraded', text: ot('overlay.hint.degraded', lang, { key: store.keys.click === '⌃' ? 'Ctrl' : store.keys.click }), settings: 'permissions' });
+  return out;
+}

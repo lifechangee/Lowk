@@ -28,10 +28,14 @@ pub trait WindowBackend: Send + Sync {
     fn set_interaction(&self, i: Interaction) -> Result<()>;
     fn frame(&self) -> Rect;
     fn set_origin(&self, x: f64, y: f64);
+    fn set_frame(&self, panel: Rect, window: Rect, clip: bool);
     fn display_frames(&self) -> Vec<Rect>;
     fn is_key(&self) -> bool;
     fn ignores_mouse(&self) -> Option<bool> {
         None
+    }
+    fn rejoin_desktops(&self) -> bool {
+        false
     }
 }
 
@@ -51,6 +55,8 @@ pub mod fake {
         pub interaction: Option<Interaction>,
         pub origin: (f64, f64),
         pub size: (f64, f64),
+        pub window: Option<Rect>,
+        pub clip: bool,
         pub displays: Vec<Rect>,
         pub refuse_flag: bool,
         pub reset_on_show: bool,
@@ -143,6 +149,13 @@ pub mod fake {
         }
         fn set_origin(&self, x: f64, y: f64) {
             self.0.lock().origin = (x, y);
+        }
+        fn set_frame(&self, r: Rect, window: Rect, clip: bool) {
+            let mut s = self.0.lock();
+            s.calls.push("set_frame".into());
+            (s.window, s.clip) = (Some(window), clip);
+            s.origin = (r.x, r.y);
+            s.size = (r.w, r.h);
         }
         fn display_frames(&self) -> Vec<Rect> {
             self.0.lock().displays.clone()

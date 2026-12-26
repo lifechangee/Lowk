@@ -2,8 +2,8 @@ use crate::engine::Engine;
 use crate::keys::is_known_code;
 use crate::platform::{self, HookError, HookHandle, HookInfo, PermSnapshot};
 use lowk_types::{
-    AppError, BindEvent, BindReport, BindSpec, BindStatus, BindStatusEntry, ErrorCode, InputBackend,
-    MouseBtn, PermKind, Result, Trigger,
+    BindEvent, BindReport, BindSpec, BindStatus, BindStatusEntry, InputBackend, MouseBtn, PermKind, Result,
+    Trigger,
 };
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -13,9 +13,13 @@ pub struct LowLevelBackend {
     engine: Arc<Engine>,
     hook: Option<(HookHandle, HookInfo)>,
     last_error: Option<HookError>,
+    start: Start,
     active_binds: usize,
+    watching: bool,
     rx: Mutex<Option<Receiver<BindEvent>>>,
 }
+
+pub(crate) type Start = fn(Arc<Engine>, bool) -> std::result::Result<(HookHandle, HookInfo), HookError>;
 
 fn unsupported_reason(b: &BindSpec) -> Option<String> {
     match &b.trigger {
@@ -41,13 +45,33 @@ impl LowLevelBackend {
             engine: Arc::new(Engine::new(tx)),
             hook: None,
             last_error: None,
+            start: platform::start,
             active_binds: 0,
+            watching: false,
             rx: Mutex::new(None),
         }
     }
 
     pub fn reset_holds(&self) {
         self.engine.on_raw(crate::matcher::Raw::Reset);
+    }
+
+    pub fn watch_typing(&mut self, tx: Option<Sender<crate::Typed>>) -> std::result::Result<(), HookError> {
+        self.engine.watch_typing(None);
+        self.watching = false;
+        let Some(tx) = tx else {
+            self.release_if_idle();
+            return Ok(());
+        };
+        if !self.ensure_hook(false).is_ok_and(|_| self.hook_info().is_some()) {
+            return Err(self
+                .last_error
+                .clone()
+                .unwrap_or_else(|| HookError::Failed("the keyboard listener is down".into())));
+        }
+        self.engine.watch_typing(Some(tx));
+        self.watching = true;
+        Ok(())
     }
 
     pub fn set_hold_delay(&self, delay: Duration) {
@@ -79,15 +103,16 @@ impl LowLevelBackend {
             if !upgradable {
                 return Ok(info);
             }
-            self.hook = None;
+            self.drop_hook();
         }
-        match platform::start(self.engine.clone(), want_swallow) {
+        match (self.start)(self.engine.clone(), want_swallow) {
             Ok((h, info)) => {
                 self.hook = Some((h, info));
                 self.last_error = None;
                 Ok(info)
             }
             Err(e) => {
+                self.engine.lost();
                 self.last_error = Some(e.clone());
                 Err(e)
             }
@@ -95,8 +120,14 @@ impl LowLevelBackend {
     }
 
     fn release_if_idle(&mut self) {
-        if self.active_binds == 0 && !self.engine.is_recording() {
-            self.hook = None;
+        if self.active_binds == 0 && !self.watching {
+            self.drop_hook();
+        }
+    }
+
+    fn drop_hook(&mut self) {
+        if self.hook.take().is_some() {
+            self.reset_holds();
         }
     }
 
@@ -129,23 +160,6 @@ impl LowLevelBackend {
                 }
             })
             .collect()
-    }
-
-    pub fn start_record(&mut self) -> Result<Receiver<Trigger>> {
-        match self.ensure_hook(false) {
-            Ok(_) => Ok(self.engine.start_record()),
-            Err(HookError::Permission(PermKind::InputMonitoring)) => {
-                Err(AppError::new(ErrorCode::PermInputMonitoring))
-            }
-            Err(HookError::Permission(_)) => Err(AppError::new(ErrorCode::PermissionDenied)),
-            Err(HookError::Unsupported) => Err(AppError::new(ErrorCode::Unsupported)),
-            Err(HookError::Failed(s)) => Err(AppError::new(ErrorCode::Unknown).with_detail(s)),
-        }
-    }
-
-    pub fn stop_record(&mut self) {
-        self.engine.stop_record();
-        self.release_if_idle();
     }
 }
 
@@ -181,5 +195,100 @@ impl InputBackend for LowLevelBackend {
 
     fn set_hold_delay(&mut self, delay: Duration) {
         LowLevelBackend::set_hold_delay(self, delay);
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod tests {
+    use super::*;
+    use crate::matcher::Raw;
+    use crate::Typed;
+    use lowk_types::{ActionId, Mods};
+
+    fn fake_hook(_: Arc<Engine>, _: bool) -> std::result::Result<(HookHandle, HookInfo), HookError> {
+        Ok((
+            HookHandle::new(Box::new(|| {})),
+            HookInfo {
+                swallow_capable: false,
+            },
+        ))
+    }
+
+    fn backend() -> LowLevelBackend {
+        let mut b = LowLevelBackend::new();
+        b.start = fake_hook;
+        b
+    }
+
+    fn modifier_bind() -> BindSpec {
+        BindSpec {
+            action: ActionId::MoveHold,
+            trigger: Trigger::ModifierOnly { mods: Mods::ALT },
+            swallow: false,
+            template: None,
+        }
+    }
+
+    #[test]
+    fn a_modifier_held_when_the_listener_stops_is_not_stuck_in_the_next_one() {
+        let mut b = backend();
+        b.apply(&[modifier_bind()]);
+        b.engine.on_raw(Raw::Mods(Mods::META));
+        b.apply(&[]);
+        assert!(b.hook_info().is_none());
+        b.apply(&[modifier_bind()]);
+        let (tx, rx) = channel();
+        b.engine.watch_typing(Some(tx));
+        b.engine.on_key(
+            Raw::Key {
+                code: "KeyA",
+                down: true,
+                repeat: false,
+            },
+            || Some('a'),
+        );
+        assert_eq!(rx.try_recv(), Ok(Typed::Char('a')));
+    }
+
+    #[test]
+    fn watching_typing_needs_the_listener_without_any_hotkey_on_it() {
+        let mut b = backend();
+        let (tx, _rx) = channel();
+        b.watch_typing(Some(tx)).unwrap();
+        assert!(b.hook_info().is_some(), "watching starts the listener");
+        b.apply(&[]);
+        assert!(b.hook_info().is_some(), "no hotkeys left, still watching");
+        b.watch_typing(None).unwrap();
+        assert!(b.hook_info().is_none());
+    }
+
+    #[test]
+    fn watching_without_input_monitoring_is_an_error() {
+        let mut b = backend();
+        b.start = |_, _| Err(HookError::Permission(PermKind::InputMonitoring));
+        let (tx, rx) = channel();
+        assert_eq!(
+            b.watch_typing(Some(tx)),
+            Err(HookError::Permission(PermKind::InputMonitoring))
+        );
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn watching_while_the_hooks_are_down_is_an_error() {
+        let mut b = backend();
+        b.start = |engine, _| {
+            let live = std::sync::Arc::new(crate::platform::LiveInfo::new(true, true));
+            assert!(crate::platform::installed::<()>(Err("gone".into()), &live, &engine).is_none());
+            Ok((
+                HookHandle::new(Box::new(|| {})).with_live(live),
+                HookInfo {
+                    swallow_capable: true,
+                },
+            ))
+        };
+        let (tx, rx) = channel();
+        assert!(b.watch_typing(Some(tx)).is_err());
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
 }

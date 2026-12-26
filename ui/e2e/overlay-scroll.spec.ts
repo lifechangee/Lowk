@@ -70,16 +70,16 @@ test('O6 a long call: the newest line is visible after 3 and after 10 minutes (p
   expect(at10).toContain('Реплика 150');
 });
 
-test('O6 «Я» lines follow too, and an engine restart (ids start over) does not freeze the subtitles', async ({ page }) => {
+test('O6 «Вы» lines follow too, and an engine restart (ids start over) does not freeze the subtitles', async ({ page }) => {
   await page.goto(url());
   await page.waitForSelector('.sub .hist');
   await replay(page, 70, 95);
   const last = await replay(page, 95, 100);
   await lastVisible(page, last);
-  await expect(page.locator('.sub .ln').last().locator('.spk')).toHaveText('Я');
+  await expect(page.locator('.sub .ln').last().locator('.spk')).toHaveText('Вы');
 });
 
-test('O6 history scrolls only while clickable; «новое ↓» shows; auto-follow resumes after idle', async ({ page }) => {
+test('O6 history scrolls while clickable and stays put; auto-follow resumes after idle', async ({ page }) => {
   await page.goto(url('&mode=hover'));
   await page.waitForSelector('.sub .hist');
   await replay(page, 0, 30);
@@ -87,12 +87,11 @@ test('O6 history scrolls only while clickable; «новое ↓» shows; auto-fo
   const box = (await hist.boundingBox())!;
   await page.mouse.move(box.x + 40, box.y + 10);
   await wheel(page, '.sub .hist', -400);
-  await expect(page.locator('.sub .more')).toBeVisible();
   const top = await hist.evaluate((e) => e.scrollTop);
+  expect(top).toBeLessThan(await hist.evaluate((e) => e.scrollHeight - e.clientHeight - 4));
   const last = await replay(page, 30, 34);
   expect(await hist.evaluate((e) => e.scrollTop)).toBeLessThanOrEqual(top + 2);
   await page.waitForTimeout(4600);
-  await expect(page.locator('.sub .more')).toHaveCount(0);
   await lastVisible(page, last);
 });
 
@@ -143,36 +142,38 @@ test('O7 a long streamed answer stays at its first line and inside strict bounds
   expect((await ansState(page)).top).toBe(0);
   expect(s.text).toContain('Пункт 35');
   expect((await ansState(page)).text).toContain('Пункт 36');
-  expect(Math.abs(s.ansH - h0)).toBeLessThanOrEqual(2);
+  const grown = (await ansState(page)).ansH;
+  expect(grown).toBe(s.ansH);
+  expect(grown).toBeGreaterThan(h0);
+  expect((await page.locator('.ov').boundingBox())!.height).toBe(664);
   expect(s.ansBottom).toBeLessThanOrEqual(s.ovBottom + 1);
   await expect(page.locator('.ans .more')).toBeVisible();
 });
 
-test('O7 scroll up (hold ⌃): stays put while streaming, «ещё ↓» appears, click or scrolling down resumes', async ({ page }) => {
+test('O7 scrolled by hand (hold ⌃): stays put while streaming, «Ещё ↓» moves one step and leaves at the end', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 700 });
   await page.goto(url('&mode=hover'));
   await page.waitForSelector('.ans .body');
   await stream(page, 0, 20);
   const body = page.locator('.ans .body');
   const box = (await body.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 30);
-  await wheel(page, '.ans .body', -300);
+  await wheel(page, '.ans .body', 300);
   const more = page.locator('.ans .more');
-  await expect(more).toBeVisible();
-  await expect(more).toHaveText('ещё ↓');
+  await expect(more).toHaveText('Ещё ↓');
   const top = (await ansState(page)).top;
-  await stream(page, 20, 30);
+  expect(top).toBeGreaterThan(0);
+  await stream(page, 20, 36);
   const mid = await ansState(page);
-  expect(mid.top).toBeLessThanOrEqual(top + 2);
-  expect(mid.max).toBeGreaterThan(top + 50);
+  expect(Math.abs(mid.top - top)).toBeLessThanOrEqual(2);
+  expect(mid.max).toBeGreaterThan(top + 200);
   await more.click();
-  await stream(page, 30, 36);
-  const end = await ansState(page);
-  expect(end.top).toBeGreaterThanOrEqual(end.max - 4);
-  await expect(more).toBeVisible();
-  await wheel(page, '.ans .body', -300);
-  await expect(more).toBeVisible();
+  await expect.poll(async () => (await ansState(page)).top).toBeGreaterThan(top + 100);
+  expect((await ansState(page)).top).toBeLessThanOrEqual(top + 122);
   await wheel(page, '.ans .body', 5000);
   await expect(more).toHaveCount(0);
+  await wheel(page, '.ans .body', -300);
+  await expect(more).toBeVisible();
 });
 
 async function ctrlWheel(page: Page, sel: string, dy: number, mode = 0) {

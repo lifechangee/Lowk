@@ -3,8 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 test.use({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC' });
 
 const L = {
-  en: { newBtn: 'New template', save: 'Save', dup: 'Duplicate', del: 'Delete', reset: 'Reset to defaults', resetDo: 'Reset', mkdef: 'Make default', def: 'default', ru: 'Name (Russian)', nm: 'Name (English)', ins: 'Task text', taken: 'A template with this name already exists.', empty: 'Enter a name.' },
-  ru: { newBtn: 'Новый шаблон', save: 'Сохранить', dup: 'Дублировать', del: 'Удалить', reset: 'Сбросить к стандартным', resetDo: 'Сбросить', mkdef: 'Сделать по умолчанию', def: 'по умолчанию', ru: 'Название (русский)', nm: 'Название (English)', ins: 'Текст задания', taken: 'Шаблон с таким названием уже есть.', empty: 'Введите название.' },
+  en: { newBtn: 'New template', save: 'Save', dup: 'Duplicate', del: 'Delete', reset: 'Reset to defaults', resetDo: 'Reset', ru: 'Name (Russian)', nm: 'Name (English)', ins: 'Task text', taken: 'A template with this name already exists.', empty: 'Enter a name.' },
+  ru: { newBtn: 'Новый шаблон', save: 'Сохранить', dup: 'Дублировать', del: 'Удалить', reset: 'Сбросить к стандартным', resetDo: 'Сбросить', ru: 'Название (русский)', nm: 'Название (English)', ins: 'Текст задания', taken: 'Шаблон с таким названием уже есть.', empty: 'Введите название.' },
 } as const;
 
 async function open(page: Page, lang: 'ru' | 'en') {
@@ -17,10 +17,9 @@ const name = (page: Page, id: string) => page.locator(`[data-tpl=${id}] .head .n
 for (const lang of ['en', 'ru'] as const) {
   const t = L[lang];
   test.describe(`templates ${lang}`, () => {
-    test('list: summary hidden, default marker, my-answer note', async ({ page }) => {
+    test('list: summary hidden, my-answer note', async ({ page }) => {
       await open(page, lang);
       expect(await order(page)).toEqual(['brief', 'complement', 'say', 'recap', 'objection']);
-      await expect(page.locator('[data-tpl=brief] .nm')).toContainText(t.def);
       await page.locator('[data-tpl=complement] .main').click();
       await expect(page.getByTestId('tpl-myanswer')).toBeVisible();
       await expect(page.locator('[data-tpl=complement]').getByRole('button', { name: t.del })).toHaveCount(0);
@@ -43,7 +42,7 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(page.locator('[data-testid=tpl-list] > li').last().locator('[data-testid=tpl-bind]')).toBeVisible();
     });
 
-    test('duplicate, reorder, default, delete with confirm', async ({ page }) => {
+    test('duplicate, reorder, delete with confirm', async ({ page }) => {
       await open(page, lang);
       await page.locator('[data-tpl=objection] .main').click();
       await page.getByTestId('tpl-editor').getByRole('button', { name: t.dup }).click();
@@ -54,13 +53,9 @@ for (const lang of ['en', 'ru'] as const) {
       expect(await name(page, copy)).toContain(lang === 'ru' ? '(копия)' : '(copy)');
       await page.locator(`[data-tpl=${copy}] .mv button`).first().click();
       expect(await order(page)).toEqual(['brief', 'complement', 'say', 'recap', copy, 'objection']);
-      await page.getByTestId('tpl-editor').getByRole('button', { name: t.mkdef }).click();
-      await expect(page.locator(`[data-tpl=${copy}] .nm`)).toContainText(t.def);
-      await expect(page.locator('[data-tpl=brief] .nm')).not.toContainText(t.def);
       await page.getByTestId('tpl-editor').getByRole('button', { name: t.del }).click();
       await page.locator('.modal').getByRole('button', { name: t.del }).click();
       expect(await order(page)).toEqual(['brief', 'complement', 'say', 'recap', 'objection']);
-      await expect(page.locator('[data-tpl=brief] .nm')).toContainText(t.def);
     });
 
     test('built-ins edit and reset', async ({ page }) => {

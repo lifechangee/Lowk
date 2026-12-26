@@ -1,13 +1,18 @@
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
-use crate::target_watch::TargetWatch;
-use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
+use crate::target_watch::{SystemFaults, TargetWatch};
+use crate::wasapi_rules::{append_mono, default_moved, drain, padding};
+use crate::{
+    start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
+    MIC_NONE,
+};
 use lowk_types::{
-    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, Result, SourceInfo, SourceKind, Stream, Target,
+    now_mono_ns, AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, Result, SourceInfo, SourceKind, Stream,
+    SystemIssue, Target,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -346,11 +351,11 @@ impl AudioBackend for Wasapi {
         let stop = Arc::new(AtomicBool::new(false));
         let want_mic = cfg.mic.as_deref() != Some(MIC_NONE);
         let aec = AecLink::new(false);
-        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), ev.clone(), Some(aec.clone())));
+        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), Some(aec.clone())));
         let sys_w = cfg
             .system
             .is_some()
-            .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
+            .then(|| spawn_worker(Stream::System, sink.clone(), Some(aec.clone())));
         let mic_on = Arc::new(AtomicBool::new(cfg.mic_on));
         let (has_me, has_sys) = (me_w.is_some(), sys_w.is_some());
         let aec_mode = cfg.aec;
@@ -358,46 +363,45 @@ impl AudioBackend for Wasapi {
         aec.set_enabled(aec_for(cfg.mic_on));
 
         let mut joins: Vec<JoinHandle<()>> = vec![];
-        let (ready_tx, ready_rx) = channel::<Result<()>>();
-        let mut expected = 0;
-        if let (Some(w), Some(t)) = (sys_w.as_ref(), cfg.system.clone()) {
-            expected += 1;
+        let sys_ready = sys_w.as_ref().zip(cfg.system.clone()).map(|(w, t)| {
+            let (tx, rx) = channel();
             joins.push(spawn_capture(
                 "audio-win-sys",
                 w,
                 stop.clone(),
                 None,
-                matches!(t, Target::App(_)).then(|| ev.clone()),
-                ready_tx.clone(),
+                ev.clone(),
+                tx,
                 move || open_system(&t),
             ));
-        }
-        if let Some(w) = me_w.as_ref() {
-            expected += 1;
+            rx
+        });
+        let mic_ready = me_w.as_ref().map(|w| {
+            let (tx, rx) = channel();
             let dev = cfg.mic.clone().filter(|m| !m.is_empty() && m != "default");
             joins.push(spawn_capture(
                 "audio-win-mic",
                 w,
                 stop.clone(),
-                Some(mic_on.clone()),
-                None,
-                ready_tx.clone(),
+                Some(MicGate {
+                    on: mic_on.clone(),
+                    follows_default: dev.is_none(),
+                }),
+                ev.clone(),
+                tx,
                 move || open_mic(dev.as_deref()),
             ));
-        }
-        drop(ready_tx);
-        let mut errs = vec![];
-        for _ in 0..expected {
-            if let Ok(Err(e)) = ready_rx.recv_timeout(Duration::from_secs(20)) {
-                errs.push(e);
-            }
-        }
-        if expected > 0 && errs.len() == expected {
+            rx
+        });
+        let answer = |rx: Receiver<Result<()>>| rx.recv_timeout(Duration::from_secs(20)).ok();
+        let sys_res = sys_ready.and_then(answer);
+        let mic_res = mic_ready.and_then(answer);
+        if let Some(e) = start_failure(cfg.mic_on, mic_res, sys_res) {
             stop.store(true, Ordering::Relaxed);
             for j in joins {
                 let _ = j.join();
             }
-            return Err(errs.remove(0));
+            return Err(e);
         }
         let (m_me, m_sys) = (
             me_w.as_ref().map(|w| w.shared.clone()),
@@ -450,8 +454,9 @@ impl CaptureHandle for Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        let until = std::time::Instant::now() + crate::JOIN_LIMIT;
         for j in self.joins.drain(..) {
-            let _ = j.join();
+            crate::join_until(j, until);
         }
     }
 }
@@ -514,12 +519,25 @@ fn open_mic(id: Option<&str>) -> Result<(AudioClient, Option<u32>)> {
         .map_err(|e| err("capture client", e))
 }
 
+fn default_mic_id() -> Option<String> {
+    DeviceEnumerator::new()
+        .ok()?
+        .get_default_device(&Direction::Capture)
+        .and_then(|d| d.get_id())
+        .ok()
+}
+
+struct MicGate {
+    on: Arc<AtomicBool>,
+    follows_default: bool,
+}
+
 fn spawn_capture(
     name: &str,
     w: &WorkerHandle,
     stop: Arc<AtomicBool>,
-    gate: Option<Arc<AtomicBool>>,
-    target_events: Option<AudioEventSink>,
+    gate: Option<MicGate>,
+    events: AudioEventSink,
     ready: std::sync::mpsc::Sender<Result<()>>,
     open: impl Fn() -> Result<(AudioClient, Option<u32>)> + Send + 'static,
 ) -> JoinHandle<()> {
@@ -535,42 +553,62 @@ fn spawn_capture(
             let _ = &shared;
             let mut first = true;
             let mut target = TargetWatch::default();
+            let mut faults = SystemFaults::default();
             let tell = |e: Option<AudioEvent>| {
-                if let (Some(sink), Some(e)) = (&target_events, e) {
-                    sink(e);
+                if let Some(e) = e {
+                    events(e);
                 }
             };
-            let allowed = || gate.as_ref().is_none_or(|g| g.load(Ordering::SeqCst));
+            let failing = std::cell::Cell::new(None);
+            let report = |issue: Option<MicIssue>| {
+                if failing.replace(issue) != issue && gate.is_some() {
+                    events(AudioEvent::Mic(issue));
+                }
+            };
+            let follow_default = gate.as_ref().is_some_and(|g| g.follows_default);
+            let allowed = || gate.as_ref().is_none_or(|g| g.on.load(Ordering::SeqCst));
             while !stop.load(Ordering::Relaxed) {
                 if !allowed() {
                     if first {
                         first = false;
                         let _ = ready.send(Ok(()));
                     }
+                    report(None);
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
+                let opened = follow_default.then(default_mic_id).flatten();
                 let res = open().and_then(|(c, watch)| {
                     let checked = std::cell::Cell::new(Instant::now());
                     let alive = std::cell::Cell::new(true);
+                    let moved = std::cell::Cell::new(false);
                     let keep = || {
-                        if let Some(pid) = watch {
-                            if alive.get() && checked.get().elapsed() >= Duration::from_secs(1) {
-                                checked.set(Instant::now());
+                        if checked.get().elapsed() >= Duration::from_secs(1) {
+                            checked.set(Instant::now());
+                            if let Some(pid) = watch {
                                 let mut sys = System::new();
                                 sys.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
                                 alive.set(sys.process(Pid::from_u32(pid)).is_some());
                             }
+                            if follow_default {
+                                moved.set(default_moved(opened.as_deref(), default_mic_id().as_deref()));
+                            }
                         }
-                        allowed() && alive.get()
+                        allowed() && alive.get() && !moved.get()
                     };
-                    let r = capture_loop(c, attach(), &stop, &keep, || {
+                    let r = capture_loop(c, attach(), gate.is_none(), &stop, &keep, || {
                         tell(target.present());
+                        tell(faults.working());
+                        report(None);
                         if first {
                             first = false;
                             let _ = ready.send(Ok(()));
                         }
                     });
+                    if moved.get() {
+                        tracing::info!("default microphone changed, reopening");
+                        events(AudioEvent::DeviceChanged);
+                    }
                     if !alive.get() {
                         tracing::info!(pid = ?watch, "captured app exited, waiting for it to come back");
                         return r.and(Err(AppError::new(ErrorCode::AudioTargetLost)));
@@ -582,8 +620,15 @@ fn spawn_capture(
                         first = false;
                         let _ = ready.send(Err(e.clone()));
                     }
-                    tracing::warn!(?e, "wasapi capture ended, retrying");
+                    let issue = Some(mic_issue(&e));
+                    if failing.get() != issue {
+                        tracing::warn!(?e, "wasapi capture ended, trying again every 2 s");
+                    }
+                    report(issue);
                     let gone = e.code == ErrorCode::AudioTargetLost;
+                    if gate.is_none() && !gone {
+                        tell(faults.failed(system_issue(&e)));
+                    }
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) {
                             return;
@@ -597,6 +642,28 @@ fn spawn_capture(
             }
         })
         .expect("spawn wasapi capture")
+}
+
+const ACCESS_DENIED: &str = "0x80070005";
+
+fn access_denied(e: &AppError) -> bool {
+    e.detail.as_deref().is_some_and(|d| d.contains(ACCESS_DENIED))
+}
+
+fn system_issue(e: &AppError) -> SystemIssue {
+    if access_denied(e) {
+        SystemIssue::NoPermission
+    } else {
+        SystemIssue::Failed
+    }
+}
+
+fn mic_issue(e: &AppError) -> MicIssue {
+    if access_denied(e) {
+        MicIssue::NoPermission
+    } else {
+        MicIssue::NotFound
+    }
 }
 
 struct RingFactory {
@@ -620,12 +687,12 @@ impl RingFactory {
 fn capture_loop(
     mut client: AudioClient,
     mut ring: RingIn,
+    loopback: bool,
     stop: &AtomicBool,
     keep: &dyn Fn() -> bool,
     on_ready: impl FnOnce(),
 ) -> Result<()> {
     let fmt = WaveFormat::new(32, 32, &SampleType::Float, RATE as usize, 2, None);
-    let ba = fmt.get_blockalign() as usize;
     let mode = StreamMode::EventsShared {
         autoconvert: true,
         buffer_duration_hns: 0,
@@ -644,34 +711,37 @@ fn capture_loop(
     let mut last_push = Instant::now();
     let mut result = Ok(());
     while !stop.load(Ordering::Relaxed) && keep() {
-        let n = match cap.get_next_packet_size() {
-            Ok(n) => n.unwrap_or(0),
+        mono.clear();
+        let read = drain(
+            || match cap.get_next_packet_size() {
+                Ok(n) => Ok(n.unwrap_or(0)),
+                Err(e) => Err(err("packet size", e)),
+            },
+            || {
+                q.clear();
+                let info = cap
+                    .read_from_device_to_deque(&mut q)
+                    .map_err(|e| err("read", e))?;
+                append_mono(q.make_contiguous(), info.flags.silent, &mut mono);
+                Ok(())
+            },
+        );
+        let got = match read {
+            Ok(got) => got,
             Err(e) => {
-                result = Err(err("packet size", e));
+                result = Err(e);
                 break;
             }
         };
-        if n > 0 {
-            q.clear();
-            if let Err(e) = cap.read_from_device_to_deque(&mut q) {
-                result = Err(err("read", e));
-                break;
-            }
-            let bytes: Vec<u8> = q.iter().copied().collect();
-            mono.clear();
-            mono.extend(bytes.chunks_exact(ba).map(|f| {
-                let l = f32::from_le_bytes(f[0..4].try_into().unwrap());
-                let r = f32::from_le_bytes(f[4..8].try_into().unwrap());
-                (l + r) * 0.5
-            }));
+        if got {
             ring.push(&mono, RATE, now_mono_ns());
             last_push = Instant::now();
-        } else if last_push.elapsed() >= Duration::from_millis(20) {
-            let ms = last_push.elapsed().as_millis().min(200) as usize;
-            mono.clear();
-            mono.resize(ms * RATE as usize / 1000, 0.0);
-            ring.push(&mono, RATE, now_mono_ns());
-            last_push += Duration::from_millis(ms as u64);
+        } else if let Some(due) = padding(loopback, last_push.elapsed()) {
+            let ms = due.as_millis() as u64;
+            mono.resize(ms as usize * RATE as usize / 1000, 0.0);
+            last_push += Duration::from_millis(ms);
+            let behind_ns = last_push.elapsed().as_nanos() as u64;
+            ring.push(&mono, RATE, now_mono_ns().saturating_sub(behind_ns));
         }
         let _ = ev.wait_for_event(20);
     }

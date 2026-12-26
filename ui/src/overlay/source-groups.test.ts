@@ -23,9 +23,9 @@ describe('overlay source groups', () => {
 
     it(`merges distinct pages and limits them to three (${lang})`, () => {
       expect(groupSources([3, 5, 5, 9, 12].map((p) => doc(p)), lang)[0]!.label)
-        .toBe(`01_SHPARGALKA_zakrepit · ${lang === 'ru' ? 'стр.' : 'p.'} 3, 5, 9…`);
+        .toBe(`01_SHPARGALKA_zakrepit, ${lang === 'ru' ? 'стр.' : 'p.'} 3, 5, 9…`);
       expect(groupSources([doc(3), doc(5)], lang)[0]!.label)
-        .toBe(`01_SHPARGALKA_zakrepit · ${lang === 'ru' ? 'стр.' : 'p.'} 3, 5`);
+        .toBe(`01_SHPARGALKA_zakrepit, ${lang === 'ru' ? 'стр.' : 'p.'} 3, 5`);
     });
   }
 
@@ -34,7 +34,7 @@ describe('overlay source groups', () => {
     refs.push(doc(), doc(null, { id: 'doc-2' }),
       doc(null, { kind: 'instructions', id: 'folder-1' }), doc(null, { kind: 'instructions', id: 'folder-2' }));
     expect(groupSources(refs, 'en').map((g) => g.label)).toEqual([
-      '01_SHPARGALKA_zakrepit · 1:23, 2:05, 1:02:05…',
+      '01_SHPARGALKA_zakrepit, 1:23, 2:05, 1:02:05…',
       '01_SHPARGALKA_zakrepit', '01_SHPARGALKA_zakrepit', 'Folder instructions',
     ]);
     expect(groupSources([], 'ru')).toEqual([]);

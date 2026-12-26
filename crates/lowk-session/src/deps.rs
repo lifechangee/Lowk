@@ -17,6 +17,9 @@ pub trait CallRecorder: Send {
     }
     fn materialize(&mut self) -> Result<()>;
     fn finish(self: Box<Self>) -> Result<Option<CallMeta>>;
+    fn discard(self: Box<Self>) {
+        let _ = self.finish();
+    }
     fn keep_audio(&mut self, _clock: SessionClock) -> Option<AudioTap> {
         None
     }
@@ -29,6 +32,7 @@ pub type AudioTap = Arc<dyn Fn(&Frame16k) + Send + Sync>;
 
 pub trait CallStore: Send + Sync {
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)>;
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> Option<bool>;
 }
 
 #[derive(Default)]
@@ -49,6 +53,9 @@ impl CallStore for NullCallStore {
     fn begin_call(&self, _new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         Ok((Ulid::new(), Box::new(NullRecorder)))
     }
+    fn folder_allows_cloud(&self, _folder: &FolderRef) -> Option<bool> {
+        Some(true)
+    }
 }
 
 #[derive(Default)]
@@ -57,14 +64,18 @@ pub struct MemCallStore {
     pub entries: Arc<Mutex<Vec<CallEntry>>>,
     pub materializations: Arc<Mutex<u32>>,
     pub finished: Arc<Mutex<u32>>,
+    pub discarded: Arc<Mutex<u32>>,
     pub kept_frames: Arc<Mutex<Vec<(lowk_types::Stream, u64)>>>,
     pub images: Arc<Mutex<Vec<(String, usize)>>>,
     pub heartbeats: Arc<Mutex<Vec<u32>>>,
+    pub local_only: Mutex<Vec<FolderRef>>,
+    pub unreadable: Mutex<Vec<FolderRef>>,
 }
 struct MemRecorder {
     entries: Arc<Mutex<Vec<CallEntry>>>,
     mats: Arc<Mutex<u32>>,
     finished: Arc<Mutex<u32>>,
+    discarded: Arc<Mutex<u32>>,
     kept: Arc<Mutex<Vec<(lowk_types::Stream, u64)>>>,
     images: Arc<Mutex<Vec<(String, usize)>>>,
     heartbeats: Arc<Mutex<Vec<u32>>>,
@@ -100,6 +111,9 @@ impl CallRecorder for MemRecorder {
         *self.finished.lock().unwrap() += 1;
         Ok(None)
     }
+    fn discard(self: Box<Self>) {
+        *self.discarded.lock().unwrap() += 1;
+    }
     fn keep_audio(&mut self, _clock: SessionClock) -> Option<AudioTap> {
         let kept = self.kept.clone();
         Some(Arc::new(move |f: &Frame16k| {
@@ -108,6 +122,12 @@ impl CallRecorder for MemRecorder {
     }
 }
 impl CallStore for MemCallStore {
+    fn folder_allows_cloud(&self, folder: &FolderRef) -> Option<bool> {
+        if self.unreadable.lock().unwrap().contains(folder) {
+            return None;
+        }
+        Some(!self.local_only.lock().unwrap().contains(folder))
+    }
     fn begin_call(&self, new: NewCall) -> Result<(CallId, Box<dyn CallRecorder>)> {
         self.calls.lock().unwrap().push(new);
         Ok((
@@ -116,6 +136,7 @@ impl CallStore for MemCallStore {
                 entries: self.entries.clone(),
                 mats: self.materializations.clone(),
                 finished: self.finished.clone(),
+                discarded: self.discarded.clone(),
                 kept: self.kept_frames.clone(),
                 images: self.images.clone(),
                 heartbeats: self.heartbeats.clone(),
@@ -147,7 +168,6 @@ pub struct HintRequest {
     pub delta: Vec<TranscriptLine>,
     pub pack: ContextPack,
     pub first_turn: bool,
-    pub sent_chunk_ids: Vec<String>,
     pub cite_docs: Vec<(RefKind, Ulid)>,
     pub folder: FolderRef,
     pub folder_allows_cloud: bool,
@@ -162,7 +182,6 @@ pub struct HintRequest {
 #[derive(Clone, Debug, Default)]
 pub struct HintOutcome {
     pub answer: String,
-    pub sent_chunk_ids: Vec<String>,
     pub cite_docs: Vec<(RefKind, Ulid)>,
     pub truncated: bool,
     pub usage: Option<LlmUsage>,
@@ -193,7 +212,7 @@ pub trait HintGenerator: Send + Sync {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         let answer = self.generate(req, on_delta)?;
@@ -207,6 +226,16 @@ pub trait HintGenerator: Send + Sync {
     }
     fn model(&self) -> String {
         "stub".into()
+    }
+    fn sent_ids(
+        &self,
+        _folder: &FolderRef,
+        _folder_allows_cloud: bool,
+        _call: Option<CallId>,
+        _screenshots: bool,
+        _first_turn: bool,
+    ) -> Vec<String> {
+        vec![]
     }
     fn warm(&self, _folder: &FolderRef) {}
     fn keep_warm(&self, _folder: &FolderRef) {}
@@ -258,6 +287,13 @@ pub struct SessionDeps {
     pub presend_every: std::time::Duration,
     pub lost_stop_unit: std::time::Duration,
     pub presend_max_wait: std::time::Duration,
+    pub stuck_after: fn(u32) -> std::time::Duration,
+    pub on_stop_step: Arc<dyn Fn(&'static str) + Send + Sync>,
+}
+
+pub fn stuck_deadline(backlog_ms: u32) -> std::time::Duration {
+    (lowk_stt::sidecar::stop_grace(backlog_ms) + std::time::Duration::from_secs(15))
+        .min(std::time::Duration::from_secs(135))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -305,6 +341,8 @@ impl SessionDeps {
             presend_every: std::time::Duration::from_secs(120),
             lost_stop_unit: std::time::Duration::from_secs(60),
             presend_max_wait: std::time::Duration::from_secs(15 * 60),
+            stuck_after: stuck_deadline,
+            on_stop_step: Arc::new(|_| {}),
         }
     }
 }

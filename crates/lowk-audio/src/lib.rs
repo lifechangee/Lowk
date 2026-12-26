@@ -7,6 +7,8 @@ pub mod pipeline;
 pub mod pipeline_file;
 mod proc_tree;
 pub mod target_watch;
+#[cfg(any(windows, test))]
+mod wasapi_rules;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -20,6 +22,36 @@ pub use lowk_types::{SourceInfo, SourceKind};
 pub use pipeline_file::{PipelineFileSource, PipelineOpts};
 
 pub const MIC_NONE: &str = "none";
+
+pub(crate) const JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) fn join_until(thread: std::thread::JoinHandle<()>, until: std::time::Instant) {
+    while !thread.is_finished() {
+        if std::time::Instant::now() >= until {
+            tracing::warn!("an audio thread did not end, going on without it");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = thread.join();
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_thread_that_never_ends_is_left_after_the_limit() {
+        let (_keep, wait) = std::sync::mpsc::channel::<()>();
+        let stuck = std::thread::spawn(move || {
+            let _ = wait.recv();
+        });
+        let t0 = Instant::now();
+        join_until(stuck, t0 + Duration::from_millis(100));
+        assert!(t0.elapsed() >= Duration::from_millis(100) && t0.elapsed() < Duration::from_secs(2));
+    }
+}
 
 use lowk_types::{AecMode, AppError, AudioApp, DeviceInfo, ErrorCode, Frame16k, Result, Stream, Target};
 use std::sync::{Arc, Mutex};
@@ -38,10 +70,10 @@ pub enum AudioEvent {
     Dropped { stream: Stream, samples: u64 },
     TapRebuilt { reason: String },
     DeviceChanged,
-    SilentTap,
     TargetLost,
     TargetRestored,
-    Permission(lowk_types::PermKind),
+    Mic(Option<lowk_types::MicIssue>),
+    System(Option<lowk_types::SystemIssue>),
 }
 
 pub type FrameSink = Arc<dyn Fn(Frame16k) + Send + Sync>;
@@ -62,6 +94,15 @@ pub trait AudioBackend: Send {
         sink: FrameSink,
         ev: AudioEventSink,
     ) -> Result<Box<dyn CaptureHandle>>;
+}
+
+pub fn start_failure(mic_on: bool, mic: Option<Result<()>>, system: Option<Result<()>>) -> Option<AppError> {
+    let tried: Vec<_> = [mic.filter(|_| mic_on), system].into_iter().flatten().collect();
+    let hard = |r: &Result<()>| matches!(r, Err(e) if e.code != ErrorCode::AudioTargetLost);
+    if tried.iter().any(Result::is_ok) || !tried.iter().any(hard) {
+        return None;
+    }
+    tried.into_iter().find_map(Result::err)
 }
 
 pub fn default_backend() -> Box<dyn AudioBackend> {
@@ -271,6 +312,20 @@ mod tests {
     use super::*;
     use lowk_types::Stream;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn a_switched_off_microphone_does_not_hide_a_failed_system_capture() {
+        let failed = || Some(Err(AppError::new(ErrorCode::AudioDevice)));
+        let lost = || Some(Err(AppError::new(ErrorCode::AudioTargetLost)));
+        assert!(start_failure(false, Some(Ok(())), failed()).is_some());
+        assert!(start_failure(false, None, failed()).is_some());
+        assert!(start_failure(true, Some(Ok(())), failed()).is_none());
+        assert!(start_failure(true, failed(), Some(Ok(()))).is_none());
+        assert!(start_failure(true, failed(), failed()).is_some());
+        assert!(start_failure(false, Some(Ok(())), lost()).is_none());
+        assert!(start_failure(false, Some(Ok(())), None).is_none());
+        assert!(start_failure(false, None, None).is_none());
+    }
 
     #[test]
     fn fake_backend_routes_frames_until_handle_dropped() {

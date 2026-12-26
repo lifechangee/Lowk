@@ -1,6 +1,6 @@
 use lowk_llm::{
-    estimate_text_tokens, estimate_tokens, BuildInput, BuiltTurn, ChatLedger, ImagePart, PromptBuilder,
-    SYSTEM_PROMPT,
+    estimate_text_tokens, estimate_tokens, Block, BuildInput, BuiltTurn, ChatLedger, ImagePart,
+    PromptBuilder, SYSTEM_PROMPT,
 };
 use lowk_types::test_support::fake_source;
 use lowk_types::{ChunkKind, ContextChunk, ContextPack, RefKind, Stream, TranscriptLine};
@@ -80,6 +80,7 @@ fn transcript(rng: &mut Rng, from_min: usize, minutes: usize) -> Vec<TranscriptL
             offset_s: (from_min * 60 + i * 60 * minutes / lines.max(1)) as u32,
             text: words(rng, WORDS_PER_LINE),
             is_final: true,
+            correction: false,
         })
         .collect()
 }
@@ -185,7 +186,7 @@ fn input<'a>(
     instruction: &'a str,
     lines: &'a [TranscriptLine],
     pack: Option<&'a ContextPack>,
-    first: bool,
+    history: &'a [&'a Block],
     images: &'a [ImagePart],
     cite: &'a [(RefKind, lowk_types::Ulid)],
 ) -> BuildInput<'a> {
@@ -194,9 +195,8 @@ fn input<'a>(
         typed_text: None,
         my_answer: None,
         pack,
-        include_folder_context: first,
+        history,
         extra_chunks: &[],
-        sent_chunk_ids: &[],
         cite_docs: cite,
         transcript: lines,
         images,
@@ -222,7 +222,7 @@ fn main() {
         let lines = transcript(&mut rng, 0, min);
         let p = pack(&mut rng, true, 5);
         let l = b.new_ledger();
-        let t = b.build(&input(&brief, &lines, docs.then_some(&p), true, &[], &[]));
+        let t = b.build(&input(&brief, &lines, docs.then_some(&p), &[], &[], &[]));
         print_turn(
             &format!(
                 "first Ask at minute {min}, {} (cursor 0: whole transcript)",
@@ -248,9 +248,15 @@ fn main() {
         for k in 0..12 {
             let lines = transcript(&mut rng, k * 5, 5);
             let p = pack(&mut rng, k == 0, 5);
-            let first = k == 0;
             let hist: usize = l.messages().iter().skip(1).map(|m| m.chars().count()).sum();
-            let t = b.build(&input(&brief, &lines, docs.then_some(&p), first, &[], &cite));
+            let t = b.build(&input(
+                &brief,
+                &lines,
+                docs.then_some(&p),
+                &l.blocks().collect::<Vec<_>>(),
+                &[],
+                &cite,
+            ));
             cite = t.cite_docs.clone();
             let total = SYSTEM_PROMPT.chars().count() + hist + t.sizes.message;
             sent_total += total;
@@ -263,7 +269,7 @@ fn main() {
                     t.sizes.message
                 );
             }
-            l.append(t.message);
+            l.append_blocks(t.message, t.blocks);
             l.append_assistant(&words(&mut rng, 60));
         }
         let (e, r) = tok(sent_total);
@@ -283,7 +289,14 @@ fn main() {
             let lines = transcript(&mut rng, k * 5, 5);
             let imgs: &[ImagePart] = if k == 2 { &shot } else { &[] };
             let hist_bytes: usize = l.messages().iter().skip(1).map(|m| m.len()).sum();
-            let t = b.build(&input(&brief, &lines, None, k == 0, imgs, &cite));
+            let t = b.build(&input(
+                &brief,
+                &lines,
+                None,
+                &l.blocks().collect::<Vec<_>>(),
+                imgs,
+                &cite,
+            ));
             cite = t.cite_docs.clone();
             println!(
                 "ask {}: request body bytes (all messages) = {}  (history {} B, new turn {} B){}",
@@ -297,7 +310,7 @@ fn main() {
                     ""
                 }
             );
-            l.append(t.message);
+            l.append_blocks(t.message, t.blocks);
             l.append_assistant(&words(&mut rng, 60));
         }
         println!(
@@ -316,7 +329,7 @@ fn main() {
         ("Run / say", "say"),
     ] {
         let t = templates.iter().find(|t| t.id == id).unwrap();
-        let turn = b.build(&input(&t.instruction, &lines, None, false, &[], &[]));
+        let turn = b.build(&input(&t.instruction, &lines, None, &[], &[], &[]));
         println!(
             "| {name} | {} | {} | {} |",
             t.instruction.chars().count(),
@@ -326,7 +339,7 @@ fn main() {
     }
     let recap = templates.iter().find(|t| t.id == "recap").unwrap();
     let lines5 = transcript(&mut rng, 55, 5);
-    let turn = b.build(&input(&recap.instruction, &lines5, None, false, &[], &[]));
+    let turn = b.build(&input(&recap.instruction, &lines5, None, &[], &[], &[]));
     println!(
         "| Run / recap (last 5 min, fresh ledger, nothing stored) | {} | {} | {} |",
         recap.instruction.chars().count(),

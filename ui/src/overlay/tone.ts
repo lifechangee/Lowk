@@ -8,12 +8,13 @@ export interface ToneVars {
   mv: string;
   mrgb: string;
   smin: number;
+  lines: string;
 }
 
 export const PRESETS: Record<ToneKind, ToneVars> = {
-  dark: { rgb: '12,12,15', fg: '247,247,249', inv: '0,0,0', int: '94,224,138', mv: '255,194,74', mrgb: '26,26,31', smin: 0 },
-  light: { rgb: '255,255,255', fg: '10,11,15', inv: '255,255,255', int: '0,113,49', mv: '130,91,0', mrgb: '252,252,253', smin: 0 },
-  color: { rgb: '40,14,80', fg: '255,255,255', inv: '30,0,60', int: '90,255,150', mv: '255,214,102', mrgb: '48,22,90', smin: 0 },
+  dark: { rgb: '12,12,15', fg: '247,247,249', inv: '0,0,0', int: '94,224,138', mv: '255,194,74', mrgb: '26,26,31', smin: 0, lines: '--said:.5;--mark:.3;--recs:rgb(255,107,109)' },
+  light: { rgb: '255,255,255', fg: '10,11,15', inv: '255,255,255', int: '0,113,49', mv: '130,91,0', mrgb: '237,237,238', smin: 0, lines: '--said:.54;--mark:.42;--recs:rgb(190,18,28)' },
+  color: { rgb: '40,14,80', fg: '255,255,255', inv: '30,0,60', int: '90,255,150', mv: '255,214,102', mrgb: '53,28,90', smin: 0, lines: '--said:.56;--mark:.4;--recs:rgb(255,125,127)' },
 };
 
 export function normalizeRgb(s: string): string | null {
@@ -34,10 +35,10 @@ function parts(rgb: string): number[] {
   return rgb.split(',').map(Number);
 }
 
-export function menuRgb(rgb: string, fg: string): string {
-  const a = parts(rgb);
-  const b = parts(fg);
-  return a.map((v, i) => Math.round(v + ((b[i] ?? v) - v) * 0.06)).join(',');
+export function menuRgb(rgb: string, kind: ToneKind): string {
+  const from = parts(PRESETS[kind].rgb);
+  const to = parts(PRESETS[kind].mrgb);
+  return parts(rgb).map((v, i) => Math.min(255, Math.max(0, v + to[i]! - from[i]!))).join(',');
 }
 
 export function toneToVars(t: Pick<Tone, 'tone' | 'rgb' | 'fg' | 'inv' | 'int' | 'mv'> & { scrim_min?: number | null }): ToneVars {
@@ -45,12 +46,12 @@ export function toneToVars(t: Pick<Tone, 'tone' | 'rgb' | 'fg' | 'inv' | 'int' |
   const pick = (v: string, fb: string) => normalizeRgb(v) ?? fb;
   const rgb = pick(t.rgb, base.rgb);
   const fg = pick(t.fg, base.fg);
-  return { rgb, fg, inv: pick(t.inv, base.inv), int: pick(t.int, base.int), mv: pick(t.mv, base.mv), mrgb: menuRgb(rgb, fg), smin: Math.min(0.95, Math.max(0, t.scrim_min ?? 0)) };
+  return { rgb, fg, inv: pick(t.inv, base.inv), int: pick(t.int, base.int), mv: pick(t.mv, base.mv), mrgb: menuRgb(rgb, t.tone), smin: Math.min(0.95, Math.max(0, t.scrim_min ?? 0)), lines: base.lines };
 }
 
-export function kFromTransparency(percent: number): number {
-  const p = Math.min(90, Math.max(0, Number.isFinite(percent) ? percent : 60));
-  return Math.round((1 - p / 100) * 1000) / 1000;
+export function density(transparency: number): number {
+  const p = Math.min(90, Math.max(0, Number.isFinite(transparency) ? transparency : 25));
+  return Math.round((1 - p / 200) * 1000) / 1000;
 }
 
 export interface ToneGrid {
@@ -115,7 +116,7 @@ export function blockTone(cells: ToneVars[], rect: { x0: number; y0: number; x1:
   for (const g of groups.values()) {
     if (g.area > best.area + 1e-9 || (Math.abs(g.area - best.area) <= 1e-9 && luma(g.rep.v.rgb) < luma(best.rep.v.rgb))) best = g;
   }
-  const l = pool.map((u) => luma(u.v.rgb));
+  const l = under.filter((u) => u.area >= 0.02 || !counted.length).map((u) => luma(u.v.rgb));
   const v = best.rep.v;
   return { fg: v.fg, inv: v.inv, rgb: v.rgb, int: v.int, mv: v.mv, mixed: Math.max(...l) - Math.min(...l) > 0.3 };
 }
@@ -179,6 +180,7 @@ export function registerCellProps(): void {
   }
 }
 
-export function varsToStyle(v: ToneVars, k: number, fontPx: number): string {
-  return `--rgb:${v.rgb};--fg:${v.fg};--inv:${v.inv};--int:${v.int};--mv:${v.mv};--mrgb:${v.mrgb};--smin:${v.smin};--k:${k};--ov-fs:${fontPx}px`;
+export function varsToStyle(v: ToneVars, transparency: number, fontPx: number): string {
+  const lift = Math.round(Math.max(0, Math.min(90, transparency) - 25) * 3) / 1000;
+  return `--rgb:${v.rgb};--fg:${v.fg};--inv:${v.inv};--int:${v.int};--mv:${v.mv};--mrgb:${v.mrgb};--smin:${v.smin};--floor:${density(transparency)};--tra:${lift};${v.lines};--ov-fs:${fontPx}px`;
 }

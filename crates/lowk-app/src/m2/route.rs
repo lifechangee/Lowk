@@ -1,4 +1,4 @@
-use lowk_llm::{LlmConfig, ProviderKind};
+use lowk_llm::{is_local_url, provider_url, stays_here, LlmConfig, ProviderKind};
 use lowk_types::{AppError, ErrorCode, LlmProvider, LlmSettings, Result, Template};
 
 #[derive(Clone, Debug)]
@@ -13,35 +13,25 @@ pub struct Route {
     pub cloud: bool,
 }
 
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split("://").nth(1)?;
-    let auth = rest.split(['/', '?', '#']).next()?;
-    let auth = auth.rsplit('@').next()?;
-    let host = if let Some(v6) = auth.strip_prefix('[') {
-        v6.split(']').next()?.to_string()
-    } else {
-        auth.split(':').next()?.to_string()
-    };
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
-}
-
-pub fn is_local_url(url: &str) -> bool {
-    let Some(h) = host_of(url) else { return false };
-    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h == "::1" {
-        return true;
-    }
-    let p: Vec<u8> = h.split('.').filter_map(|x| x.parse().ok()).collect();
-    if p.len() != 4 || h.split('.').count() != 4 {
-        return false;
-    }
-    p[0] == 127 || p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16..=31).contains(&p[1]))
-}
-
 pub fn provider_is_local(s: &LlmSettings) -> bool {
     match s.provider {
         LlmProvider::Openrouter | LlmProvider::Deepseek => false,
-        LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer => true,
-        LlmProvider::Custom => is_local_url(&s.base_url),
+        _ => is_local_url(&provider_url(s)),
+    }
+}
+
+fn is_local_program(s: &LlmSettings) -> bool {
+    matches!(
+        s.provider,
+        LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer
+    )
+}
+
+fn chosen_model(s: &LlmSettings) -> String {
+    if is_local_program(s) && s.model.trim().is_empty() {
+        s.local_model.trim().into()
+    } else {
+        s.model.clone()
     }
 }
 
@@ -58,13 +48,28 @@ fn base(s: &LlmSettings, key: Option<String>, purpose: &Purpose) -> LlmConfig {
     }
 }
 
+fn seal(mut r: Route, local_only: bool, refusal: ErrorCode) -> Result<Route> {
+    r.cloud |= is_local_url(&r.cfg.base_url) && !stays_here(&r.cfg.base_url, &r.cfg.model);
+    if local_only && r.cloud {
+        return Err(AppError::new(refusal).with_detail("the model runs in the cloud"));
+    }
+    Ok(r)
+}
+
 pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpose) -> Result<Route> {
+    seal(
+        pick(s, local_only, key, purpose)?,
+        local_only,
+        ErrorCode::LocalOnlyBlocked,
+    )
+}
+
+fn pick(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpose) -> Result<Route> {
     if provider_is_local(s) {
         let mut cfg = base(s, None, purpose);
         cfg.fallback_model = None;
-        if matches!(purpose, Purpose::Summary) {
-            cfg.model = s.model.clone();
-        }
+        cfg.local_only = local_only;
+        cfg.model = chosen_model(s);
         return Ok(Route { cfg, cloud: false });
     }
     if local_only {
@@ -83,6 +88,7 @@ pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: 
         }
         let mut cfg = LlmConfig::new(ProviderKind::Custom, url, model);
         cfg.reasoning = false;
+        cfg.local_only = true;
         if let Purpose::Ask { session_id } = purpose {
             cfg.session_id = session_id.clone();
         }
@@ -94,10 +100,11 @@ pub fn resolve(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: 
     {
         return Err(AppError::new(ErrorCode::ApiKeyMissing));
     }
-    Ok(Route {
-        cfg: base(s, key, purpose),
-        cloud: true,
-    })
+    let mut cfg = base(s, key.filter(|_| !is_local_program(s)), purpose);
+    if is_local_program(s) {
+        cfg.model = chosen_model(s);
+    }
+    Ok(Route { cfg, cloud: true })
 }
 
 pub fn model_has_vision(model: &str) -> bool {
@@ -140,18 +147,31 @@ pub fn resolve_vision(
     key: Option<String>,
     session_id: Option<String>,
 ) -> Result<Route> {
+    seal(
+        pick_vision(s, local_only, key, session_id)?,
+        local_only,
+        ErrorCode::ImageLocalOnly,
+    )
+}
+
+fn pick_vision(
+    s: &LlmSettings,
+    local_only: bool,
+    key: Option<String>,
+    session_id: Option<String>,
+) -> Result<Route> {
     let purpose = Purpose::Ask {
         session_id: session_id.clone(),
     };
-    if provider_is_local(s) {
+    if provider_is_local(s) || (!local_only && is_local_program(s)) {
         let model = if !s.local_vision_model.trim().is_empty() {
             s.local_vision_model.trim().to_string()
-        } else if model_has_vision(&s.model) {
-            s.model.clone()
+        } else if model_has_vision(&chosen_model(s)) {
+            chosen_model(s)
         } else {
             return Err(AppError::new(ErrorCode::NoVision).with_detail("local model has no vision"));
         };
-        let mut r = resolve(s, local_only, None, &purpose)?;
+        let mut r = pick(s, local_only, None, &purpose)?;
         r.cfg.model = model;
         return Ok(r);
     }
@@ -170,6 +190,7 @@ pub fn resolve_vision(
         }
         let mut cfg = LlmConfig::new(ProviderKind::Custom, url, model);
         cfg.reasoning = false;
+        cfg.local_only = true;
         cfg.session_id = session_id;
         return Ok(Route { cfg, cloud: false });
     }
@@ -178,7 +199,7 @@ pub fn resolve_vision(
             "DeepSeek does not support screenshots; choose a vision-capable provider or local model",
         ));
     }
-    let mut r = resolve(s, false, key, &purpose)?;
+    let mut r = pick(s, false, key, &purpose)?;
     if !model_has_vision(&r.cfg.model) {
         let v = s.vision_model.trim();
         r.cfg.model = if v.is_empty() {
@@ -201,6 +222,126 @@ mod tests {
 
     fn cloud() -> LlmSettings {
         LlmSettings::default()
+    }
+
+    #[test]
+    fn picking_a_local_provider_in_the_settings_calls_this_computer() {
+        for (name, port) in [("ollama", 11434), ("lmstudio", 1234), ("llama_server", 8080)] {
+            let patch = serde_json::json!({ "llm": { "provider": name } });
+            let mut s = lowk_types::Settings::default()
+                .apply_patch(&lowk_types::SettingsPatch(patch))
+                .unwrap()
+                .llm;
+            s.local_vision_model = "llava".into();
+            for local_only in [true, false] {
+                let ask = Purpose::Ask { session_id: None };
+                for (what, r) in [
+                    ("ask", resolve(&s, local_only, None, &ask)),
+                    ("summary", resolve(&s, local_only, None, &Purpose::Summary)),
+                    ("vision", resolve_vision(&s, local_only, None, None)),
+                ] {
+                    let r = r.unwrap();
+                    assert_eq!(
+                        (r.cfg.base_url.as_str(), r.cloud),
+                        (format!("http://127.0.0.1:{port}/v1").as_str(), false),
+                        "{name} {what} local_only={local_only}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_remote_address_is_cloud_whatever_the_provider_is_called() {
+        for provider in [
+            LlmProvider::Ollama,
+            LlmProvider::Lmstudio,
+            LlmProvider::LlamaServer,
+        ] {
+            let mut s = cloud();
+            s.provider = provider;
+            s.local_base_url = "https://api.example.com/v1".into();
+            s.local_model = "qwen3".into();
+            s.local_vision_model = "llava".into();
+            let ask = Purpose::Ask { session_id: None };
+            let key = || Some("sk-or-x".to_string());
+            assert!(!provider_is_local(&s));
+            for r in [
+                resolve(&s, false, key(), &ask),
+                resolve(&s, false, key(), &Purpose::Summary),
+                resolve_vision(&s, false, key(), None),
+            ] {
+                let r = r.unwrap();
+                assert!(r.cloud && r.cfg.api_key.is_none());
+                assert_eq!(r.cfg.base_url, "https://api.example.com/v1");
+            }
+            for r in [
+                resolve(&s, true, key(), &ask),
+                resolve(&s, true, key(), &Purpose::Summary),
+            ] {
+                assert_eq!(r.unwrap_err().code, ErrorCode::LocalOnlyBlocked);
+            }
+            assert_eq!(
+                resolve_vision(&s, true, key(), None).unwrap_err().code,
+                ErrorCode::ImageLocalOnly
+            );
+            s.local_base_url.clear();
+            s.base_url = "http://192.168.1.20:11434/v1".into();
+            let by_hand = resolve(&s, true, None, &ask).unwrap();
+            assert_eq!(by_hand.cfg.base_url, s.base_url);
+            assert!(by_hand.cfg.local_only && !by_hand.cloud);
+        }
+    }
+
+    #[test]
+    fn an_ollama_cloud_model_on_a_local_server_is_not_local() {
+        let mut s = cloud();
+        s.provider = LlmProvider::Ollama;
+        s.model = "qwen3".into();
+        s.local_vision_model = "gemma4:31b-cloud".into();
+        let ask = Purpose::Ask { session_id: None };
+        assert!(resolve_vision(&s, false, None, None).unwrap().cloud);
+        assert_eq!(
+            resolve_vision(&s, true, None, None).unwrap_err().code,
+            ErrorCode::ImageLocalOnly
+        );
+        s.model = "gemma4:cloud".into();
+        s.local_vision_model = "llava".into();
+        assert!(!resolve_vision(&s, true, None, None).unwrap().cloud);
+        for purpose in [&ask, &Purpose::Summary] {
+            assert!(resolve(&s, false, None, purpose).unwrap().cloud);
+            assert_eq!(
+                resolve(&s, true, None, purpose).unwrap_err().code,
+                ErrorCode::LocalOnlyBlocked
+            );
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RouteCase {
+        llm: serde_json::Value,
+        allow_cloud: bool,
+        expect: String,
+    }
+
+    #[test]
+    fn the_page_and_the_program_agree_on_where_a_summary_goes() {
+        let cases: Vec<RouteCase> =
+            serde_json::from_str(include_str!("../../../../ui/src/main/workspace/route-cases.json")).unwrap();
+        for c in cases {
+            let mut all = serde_json::to_value(cloud()).unwrap();
+            for (k, v) in c.llm.as_object().unwrap() {
+                all[k] = v.clone();
+            }
+            let s: LlmSettings = serde_json::from_value(all).unwrap();
+            let got = match resolve(&s, !c.allow_cloud, Some("k".into()), &Purpose::Summary) {
+                Ok(r) if r.cloud => "cloud",
+                Ok(_) => "local",
+                Err(e) if e.code == ErrorCode::LocalOnlyBlocked => "blocked",
+                Err(e) => panic!("{e:?}"),
+            };
+            assert_eq!(got, c.expect, "{}", c.llm);
+        }
     }
 
     #[test]

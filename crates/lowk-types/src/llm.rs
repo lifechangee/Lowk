@@ -84,11 +84,13 @@ pub enum LlmEvent {
         req_id: ReqId,
         sources: Vec<SourceRef>,
         withheld: u32,
+        unsearched: bool,
     },
     Meta {
         req_id: ReqId,
         model: String,
         images: u32,
+        template_id: String,
     },
 }
 
@@ -99,6 +101,8 @@ pub struct TranscriptLine {
     pub offset_s: u32,
     pub text: String,
     pub is_final: bool,
+    #[serde(skip)]
+    pub correction: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

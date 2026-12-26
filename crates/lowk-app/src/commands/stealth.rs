@@ -1,4 +1,7 @@
 use crate::state::{AppState, Shared};
+use lowk_stealth::magnet;
+use lowk_stealth::placement::{Intent, Native, Placement, Step};
+use lowk_types::traits::CursorSource as _;
 use lowk_types::*;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
@@ -15,6 +18,36 @@ pub fn stealth_status(st: State<'_, Shared>) -> StealthStatus {
 #[specta::specta]
 pub fn stealth_capture_applied(st: State<'_, Shared>) -> bool {
     st.stealth().map(|s| s.capture.applied()).unwrap_or(false)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn stealth_main_refused(st: State<'_, Shared>) -> bool {
+    st.main_refused.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_capture_visible(st: State<'_, Shared>, on: bool) -> Result<()> {
+    crate::visibility::show_to_others(&st, on, "overlay button")
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_code_follow(st: State<'_, Shared>, lines: Vec<String>) -> Result<()> {
+    crate::visibility::follow_code(st.inner(), &lines);
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn overlay_code_at(st: State<'_, Shared>, line: u32) -> Result<()> {
+    if let Some(f) = st.code.lock().follower() {
+        f.jump_to(line as usize);
+        st.emitter
+            .broadcast(lowk_types::events::OVERLAY_CODE_LINE, serde_json::json!(f.line()));
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -48,170 +81,179 @@ async fn tokio_sleep(ms: u64) {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn overlay_set_mode(st: State<'_, Shared>, mode: OverlayMode) -> Result<()> {
-    st.stealth()?.controller.set_mode(mode)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_show(st: State<'_, Shared>) -> Result<()> {
-    if !crate::visibility::toggle_allowed(st.session.state().phase) {
-        tracing::debug!("overlay_show ignored outside a call");
-        return Ok(());
-    }
-    st.overlay_user_hidden
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    st.stealth()?.controller.show()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_hide(st: State<'_, Shared>) -> Result<()> {
-    st.overlay_user_hidden
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    st.stealth()?.controller.hide();
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn overlay_escape(st: State<'_, Shared>) -> Result<()> {
     st.stealth()?.overlay.escape();
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_start(st: State<'_, Shared>) -> Result<()> {
-    let f = st.stealth()?.overlay.frame();
-    *st.drag_origin.lock() = Some((f.x, f.y));
-    Ok(())
+    geometry(&st, Intent::DragStart { cursor: cursor() }).map(drop)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
-pub fn overlay_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
-    if let Some((x, y)) = *st.drag_origin.lock() {
-        st.stealth()?.overlay.set_origin(x + dx, y + dy);
-    }
-    Ok(())
+pub fn overlay_drag_to(st: State<'_, Shared>) -> Result<()> {
+    geometry(&st, Intent::DragTo { cursor: cursor() }).map(drop)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_drag_end(st: State<'_, Shared>) -> Result<()> {
-    if st.drag_origin.lock().take().is_some() {
-        remember_position(&st);
-    }
-    Ok(())
+    geometry(&st, Intent::DragEnd).map(drop)
 }
 
-fn overlay_window(st: &AppState) -> Result<tauri::WebviewWindow> {
-    st.app
-        .get_webview_window(lowk_stealth::OVERLAY)
-        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay window missing"))
+fn cursor() -> (f64, f64) {
+    lowk_input::SystemCursor.position()
 }
 
-fn ui_err(e: tauri::Error) -> AppError {
-    AppError::new(ErrorCode::Unknown).with_detail(e.to_string())
-}
-
-fn screen_logical(win: &tauri::WebviewWindow) -> (f64, f64) {
-    win.current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.primary_monitor().ok().flatten())
-        .map(|m| {
-            let sf = m.scale_factor().max(0.1);
-            (
-                (m.size().width as f64 / sf - 40.0).max(0.0),
-                (m.size().height as f64 / sf - 80.0).max(0.0),
-            )
-        })
-        .unwrap_or((0.0, 0.0))
-}
-
-fn apply_overlay_size(
-    st: &AppState,
-    win: &tauri::WebviewWindow,
-    want: (f64, f64),
-    origin: (f64, f64),
-) -> Result<(f64, f64)> {
-    let (w, h) = lowk_stealth::magnet::clamp_overlay_size(want, screen_logical(win));
-    win.set_size(tauri::LogicalSize::new(w, h)).map_err(ui_err)?;
-    st.stealth()?.overlay.set_origin(origin.0, origin.1);
-    Ok((w, h))
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_resize_start(st: State<'_, Shared>) -> Result<()> {
-    let win = overlay_window(&st)?;
-    let sf = win.scale_factor().map_err(ui_err)?;
-    let size = win.inner_size().map_err(ui_err)?;
-    let f = st.stealth()?.overlay.frame();
-    *st.resize_origin.lock() = Some(crate::state::ResizeStart {
-        size: (size.width as f64 / sf, size.height as f64 / sf),
-        origin: (f.x, f.y),
+#[cfg(any(debug_assertions, feature = "qa"))]
+pub fn drag_by(st: &Arc<AppState>, dx: f64, dy: f64) {
+    on_main(st, move |st| {
+        let _ = geometry(st, Intent::DragStart { cursor: (0.0, 0.0) });
+        let _ = geometry(st, Intent::DragTo { cursor: (dx, dy) });
     });
-    Ok(())
 }
 
-#[tauri::command(async)]
-#[specta::specta]
-pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<()> {
-    let start = *st.resize_origin.lock();
-    if let Some(s) = start {
-        let win = overlay_window(&st)?;
-        apply_overlay_size(&st, &win, (s.size.0 + dw, s.size.1 + dh), s.origin)?;
+fn native_scale(st: &AppState) -> f64 {
+    let window = st.app.get_webview_window(lowk_stealth::OVERLAY);
+    match window.and_then(|w| w.scale_factor().ok()) {
+        Some(k) if cfg!(windows) => k,
+        _ => 1.0,
+    }
+}
+
+fn carry_out(st: &AppState, step: Step) -> Result<()> {
+    let overlay = &st.stealth()?.overlay;
+    match step.native {
+        Some(Native::Frame { panel, window, clip }) => overlay.set_frame(panel, window, clip),
+        Some(Native::Origin { x, y }) => overlay.set_origin(x, y),
+        None => {}
+    }
+    if let Some(save) = step.save {
+        let size = save.size.map(|(w, h)| serde_json::json!({ "w": w, "h": h }));
+        save_place(st, save.home, size);
+    }
+    if !matches!(step.native, Some(Native::Origin { .. })) {
+        announce_layout(st);
     }
     Ok(())
 }
 
-#[tauri::command(async)]
+fn geometry(st: &AppState, intent: Intent) -> Result<OverlayLayout> {
+    let displays = st.stealth()?.overlay.display_frames();
+    let placed = |p: &mut Option<Placement>| {
+        p.as_mut()
+            .map(|p| (p.apply(intent, &displays), p.layout(&displays)))
+            .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))
+    };
+    let (step, layout) = placed(&mut st.placement.lock())?;
+    carry_out(st, step)?;
+    Ok(layout)
+}
+
+fn layout_of(st: &AppState) -> Result<OverlayLayout> {
+    let displays = st.stealth()?.overlay.display_frames();
+    let placement = *st.placement.lock();
+    placement
+        .map(|p| p.layout(&displays))
+        .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))
+}
+
+fn announce_layout(st: &AppState) {
+    if let Ok(layout) = layout_of(st) {
+        st.emitter
+            .broadcast("overlay://layout", serde_json::json!(layout));
+    }
+}
+
+pub(crate) fn on_main(st: &AppState, job: impl FnOnce(&Shared) + Send + 'static) {
+    let app = st.app.clone();
+    let queued = st.app.run_on_main_thread(move || {
+        if let Some(st) = app.try_state::<Shared>() {
+            job(&st);
+        }
+    });
+    if let Err(e) = queued {
+        tracing::warn!(%e, "overlay geometry job dropped");
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn overlay_fit(st: State<'_, Shared>, height: f64, above: f64) -> Result<OverlayLayout> {
+    geometry(&st, Intent::Fit { height, above })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn overlay_resize_start(st: State<'_, Shared>, height: f64) -> Result<OverlayLayout> {
+    geometry(&st, Intent::ResizeStart { height })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn overlay_resize_to(st: State<'_, Shared>, dw: f64, dh: f64) -> Result<OverlayLayout> {
+    geometry(&st, Intent::ResizeTo { dw, dh })
+}
+
+#[tauri::command]
 #[specta::specta]
 pub fn overlay_resize_end(st: State<'_, Shared>) -> Result<()> {
-    if st.resize_origin.lock().take().is_some() {
-        remember_size(&st);
-        remember_position(&st);
-    }
+    geometry(&st, Intent::ResizeEnd).map(drop)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn overlay_layout(st: State<'_, Shared>) -> Result<OverlayLayout> {
+    layout_of(&st)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn overlay_resize_reset(st: State<'_, Shared>) -> Result<()> {
+    st.settings
+        .patch(SettingsPatch(serde_json::json!({ "overlay": { "size": null } })))?;
+    st.place_overlay();
     Ok(())
 }
 
-pub fn remember_size(st: &Arc<AppState>) {
-    let Ok(win) = overlay_window(st) else { return };
-    let (Ok(sf), Ok(size)) = (win.scale_factor(), win.inner_size()) else {
-        return;
-    };
-    let (w, h) = (size.width as f64 / sf, size.height as f64 / sf);
-    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
-        "overlay": { "size": { "w": w.round(), "h": h.round() } }
-    })));
+fn save_place(st: &AppState, home: magnet::Home, size: Option<serde_json::Value>) {
+    let display = st.settings.get().overlay.display;
+    let mut overlay = serde_json::json!({ "positions": {
+        display: { "x": home.rect.x, "y": home.rect.y, "bottom": home.bottom, "screen": home.screen }
+    } });
+    if let Some(size) = size {
+        overlay["size"] = size;
+    }
+    let _ = st
+        .settings
+        .patch(SettingsPatch(serde_json::json!({ "overlay": overlay })));
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
 pub fn pill_drag_start(st: State<'_, Shared>) -> Result<()> {
-    let f = st.stealth()?.pill.as_ref().map(|p| p.frame());
-    *st.pill_drag_origin.lock() = f.map(|f| (f.x, f.y));
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn pill_drag_to(st: State<'_, Shared>, dx: f64, dy: f64) -> Result<()> {
-    if let Some((x, y)) = *st.pill_drag_origin.lock() {
-        if let Some(p) = &st.stealth()?.pill {
-            p.set_origin(x + dx, y + dy);
-        }
+    if let Some(p) = &st.stealth()?.pill {
+        p.drag_start(cursor());
     }
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
+#[specta::specta]
+pub fn pill_drag_to(st: State<'_, Shared>) -> Result<()> {
+    if let Some(p) = &st.stealth()?.pill {
+        p.drag_to(cursor());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 #[specta::specta]
 pub fn pill_drag_end(st: State<'_, Shared>) -> Result<()> {
-    if st.pill_drag_origin.lock().take().is_some() {
+    if st.stealth()?.pill.as_ref().is_some_and(|p| p.drag_end()) {
         remember_pill_position(&st);
     }
     Ok(())
@@ -227,13 +269,18 @@ pub fn overlay_input_submit(st: State<'_, Shared>, text: String) -> Result<QaId>
     })
 }
 
+pub fn hold_started(st: &Arc<AppState>) {
+    on_main(st, |st| {
+        let _ = geometry(st, Intent::HoldStart);
+    });
+}
+
 pub fn remember_position(st: &Arc<AppState>) {
-    let Ok(stealth) = st.stealth() else { return };
-    let f = stealth.overlay.frame();
-    let display = st.settings.get().overlay.display;
-    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
-        "overlay": { "positions": { display: { "x": f.x, "y": f.y } } }
-    })));
+    on_main(st, |st| {
+        let Ok(stealth) = st.stealth() else { return };
+        let frame = stealth.overlay.frame();
+        let _ = geometry(st, Intent::Moved { frame });
+    });
 }
 
 pub fn remember_pill_position(st: &Arc<AppState>) {
@@ -242,41 +289,120 @@ pub fn remember_pill_position(st: &Arc<AppState>) {
     let f = p.frame();
     let frames = p.display_frames();
     let c = (f.x + f.w / 2.0, f.y + f.h / 2.0);
-    let Some(d) = lowk_stealth::magnet::display_for(c, &frames) else {
+    let Some(d) = magnet::display_for(c, &frames) else {
         return;
     };
-    let key = lowk_stealth::magnet::display_key(&d);
-    let _ = st.settings.patch(SettingsPatch(serde_json::json!({
-        "overlay": { "pill_positions": { key: { "x": f.x, "y": f.y } } }
-    })));
+    let key = magnet::display_key(&d);
+    let saved = st.settings.get().overlay.pill_positions;
+    let _ = st
+        .settings
+        .patch(only_pill_position(saved.keys(), key, (f.x, f.y)));
+}
+
+fn only_pill_position<'a>(
+    others: impl Iterator<Item = &'a String>,
+    key: String,
+    (x, y): (f64, f64),
+) -> SettingsPatch {
+    let mut positions: serde_json::Map<_, _> = others
+        .map(|other| (other.clone(), serde_json::Value::Null))
+        .collect();
+    positions.insert(key, serde_json::json!({ "x": x, "y": y }));
+    SettingsPatch(serde_json::json!({ "overlay": { "pill_positions": positions } }))
 }
 
 impl AppState {
+    pub fn follow_displays(self: &Arc<Self>) {
+        if let Ok(stealth) = self.stealth() {
+            let weak = Arc::downgrade(self);
+            stealth.overlay.on_hidden(Box::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    on_main(&st, |st| {
+                        let _ = geometry(st, Intent::Hidden);
+                    });
+                }
+            }));
+        }
+        if let Ok(stealth) = self.stealth() {
+            let weak = Arc::downgrade(self);
+            stealth.overlay.on_displays_changed(Box::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    st.after_this_event(AppState::refit_overlay);
+                }
+            }));
+        }
+    }
+
+    pub fn rescale(self: &Arc<Self>, scale: f64) {
+        self.after_this_event(move |st| {
+            let Ok(stealth) = st.stealth() else { return };
+            let frame = stealth.overlay.frame();
+            let at = (frame.x, frame.y);
+            let _ = geometry(st, Intent::Scale { scale, at });
+        });
+    }
+
+    fn after_this_event(self: &Arc<Self>, job: impl FnOnce(&Shared) + Send + 'static) {
+        let st = self.clone();
+        self.driver.run(move || on_main(&st, job));
+    }
+
+    fn refit_overlay(self: &Arc<Self>) {
+        tracing::info!("displays changed, overlay placed again");
+        let _ = geometry(self, Intent::Displays);
+        crate::visibility::settle(self);
+    }
+
     pub fn place_overlay(&self) {
+        on_main(self, |st| st.place_now());
+    }
+
+    fn place_now(&self) {
         let Ok(stealth) = self.stealth() else { return };
         let ov = self.settings.get().overlay;
         let frames = stealth.overlay.display_frames();
         let Some(primary) = frames.first().copied() else {
             return;
         };
-        let mut width = crate::windows::OVERLAY_SIZE.0;
-        if let (Some(sz), Ok(win)) = (ov.size, overlay_window(self)) {
-            let (w, h) = lowk_stealth::magnet::clamp_overlay_size((sz.w, sz.h), screen_logical(&win));
-            if win.set_size(tauri::LogicalSize::new(w, h)).is_ok() {
-                width = w;
+        let k = native_scale(self);
+        let own = ov.size.map(|s| (s.w, s.h));
+        let (w, h) = magnet::clamp_overlay_size(own.unwrap_or(magnet::OVERLAY_DEFAULT), (0.0, 0.0));
+        let (w, h) = (w * k, h * k);
+        let home = match ov.positions.get(&ov.display) {
+            Some(p) => {
+                let rect = Rect { x: p.x, y: p.y, w, h };
+                p.bottom
+                    .map(|bottom| magnet::Home {
+                        rect,
+                        bottom,
+                        screen: p.screen,
+                    })
+                    .unwrap_or_else(|| magnet::Home::place(rect, &frames))
             }
-        }
-        let (x, y) = match ov.positions.get(&ov.display) {
-            Some(p)
-                if frames
-                    .iter()
-                    .any(|d| p.x >= d.x && p.x < d.x + d.w && p.y >= d.y && p.y < d.y + d.h) =>
-            {
-                (p.x, p.y)
-            }
-            _ => (primary.x + (primary.w - width) / 2.0, primary.y + 48.0),
+            None => magnet::Home {
+                rect: Rect {
+                    x: primary.x + (primary.w - w) / 2.0,
+                    y: primary.y + 48.0,
+                    w,
+                    h,
+                },
+                bottom: false,
+                screen: Some(primary),
+            },
         };
-        stealth.overlay.set_origin(x, y);
+        let own = own.map(|_| (w / k, h / k));
+        let step = {
+            let mut placement = self.placement.lock();
+            match placement.as_mut() {
+                Some(p) => p.apply(Intent::Place { home, own, scale: k }, &frames),
+                None => {
+                    let (p, step) = Placement::new(home, own, k, &frames);
+                    *placement = Some(p);
+                    step
+                }
+            }
+        };
+        let _ = carry_out(self, step);
     }
 }
 
@@ -284,4 +410,19 @@ impl AppState {
 #[specta::specta]
 pub fn overlay_tone(st: State<'_, Shared>) -> Result<Tone> {
     Ok(st.stealth()?.current_tone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_pill_position_is_remembered() {
+        let mut s = Settings::default();
+        for (key, at) in [("first", (1.0, 2.0)), ("second", (3.0, 4.0))] {
+            let patch = only_pill_position(s.overlay.pill_positions.keys(), key.into(), at);
+            s = s.apply_patch(&patch).unwrap();
+            assert_eq!(s.overlay.pill_positions.keys().collect::<Vec<_>>(), [key]);
+        }
+    }
 }

@@ -182,7 +182,7 @@ describe('B8 overlay capture visibility', () => {
       expect(en[k], k).toBeTruthy();
     }
     expect(ru['m.overlayVisible']).toBe('Показывать оверлей на записи экрана');
-    expect(ru['overlay.captureVisible']).toBe('Виден на записи');
+    expect(ru['overlay.captureVisible']).toBe('Виден всем');
   });
 });
 

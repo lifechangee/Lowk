@@ -10,6 +10,8 @@ export const EVENTS = {
   audioLevel: 'audio://level',
   overlayMode: 'overlay://mode',
   overlayTone: 'overlay://tone',
+  overlayLayout: 'overlay://layout',
+  codeLine: 'overlay://code-line',
   stealthStatus: 'stealth://status',
   stealthCapture: 'stealth://capture',
   queueChanged: 'queue://changed',

@@ -11,17 +11,14 @@ test.describe('settings switch', () => {
     const sw = page.getByRole('switch', { name: 'Show the overlay in screen recordings' });
     await expect(sw).toBeVisible();
     await expect(sw).toHaveAttribute('aria-checked', 'false');
-    await expect(page.getByText('Turn on to make the overlay visible in screenshots and screen sharing. It is hidden by default.')).toBeVisible();
-    await sw.click();
-    await expect(sw).toHaveAttribute('aria-checked', 'true');
-    await sw.click();
-    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(sw).toBeDisabled();
+    await expect(page.getByText('Works only during a call.')).toBeVisible();
   });
 
   test('Russian wording as decided', async ({ page }) => {
     await page.goto('/main.html?lang=ru#/settings/general');
     await expect(page.getByRole('switch', { name: 'Показывать оверлей на записи экрана' })).toBeVisible();
-    await expect(page.getByText('Включите, чтобы оверлей был виден в скриншотах и при показе экрана. По умолчанию он скрыт.')).toBeVisible();
+    await expect(page.getByText('Работает только во время созвона.')).toBeVisible();
   });
 
   test('Hotkeys page lists the unbound «Overlay visibility for capture» action', async ({ page }) => {
@@ -40,17 +37,12 @@ test.describe('overlay reminders', () => {
     await expect(page.getByTestId('ov-capture-badge')).toHaveCount(0);
     await page.goto(ov('en', 'capvis=1'));
     const b = page.getByTestId('ov-capture-badge');
-    await expect(b).toHaveText('Visible on recording');
-    const bg = await b.evaluate((e) => getComputedStyle(e).borderTopColor);
-    const [r, g, bl] = bg.match(/\d+/g)!.map(Number);
-    expect(r).toBeGreaterThan(200);
-    expect(g).toBeGreaterThan(120);
-    expect(g).toBeLessThan(200);
-    expect(bl).toBeLessThan(80);
+    await expect(b).toHaveText('Visible to all');
+    expect(await b.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(245, 165, 36, 0.2)');
     const boxes = await page.evaluate(() => {
       const head = document.querySelector('.head')!.getBoundingClientRect();
       const bd = document.querySelector('[data-testid=ov-capture-badge]')!.getBoundingClientRect();
-      const others = [...document.querySelectorAll('.head > *')].filter((e) => !(e as HTMLElement).dataset.testid && !e.classList.contains('sp')).map((e) => e.getBoundingClientRect());
+      const others = [...document.querySelectorAll('.head > *')].filter((e) => !(e as HTMLElement).dataset.testid && !e.matches('.sp, .ev')).map((e) => e.getBoundingClientRect());
       const hit = others.filter((o) => o.width > 0 && !(bd.right <= o.left || bd.left >= o.right || bd.bottom <= o.top || bd.top >= o.bottom)).length;
       return { inHead: bd.left >= head.left && bd.right <= head.right && bd.top >= head.top && bd.bottom <= head.bottom, hit };
     });
@@ -61,7 +53,7 @@ test.describe('overlay reminders', () => {
 
   test('Russian badge text', async ({ page }) => {
     await page.goto(ov('ru', 'capvis=1'));
-    await expect(page.getByTestId('ov-capture-badge')).toHaveText('Виден на записи');
+    await expect(page.getByTestId('ov-capture-badge')).toHaveText('Виден всем');
   });
 
   test('the badge stays with the stop button, mic and shots chip present, and in interactive mode', async ({ page }) => {
@@ -70,6 +62,16 @@ test.describe('overlay reminders', () => {
     await expect(page.getByTestId('ov-mic')).toBeVisible();
     const issues = ((await page.evaluate(lintInPage, { root: '.head' })) as Issue[]).filter((i) => i.rule !== 'grid');
     expect(issues).toEqual([]);
+  });
+
+  test('Ctrl and a click hide the overlay from others at once, and «Показать снова» brings the badge back', async ({ page }) => {
+    await page.goto(ov('ru', 'capvis=1&mode=hover'));
+    await page.getByTestId('ov-capture-badge').click();
+    await expect(page.getByTestId('ov-capture-badge')).toHaveCount(0);
+    await expect(page.getByTestId('note')).toContainText('Оверлей скрыт от показа экрана');
+    await page.getByRole('button', { name: 'Показать снова' }).click();
+    await expect(page.getByTestId('ov-capture-badge')).toBeVisible();
+    await expect(page.getByTestId('note')).toContainText('Оверлей попадает в показ экрана и на запись');
   });
 
   test('pill: amber dot only when visible, inside the strip and clear of the dot / label (vertical and horizontal)', async ({ page }) => {

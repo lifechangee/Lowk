@@ -18,6 +18,7 @@ export default defineConfig({
         overlay: resolve(root, 'overlay.html'),
         main: resolve(root, 'main.html'),
         area: resolve(root, 'area.html'),
+        stuck: resolve(root, 'stuck.html'),
       },
     },
   },

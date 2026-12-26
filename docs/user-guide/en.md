@@ -40,7 +40,7 @@ The onboarding asks for everything up front, with a skip button. You can grant o
 | Microphone | Transcribe your own voice (labelled "Me") | No "Me" lines |
 | System audio | Transcribe the call app you choose (labelled "System") | No other-side transcript |
 | Screen recording | Screenshots you request, and the overlay adapting its colors to what is behind it. Lowk's own windows are excluded from the capture | No screenshots, no adaptive overlay |
-| Input monitoring | Hold keys (hold ⌥ to move, hold ⌃ for mouse) and mouse side buttons as hotkeys. Lowk inspects only the keys you bound and does not log typing | Hold keys do not work; ⌥ move falls back to a press-to-start, press-to-stop toggle |
+| Input monitoring | Hold keys (hold ⌥ to move, hold ⌃ for mouse) and mouse side buttons as hotkeys. Lowk looks only at the keys you bound. The one exception is live coding: while such an answer is on screen, typed keys are compared in memory with its code lines. Typing is never saved, logged or sent | Hold keys do not work; ⌥ move falls back to a press-to-start, press-to-stop toggle |
 | Accessibility (optional) | Only to swallow a bound mouse button so the browser does not also get "Back" | Bound mouse buttons are still seen but also reach other apps |
 
 If macOS keeps asking again, remove Lowk from the list in System Settings and add it back, then restart Lowk.
@@ -51,7 +51,7 @@ If macOS keeps asking again, remove Lowk from the list in System Settings and ad
 2. Local speech models are downloaded on demand. Install them from the prompt Lowk shows; there is a progress bar, cancel and resume. Without models Lowk cannot transcribe locally and tells you so; it does not fake output.
 3. For AI answers, open Settings, Providers and paste your OpenRouter or DeepSeek key (or connect Ollama or LM Studio). Without a provider the answer hotkey shows a notice instead of an answer.
 4. Click **New call** (or press ⌘⇧R), choose a scenario (see [Scenarios](#scenarios)), a folder and the audio source, and start. The overlay appears on your main display with live subtitles: "Me" and "System".
-5. When a question comes up, press ⌘↵. The text so far (including the unfinished sentence) is sent at once and the answer streams into the overlay. In the "I need help" scenario anything you say afterwards appears as "My answer" until your next press. ⌘⇧↵ asks the model to add to what you already said.
+5. When a question comes up, press ⌘↵. The text so far (including the unfinished sentence) is sent at once and the answer streams into the overlay. ⌘⇧↵ asks the model to add to what you already said.
 6. Stop the recording. The call is saved as a Markdown file in its folder; the file name uses your local time. The result on the call page depends on the scenario: **Summary** (key points, decisions and tasks), **Question review** or **Meeting summary**. If the app closed because of a crash, the call is recovered from its journal and the next launch tells you once and offers to open it.
 
 By default only text is stored. Saving audio is a per-call toggle and is off by default.
@@ -60,22 +60,25 @@ Behind a VPN or proxy: Settings, Network lets Lowk use the system proxy or a man
 
 ## Scenarios
 
-**New call** first asks what you are doing: **I’m listening** (lecture, webinar), **I need help** (interview, exam: you are asked questions) or **I’m leading a meeting** (standup, 1:1: you own the outcome). If a call is started with a hotkey or the pill, the overlay asks "What are we doing?". You can switch during the call: the scenario chip in the overlay header changes it with a click in interactive mode (until one is chosen it reads "Mode?"). The chosen scenario is saved in the call file and decides the answer template and the post-call result.
+**New call** first asks what you are doing: **I’m listening** (lecture, webinar), **I need help** (interview, exam: you are asked questions) or **I’m leading a meeting** (standup, 1:1: you own the outcome). A call started with a hotkey or the pill has no scenario: answers are brief hints and the call page shows a summary. The chosen scenario is saved in the call file and decides the answer template and the post-call result.
 
 | Scenario | During the call | After the call |
 |---|---|---|
 | I’m listening | **Mark moment** (⌘⇧B) drops a marker in the recording; **What did I miss?** recaps only the last 5 minutes and does not move the normal Ask position | Summary; marked moments come first in it |
-| I need help | Hints for the other side's questions; the **My answer** block (this scenario only) | A **Question review** tab replaces Summary: every question with its origin (other side, my speech, typed, screenshot), the AI hint and your answer from the recording, plus 3–5 main points |
+| I need help | Hints for the other side's questions; what you say is saved next to each question | A **Question review** tab replaces Summary: every question with its origin (other side, my speech, typed, screenshot), the AI hint and your answer from the recording, plus 3–5 main points |
 | I’m leading a meeting | **Pin moment** saves the last minute of the conversation as a pinned item; unbound by default, assign it in Settings | A **Meeting summary** tab: decisions, tasks, open questions and pinned items; **Copy for chat** |
 
 ## Overlay and answers
 
 - **The AI answer** is one scrolling message. Sources (grouped per document, pages merged) sit at its end. `[n]` markers in the text are clickable pills matching the numbered source chips. Copied and stored answers carry no markers.
 - **Copy and cancel.** An answer has a Copy button and a "Copy answer" bind. While it streams you can cancel it with the button or the "Cancel answer" bind; the part already received stays and is marked. If an answer takes longer than 6 seconds the overlay says so and offers to cancel and ask again. Both binds are unbound by default.
-- **My answer.** After an ask the overlay collects what you say: states "My answer", listening, paused (mic off), limit (3 minutes or 2000 characters) and saved. "Done" or Esc closes the block; the next ask or the end of the call closes it too. **Complement** uses only the current answer; if there is none, the overlay says so instead of opening an empty answer.
-- **Size.** The overlay window can be resized and the size is remembered.
+- **Add to my answer.** ⌘⇧↵ asks the AI to add what you left out. It works with the current answer; if there is none, the overlay says so.
+- **Reading aloud.** While you read an answer aloud, the sentences you have said dim and the next one is marked. After the second sentence a long answer shrinks to the part you are reading; **Whole answer** opens it again.
+- **Live coding.** The **Live coding** style gives two or three sentences to say, then the solution in steps. As you type the code in your own editor, typed lines dim and the next one is marked. If the mark is in the wrong place, hold ⌃ and click the right line. Typed keys are compared on your computer only while that answer is on screen and are never saved or sent.
+- **Size and place.** The window is as tall as its content: at the top of the screen it grows down, at the bottom it grows up. Drag the lower edge to set your own height; a double click on it returns the automatic one.
+- **Hidden by hand.** After ⌘\ hides the overlay, only three hotkeys keep working: show the overlay, start or stop recording and mark a moment. The rest are free for other apps until it is shown again.
 - **During a call only.** Outside a call there is no overlay and the show hotkey does nothing. Outside calls Lowk has a tray icon (Windows; hidden during calls) or a menu-bar icon (macOS) with Open Lowk and Quit.
-- **Visibility on recordings.** By default the overlay is hidden from recording and screen sharing. The setting "Show the overlay in screen recordings" (General) and an optional "Overlay visibility for capture" bind make it visible; while it is, an amber **Visible on recording** badge shows in it.
+- **Visibility on recordings.** By default the overlay is hidden from recording and screen sharing. The setting "Show the overlay in screen recordings" (General) and an optional "Overlay visibility for capture" bind make it visible; while it is, an amber **Visible to all** button shows in its header; hold ⌃ and click it to hide the overlay again. It turns off by itself after every call.
 
 ## Hotkeys
 
@@ -83,7 +86,7 @@ Defaults on macOS (Windows: Ctrl instead of ⌘, Alt instead of ⌥). All are ch
 
 | Action | Default |
 |---|---|
-| Ask AI (template "Brief") | ⌘↵ |
+| Ask AI (the template chosen now; each call mode starts with its own) | ⌘↵ |
 | Ask AI (template "Add to my answer") | ⌘⇧↵ |
 | Screenshot (all displays) | ⌘⇧S |
 | Screenshot of a region | ⌘⇧A |
@@ -138,7 +141,7 @@ Caveats: this is pre-alpha. The embedding-model comparison and Windows timing ar
 
 ## Local-only folders
 
-Mark a folder **local only** and Lowk will never send its content to a cloud model: no answers, summaries or cloud embeddings. If you connected a local LLM (Settings, providers: a local base URL and model for Ollama or LM Studio) it is used instead; otherwise the cloud route is refused and those buttons are disabled with an explanation. The block is enforced in the backend for answers, summaries, retrieval and the cloud embedder. While a call is recording, Lowk also sends the transcript to the AI provider in parts every couple of minutes, even without a question, so the first answer comes faster (Settings, providers: "Prepare the AI in advance"). Switch it off to send text only when you ask. Local-only folders are never sent, with this switch on or off. Note that choosing a cloud transcription engine still sends call audio to that engine, so use local transcription for sensitive calls.
+Mark a folder **local only** and Lowk will never send its content to a cloud model: no answers, summaries or cloud embeddings. If you connected a local LLM (Settings, providers: a local base URL and model for Ollama or LM Studio) it is used instead; otherwise the cloud route is refused and those buttons are disabled with an explanation. The block is enforced in the backend for answers, summaries, retrieval and the cloud embedder. While a call is recording, Lowk also sends the transcript to the AI provider in parts every couple of minutes, even without a question, so the first answer comes faster (Settings, providers: "Prepare the AI in advance"). Switch it off to send text only when you ask. Local-only folders are never sent, with this switch on or off. A call in a local-only folder is transcribed by a speech model on this computer, even if a cloud transcription engine is selected. Without such a model the call does not start, and local only cannot be switched on for a folder (it can always be switched off).
 
 ## Stealth limits
 

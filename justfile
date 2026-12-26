@@ -76,6 +76,10 @@ lint:
     pnpm --dir ui check
     cargo deny check
 
+[doc("Playwright as GitHub runs it, without the machine-specific checks (pixel baselines, @machine-specific)")]
+e2e *args:
+    pnpm --dir ui e2e {{args}}
+
 # UI visual + layout suite (Playwright, chromium + webkit, mock IPC). Baselines are local (gitignored).
 test-ui-visual:
     pnpm --dir ui exec playwright test --update-snapshots=missing
@@ -97,6 +101,9 @@ qa-report:
 # bundle lacks are reported as NEEDS-GRANT (needs a local grant), never as a pass. `--no-build`, `--no-run` supported.
 qa-bundle *args:
     node tools/qa/bundle-qa.mjs {{args}}
+
+qa-film *args:
+    node tools/qa/overlay-film.mjs {{args}}
 
 # Manual live check: needs a local macOS GUI session and grants. The qa-feature bundle (debug profile, qa control channel) at
 # target/debug/bundle/macos/Lowk.app, signed with the SAME identity ("Lowk Dev" by default) and bundle id as `just build`,
@@ -157,7 +164,7 @@ ci-cross:
 hygiene:
     #!/usr/bin/env bash
     set -euo pipefail
-    node --test tools/diff-hygiene.test.mjs
+    node --test tools/diff-hygiene.test.mjs tools/checks.test.mjs
     if base=$(git merge-base origin/main HEAD 2>/dev/null); then
       node tools/diff-hygiene.mjs --base "$base"
     else

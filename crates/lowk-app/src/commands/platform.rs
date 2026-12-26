@@ -84,9 +84,3 @@ pub async fn hw_probe() -> Result<HwProbe> {
     .await
     .map_err(|e| AppError::new(ErrorCode::Unknown).with_detail(e.to_string()))
 }
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn hw_bench() -> Result<()> {
-    Err(AppError::not_implemented())
-}

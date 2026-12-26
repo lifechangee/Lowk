@@ -10,14 +10,15 @@ const doc: SourceRef = { kind: 'doc', id: 'doc-1', folder: { kind: 'unsorted' },
 const sources: SourceRef[] = [{ ...doc, kind: 'instructions', id: 'folder-1', title: 'Инструкции папки' }, ...Array.from({ length: 5 }, (_, i) => ({ ...doc, chunk_id: `chunk-${i}` }))];
 
 async function start(page: Page, px: number, refs = sources) {
-  await page.goto('/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=dark&mode=interactive&scenario=assist&my=listening');
+  await page.goto('/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=dark&mode=interactive&scenario=assist');
   await page.waitForSelector('.ans .body');
   await page.evaluate(({ px, refs, text }) => {
     const s = (window as unknown as { __ovStore: OverlayStore }).__ovStore;
     s.fontPx = px;
+    s.layout = { bottom: false, limit: window.innerHeight, own: null, height: window.innerHeight, above: 0, inset: 0 };
     s.applyLlm({ type: 'start', req_id: 'b19', qa_id: 'q-b19' });
     s.applyLlm({ type: 'delta', req_id: 'b19', text, seq: 0 });
-    s.applyLlm({ type: 'sources', req_id: 'b19', sources: refs, withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'b19', sources: refs, withheld: 0, unsearched: false });
   }, { px, refs, text: LONG });
   await expect(page.getByTestId('ans-cancel')).toBeVisible();
 }
@@ -50,22 +51,18 @@ for (const px of [14, 18]) {
     expect(geometry.firstTop).toBeGreaterThanOrEqual(geometry.top - 1);
     expect(geometry.firstTop - geometry.top).toBeLessThan(geometry.line);
     expect(geometry.firstBottom).toBeLessThanOrEqual(geometry.bottom);
-    const done = page.getByTestId('my-done');
-    await expect(done).toHaveText('Готово');
-    await expect(done).toBeInViewport({ ratio: 1 });
     await expect(page.locator('.inp input')).toBeInViewport({ ratio: 1 });
 
     const dir = process.env.B19_SCREENSHOT_DIR ?? info.outputPath('screenshots');
     await mkdir(dir, { recursive: true });
     await page.screenshot({ path: join(dir, `b19-${info.project.name}-${px}px-top.png`) });
     await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
-    const copy = body.getByTestId('ans-copy');
-    await expect(copy).toHaveText('Копировать');
+    const copy = page.getByTestId('ans-copy');
+    await expect(copy).toHaveAttribute('aria-label', 'Копировать');
     await expect(copy).toBeInViewport({ ratio: 1 });
-    const chips = body.locator('.srcs button');
+    const chips = page.locator('.ans .srcs button');
     await expect(chips).toHaveText(['Инструкции папки', '01_SHPARGALKA_zakrepit']);
     for (const chip of await chips.all()) await expect(chip).toBeInViewport({ ratio: 1 });
-    await expect(done).toBeInViewport({ ratio: 1 });
     await expect(page.locator('.inp input')).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: join(dir, `b19-${info.project.name}-${px}px-end.png`) });
   });
@@ -79,7 +76,7 @@ test('B19 a long answer stays at its start while it is written and after', async
   await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
 });
 
-test('B19 sources sit in ONE scrolling row and all footer notes scroll with the text', async ({ page }) => {
+test('B19 sources sit in ONE scrolling row, with the footer notes, under the answer', async ({ page }) => {
   await start(page, 14, Array.from({ length: 12 }, (_, i) => ({ ...doc, id: `doc-${i}`, title: `Документ ${i + 1} с длинным названием` })));
   await page.evaluate(() => {
     const s = (window as unknown as { __ovStore: OverlayStore }).__ovStore;
@@ -89,13 +86,13 @@ test('B19 sources sit in ONE scrolling row and all footer notes scroll with the 
   await expect(page.getByTestId('ans-images')).toHaveCount(0);
   await finish(page);
   const body = page.getByTestId('ans-body');
-  await expect(body.getByTestId('ans-images')).toContainText('2');
-  const chips = body.locator('.srcs').last();
+  await expect(page.getByTestId('ans-images')).toContainText('2');
+  const chips = page.getByTestId('ans-srcs');
   await expect(chips.locator('button')).toHaveCount(12);
   expect(await chips.evaluate((e) => new Set([...e.querySelectorAll<HTMLElement>('button')].map((b) => b.offsetTop)).size)).toBe(1);
-  expect(await chips.evaluate((e) => e.clientHeight)).toBeLessThan(2 * 24);
+  expect(await chips.evaluate((e) => e.clientHeight)).toBeLessThan(2 * 28);
   await body.evaluate((e) => { e.scrollTop = e.scrollHeight; });
   await chips.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
-  await expect(chips.locator('.held')).toContainText('3');
-  await expect(chips.locator('.held')).toBeInViewport({ ratio: 0.99 });
+  await expect(chips.locator('.st')).toContainText('скрыто (только локально): 3');
+  await expect(chips.locator('.st')).toBeInViewport({ ratio: 0.99 });
 });

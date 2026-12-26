@@ -14,21 +14,6 @@ fn main() {
     let cur = m.cursor();
     let rx = m.events();
 
-    if args.iter().any(|a| a == "--record") {
-        match m.record_start() {
-            Ok(r) => {
-                println!("recording: press a combo, a lone modifier, or a mouse button ({secs}s)");
-                match r.recv_timeout(Duration::from_secs(secs)) {
-                    Ok(t) => println!("captured: {t:?} = {}", lowk_input::keys::describe(os, &t)),
-                    Err(_) => println!("nothing captured"),
-                }
-            }
-            Err(e) => println!("record unavailable: {e}"),
-        }
-        m.record_stop();
-        return;
-    }
-
     let mut binds = default_binds(os);
     for (action, button) in [
         (ActionId::CancelAnswer, MouseBtn::Back),

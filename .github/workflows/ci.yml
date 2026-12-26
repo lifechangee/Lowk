@@ -22,12 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       os: ${{ steps.f.outputs.os }}
+      ui: ${{ steps.f.outputs.ui }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
         id: f
         with:
           filters: |
+            ui:
+              - 'ui/**'
+              - 'crates/lowk-stealth/tests/fixtures/**'
+              - 'docs/design/lowk-mockups-v3.html'
+              - '.github/workflows/ci.yml'
             os:
               - 'crates/lowk-audio/**'
               - 'crates/lowk-stealth/**'
@@ -123,10 +129,16 @@ jobs:
       - name: licenses (frontend)
         run: pnpm --dir ui licenses list --prod --json > /dev/null
 
-  # Manual only until the 4 Linux-only failures are fixed.
   e2e:
+    name: e2e on the mock backend, no pixel baselines, manual until stably green
+    needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -138,18 +150,20 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: pnpm --dir ui install --frozen-lockfile
-      # Run the non-visual Playwright suite in Chromium; visual baselines are local.
-      - name: Install Playwright Chromium
-        run: pnpm --dir ui exec playwright install --with-deps chromium
+      - name: Install Playwright browser
+        run: pnpm --dir ui exec playwright install --with-deps ${{ matrix.browser }}
+      - name: Install Inter, a font from the product's --font list
+        run: sudo apt-get install -y fonts-inter
       - name: Playwright tests
-        run: pnpm --dir ui exec playwright test --project=chromium --grep-invert visual --update-snapshots=missing
+        run: pnpm --dir ui e2e --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
       - name: Upload Playwright artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-artifacts
+          name: playwright-${{ matrix.browser }}-${{ matrix.shard }}
           path: ui/e2e/out/
           retention-days: 7
+
   test-macos:
     needs: changes
     if: needs.changes.outputs.os == 'true' || github.event_name != 'pull_request'
@@ -173,7 +187,7 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui build
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       - name: bindings are fresh
         run: |
           cargo xtask bindings
@@ -182,7 +196,7 @@ jobs:
       # inside the .app next to the executable, where `find_worker` looks first.
       - uses: taiki-e/install-action@v2
         with:
-          tool: tauri-cli@2
+          tool: tauri-cli@2.12.4
       - name: app bundle with the STT worker
         run: |
           tools/build-worker.sh
@@ -193,6 +207,8 @@ jobs:
           ls -l "$APP"
           test -x "$APP/lowk-stt-worker" && test -x "$APP/lowk-embed-worker"
           "$APP/lowk-stt-worker" --version
+      - name: the qa feature cannot be built in release
+        run: tools/qa/check-no-qa-release.sh
 
   test-windows:
     needs: changes
@@ -217,7 +233,7 @@ jobs:
       # The qa feature (live QA builds) is otherwise never compiled in CI.
       - name: qa feature compiles
         run: cargo clippy -p lowk-app --features qa --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       # Compile-check of the STT worker (ggml CPU build; Vulkan/CUDA stay optional features).
       - name: stt worker builds
         shell: bash

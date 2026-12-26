@@ -65,12 +65,17 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             }
             "ok".into()
         }
-        ["panic"] => {
-            stealth.controller.panic_hide();
-            "ok".into()
-        }
+        ["panic"] => format!(
+            "{:?}",
+            crate::visibility::panic_key(st).map_err(|e| e.to_string())
+        ),
         ["overlay-move", ..] => {
             stealth.overlay.set_origin(f(1), f(2));
+            crate::commands::stealth::remember_position(st);
+            "ok".into()
+        }
+        ["overlay-drag", ..] => {
+            crate::commands::stealth::drag_by(st, f(1), f(2));
             "ok".into()
         }
         ["mode", m] => {

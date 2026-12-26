@@ -230,6 +230,9 @@ pub fn run(
                 errors = 0;
                 filter_text(&raw, e - s, langs)
             }
+            Err(err) if matches!(err.code, ErrorCode::LocalOnlyBlocked | ErrorCode::LlmCancelled) => {
+                return Err(err);
+            }
             Err(err) => {
                 errors += 1;
                 tracing::warn!(code = ?err.code, "re-transcription of a chunk failed; keeping the live text");
@@ -247,6 +250,9 @@ pub fn run(
         });
         done += e - s;
         (h.progress)(done, total);
+    }
+    if (h.cancelled)() {
+        return Ok(Outcome::Cancelled);
     }
     Ok(Outcome::Done(pieces))
 }
@@ -379,6 +385,7 @@ pub struct DeepgramBatch {
     endpoint: String,
     query: String,
     agent: lowk_platform::proxy::ProxyCache<ureq::Agent>,
+    gate: Option<SendGate>,
 }
 
 impl DeepgramBatch {
@@ -392,7 +399,13 @@ impl DeepgramBatch {
             endpoint,
             query: deepgram_query(langs),
             agent: Default::default(),
+            gate: None,
         }
+    }
+
+    pub fn with_gate(mut self, gate: SendGate) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     fn agent_for(&self, url: &str) -> ureq::Agent {
@@ -426,6 +439,9 @@ impl Transcriber for DeepgramBatch {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(500 * attempt));
             }
+            if let Some(gate) = &self.gate {
+                gate()?;
+            }
             let r = self
                 .agent_for(&url)
                 .post(&url)
@@ -446,7 +462,7 @@ impl Transcriber for DeepgramBatch {
                         .to_owned());
                 }
                 Err(ureq::Error::StatusCode(c @ (401 | 403))) => {
-                    return Err(AppError::new(ErrorCode::ApiKeyMissing)
+                    return Err(AppError::new(ErrorCode::ApiKeyRejected)
                         .with_detail(format!("deepgram rejected the key (HTTP {c})")));
                 }
                 Err(ureq::Error::StatusCode(c @ 400..=499)) if c != 429 => {
@@ -474,6 +490,45 @@ mod tests {
         runs.iter()
             .flat_map(|(s, l)| std::iter::repeat_n(*l, (s * 50.0) as usize))
             .collect()
+    }
+
+    struct CancelMidChunk<'a>(&'a AtomicBool);
+    impl Transcriber for CancelMidChunk<'_> {
+        fn name(&self) -> String {
+            "fake".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok("invented".into())
+        }
+    }
+
+    #[test]
+    fn a_cancel_during_the_only_chunk_is_not_lost() {
+        let mut samples = vec![0.0; 16_000];
+        samples.extend((0..48_000).map(|i| if i % 2 == 0 { 0.2 } else { -0.2 }));
+        samples.extend(vec![0.0; 16_000]);
+        let mut src = MemSource(samples);
+        let asked = AtomicBool::new(false);
+        let cancelled = || asked.load(Ordering::SeqCst);
+        let mut hooks = Hooks {
+            cancelled: &cancelled,
+            paused: &|| false,
+            progress: &mut |_, _| {},
+            pause_changed: &mut |_| {},
+            poll: Duration::ZERO,
+        };
+        let out = run(
+            &mut [(Stream::Me, &mut src as &mut dyn PcmSource)],
+            &mut CancelMidChunk(&asked),
+            &[],
+            &mut hooks,
+        );
+        assert!(
+            matches!(out, Ok(Outcome::Cancelled)),
+            "{}",
+            asked.load(Ordering::SeqCst)
+        );
     }
 
     #[test]
@@ -816,7 +871,7 @@ mod tests {
         let mut dg = DeepgramBatch::with_endpoint("SECRET-KEY".into(), &[], url);
         let e = dg.transcribe(&vec![0.1; 1600], None).unwrap_err();
         srv.join().unwrap();
-        assert_eq!(e.code, ErrorCode::ApiKeyMissing);
+        assert_eq!(e.code, ErrorCode::ApiKeyRejected);
         assert!(!format!("{e:?}").contains("SECRET"));
     }
 }

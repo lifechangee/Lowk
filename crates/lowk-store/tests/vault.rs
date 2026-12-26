@@ -356,12 +356,17 @@ fn obsidian_plain_folder_is_adopted() {
 }
 
 #[test]
-fn export_import_is_folder_copy() {
+fn an_exported_vault_imports_as_a_folder() {
     let (_d, v) = open();
     let meta = record(&v, FolderRef::Unsorted);
     let out = tempfile::tempdir().unwrap();
+    let zipped = out.path().join("export.zip");
+    v.export_vault_zip(&zipped, false).unwrap();
     let dest = out.path().join("export");
-    v.export_vault(&dest, false).unwrap();
+    zip::ZipArchive::new(fs::File::open(&zipped).unwrap())
+        .unwrap()
+        .extract(&dest)
+        .unwrap();
     assert!(dest.join("Unsorted/Calls").is_dir());
     assert!(!dest.join(".lowk").exists());
 
@@ -377,7 +382,7 @@ fn export_import_is_folder_copy() {
     let rep = v2.import_vault(&dest).unwrap();
     assert_eq!(rep.ids_reassigned, 1);
     assert_eq!(v2.calls(None).unwrap().len(), 2);
-    assert!(v.export_vault(&dest, false).is_err());
+    assert!(v.export_vault_zip(&zipped, false).is_err());
 }
 
 #[test]
@@ -761,6 +766,7 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
                 offset_s: 3,
                 text: "Берём вариант Б".into(),
                 is_final: true,
+                correction: false,
             },
             TranscriptLine {
                 seq: 1,
@@ -768,6 +774,7 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
                 offset_s: 12,
                 text: "Согласен".into(),
                 is_final: false,
+                correction: false,
             },
         ],
     })
@@ -788,4 +795,50 @@ fn a_pinned_excerpt_is_saved_with_speaker_names_and_reads_back() {
     assert_eq!(lines.len(), 2);
     assert!(lines[0].starts_with("[00:00:03] ") && lines[0].ends_with(": Берём вариант Б"));
     assert!(lines[1].starts_with("[00:00:12] ") && lines[1].ends_with(": Согласен"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_card_held_open_for_a_moment_keeps_its_folder_and_item() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (d, v) = open();
+    let folder = v
+        .create_folder(NewFolder {
+            title: "Held".into(),
+            allow_cloud: false,
+            instructions: String::new(),
+        })
+        .unwrap()
+        .id;
+    let FolderRef::User(id) = folder else {
+        panic!("a user folder")
+    };
+    let note = lowk_types::Ulid::new();
+    let doc = d.path().join("Unsorted/note.md");
+    fs::write(&doc, format!("---\ntype: doc\nid: {note}\ntitle: Note\n---\n")).unwrap();
+    let hold = |path: &std::path::Path| {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            drop(file);
+        })
+    };
+    let card = d.path().join("Held/_folder.md");
+
+    let held = hold(&card);
+    assert!(v.folders().unwrap().iter().any(|f| f.id == folder));
+    held.join().unwrap();
+
+    let held = hold(&card);
+    assert_eq!(v.folder_allow_cloud(&id), Some(false));
+    held.join().unwrap();
+
+    let held = hold(&doc);
+    let docs = v.folder_docs(&FolderRef::Unsorted).unwrap();
+    assert!(docs.iter().any(|(found, ..)| *found == note));
+    held.join().unwrap();
 }

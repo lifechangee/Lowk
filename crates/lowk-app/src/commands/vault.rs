@@ -1,9 +1,11 @@
+use crate::m2::Services;
 use crate::state::{AppState, Shared};
 use lowk_store::call_codec::{self, Block, Speaker};
 use lowk_store::{FolderPatch, Vault};
 use lowk_types::*;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::State;
 
 fn vault(st: &AppState) -> Result<Vault> {
@@ -12,6 +14,23 @@ fn vault(st: &AppState) -> Result<Vault> {
     }
     st.open_vault(None)?;
     st.vault()
+}
+
+fn update_folder(
+    svc: Option<Arc<Services>>,
+    v: &Vault,
+    id: &Ulid,
+    patch: FolderPatch,
+    written: impl FnOnce(),
+) -> Result<FolderMeta> {
+    match svc {
+        Some(s) => s.update_folder_then(id, patch, written),
+        None => {
+            let meta = v.update_folder(id, patch);
+            written();
+            meta
+        }
+    }
 }
 
 fn changed(st: &AppState, kind: StoreChangeKind, id: Ulid, is_folder: bool) {
@@ -28,6 +47,12 @@ pub fn vault_open(st: State<'_, Shared>, path: Option<String>) -> Result<VaultIn
 #[specta::specta]
 pub fn recovered_take(st: State<'_, Shared>) -> Vec<RecoveredCall> {
     st.recovered_take()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn stuck_outcome_take() -> Option<StuckOutcome> {
+    crate::stuck_ui::for_main()
 }
 
 #[tauri::command(async)]
@@ -87,11 +112,17 @@ pub struct FolderUpdate {
     pub instructions: Option<String>,
 }
 
-#[tauri::command(async)]
-#[specta::specta]
-pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
-    let meta = vault(&st)?.update_folder(
-        &id,
+pub(crate) fn save_folder(
+    svc: Option<Arc<Services>>,
+    v: &Vault,
+    session: &lowk_session::Session,
+    id: &Ulid,
+    patch: FolderUpdate,
+) -> Result<FolderMeta> {
+    update_folder(
+        svc,
+        v,
+        id,
         FolderPatch {
             title: patch.title,
             allow_cloud: patch.allow_cloud,
@@ -102,7 +133,15 @@ pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Re
             retx: patch.retx,
             instructions: patch.instructions,
         },
-    )?;
+        || session.folder_privacy_changed(),
+    )
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn folder_update(st: State<'_, Shared>, id: Ulid, patch: FolderUpdate) -> Result<FolderMeta> {
+    let v = vault(&st)?;
+    let meta = save_folder(st.m2.read().clone(), &v, &st.session, &id, patch)?;
     changed(&st, StoreChangeKind::Updated, id, true);
     Ok(meta)
 }
@@ -417,14 +456,6 @@ pub fn call_get_md(st: State<'_, Shared>, id: Ulid) -> Result<String> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn call_save_md(st: State<'_, Shared>, id: Ulid, md: String) -> Result<()> {
-    vault(&st)?.save_md(&id, &md)?;
-    changed(&st, StoreChangeKind::Updated, id, false);
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn call_move(st: State<'_, Shared>, id: Ulid, to: FolderRef) -> Result<CallMeta> {
     let m = vault(&st)?.move_call(&id, &to)?;
     changed(&st, StoreChangeKind::Moved, id, false);
@@ -463,21 +494,8 @@ pub fn trash_empty(st: State<'_, Shared>) -> Result<u32> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn trash_delete_forever(st: State<'_, Shared>, id: Ulid) -> Result<()> {
-    vault(&st)?.delete_forever(&id)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn export_vault(st: State<'_, Shared>, dest: String, include_service: bool) -> Result<u32> {
-    let v = vault(&st)?;
-    let dest = PathBuf::from(dest);
-    let n = if dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-        v.export_vault_zip(&dest, include_service)?
-    } else {
-        v.export_vault(&dest, include_service)?
-    };
-    Ok(n as u32)
+    crate::commands::transfer::everything_to(|| vault(&st), &dest, include_service)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -486,15 +504,19 @@ pub struct ImportSummary {
     pub skipped: u32,
     pub ids_reassigned: u32,
     pub folders_merged: u32,
+    pub folders_made_local: u32,
 }
 
 pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportSummary> {
-    let v = vault(st)?;
-    let r = if src.is_file() {
-        v.import_zip(src)?
-    } else {
-        v.import_vault(src)?
-    };
+    let r = crate::commands::transfer::transfer(|| {
+        let v = vault(st)?;
+        if src.is_file() {
+            v.import_zip(src)
+        } else {
+            v.import_vault(src)
+        }
+    })?;
+    st.session.folder_privacy_changed();
     if let Ok(svc) = st.svc() {
         svc.request_reconcile();
     }
@@ -508,6 +530,7 @@ pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportS
         skipped: r.skipped as u32,
         ids_reassigned: r.ids_reassigned as u32,
         folders_merged: r.folders_merged as u32,
+        folders_made_local: r.folders_made_local as u32,
     })
 }
 
@@ -548,5 +571,32 @@ mod detail_tests {
         assert_eq!(d.scenario, Some(Scenario::Assist));
         let o: Vec<_> = d.qa.iter().map(|q| q.origin).collect();
         assert_eq!(o, [Some(QaOrigin::System), Some(QaOrigin::Typed), None]);
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_can_be_marked_local_only_when_the_index_services_did_not_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        let folder = v
+            .create_folder(NewFolder {
+                title: "Client".into(),
+                allow_cloud: true,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id;
+        let FolderRef::User(id) = folder else {
+            panic!("a user folder")
+        };
+        let patch = FolderPatch {
+            allow_cloud: Some(false),
+            ..FolderPatch::default()
+        };
+        assert!(!update_folder(None, &v, &id, patch, || {}).unwrap().allow_cloud);
     }
 }

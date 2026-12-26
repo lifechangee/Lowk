@@ -120,6 +120,7 @@ pub fn main() {
             main: Some(raw(&main_win)),
             pill: None,
             area: None,
+            stuck: None,
         },
         Arc::new(Main),
         StealthConfig::default(),
@@ -152,7 +153,7 @@ pub fn main() {
                     ["overlay-hide"] => st2.controller.hide(),
                     ["main-show"] => log(format!("main-show -> {:?}", st2.guard.show(MAIN))),
                     ["main-hide"] => st2.guard.hide(MAIN),
-                    ["panic"] => st2.controller.panic_hide(),
+                    ["panic"] => st2.guard.set_panic(!st2.guard.panic_active()),
                     ["overlay-move", x, y] => st2
                         .overlay
                         .set_origin(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0)),

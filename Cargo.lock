@@ -2984,7 +2984,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lowk-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3023,12 +3023,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows",
  "zip",
 ]
 
 [[package]]
 name = "lowk-audio"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "audioadapter-buffers",
  "base64 0.22.1",
@@ -3052,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-capture"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "image",
  "lowk-types",
@@ -3064,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-index"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "blake3",
  "lowk-platform",
@@ -3083,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-ingest"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "calamine",
  "chardetng",
@@ -3107,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-input"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "lowk-types",
  "serde_json",
@@ -3118,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-llm"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "lowk-platform",
  "lowk-types",
@@ -3130,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-platform"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "block2",
  "core-foundation 0.10.1",
@@ -3154,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-session"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "lowk-audio",
  "lowk-platform",
@@ -3168,7 +3169,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-stealth"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "block2",
  "lowk-types",
@@ -3183,7 +3184,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-store"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "blake3",
  "lowk-types",
@@ -3201,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-stt"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "lowk-platform",
  "lowk-types",
@@ -3216,7 +3217,7 @@ dependencies = [
 
 [[package]]
 name = "lowk-types"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -7623,7 +7624,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "serde_json",

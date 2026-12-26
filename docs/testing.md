@@ -7,7 +7,7 @@ Unit tests alone do not catch visual and overlay bugs, so Lowk has several layer
 1. Local `just ci` passes, including `just ci-cross` (clippy `-D warnings` for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`; one-time setup: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`, the recipe creates the dummy `llvm-rc` itself).
 2. The GitHub Actions run for your pushed commit is green (lint, test-macos, test-windows). Check with `gh run watch`.
 
-Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: they run only with `LOWK_REAL_HOOK_TESTS=1`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. Without the variable they return early (they do not count as a check of the hook). The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
+Tests that start a **real OS input hook** (a CGEventTap on macOS: `lowk-input` `manager::tests`) are opt-in: on macOS they are marked ignored and run only with `cargo test -p lowk-input -- --ignored`. From an unbundled test binary a real tap can raise the Input Monitoring prompt, and it traps on a headless runner. The tap's recovery logic (`crates/lowk-input/src/health.rs`: sleep/wake, invalidated port, lost key-ups, back-off) is tested headless against a fake OS.
 
 macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF issues only show up in the cross-target lint.
 
@@ -17,16 +17,17 @@ macOS-only `just ci` is not enough: Linux/Windows cfg-gated dead code and CRLF i
 |---|---|---|
 | Rust and UI unit tests | `just ci` | `cargo test --workspace` (tests that start a real OS input hook are skipped, see below), vitest, lint, dependency rules, licenses, UI type check and build, size budgets (`pnpm --dir ui size`: size-limit plus the main window's first-load budget, `ui/scripts/check-main-size.mjs`). `crates/lowk-app/tests/window_ipc_capabilities.rs` checks that every command the overlay and main window invoke is allowed by that window's capability file. |
 | UI visual + layout suite | `just test-ui-visual` | Playwright, **chromium and webkit** (the app runs in WKWebView), against the mock IPC (`vite` on port 1431, never 1420). Every main-window route and state, every settings page, all onboarding steps, search palette, overlay states, 3 backgrounds x opacity 0/60/90, RU and EN, 2 sizes. Per state: pixel baseline + layout lint. |
-| Manual CI e2e | `e2e` job of `.github/workflows/ci.yml` (manual dispatch only) | The non-visual Playwright suite in Chromium on Linux, until the remaining Linux-only failures are fixed. |
+| GitHub e2e | `just e2e` (`pnpm --dir ui e2e`); `e2e` job of `.github/workflows/ci.yml` (manual dispatch for now) | The same Playwright suite in chromium and webkit on Linux, two shards each, with the same layout lint and contrast checks. Left out: pixel baseline comparisons (`--ignore-snapshots`, the rest of those tests still runs) and tests tagged `@machine-specific`. The job installs Inter (`fonts-inter`), a font of the product's own `--font` list, so layout is not measured with a much wider fallback. |
 | Regression tests | `ui/e2e/regressions.spec.ts` (part of the above) | One test per previously reported UI bug that the browser can observe. |
 | Real-app QA | `just qa-app` (macOS) | A `qa` build of the real app driven over a localhost token channel. Lints the real WKWebView DOM, captures the real windows (including the overlay) through ScreenCaptureKit, samples the overlay at >=100 Hz across mode switches, checks streamed answers for duplicated words. |
 | Gallery | `just qa-report` -> `docs/qa/report.html` | Every screenshot (chromium, webkit, real app) next to the matching mockup frame, failures red, known issues amber. |
 | Everything available | `just qa` | guard + UI suite + real app + report. |
 | Bundle QA | `just qa-bundle` (macOS) | Checks the bundled, signed `Lowk.app`, not a dev build (see below). |
+| Overlay film | `just qa-film` (macOS, after `just build-qa`) | Films the overlay while the menu opens, answers grow and shrink, and it is dropped across the middle; fails on any frame where the panel jumps, is cut or vanishes. Also checks that every text is really painted (lists, tables, code, menu) and that the overlay shows over a full-screen app. Needs Screen Recording; the frames are deleted. |
 
 Playwright browsers are downloaded separately: run once, and again after every Playwright update, `pnpm --dir ui exec playwright install chromium webkit`.
 
-Pixel baselines are machine specific (font rendering), so they are gitignored. Record them before you start: `just test-ui-visual-update`, then `just qa`. After your change run `just qa` again and look at the gallery; if the look changed on purpose, run `just test-ui-visual-update` and look at the new screenshots.
+Pixel baselines are machine specific (font rendering), so they are gitignored; a test whose result depends on the machine (exact sizes of the macOS system font, millisecond limits) is tagged `@machine-specific` and, like the baselines, runs only in `just test-ui-visual` on a Mac. A missing baseline is recorded and passes, so a comparison proves nothing until the baselines are recorded. Record them before you start: `just test-ui-visual-update`, then `just qa`. After your change run `just qa` again and look at the gallery; if the look changed on purpose, run `just test-ui-visual-update` and look at the new screenshots.
 
 ## Answer timing
 
@@ -82,6 +83,8 @@ Needs `just build-qa` first. Lowk draws known backdrops in its own window and th
 Not part of `just ci`. Silent and headless: loops the Russian clips from `fixtures/stt` as the System stream through ring, session, local STT worker (with the Whisper correction pass), vault `.md` and search index, and records RSS, word-to-screen latency over time, drops, worker restarts, transcript completeness, `.md` size and index update time. `just soak 0.25 8` is a 15-minute smoke run at 8x; the default is 2 h in real time. Needs the engine models and a built `lowk-stt-worker`.
 
 ## Bundle QA (`just qa-bundle`)
+
+Exit codes of `qa-bundle`, `qa-film` and `session-e2e.mjs`: 0 everything was checked and passed, 1 something failed, 3 nothing failed but something was not checked (listed in the last lines).
 
 Dev builds (`just dev`, the `qa` build) run under the terminal and **inherit its Microphone, Screen Recording, Input Monitoring and Accessibility grants**, and they are never signed. Permission, signing, Info.plist and "works in the real app" bugs are invisible to them, so `just qa-bundle` checks the bundle itself.
 

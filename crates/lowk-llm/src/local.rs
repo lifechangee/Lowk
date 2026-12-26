@@ -35,7 +35,7 @@ impl LocalTarget {
         }
     }
 
-    fn base_url(&self) -> String {
+    pub(crate) fn base_url(&self) -> String {
         format!("{}/v1", self.origin.trim_end_matches('/'))
     }
 }

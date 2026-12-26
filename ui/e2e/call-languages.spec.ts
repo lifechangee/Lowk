@@ -60,6 +60,35 @@ test('header popover has the same language selector', async ({ page }) => {
   await expect.poll(() => started(page)).toEqual(['ru']);
 });
 
+for (const size of ['m', 'xl']) {
+  test(`new call popover in the smallest window, text size ${size}: Start keeps its height inside the popover, the language hint is seen`, async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 520 });
+    await page.goto('/main.html?lang=en#/settings/appearance');
+    await page.getByRole('radiogroup', { name: 'Interface text size' }).locator(`[data-size=${size}]`).click();
+    await page.evaluate(() => (location.hash = '#/settings/general'));
+    await page.locator('.side .nc button.btn.primary').click();
+    const np = page.locator('.np');
+    const start = np.locator('button.btn.primary');
+    const whole = async () => {
+      await expect(start).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.side .foot')).toBeInViewport({ ratio: 1 });
+      expect(await start.evaluate((e: HTMLElement) => e.offsetHeight)).toBe(32);
+      expect(await start.evaluate((e) => e.closest('.np')!.getBoundingClientRect().bottom - e.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+    };
+    await whole();
+    await np.locator('.chip.more').click();
+    await np.locator('[data-lang=ru]').click();
+    await np.locator('[data-lang=en]').click();
+    await expect(np.getByRole('status')).toBeInViewport({ ratio: 0.9 });
+    await whole();
+    await np.getByTestId('start-listen').click();
+    await np.locator('[data-lang=zh]').click();
+    await whole();
+    await start.click();
+    await expect.poll(() => started(page)).toContain('zh');
+  });
+}
+
 test('russian UI: language names and labels are translated', async ({ page }) => {
   await page.goto('/main.html?lang=ru#/');
   await page.locator('.side .nc button.btn.primary').click();

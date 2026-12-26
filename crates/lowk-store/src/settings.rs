@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub const SETTINGS_FILE: &str = "settings.toml";
+const LOCAL_ENGINE: &str = "nemotron-local";
 
 pub struct FileSettingsStore {
     path: PathBuf,
     cur: Mutex<Settings>,
-    raw: Mutex<Value>,
+    unknown: Mutex<Option<Value>>,
     subs: Mutex<Vec<Sender<Settings>>>,
     warning: Mutex<Option<String>>,
 }
@@ -31,20 +32,121 @@ fn strip_nulls(v: &mut Value) {
     }
 }
 
-fn keep_unknown(typed: &mut Value, raw: &Value) {
-    if let (Value::Object(t), Value::Object(r)) = (typed, raw) {
-        for (k, rv) in r {
-            if k == "id" && t.get("kind").and_then(Value::as_str) == Some("whole_system") {
-                continue;
-            }
+fn unknown_keys(raw: &Value, known: &Value) -> Value {
+    match (raw, known) {
+        (Value::Object(r), Value::Object(k)) => Value::Object(
+            r.iter()
+                .filter_map(|(key, value)| match k.get(key) {
+                    None => Some((key.clone(), value.clone())),
+                    Some(known) => Some((key.clone(), unknown_keys(value, known)))
+                        .filter(|(_, v)| v.as_object().is_some_and(|o| !o.is_empty())),
+                })
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
+
+fn keep_unknown(typed: &mut Value, unknown: &Value) {
+    if let (Value::Object(t), Value::Object(u)) = (typed, unknown) {
+        for (k, uv) in u {
             match t.get_mut(k) {
-                Some(tv) => keep_unknown(tv, rv),
+                Some(tv) => keep_unknown(tv, uv),
                 None => {
-                    t.insert(k.clone(), rv.clone());
+                    t.insert(k.clone(), uv.clone());
                 }
             }
         }
     }
+}
+
+fn unknown_in(raw: &Value, typed: &Settings) -> Result<Value> {
+    let known = serde_json::to_value(typed).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
+    Ok(unknown_keys(raw, &known))
+}
+
+fn back_up(path: &Path) -> std::io::Result<()> {
+    let free = (1..)
+        .map(|n| match n {
+            1 => path.with_extension("toml.bad"),
+            _ => path.with_extension(format!("toml.bad{n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("unbounded range");
+    fs::copy(path, free).map(drop)
+}
+
+fn take(doc: &mut Value, at: &str, value: Value) -> bool {
+    let Some(slot) = doc.pointer_mut(at) else {
+        return true;
+    };
+    let before = std::mem::replace(slot, value);
+    let read = serde_json::from_value::<Settings>(doc.clone()).is_ok();
+    if let (false, Some(slot)) = (read, doc.pointer_mut(at)) {
+        *slot = before;
+    }
+    read
+}
+
+fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
+    if unread("llm") {
+        s.llm.provider = LlmProvider::Ollama;
+        s.llm.model.clear();
+        s.llm.summary_model.clear();
+        s.llm.presend = false;
+    }
+    if unread("stealth") {
+        s.stealth.hide_main = true;
+    }
+    if unread("stt") {
+        s.stt.engine = LOCAL_ENGINE.into();
+    }
+    if unread("audio") {
+        s.audio.record_mic = MicMode::Off;
+    }
+    if (unread("audio") || unread("audio.last_source")) && s.audio.default_source.is_none() {
+        s.audio.default_source = Some(no_source());
+    }
+}
+
+fn read_what_can_be_read(raw: &mut Value) -> Result<(Settings, String)> {
+    let bad = |e: serde_json::Error| err(ErrorCode::SettingsInvalid, e.to_string());
+    let mut doc = serde_json::to_value(Settings::default()).map_err(bad)?;
+    let mut unread = vec![];
+    if let Some(audio) = raw.get_mut("audio").and_then(Value::as_object_mut) {
+        let source = audio.get("last_source");
+        if source.is_some_and(|v| serde_json::from_value::<Option<Target>>(v.clone()).is_err()) {
+            audio.remove("last_source");
+            unread.push("audio.last_source".to_string());
+        }
+    }
+    for (name, section) in raw.as_object().into_iter().flatten() {
+        if take(&mut doc, &format!("/{name}"), section.clone()) {
+            continue;
+        }
+        unread.push(name.clone());
+        for words in ["vocab_hints", "hallucination_phrases"] {
+            if let (true, Some(v)) = (name == "stt", section.get(words)) {
+                take(&mut doc, &format!("/stt/{words}"), v.clone());
+            }
+        }
+        if name == "binds" || name == "templates" {
+            let mut kept = vec![];
+            for item in section.as_array().into_iter().flatten() {
+                kept.push(item.clone());
+                if !take(&mut doc, &format!("/{name}"), Value::Array(kept.clone())) {
+                    kept.pop();
+                }
+            }
+        }
+    }
+    if let Some(raw) = raw.as_object_mut() {
+        raw.retain(|name, _| !unread.contains(name));
+    }
+    let mut settings: Settings = serde_json::from_value(doc).map_err(bad)?;
+    private_where_unread(&mut settings, |name| unread.iter().any(|u| u == name));
+    let warning = unread.iter().map(|u| format!("{u} ignored")).collect::<Vec<_>>();
+    Ok((settings, warning.join("; ")))
 }
 
 fn migrate_hold_delay(settings: &mut Settings) -> bool {
@@ -56,38 +158,65 @@ fn migrate_hold_delay(settings: &mut Settings) -> bool {
     }
 }
 
+fn migrate_model_names(settings: &mut Settings) -> bool {
+    let replaced = settings.migrate_deepseek_models();
+    if replaced {
+        tracing::warn!("a model name DeepSeek does not serve was replaced");
+    }
+    replaced
+}
+
 impl FileSettingsStore {
     pub fn open(config_dir: &Path) -> Result<Self> {
         fs::create_dir_all(config_dir)?;
         let path = config_dir.join(SETTINGS_FILE);
         let mut warning = None;
+        let defaults = |lost| {
+            let mut settings = Settings::default();
+            private_where_unread(&mut settings, |_| lost);
+            (settings, Value::Null, true, None, false)
+        };
+        let mut writable = true;
         let (settings, raw, fresh, parse_warning, visibility_migrated) = match fs::read_to_string(&path) {
             Ok(t) => match Self::parse(&t) {
                 Ok((s, raw, parse_warning, migrated)) => (s, raw, false, parse_warning, migrated),
                 Err(e) => {
-                    let _ = fs::copy(&path, config_dir.join("settings.toml.bad"));
+                    writable = back_up(&path).is_ok();
                     warning = e.detail.clone();
-                    (Settings::default(), Value::Null, true, None, false)
+                    defaults(true)
                 }
             },
-            Err(_) => (Settings::default(), Value::Null, true, None, false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => defaults(false),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                writable = back_up(&path).is_ok();
+                warning = Some(format!("settings file is not text: {e}"));
+                defaults(true)
+            }
+            Err(e) => {
+                writable = false;
+                warning = Some(format!("settings file cannot be read: {e}"));
+                defaults(true)
+            }
         };
         if let Some(w) = parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
             warning = Some(w);
+            writable = back_up(&path).is_ok();
         }
         let recovered_field = warning.is_some();
         let mut settings = settings;
         let migrated = visibility_migrated || (!fresh && settings.migrate_binds(Os::current()));
         let migrated = (!fresh && settings.migrate_templates()) || migrated;
         let migrated = (!fresh && migrate_hold_delay(&mut settings)) || migrated;
+        let migrated = (!fresh && migrate_model_names(&mut settings)) || migrated;
         if fresh {
             settings.templates = TemplateSet::defaults().into_vec();
         }
+        let unknown = writable.then(|| unknown_in(&raw, &settings)).transpose()?;
         let store = Self {
             path,
             cur: Mutex::new(settings),
-            raw: Mutex::new(raw),
+            unknown: Mutex::new(unknown),
             subs: Mutex::new(vec![]),
             warning: Mutex::new(warning),
         };
@@ -95,9 +224,10 @@ impl FileSettingsStore {
             || migrated
             || recovered_field
             || store.cur.lock().schema_version != SETTINGS_SCHEMA_VERSION;
-        if needs_write {
-            store.cur.lock().schema_version = SETTINGS_SCHEMA_VERSION;
-            store.write()?;
+        if needs_write && writable {
+            let mut cur = store.cur.lock();
+            cur.schema_version = SETTINGS_SCHEMA_VERSION;
+            store.write(&cur)?;
         }
         Ok(store)
     }
@@ -116,22 +246,9 @@ impl FileSettingsStore {
         });
         match serde_json::from_value::<Settings>(raw.clone()) {
             Ok(s) => Ok((s, raw, None, visibility_migrated)),
-            Err(original) => {
-                let source = raw
-                    .get_mut("audio")
-                    .and_then(Value::as_object_mut)
-                    .and_then(|audio| audio.remove("last_source"));
-                let Some(source) = source else {
-                    return Err(bad(original.to_string()));
-                };
-                let s =
-                    serde_json::from_value::<Settings>(raw.clone()).map_err(|_| bad(original.to_string()))?;
-                Ok((
-                    s,
-                    raw,
-                    Some(format!("audio.last_source ignored: {source}")),
-                    visibility_migrated,
-                ))
+            Err(_) => {
+                let (s, warning) = read_what_can_be_read(&mut raw)?;
+                Ok((s, raw, Some(warning), visibility_migrated))
             }
         }
     }
@@ -139,7 +256,15 @@ impl FileSettingsStore {
     fn render(&self, s: &Settings) -> Result<String> {
         let mut v = serde_json::to_value(s).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         strip_nulls(&mut v);
-        keep_unknown(&mut v, &self.raw.lock());
+        match self.unknown.lock().as_ref() {
+            Some(unknown) => keep_unknown(&mut v, unknown),
+            None => {
+                return Err(err(
+                    ErrorCode::SettingsInvalid,
+                    "the settings file cannot be read, so it is not overwritten",
+                ))
+            }
+        }
         let t = toml::Value::try_from(&v).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         let body = toml::to_string_pretty(&t).map_err(|e| err(ErrorCode::SettingsInvalid, e.to_string()))?;
         Ok(format!(
@@ -147,14 +272,8 @@ impl FileSettingsStore {
         ))
     }
 
-    fn write(&self) -> Result<()> {
-        let s = self.cur.lock().clone();
-        let text = self.render(&s)?;
-        atomic_write(&self.path, text.as_bytes())?;
-        if let Ok((_, raw, _, _)) = Self::parse(&text) {
-            *self.raw.lock() = raw;
-        }
-        Ok(())
+    fn write(&self, s: &Settings) -> Result<()> {
+        atomic_write(&self.path, self.render(s)?.as_bytes())
     }
 
     pub fn path(&self) -> &Path {
@@ -165,28 +284,32 @@ impl FileSettingsStore {
         self.warning.lock().clone()
     }
 
+    pub fn dismiss_warning(&self) {
+        *self.warning.lock() = None;
+    }
+
     pub fn reload(&self) -> Result<Settings> {
+        let mut cur = self.cur.lock();
         let text = fs::read_to_string(&self.path)?;
         let (mut s, raw, parse_warning, visibility_migrated) = Self::parse(&text)?;
+        let mut writable = true;
         if let Some(w) = &parse_warning {
             tracing::warn!(warning = %w, "ignored malformed settings field");
             *self.warning.lock() = Some(w.clone());
+            writable = back_up(&self.path).is_ok();
         }
-        *self.raw.lock() = raw;
+        *self.unknown.lock() = writable.then(|| unknown_in(&raw, &s)).transpose()?;
         let migrated = visibility_migrated || s.migrate_binds(Os::current());
         let migrated = migrate_hold_delay(&mut s) || migrated;
+        let migrated = migrate_model_names(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
         if old_schema {
             s.schema_version = SETTINGS_SCHEMA_VERSION;
         }
-        let changed = {
-            let mut cur = self.cur.lock();
-            let changed = *cur != s;
-            *cur = s.clone();
-            changed
-        };
-        if migrated || old_schema || parse_warning.is_some() {
-            self.write()?;
+        let changed = *cur != s;
+        *cur = s.clone();
+        if writable && (migrated || old_schema || parse_warning.is_some()) {
+            self.write(&s)?;
         }
         if changed {
             self.notify(&s);
@@ -209,23 +332,16 @@ impl SettingsStore for FileSettingsStore {
     }
 
     fn patch(&self, p: SettingsPatch) -> Result<Settings> {
-        let next = {
-            let mut cur = self.cur.lock();
-            let next = cur.apply_patch(&p)?;
-            if next == *cur {
-                return Ok(next);
-            }
-            if next.templates != cur.templates {
-                next.validate_templates()?;
-            }
-            let old = std::mem::replace(&mut *cur, next.clone());
-            drop(cur);
-            if let Err(e) = self.write() {
-                *self.cur.lock() = old;
-                return Err(e);
-            }
-            next
-        };
+        let mut cur = self.cur.lock();
+        let next = cur.apply_patch(&p)?;
+        if next == *cur {
+            return Ok(next);
+        }
+        if next.templates != cur.templates {
+            next.validate_templates()?;
+        }
+        self.write(&next)?;
+        *cur = next.clone();
         self.notify(&next);
         Ok(next)
     }

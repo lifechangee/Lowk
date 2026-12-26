@@ -10,7 +10,10 @@ pub mod datadir;
 mod diagnostics;
 mod emitter;
 mod engines;
+mod follow_code;
 mod indicator;
+mod log_clean;
+mod log_table;
 pub mod m2;
 mod mainthread;
 #[cfg(any(debug_assertions, feature = "qa"))]
@@ -20,6 +23,8 @@ mod qa;
 mod sigterm;
 pub mod soak;
 mod state;
+mod stuck;
+mod stuck_ui;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
 pub mod updater;
@@ -49,19 +54,25 @@ pub fn export_bindings(path: &std::path::Path) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+fn write_record(out: &mut impl std::io::Write, record: &[u8]) -> std::io::Result<()> {
+    let body = record.strip_suffix(b"\n").unwrap_or(record);
+    let mut line = body.split(|&b| b == b'\n').collect::<Vec<_>>().join(&b"\\n"[..]);
+    line.push(b'\n');
+    out.write_all(&line)
+}
+
 struct Tee;
 static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
 fn log() -> Option<std::sync::MutexGuard<'static, std::fs::File>> {
-    LOG.get_or_init(|| log_file().map(std::sync::Mutex::new))
-        .as_ref()
-        .and_then(|m| m.lock().ok())
+    LOG.get()?.as_ref().and_then(|m| m.lock().ok())
 }
 impl std::io::Write for Tee {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         if let Some(mut f) = log() {
-            let _ = f.write_all(b);
+            let _ = write_record(&mut *f, b);
         }
-        std::io::stderr().write(b)
+        let _ = std::io::stderr().write_all(b);
+        Ok(b.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
         if let Some(mut f) = log() {
@@ -129,6 +140,7 @@ fn capture_local_offset() {
 fn init_tracing() {
     use tracing_subscriber::EnvFilter;
     capture_local_offset();
+    let _ = LOG.set(log_file().map(std::sync::Mutex::new));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .with_ansi(false)
@@ -138,6 +150,7 @@ fn init_tracing() {
 }
 
 pub fn run() {
+    stuck::receive();
     capture_local_offset();
     datadir::startup();
     init_tracing();
@@ -173,6 +186,7 @@ pub fn run() {
             app.manage(ups.clone());
             boot::setup(app)?;
             if let Some(st) = app.try_state::<state::Shared>() {
+                app.manage(st.session.clone());
                 updater::spawn(st.inner().clone(), ups);
             }
             Ok(())
@@ -183,12 +197,10 @@ pub fn run() {
 
     app.run(|handle, event| match event {
         RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
-        RunEvent::Exit => lowk_index::embedder::local::stop_workers(),
+        RunEvent::Exit => sigterm::on_exit(handle),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => windows::open_main(handle),
-        _ => {
-            let _ = handle;
-        }
+        _ => {}
     });
 }
 
@@ -222,5 +234,50 @@ mod log_time_tests {
             now.to_offset(off).format(&fmt).unwrap(),
             "2026-10-25T23:25:15.898+03:00"
         );
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    #[test]
+    fn a_test_never_opens_the_log_file() {
+        crate::log_raw("probe").unwrap();
+        assert!(crate::LOG.get().is_none());
+    }
+
+    #[test]
+    fn a_newline_in_a_value_or_a_panic_message_starts_no_new_line() {
+        #[derive(Clone, Default)]
+        struct File(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for File {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                super::write_record(&mut *self.0.lock().unwrap(), b)?;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let forged = "a\nbacktrace:\n  1: Petrov::secret\n\
+                      2026-12-25T10:00:00.000+03:00  INFO lowk_app_lib: document not imported file=Petrov\n\
+                      PANIC in thread 'Petrov' at src/petrov/src/lib.rs:1:1: x";
+        let file = File::default();
+        let writer = file.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_timer(crate::LocalTime)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(file = %forged, "document not imported");
+        });
+        let written = String::from_utf8(file.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(written.lines().count(), 1, "{written}");
+        let panic =
+            crate::diagnostics::panic_report("w", forged, "crates/lowk-app/src/x.rs:1:2", "   0: a::b");
+        assert_eq!(panic.lines().count(), 3, "{panic}");
+        let out = crate::log_clean::clean_log(&(written + &panic));
+        assert!(!out.to_lowercase().contains("petrov"), "{out}");
+        assert!(out.contains("backtrace:\n   0: a::b\n"), "{out}");
     }
 }

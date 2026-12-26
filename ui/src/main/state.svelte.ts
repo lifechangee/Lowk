@@ -6,7 +6,7 @@ import { EVENTS, on } from '../lib/ipc';
 import type { SessionState, Scenario } from '../lib/ipc';
 import { mergePatch } from './merge';
 import { hrefs, router } from './router.svelte';
-import { errText } from './errors';
+import { errCode, errText } from './errors';
 import { installs } from './installs.svelte';
 import { tm } from './i18n';
 import { ALL_LANGS, resolve as resolveLangs, supportedBy } from './langs';
@@ -86,14 +86,14 @@ class Library {
   async deleteFolder(key: FolderKey): Promise<boolean> {
     const f = this.folder(key);
     if (!f) return false;
-    if (this.recordingIn(key)) { ui.notify(tm('m.folderDelete.recording')); return false; }
+    if (this.recordingIn(key)) { ui.notify(tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording')); return false; }
     try {
       await api.folderDelete(key);
       await this.reload();
       ui.notify(tm('m.folderDeleted', { title: f.title }), { label: tm('m.undo'), run: () => void this.restoreFolder(key, false) });
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.folderDelete.recording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording') : errText(e));
       return false;
     }
   }
@@ -107,9 +107,14 @@ class Library {
       await this.reload();
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.rename.folderRecording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.rename.folderRecording') : errText(e));
       return false;
     }
+  }
+
+  async emptyTrash(): Promise<void> {
+    try { await api.trashEmpty(); } catch (e) { ui.notify(errText(e)); }
+    await this.reload();
   }
 
   async restoreDoc(id: string): Promise<void> {
@@ -135,16 +140,36 @@ export const library = new Library();
 class Prefs {
   value = $state<Settings>({});
   loaded = $state(false);
+  unsaved = $state(false);
+  reset = $state(false);
 
+  dismissReset(): void {
+    this.reset = false;
+    void api.settingsWarningDismiss().catch(() => undefined);
+  }
   async load(): Promise<void> {
+    this.reset = await api.settingsWarning().catch(() => false);
     this.value = await api.settingsGet();
     this.loaded = true;
     locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
   }
-  async patch(patch: unknown): Promise<void> {
+  async patch(patch: unknown): Promise<boolean> {
+    const before = this.value;
     this.value = mergePatch(this.value, patch);
     if ((patch as Settings).ui?.language) locale.setSetting((patch as Settings).ui!.language as LangSetting);
-    try { this.value = await api.settingsPatch(patch); } catch { }
+    try {
+      this.value = await api.settingsPatch(patch);
+      if (JSON.stringify(this.value) !== JSON.stringify(before)) this.unsaved = false;
+      return true;
+    } catch (e) {
+      this.value = await api.settingsGet().catch(() => before);
+      locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
+      const code = errCode(e);
+      const lost = code === 'io' || code === 'settings_invalid' || code === 'permission_denied';
+      if (lost) this.unsaved = true;
+      if (!lost || router.route.name === 'onboarding') ui.notify(errText(e));
+      return false;
+    }
   }
 }
 export const prefs = new Prefs();
@@ -180,8 +205,11 @@ class Sources {
 }
 export const sources = new Sources();
 
+const sourceAction = (code: string | null) => (code === 'no_audio_source' ? { label: tm('m.chooseSource'), run: () => { ui.newCallOpen = true; } } : null);
+export const showNotice = (code: string) => ui.notify(tm(`error.${code}` as Key), sourceAction(code));
+
 class Session {
-  phase = $state<'idle' | 'recording'>('idle');
+  phase = $state<'idle' | 'recording' | 'stopping'>('idle');
   startedAt = $state(0);
   now = $state(Date.now());
   folder = $state<FolderKey | null>(null);
@@ -190,15 +218,20 @@ class Session {
   lines = $state<(LiveLine & { at_s: number })[]>([]);
   sttLoading = $state(false);
   audioLost = $state(false);
+  systemIssue = $state<SessionState['system_issue']>(null);
+  cloudCut = $state(false);
   autoStop = $state<SessionState['auto_stop']>(null);
   aiIssue = $state<AiIssue | null>(null);
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
-  elapsed = $derived(this.phase === 'recording' ? Math.max(0, Math.floor((this.now - this.startedAt) / 1000)) : 0);
+  stuck = $state(false);
+  elapsed = $derived(this.phase !== 'idle' ? Math.max(0, Math.floor((this.now - this.startedAt) / 1000)) : 0);
   #tick: ReturnType<typeof setInterval> | null = null;
   #off: (() => void) | null = null;
   #pendingStart: { folder: FolderKey | null; target: Target | null; sourceLabel: string; languages: string[] | null; scenario: Scenario | null } | null = null;
+
+  #retry: { label: string; run: () => void } | null = null;
 
   async start(folder: FolderKey | null, target: Target | null, sourceLabel: string, languages: string[] | null = null, scenario: Scenario | null = null): Promise<void> {
     if (this.phase === 'recording') return;
@@ -211,7 +244,9 @@ class Session {
         this.#pendingStart = { folder, target, sourceLabel, languages, scenario };
         return;
       }
-      throw e;
+      this.#retry = sourceAction(errCode(e)) ?? { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
+      ui.notify(errText(e), this.#retry, 12000);
+      return;
     }
     this.#pendingStart = null;
     if (languages?.length) prefs.value = mergePatch(prefs.value, { stt: { last_languages: languages } });
@@ -227,10 +262,15 @@ class Session {
   }
   discardPendingStart(): void { this.#pendingStart = null; }
   #begin(call: string | null, folder: FolderKey, sourceLabel: string): void {
-    this.phase = 'recording';
-    this.callId = call;
+    const same = this.phase !== 'idle' && this.callId === call;
     this.folder = folder;
     this.sourceLabel = sourceLabel;
+    if (same) return;
+    if (this.#retry) ui.withdraw(this.#retry);
+    this.#retry = null;
+    this.#end();
+    this.callId = call;
+    this.phase = 'recording';
     this.startedAt = Date.now();
     this.now = this.startedAt;
     this.aiIssue = null;
@@ -256,20 +296,29 @@ class Session {
   sync(s: SessionState): void {
     this.#mirrorMic(s);
     this.#mirrorAudio(s);
-    if (s.phase === 'recording' && this.phase === 'idle') this.#begin(s.call, SYS_UNSORTED, '');
-    else if (s.phase === 'idle' && this.phase === 'recording') {
-      const done = this.callId;
-      this.#off?.();
-      if (this.#tick) clearInterval(this.#tick);
-      this.phase = 'idle';
-      void this.#finished(done);
-    }
+    this.stuck = !!s.stuck;
+    if (s.phase === 'starting') return;
+    if (s.phase !== 'idle') {
+      if (this.phase === 'idle' || (s.call && s.call !== this.callId)) this.#begin(s.call, SYS_UNSORTED, '');
+      this.phase = s.phase === 'stopping' ? 'stopping' : 'recording';
+    } else void this.#close();
+  }
+  async #close(): Promise<void> {
+    if (this.phase === 'idle') return;
+    const done = this.callId;
+    this.#end();
+    await this.#finished(done);
+  }
+  #end(): void {
+    this.#off?.();
+    if (this.#tick) clearInterval(this.#tick);
+    this.phase = 'idle';
   }
   async hydrate(): Promise<void> {
     if (this.phase !== 'idle') return;
     const s = await api.sessionState().catch(() => null);
     if (s) this.#mirrorAudio(s);
-    if (!s || s.phase !== 'recording' || this.phase !== 'idle') return;
+    if (!s || s.phase === 'idle' || s.phase === 'starting' || this.phase !== 'idle') return;
     this.sync(s);
     const c = s.call ? library.call(s.call) : undefined;
     if (!c) return;
@@ -281,11 +330,12 @@ class Session {
     await library.reload().catch(() => undefined);
     ui.justFinished = call;
     router.go(hrefs.home);
-    if (!this.autoStop) void focusMainWindow();
     setTimeout(() => { if (ui.justFinished === call) ui.justFinished = null; }, 6000);
   }
   #mirrorAudio(s: SessionState): void {
     this.audioLost = s.audio_lost ?? false;
+    this.systemIssue = s.system_issue ?? null;
+    this.cloudCut = s.cloud_cut ?? false;
     this.autoStop = s.auto_stop ?? null;
   }
   #mirrorMic(s: SessionState): void {
@@ -305,13 +355,24 @@ class Session {
   }
   async stop(): Promise<void> {
     if (this.phase !== 'recording') return;
-    this.#off?.();
-    if (this.#tick) clearInterval(this.#tick);
-    this.phase = 'idle';
     const done = this.callId;
+    this.phase = 'stopping';
+    try {
+      await api.sessionStop();
+    } catch (e) {
+      const code = errCode(e);
+      if (code !== 'session_busy' && code !== 'session_idle') ui.notify(errText(e));
+      const s = await api.sessionState().catch(() => null);
+      if (this.callId !== done) return;
+      if (s) this.sync(s);
+      else if (this.phase === 'stopping') this.phase = 'recording';
+      return;
+    }
+    if (this.callId !== done) return;
     this.audioLost = false;
-    await api.sessionStop();
-    await this.#finished(done);
+    this.systemIssue = null;
+    this.cloudCut = false;
+    await this.#close();
   }
 }
 export const session = new Session();
@@ -332,14 +393,28 @@ class Ui {
   newFolderOpen = $state(false);
   deleteFolderKey = $state<string | null>(null);
   engineNeeded = $state<EngineNeeded | null>(null);
+  localOnlyAsk = $state<string | null>(null);
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void; dismissLabel?: string } | null>(null);
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #held: { msg: string; action: { label: string; run: () => void; dismissLabel?: string } | null } | null = null;
+  closeToast(): void {
+    if (this.#timer) clearTimeout(this.#timer);
+    if (this.#held?.msg === this.toast) this.#held = null;
+    this.toast = this.#held?.msg ?? null;
+    this.toastAction = this.#held?.action ?? null;
+  }
+  withdraw(action: { label: string; run: () => void }): void {
+    if (this.toastAction?.run !== action.run) return;
+    this.toast = null;
+    this.toastAction = null;
+  }
   notify(msg: string, action: { label: string; run: () => void; dismissLabel?: string } | null = null, ms?: number): void {
     this.toast = msg;
     this.toastAction = action;
     if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.toast = null; this.toastAction = null; }, ms ?? (action ? 6000 : 3200));
+    if (ms === 0) this.#held = { msg, action };
+    else this.#timer = setTimeout(() => this.closeToast(), ms ?? (action ? 6000 : 3200));
   }
 }
 export const ui = new Ui();
@@ -353,17 +428,6 @@ class Index {
   keywordOnly = $derived(this.status !== null && this.status.semantic.state !== 'ready');
 }
 export const index = new Index();
-
-export async function focusMainWindow(): Promise<void> {
-  if (!hasTauri) return;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    const w = getCurrentWindow();
-    await w.show();
-    await w.unminimize();
-    await w.setFocus();
-  } catch { }
-}
 
 export function attachEvents(): void {
   installs.ensure();
@@ -383,7 +447,7 @@ export function attachEvents(): void {
     ui.notify(tm(`error.${code}` as Key));
   });
   void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);
-  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key)));
+  void on<{ code: string }>(EVENTS.appNotice, (e) => showNotice(e.code));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });
 }

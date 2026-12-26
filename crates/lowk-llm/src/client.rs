@@ -1,3 +1,4 @@
+use crate::config::stays_here;
 use crate::config::{ChatOptions, LlmConfig, ProviderKind};
 use crate::ledger::ChatLedger;
 use crate::sse::SseParser;
@@ -96,14 +97,14 @@ enum Msg {
 
 pub(crate) fn status_error_code(status: u16, message: &str) -> ErrorCode {
     match status {
-        401 => ErrorCode::ApiKeyMissing,
+        401 => ErrorCode::ApiKeyRejected,
         403 => {
             let m = message.to_ascii_lowercase();
             if ["api key", "credential", "unauthorized", "invalid key", "no auth"]
                 .iter()
                 .any(|w| m.contains(w))
             {
-                ErrorCode::ApiKeyMissing
+                ErrorCode::ApiKeyRejected
             } else {
                 ErrorCode::ProviderBlocked
             }
@@ -132,8 +133,12 @@ impl OpenAiClient {
         }
     }
 
-    fn agent_for(&self, url: &str) -> ureq::Agent {
-        self.agent.get(url, |proxy| {
+    fn agent_for(&self, url: &str) -> Result<ureq::Agent> {
+        let local_only = self.cfg.local_only;
+        if local_only && !stays_here(url, &self.cfg.model) {
+            return Err(AppError::new(ErrorCode::LocalOnlyBlocked));
+        }
+        Ok(self.agent.get(url, |proxy| {
             let tls = ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::Rustls)
                 .unversioned_rustls_crypto_provider(lowk_platform::tls::provider())
@@ -141,7 +146,12 @@ impl OpenAiClient {
                 .build();
             ureq::Agent::config_builder()
                 .tls_config(tls)
-                .proxy(proxy.and_then(|p| ureq::Proxy::new(p).ok()))
+                .proxy(
+                    proxy
+                        .filter(|_| !local_only)
+                        .and_then(|p| ureq::Proxy::new(p).ok()),
+                )
+                .max_redirects(if local_only { 0 } else { 10 })
                 .http_status_as_error(false)
                 .timeout_connect(Some(self.cfg.connect_timeout))
                 .timeout_recv_response(Some(self.cfg.first_token_timeout.max(Duration::from_secs(1))))
@@ -149,7 +159,7 @@ impl OpenAiClient {
                 .max_idle_age(POOL_IDLE_AGE)
                 .build()
                 .into()
-        })
+        }))
     }
 
     pub fn config(&self) -> &LlmConfig {
@@ -267,6 +277,10 @@ impl OpenAiClient {
         if self.cfg.needs_key() && self.cfg.api_key.is_none() {
             return Err(AppError::new(ErrorCode::ApiKeyMissing));
         }
+        if self.cfg.model.trim().is_empty() && (self.cfg.needs_key() || self.cfg.kind == ProviderKind::Ollama)
+        {
+            return Err(AppError::new(ErrorCode::LlmModelMissing));
+        }
         if ledger.is_empty() {
             return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("empty ledger"));
         }
@@ -313,6 +327,9 @@ impl OpenAiClient {
         loop {
             if !should_continue() {
                 return Err(Fail::fatal(AppError::new(ErrorCode::LlmCancelled)));
+            }
+            if let Some(gate) = &self.cfg.gate {
+                gate().map_err(Fail::fatal)?;
             }
             let mut emitted = false;
             let attempt_started = Instant::now();
@@ -371,39 +388,30 @@ impl OpenAiClient {
         AppError::new(ErrorCode::Network).with_detail(self.scrub(&e.to_string()))
     }
 
-    fn request(
-        &self,
-        method_get: bool,
-        url: &str,
-        body: Option<&str>,
-        opts: &ChatOptions,
-    ) -> std::result::Result<ureq::http::Response<ureq::Body>, AppError> {
-        let auth = self.cfg.api_key.as_ref().map(|k| format!("Bearer {k}"));
-        let session = opts.session_id.as_ref().or(self.cfg.session_id.as_ref());
-        let res = if method_get {
-            let mut r = self.agent_for(url).get(url).header("Accept", "application/json");
-            if let Some(a) = &auth {
-                r = r.header("Authorization", a);
+    fn get(&self, url: &str) -> std::result::Result<ureq::http::Response<ureq::Body>, AppError> {
+        let mut r = self.agent_for(url)?.get(url).header("Accept", "application/json");
+        if let Some(k) = &self.cfg.api_key {
+            r = r.header("Authorization", format!("Bearer {k}"));
+        }
+        r.call().map_err(|e| self.net_err(e))
+    }
+
+    fn post(&self, url: &str, opts: &ChatOptions) -> Result<ureq::RequestBuilder<ureq::typestate::WithBody>> {
+        let mut r = self
+            .agent_for(url)?
+            .post(url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream");
+        if let Some(k) = &self.cfg.api_key {
+            r = r.header("Authorization", format!("Bearer {k}"));
+        }
+        if self.cfg.kind == ProviderKind::OpenRouter {
+            r = r.header("X-Title", "Lowk");
+            if let Some(s) = opts.session_id.as_ref().or(self.cfg.session_id.as_ref()) {
+                r = r.header("x-session-id", s);
             }
-            r.call()
-        } else {
-            let mut r = self
-                .agent_for(url)
-                .post(url)
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream");
-            if let Some(a) = &auth {
-                r = r.header("Authorization", a);
-            }
-            if self.cfg.kind == ProviderKind::OpenRouter {
-                r = r.header("X-Title", "Lowk");
-                if let Some(s) = session {
-                    r = r.header("x-session-id", s);
-                }
-            }
-            r.send(body.unwrap_or(""))
-        };
-        res.map_err(|e| self.net_err(e))
+        }
+        Ok(r)
     }
 
     pub fn warm(&self) -> Result<Duration> {
@@ -413,7 +421,7 @@ impl OpenAiClient {
             _ => "models".to_string(),
         };
         let url = self.cfg.endpoint(&path);
-        let mut resp = self.request(true, &url, None, &ChatOptions::default())?;
+        let mut resp = self.get(&url)?;
         let _ = resp.body_mut().read_to_vec();
         self.touch();
         Ok(t0.elapsed())
@@ -433,7 +441,7 @@ impl OpenAiClient {
         match result {
             Ok(models) if !models.is_empty() => Ok(models),
             Ok(_) | Err(_) if self.cfg.kind == ProviderKind::Deepseek => {
-                Ok(vec!["deepseek-chat".into(), "deepseek-reasoner".into()])
+                Ok(vec!["deepseek-flash".into(), "deepseek-v4-pro".into()])
             }
             Ok(models) => Ok(models),
             Err(e) => Err(e),
@@ -442,7 +450,7 @@ impl OpenAiClient {
 
     pub(crate) fn get_json(&self, path: &str) -> Result<Value> {
         let url = self.cfg.endpoint(path);
-        let mut resp = self.request(true, &url, None, &ChatOptions::default())?;
+        let mut resp = self.get(&url)?;
         let status = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().map_err(|e| self.net_err(e))?;
         if status >= 400 {
@@ -487,9 +495,10 @@ impl OpenAiClient {
         let started = Instant::now();
         trace.begin_attempt(self.pool_state());
         let url = self.cfg.endpoint("chat/completions");
-        let mut resp = self
-            .request(false, &url, Some(body), opts)
-            .map_err(Fail::transient)?;
+        let request = self.post(&url, opts).map_err(Fail::fatal)?;
+        let body = body.to_string();
+        let mut resp = cancellable(should_continue, move || request.send(body.as_str()))?
+            .map_err(|e| Fail::transient(self.net_err(e)))?;
         let connection_ms = started.elapsed().as_millis() as u64;
         trace.connect_ms = connection_ms;
         trace.headers_ms = Some(trace.t0.elapsed().as_millis() as u64);
@@ -502,7 +511,8 @@ impl OpenAiClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .map(Duration::from_secs);
-            let text = resp.body_mut().read_to_string().unwrap_or_default();
+            let text = cancellable(should_continue, move || resp.body_mut().read_to_string())?;
+            let text = text.unwrap_or_default();
             return Err(self.map_status(status, &text, retry_after));
         }
         let is_json = resp
@@ -514,9 +524,7 @@ impl OpenAiClient {
         state.connection_ms = Some(connection_ms);
 
         if is_json {
-            let text = resp
-                .body_mut()
-                .read_to_string()
+            let text = cancellable(should_continue, move || resp.body_mut().read_to_string())?
                 .map_err(|e| Fail::transient(self.net_err(e)))?;
             self.handle_data(&text, &mut state, on_delta, emitted)?;
             return self.finish(state);
@@ -718,6 +726,28 @@ impl StreamState {
             saw_done: false,
             bad_chunks: 0,
             connection_ms: None,
+        }
+    }
+}
+
+fn cancellable<T: Send + 'static>(
+    should_continue: &dyn Fn() -> bool,
+    blocking: impl FnOnce() -> T + Send + 'static,
+) -> std::result::Result<T, Fail> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = tx.send(blocking());
+    });
+    loop {
+        if !should_continue() {
+            return Err(Fail::fatal(AppError::new(ErrorCode::LlmCancelled)));
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(v) => return Ok(v),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Fail::fatal(AppError::new(ErrorCode::Network)));
+            }
         }
     }
 }

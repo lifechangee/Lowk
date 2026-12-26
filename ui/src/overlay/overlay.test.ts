@@ -2,11 +2,15 @@ import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
 import Answer from './Answer.svelte';
-import { BAND_PX, GRID_COLS, GRID_ROWS, PRESETS, blockTone, scrimRowGradient, scrimRowStyle, textGradient, kFromTransparency, menuRgb, normalizeRgb, parseGrid, toneToVars, varsToStyle, type ToneEvent } from './tone';
+import { BAND_PX, GRID_COLS, GRID_ROWS, PRESETS, blockTone, scrimRowGradient, scrimRowStyle, textGradient, density, menuRgb, normalizeRgb, parseGrid, toneToVars, varsToStyle, type ToneEvent } from './tone';
 import { OverlayStore, formatElapsed, splitBold } from './store.svelte';
 import { ot, et } from './i18n';
 import { plainAnswer } from './clipboard';
-import { myAnswerView } from './my-answer';
+import { answerProblem, problems } from './problem';
+import Header from './Header.svelte';
+import Hints from './Hints.svelte';
+import Subtitle from './Subtitle.svelte';
+import type { OverlaySource } from './source';
 
 describe('tone', () => {
   it('normalizes colour formats', () => {
@@ -18,14 +22,15 @@ describe('tone', () => {
     const v = toneToVars({ tone: 'dark', rgb: 'x', fg: 'y', inv: '', int: '', mv: '' });
     expect(v.rgb).toBe(PRESETS.dark.rgb);
   });
-  it('maps transparency to k and clamps', () => {
-    expect(kFromTransparency(60)).toBe(0.4);
-    expect(kFromTransparency(0)).toBe(1);
-    expect(kFromTransparency(500)).toBe(0.1);
+  it('every step of the transparency slider changes the density, up to 90%', () => {
+    const steps = [0, 15, 25, 40, 60, 75, 90].map(density);
+    expect(steps).toEqual([1, 0.925, 0.875, 0.8, 0.7, 0.625, 0.55]);
+    expect(density(500)).toBe(0.55);
+    expect(density(NaN)).toBe(0.875);
   });
   it('emits every input variable', () => {
-    const s = varsToStyle({ ...PRESETS.light, mrgb: menuRgb(PRESETS.light.rgb, PRESETS.light.fg) }, 0.4, 13);
-    for (const v of ['--rgb', '--fg', '--inv', '--int', '--mv', '--mrgb', '--k']) expect(s).toContain(v + ':');
+    const s = varsToStyle({ ...PRESETS.light, mrgb: menuRgb(PRESETS.light.rgb, 'light') }, 40, 13);
+    for (const v of ['--rgb', '--fg', '--inv', '--int', '--mv', '--mrgb', '--floor', '--said', '--mark']) expect(s).toContain(v + ':');
   });
 });
 
@@ -50,19 +55,6 @@ describe('store', () => {
     expect(s.streaming).toBe(true);
   });
 
-  it('collects "My answer" only after an AI answer', () => {
-    const s = new OverlayStore();
-    const stt = (stream: 'me' | 'system', text: string) => ({ stream, utt: 1, rev: 0, kind: 'final' as const, text, lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
-    s.applyStt(stt('me', 'before'));
-    expect(s.myAnswer).toBe('');
-    s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
-    s.applyLlm({ type: 'delta', req_id: 'r', text: 'Hi' });
-    s.applyLlm({ type: 'done', req_id: 'r', truncated: false, usage: null });
-    s.applyStt(stt('me', 'my words'));
-    expect(s.answer).toBe('Hi');
-    expect(s.myAnswer).toBe('my words');
-    expect(s.stage).toBe('my');
-  });
   it('leaves the menu closed outside interactive mode', () => {
     const s = new OverlayStore();
     s.menuOpen = true;
@@ -85,16 +77,6 @@ describe('store', () => {
   });
   it('converts formatted answers to plain text for copying', () => {
     expect(plainAnswer('**Bold** and **strong**')).toBe('Bold and strong');
-  });
-});
-
-describe('My answer state view', () => {
-  it('maps each backend state to its label/body treatment', () => {
-    expect(myAnswerView('before_first_ask', 0)).toMatchObject({ title: 'before', body: 'hotkey', dot: false, dimmed: false });
-    expect(myAnswerView('listening', 12_000)).toMatchObject({ title: 'listening', body: 'text', elapsed: '0:12', dot: true });
-    expect(myAnswerView('paused', 0)).toMatchObject({ title: 'paused', body: 'paused' });
-    expect(myAnswerView('limit', 0)).toMatchObject({ title: 'limit', body: 'limit' });
-    expect(myAnswerView('closed', 0)).toMatchObject({ title: 'closed', body: 'text', dimmed: true });
   });
 });
 
@@ -124,16 +106,155 @@ describe('legibility', () => {
   it('passes the contrast floor of the backdrop through as --smin', () => {
     const v = toneToVars({ tone: 'light', rgb: '255,255,255', fg: '10,11,15', inv: '255,255,255', int: '14,130,62', mv: '166,96,0', scrim_min: 0.4 });
     expect(v.smin).toBe(0.4);
-    expect(varsToStyle(v, 0.1, 13)).toContain('--smin:0.4');
+    expect(varsToStyle(v, 90, 13)).toContain('--smin:0.4');
   });
   it('keeps text opaque at 90% transparency', () => {
     const css = readFileSync(new URL('./overlay.css', import.meta.url), 'utf8');
     const m = /--tx: rgba\(var\(--fg\), calc\(([\d.]+) \+ var\(--k\) \* ([\d.]+)\)\)/.exec(css)!;
-    expect(Number(m[1]) + 0.1 * Number(m[2])).toBeGreaterThanOrEqual(0.9);
+    expect(Number(m[1]) + 0.4 * Number(m[2])).toBeGreaterThanOrEqual(0.9);
   });
 });
 
 const toneOf = (k: 'dark' | 'light' | 'color') => ({ tone: k, rgb: PRESETS[k].rgb, fg: PRESETS[k].fg, inv: PRESETS[k].inv, int: PRESETS[k].int, mv: PRESETS[k].mv, luma: null, busy: null });
+
+describe('the sketch values', () => {
+  const screen = (tone: 'dark' | 'light' | 'color', rgb: string, fg: string) => varsToStyle(toneToVars({ tone, rgb, fg, inv: '', int: '', mv: '' }), 25, 14);
+  it.each([
+    ['dark', '12,12,15', '247,247,249', '--mrgb:26,26,31;', '--said:.5;--mark:.3;--recs:rgb(255,107,109)'],
+    ['light', '255,255,255', '10,11,15', '--mrgb:237,237,238;', '--said:.54;--mark:.42;--recs:rgb(190,18,28)'],
+    ['color', '40,14,80', '255,255,255', '--mrgb:53,28,90;', '--said:.56;--mark:.4;--recs:rgb(255,125,127)'],
+  ] as const)('%s: menu background, said text, mark and record red', (tone, rgb, fg, menu, lines) => {
+    const s = screen(tone, rgb, fg);
+    expect(s).toContain(menu);
+    expect(s).toContain(lines);
+  });
+  it('a tone read from the screen keeps the values of its theme and shifts the menu with the backdrop', () => {
+    const s = screen('color', '1,14,66', '247,247,249');
+    expect(s).toContain('--mrgb:14,28,76;');
+    expect(s).toContain('--said:.56;');
+    expect(screen('light', '8,8,8', '10,11,15')).toContain('--mrgb:0,0,0;');
+  });
+  it('writes Shift as ⇧ in the keys named in sentences', () => {
+    const s = new OverlayStore();
+    s.isMac = false;
+    expect(render(Subtitle, { props: { store: s } }).body).toContain('Нажмите Ctrl+⇧+R, чтобы начать запись');
+    s.phase = 'recording';
+    expect(render(Answer, { props: { store: s, source: {} as OverlaySource } }).body).toContain('Ctrl+↵');
+  });
+  it('the overlay window keeps the default font smoothing, the main window stays antialiased', () => {
+    const css = readFileSync(new URL('../lib/tokens.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\nbody \{[^}]*-webkit-font-smoothing: antialiased;/);
+    expect(css).toMatch(/\nbody\.overlay \{[^}]*-webkit-font-smoothing: auto;[^}]*\}\n:focus-visible/);
+  });
+  it('quiet text is 60%', () => {
+    expect(readFileSync(new URL('./overlay.css', import.meta.url), 'utf8')).toContain('--quiet: rgba(var(--fg), calc(0.6 + var(--tra, 0)));');
+  });
+});
+
+describe('live coding', () => {
+  const start = (s: OverlayStore, req: string, template: string) => {
+    s.applyLlm({ type: 'start', req_id: req, qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: req, model: 'm', images: 0, template_id: template });
+  };
+  const html = (s: OverlayStore) => render(Answer, { props: { store: s, source } }).body;
+  const seen = (s: OverlayStore) => html(s).replace(/<[^>]*>/g, '');
+  it.each(['ru', 'en'] as const)('says the code is being thought about while it waits (%s)', (lang) => {
+    const s = new OverlayStore();
+    s.lang = lang;
+    s.phase = 'recording';
+    start(s, 'r1', 'livecode');
+    const note = lang === 'ru' ? 'ИИ думает над кодом, 1 с' : 'AI is thinking about the code, 1 s';
+    expect(seen(s)).toContain(note);
+    expect(seen(s)).not.toContain(ot('overlay.answer.thinking', lang));
+    s.backdateAsk(21_000);
+    expect(seen(s)).not.toContain(ot('overlay.answer.slow', lang, { seconds: 21 }));
+    expect(seen(s)).toContain(note.replace('1', '21'));
+  });
+  it('keeps the older answer on screen and drops the note with the next request', () => {
+    const s = new OverlayStore();
+    answered(s, 'r1', 'старый ответ');
+    start(s, 'r2', 'livecode');
+    expect(seen(s)).toContain('старый ответ');
+    expect(seen(s)).toContain('ИИ думает над кодом');
+    s.applyLlm({ type: 'start', req_id: 'r3', qa_id: 'q' });
+    expect(seen(s)).not.toContain('ИИ думает над кодом');
+  });
+  const delta = (s: OverlayStore, text: string) => s.applyLlm({ type: 'delta', req_id: 'r1', text });
+  const note = (n: number) => `ИИ думает над кодом, ${n} с`;
+  const waiting = () => {
+    vi.useFakeTimers();
+    const s = new OverlayStore();
+    start(s, 'r1', 'livecode');
+    delta(s, 'Считаю по шагам.\n\n**Импорт**\n\n');
+    return s;
+  };
+  it('stays with growing seconds under the spoken intro until the code starts', () => {
+    try {
+      const s = waiting();
+      expect(seen(s)).toContain('Считаю по шагам.');
+      expect(seen(s)).toContain(note(1));
+      vi.advanceTimersByTime(3_000);
+      expect(seen(s)).toContain(note(3));
+      vi.advanceTimersByTime(5_000);
+      expect(seen(s)).toContain(note(8));
+      expect(seen(s)).not.toContain('дольше обычного');
+      delta(s, '```py\n');
+      expect(seen(s)).not.toContain('ИИ думает над кодом');
+      expect(seen(s)).not.toContain('дольше обычного');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each([
+    ['done without code', (s: OverlayStore) => s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null })],
+    ['cancel', (s: OverlayStore) => failed(s, 'r1', 'llm_cancelled')],
+    ['error', (s: OverlayStore) => failed(s, 'r1', 'llm_offline')],
+    ['reset', (s: OverlayStore) => s.reset()],
+  ] as const)('goes away with its timer on %s', (_, end) => {
+    try {
+      const s = waiting();
+      expect(seen(s)).toContain(note(1));
+      end(s);
+      expect(seen(s)).not.toContain('ИИ думает над кодом');
+      expect(s.streaming).toBe(false);
+      expect(s.codeLine).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('keeps the changing seconds of both waiting lines out of the announcement', () => {
+    const hidden = (words: string, tail: string) => new RegExp(`role="status"[^>]*>(?:<[^>]*>)*${words}(?:<!--[^>]*-->)*<span aria-hidden="true">(?:<!--[^>]*-->)*, ${tail}`);
+    const code = new OverlayStore();
+    start(code, 'r1', 'livecode');
+    expect(html(code)).toMatch(hidden('ИИ думает над кодом', '1 с'));
+    const usual = new OverlayStore();
+    usual.phase = 'recording';
+    start(usual, 'r1', 'brief');
+    usual.backdateAsk(8_000);
+    expect(html(usual)).toMatch(hidden('ИИ отвечает дольше обычного', '8 с'));
+    answered(usual, 'r2', 'старый ответ');
+    start(usual, 'r3', 'brief');
+    usual.backdateAsk(8_000);
+    expect(html(usual)).toMatch(hidden('ИИ отвечает дольше обычного', '8 с'));
+  });
+  const spoken = (text: string) => {
+    const s = new OverlayStore();
+    answered(s, 'r1', `${text}\n\n\`\`\`py\nimport os\n\`\`\``, 'livecode');
+    return [...html(s).matchAll(/<div class="(?:p|li)\b[^"]*\bsay1\b[^>]*>(.*?)<\/div>/gs)].map((m) => m[1]!.replace(/<[^>]*>/g, '').trim());
+  };
+  it.each([
+    ['intro and code', 'Считаю по шагам.', ['Считаю по шагам.']],
+    ['two paragraphs and code', 'Первое.\n\nВторое.', ['Второе.']],
+    ['two paragraphs, title and code', 'Первое.\n\nВторое.\n\n**Импорт**', ['Второе.']],
+    ['title right after the intro', 'Считаю по шагам.\n**Импорт**', ['Считаю по шагам.']],
+    ['no intro', '**Импорт**', []],
+    ['code alone', '', []],
+  ])('puts the 12 px mark after the spoken intro: %s', (_, text, want) => {
+    expect(spoken(text)).toEqual(want);
+  });
+});
 
 describe('adaptive grid (F5)', () => {
   const ev = (cells: ('dark' | 'light' | 'color')[]): ToneEvent => ({ ...toneOf('dark'), grid: { cols: GRID_COLS, rows: GRID_ROWS, cells: cells.map(toneOf) } });
@@ -234,30 +355,177 @@ describe('streamed answer is applied once (F10)', () => {
 
 describe('text size (F6)', () => {
   it('reaches the overlay root as --ov-fs', () => {
-    expect(varsToStyle(PRESETS.dark, 0.4, 16)).toContain('--ov-fs:16px');
+    expect(varsToStyle(PRESETS.dark, 40, 16)).toContain('--ov-fs:16px');
   });
 });
 
-describe('S5 audio notice', () => {
-  it('shows a notice only while the app audio is lost, in both languages', () => {
-    const hints = readFileSync(new URL('./Hints.svelte', import.meta.url), 'utf8');
-    expect(hints).toContain('store.audioLost');
-    expect(hints).toContain("ot('overlay.audioLostAutoStop'");
-    for (const l of ['ru', 'en']) {
-      expect(readFileSync(new URL(`../lib/i18n/${l}/overlay.ts`, import.meta.url), 'utf8')).toContain("'overlay.audioLost'");
+const source = {} as OverlaySource;
+const failed = (s: OverlayStore, req: string, code: string) => s.applyLlm({ type: 'error', req_id: req, error: { code, params: {}, detail: null } } as never);
+const answered = (s: OverlayStore, req: string, text: string, template = 'brief') => {
+  s.applyLlm({ type: 'start', req_id: req, qa_id: 'q' });
+  s.applyLlm({ type: 'meta', req_id: req, model: 'm', images: 0, template_id: template });
+  s.applyLlm({ type: 'delta', req_id: req, text });
+  s.applyLlm({ type: 'done', req_id: req, truncated: false, usage: null });
+};
+
+describe('a problem never removes an answer', () => {
+  it('keeps the old answer until the first new word and after a failure', () => {
+    const s = new OverlayStore();
+    answered(s, 'r1', 'старый ответ');
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q' });
+    expect([s.answer, s.waiting]).toEqual(['старый ответ', true]);
+    failed(s, 'r2', 'network');
+    expect(s.answer).toBe('старый ответ');
+    expect(problems(s)).toMatchObject([{ id: 'answer', text: 'Нет интернета, новый ответ не пришёл', retry: true }]);
+    const { body } = render(Hints, { props: { store: s, source } });
+    expect(body).toContain('Повторить');
+    s.applyLlm({ type: 'start', req_id: 'r3', qa_id: 'q' });
+    expect(problems(s)).toEqual([]);
+    s.applyLlm({ type: 'delta', req_id: 'r3', text: 'новый' });
+    expect(s.answer).toBe('новый');
+  });
+  it('a rejected key is not called a missing one', () => {
+    const s = new OverlayStore();
+    s.phase = 'recording';
+    s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
+    failed(s, 'r', 'api_key_rejected');
+    expect(answerProblem(s)).toMatchObject({ text: 'Провайдер не принял ключ', settings: 'providers' });
+  });
+  it('without an answer the reason stands in its place with one button', () => {
+    const s = new OverlayStore();
+    s.phase = 'recording';
+    s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
+    failed(s, 'r', 'api_key_missing');
+    expect(problems(s)).toEqual([]);
+    expect(answerProblem(s)).toMatchObject({ text: 'Не задан ключ OpenRouter', settings: 'providers' });
+    const { body } = render(Answer, { props: { store: s } });
+    expect(body.match(/Не задан ключ/g)).toHaveLength(1);
+    expect(body.match(/data-testid="open-settings"/g)).toHaveLength(1);
+  });
+  it('a cancel before the first word brings the old answer back', () => {
+    const s = new OverlayStore();
+    answered(s, 'r1', 'старый ответ');
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q' });
+    failed(s, 'r2', 'llm_cancelled');
+    expect([s.answer, s.cancelled, s.streaming]).toEqual(['старый ответ', false, false]);
+    expect(problems(s)).toEqual([]);
+  });
+});
+
+describe('bottom line', () => {
+  it('says what happens next when the call audio is gone', () => {
+    const s = new OverlayStore();
+    s.audioLost = true;
+    expect(problems(s)[0]!.text).toBe('Звук звонка пропал. Если не вернётся, запись остановится через 60 мин тишины');
+    s.stopAfterLostMin = 0;
+    expect(problems(s)[0]!.text).toBe('Звук звонка пропал. Если звонок окончен, остановите запись');
+    s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
+    s.applyLlm({ type: 'delta', req_id: 'r', text: 'x' });
+    s.aiIssue = 'credit';
+    expect(problems(s).map((p) => p.text)).toEqual(['Звук звонка пропал', et('ai.down.credit', 'ru')]);
+  });
+  it('keeps saying why the transcript stopped when the folder became local only', () => {
+    const s = new OverlayStore();
+    s.lang = 'ru';
+    s.cloudCut = true;
+    s.applyStt({ stream: 'me', utt: 1, rev: 1, kind: 'final', t_start: 0, t_end: 1, text: 'x' } as never);
+    expect(problems(s)).toEqual([{ id: 'cloud-cut', text: ot('overlay.cloudCut', 'ru') }]);
+  });
+
+  it('says nothing about the transcript that would contradict the cut', () => {
+    const s = new OverlayStore();
+    s.cloudCut = true;
+    s.sttDropped = true;
+    s.sttError = { recoverable: true } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    s.sttError = { recoverable: false } as never;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+    expect(readFileSync(new URL('./Header.svelte', import.meta.url), 'utf8')).toContain('store.sttBehind > 0 && !store.cloudCut');
+  });
+
+  it('takes the cut from the session the core reports', () => {
+    expect(readFileSync(new URL('./tauri.ts', import.meta.url), 'utf8')).toContain('store.cloudCut = e.cloud_cut ?? false');
+  });
+
+  it('a notice stands above the problems and leaves after eight seconds', () => {
+    vi.useFakeTimers();
+    try {
+      const s = new OverlayStore();
+      s.audioLost = true;
+      s.micIssue = 'no_permission';
+      s.micWarning();
+      const { body } = render(Hints, { props: { store: s, source } });
+      expect(body.indexOf('Нет доступа к микрофону')).toBeLessThan(body.indexOf('Звук звонка пропал'));
+      vi.advanceTimersByTime(8_000);
+      expect(s.note).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
+  });
+  it('shows a shared app error once', () => {
     const s = new OverlayStore();
-    expect(s.audioLost).toBe(false);
+    s.notice = 'io';
+    expect(problems(s)).toEqual([{ id: 'app-notice', text: et('error.io', 'ru') }]);
   });
 });
 
-describe('app notice in the overlay', () => {
-  it('is shown from the store with the shared error text, one at a time', () => {
-    const hints = readFileSync(new URL('./Hints.svelte', import.meta.url), 'utf8');
-    expect(hints).toContain('store.notice');
+describe('header', () => {
+  const head = (f: (s: OverlayStore) => void) => {
     const s = new OverlayStore();
-    expect(s.notice).toBeNull();
-    expect(et('error.io', 'en')).toContain('file');
+    s.phase = 'recording';
+    f(s);
+    return render(Header, { props: { store: s, source } }).body;
+  };
+  it('tells a missing microphone from one turned off by hand', () => {
+    expect(head((s) => (s.micIssue = 'not_found'))).toMatch(/class="stop mic nomic/);
+    expect(head((s) => { s.micOn = false; s.micIssue = 'not_found'; })).toMatch(/class="stop mic muted/);
+  });
+  it('shows that others see the overlay and hides the buttons without a call', () => {
+    expect(head((s) => (s.captureVisible = true))).toContain('Виден всем');
+    expect(head((s) => (s.phase = 'idle'))).not.toContain('ov-mic');
+  });
+});
+
+describe('reading aloud and live coding', () => {
+  const me = (s: OverlayStore, utt: number, text: string) => s.applyStt({ stream: 'me', utt, rev: 0, kind: 'final', text, lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+  const text = 'Маржа выросла до двадцати трёх процентов. Но часть роста разовая и не повторится. Главная причина в партнёрском канале.';
+  it('ignores words said before the answer and shortens the window after the second sentence', () => {
+    const s = new OverlayStore();
+    me(s, 1, 'маржа выросла до двадцати трёх процентов');
+    answered(s, 'r', text);
+    expect(s.said).toBe(-1);
+    me(s, 2, 'Маржа выросла до двадцати трёх процентов');
+    expect([s.said, s.short]).toEqual([0, null]);
+    me(s, 3, 'но часть роста разовая и не повторится');
+    expect([s.said, s.short]).toEqual([1, 'reading']);
+    s.full = true;
+    expect(s.short).toBeNull();
+  });
+  it('names the key that does not work', () => {
+    const s = new OverlayStore();
+    s.holdDegraded = true;
+    expect(problems(s)[0]?.text).toBe('Ctrl не работает: нужен доступ «Мониторинг ввода»');
+  });
+  it('does not follow in a lecture', () => {
+    const s = new OverlayStore();
+    s.setScenario('listen');
+    answered(s, 'r', text);
+    me(s, 2, 'Маржа выросла до двадцати трёх процентов');
+    expect(s.said).toBe(-1);
+  });
+  it('asks for typed lines only for a live coding answer and stops with the next one', () => {
+    const s = new OverlayStore();
+    const seen: string[][] = [];
+    s.onCode = (l) => seen.push(l);
+    const code = 'Возьму словарь.\n**Шаг**\n```\na = 1\n\nb = 2\nc = 3\nd = 4\n```';
+    answered(s, 'r1', code);
+    expect([s.codeLine, seen]).toEqual([null, []]);
+    answered(s, 'r2', code, 'livecode');
+    expect([s.codeLine, seen]).toEqual([0, [['a = 1', 'b = 2', 'c = 3', 'd = 4']]]);
+    s.setCodeLine(3);
+    expect(s.short).toBe('code');
+    answered(s, 'r3', 'просто ответ');
+    expect([s.codeLine, seen.at(-1)]).toEqual([null, []]);
   });
 });
 
@@ -265,7 +533,7 @@ describe('transcript lag ping', () => {
   it('is hidden by default and named in both languages', () => {
     const s = new OverlayStore();
     expect([s.sttBehind, s.sttDropped]).toEqual([0, false]);
-    expect(ot('overlay.pingShort', 'ru', { n: 12 })).toBe('⏱ 12 с');
+    expect(ot('overlay.pingShort', 'ru', { n: 12 })).toBe('12 с');
     expect(ot('overlay.pingTitle', 'en', { n: 12 })).toBe('Transcript is 12 s behind');
     expect(readFileSync(new URL('./Header.svelte', import.meta.url), 'utf8')).toContain('store.sttBehind');
   });
@@ -280,7 +548,7 @@ describe('sources and refusals', () => {
     s.applyLlm({ type: 'sources', req_id: 'b19', sources: [
       { ...doc, kind: 'instructions', id: 'folder-1', title: 'Инструкции папки' },
       ...Array.from({ length: 5 }, (_, i) => ({ ...doc, chunk_id: `chunk-${i}` })),
-    ], withheld: 2 });
+    ], withheld: 2, unsearched: false });
     s.imagesSent = 1;
     const streaming = render(Answer, { props: { store: s } }).body;
     expect(streaming).toContain('ans-cancel');
@@ -300,13 +568,27 @@ describe('sources and refusals', () => {
     const s = new OverlayStore();
     const src = { kind: 'doc', id: 'd1', folder: { kind: 'unsorted' }, title: 'Spec.pdf', at_s: null, page: 12, heading_path: [], chunk_id: null, pinned: false } as never;
     s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q1' });
-    s.applyLlm({ type: 'sources', req_id: 'other', sources: [src], withheld: 0 });
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: 'a' });
+    s.applyLlm({ type: 'sources', req_id: 'other', sources: [src], withheld: 0, unsearched: false });
     expect(s.sources).toHaveLength(0);
-    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [src], withheld: 2 });
+    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [src], withheld: 2, unsearched: false });
     expect(s.sources).toHaveLength(1);
     expect(s.withheld).toBe(2);
     s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    expect(s.sources).toHaveLength(1);
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b' });
     expect(s.sources).toHaveLength(0);
+  });
+
+  it('remembers that the file search failed for this answer only', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q1' });
+    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [], withheld: 0, unsearched: true });
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: 'a' });
+    expect(s.unsearched).toBe(true);
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b' });
+    expect(s.unsearched).toBe(false);
   });
 
   it('shows why an ask was refused; a cancel is not an error', () => {
@@ -327,6 +609,10 @@ describe('subtitle history (O6)', () => {
   it('always ends with the newest line, corrections update in place', () => {
     const s = new OverlayStore();
     s.applyStt(stt('system', 5, 'final', 'старая'));
+    s.applyStt(stt('me', 3, 'partial', 'эхо'));
+    s.applyStt(stt('me', 3, 'final', ''));
+    s.applyStt(stt('me', 4, 'partial', ''));
+    expect(s.lines.map((l) => l.stream)).toEqual(['system']);
     s.applyStt(stt('system', 6, 'partial', 'нов'));
     s.applyStt(stt('system', 5, 'final', 'старая (исправлено)', 1));
     expect(s.lines.map((l) => l.text)).toEqual(['старая (исправлено)', 'нов']);
@@ -379,5 +665,62 @@ describe('AI-down notice', () => {
     s.aiIssue = 'offline';
     s.reset();
     expect(s.aiIssue).toBeNull();
+  });
+});
+
+describe('typed code cannot be followed (B3)', () => {
+  const answerWithCode = () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    return s;
+  };
+  it('says so with the permission page and marks no step', () => {
+    const s = answerWithCode();
+    expect(s.codeLine).toBe(0);
+    s.setCodeLine(null);
+    const html = render(Answer, { props: { store: s, source: {} as OverlaySource } }).body;
+    expect(html).not.toMatch(/class="cl[^"]*\b(now|ok)\b/);
+    expect(html).not.toContain(ot('overlay.code.step', s.lang, { n: 1, all: 1 }));
+    expect(problems(s)).toContainEqual({ id: 'follow-off', text: ot('overlay.followOff', s.lang), settings: 'permissions' });
+    s.applyStt({ kind: 'final', stream: 'me', utt: 2, rev: 0, text: 'Считаю' } as Parameters<OverlayStore['applyStt']>[0]);
+    expect(s.said).toBe(-1);
+  });
+  it('marks no blank line as the current step', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q' });
+    s.applyLlm({ type: 'meta', req_id: 'r1', template_id: 'livecode', images: 0 } as Parameters<OverlayStore['applyLlm']>[0]);
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: '**Считаю**\n```py\na = 1\n\nb = 2\n```', seq: 0 });
+    s.applyLlm({ type: 'done', req_id: 'r1', truncated: false, usage: null });
+    const marked = () => render(Answer, { props: { store: s, source: {} as OverlaySource } }).body.match(/class="cl[^"]*\b(now|ok)\b[^"]*"/g) ?? [];
+    s.setCodeLine(null);
+    expect(marked()).toEqual([]);
+    s.setCodeLine(1);
+    expect(marked()).toHaveLength(2);
+    const html = render(Answer, { props: { store: s, source: {} as OverlaySource } }).body;
+    expect(html.match(/<button[^>]*class="cl\b/g)).toHaveLength(2);
+    expect(html.match(/<div[^>]*class="cl\b[^>]*role="presentation"|<div[^>]*role="presentation"[^>]*class="cl\b/g)).toHaveLength(1);
+  });
+  it('a click still marks the step by hand, and the notice stays', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.setCodeLine(1);
+    expect(s.codeLine).toBe(1);
+    expect(problems(s).map((p) => p.id)).toEqual(['follow-off']);
+  });
+  it('keeps the place already followed when the listener dies later', () => {
+    const s = answerWithCode();
+    s.setCodeLine(1);
+    s.setCodeLine(null);
+    expect(s.codeLine).toBe(1);
+  });
+  it('is forgotten with the answer', () => {
+    const s = answerWithCode();
+    s.setCodeLine(null);
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b', seq: 0 });
+    expect(problems(s)).toEqual([]);
   });
 });

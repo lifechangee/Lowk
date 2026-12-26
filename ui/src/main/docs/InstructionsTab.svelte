@@ -12,8 +12,9 @@
   let text = $state('');
   let saved = $state('');
   let loaded = $state(false);
-  let phase = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  let phase = $state<'idle' | 'saving' | 'saved' | 'tidying' | 'error'>('idle');
   let error = $state('');
+  let previous = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const tokens = $derived(estimateTokens(text));
@@ -22,31 +23,48 @@
   $effect(() => {
     const k = folder;
     loaded = false;
+    previous = '';
     void api.folderGet(k).then((d) => { if (k === folder) { text = saved = d?.instructions ?? ''; loaded = true; phase = 'idle'; } });
   });
 
   async function save() {
     clearTimeout(timer);
     if (text === saved) return;
+    const [k, sent] = [folder, text];
     phase = 'saving';
     try {
-      await api.folderUpdate(folder, { instructions: text });
-      saved = text;
-      phase = 'saved';
-    } catch (e) { phase = 'error'; error = errText(e); }
+      await api.folderUpdate(k, { instructions: sent });
+      if (k !== folder) return;
+      saved = sent;
+      phase = text === sent ? 'saved' : 'idle';
+    } catch (e) { if (k === folder) { phase = 'error'; error = errText(e); } }
   }
   const soon = () => { clearTimeout(timer); phase = 'idle'; timer = setTimeout(() => void save(), 900); };
-  function example() {
-    text = text.trim() ? `${text.trimEnd()}\n${tm('docs.instr.exampleText')}` : tm('docs.instr.exampleText');
+  async function tidy() {
+    await save();
+    if (phase === 'error') return;
+    const [k, notes] = [folder, text];
+    phase = 'tidying';
+    try {
+      const next = await api.llmTidyInstructions(k, notes);
+      if (k !== folder) return;
+      previous = notes;
+      text = next;
+      await save();
+    } catch (e) { if (k === folder) { phase = 'error'; error = errText(e); } }
+  }
+  function restore() {
+    text = previous;
+    previous = '';
     void save();
   }
 </script>
 
 <div class="tab" data-testid="instructions-tab">
   <div class="card">
-    <div class="h"><b>{tm('docs.instr.title')}</b><Button size="sm" onclick={example}>{tm('docs.instr.insertExample')}</Button></div>
+    <div class="h"><b>{tm('docs.instr.title')}</b><span class="act">{#if previous}<Button size="sm" variant="ghost" disabled={phase === 'tidying'} onclick={restore}>{tm('docs.instr.restore')}</Button>{/if}<Button size="sm" disabled={!text.trim() || phase === 'tidying'} onclick={tidy}>{tm(phase === 'tidying' ? 'docs.instr.tidying' : 'docs.instr.tidy')}</Button></span></div>
     <p class="sub">{tm('docs.instr.hint')}</p>
-    <textarea bind:value={text} disabled={!loaded} placeholder={tm('docs.instr.placeholder')} aria-label={tm('docs.instr.title')} oninput={soon} onblur={save}></textarea>
+    <textarea bind:value={text} disabled={!loaded} readonly={phase === 'tidying'} placeholder={tm('docs.instr.placeholder')} aria-label={tm('docs.instr.title')} oninput={soon} onblur={save}></textarea>
     <div class="cnt">
       <span class="st lbl" class:bad={phase === 'error'} role="status">
         {#if phase === 'saving'}{tm('docs.instr.saving')}{:else if phase === 'saved'}<Icon name="check" size={12} />{tm('docs.instr.saved')}{:else if phase === 'error'}{error}{:else if text !== saved}{tm('docs.instr.unsaved')}{/if}
@@ -68,6 +86,7 @@
   .card { border: 1px solid var(--line); background: var(--panel); border-radius: var(--r-lg); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
   .h { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
   .h b { font-weight: 600; }
+  .act { display: flex; gap: var(--s2); flex: none; }
   .sub { margin: 0; color: var(--tx2); font-size: 13px; }
   textarea { width: 100%; min-height: 176px; resize: vertical; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s3); color: var(--tx); outline: none; font: 13px/20px var(--font); }
   textarea:focus { border-color: var(--ac); }

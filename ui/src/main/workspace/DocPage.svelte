@@ -67,21 +67,36 @@
       if (p.doc !== id) return;
       progress = p;
       if (doc) doc = { ...doc, status: p.status, error: p.error };
-      if (p.status === 'ready') void load();
+      if (p.status === 'ready' && !dirty) void load();
     }),
   );
 
-  async function save() {
-    if (!doc || saving || md === saved) return;
+  let pending: Promise<void> | null = null;
+  function save(): Promise<void> {
+    return (pending ??= write().finally(() => (pending = null)));
+  }
+  async function write() {
+    if (!doc || md === saved) return;
     saving = true;
     try {
-      doc = await api.docSaveMd(id, md);
-      saved = md;
+      const sent = md;
+      doc = await api.docSaveMd(id, sent);
+      saved = sent;
       ui.notify(tm('docs.saved'));
     } catch (e) { ui.notify(errText(e)); }
     saving = false;
   }
   function revert() { md = saved; }
+  const unsaved = $derived(dirty && doc ? doc.title : null);
+  $effect(() => { void api.stuckEdit(unsaved); });
+  onMount(() => {
+    const off = api.onStuckSave(async (ticket) => {
+      await pending;
+      await save();
+      await api.stuckEditSaved(ticket, md === saved);
+    });
+    return () => { off(); void api.stuckEdit(null); };
+  });
   let discard = $state(false);
   function toggleEdit() {
     if (editing && dirty) { discard = true; return; }

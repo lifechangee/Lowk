@@ -18,6 +18,13 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
         .parent()
         .ok_or_else(|| err(ErrorCode::InvalidArgument, "path has no parent"))?;
     fs::create_dir_all(dir)?;
+    write_in_place(path, data)
+}
+
+pub(crate) fn write_in_place(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| err(ErrorCode::InvalidArgument, "path has no parent"))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -27,13 +34,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
-        rename_with_retry(
-            &tmp,
-            path,
-            |a, b| fs::rename(a, b),
-            windows_file_in_use,
-            RENAME_BACKOFF,
-        )
+        retry_io(|| fs::rename(&tmp, path), windows_file_in_use, IN_USE_BACKOFF)
     })();
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
@@ -42,24 +43,30 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> lowk_types::Result<()> {
     Ok(())
 }
 
-const RENAME_RETRIES: u32 = 5;
-const RENAME_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
+pub(crate) fn rename_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_io(|| fs::rename(from, to), windows_file_in_use, IN_USE_BACKOFF * 4)
+}
+
+const IN_USE_RETRIES: u32 = 5;
+const IN_USE_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
 
 fn windows_file_in_use(e: &std::io::Error) -> bool {
     cfg!(windows) && (e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32))
 }
 
-fn rename_with_retry(
-    from: &Path,
-    to: &Path,
-    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+pub(crate) fn read_in_use(path: &Path) -> std::io::Result<Vec<u8>> {
+    retry_io(|| fs::read(path), windows_file_in_use, IN_USE_BACKOFF)
+}
+
+fn retry_io<T>(
+    op: impl Fn() -> std::io::Result<T>,
     retryable: impl Fn(&std::io::Error) -> bool,
     backoff: std::time::Duration,
-) -> std::io::Result<()> {
+) -> std::io::Result<T> {
     let mut attempt = 0;
     loop {
-        match rename(from, to) {
-            Err(e) if attempt < RENAME_RETRIES && retryable(&e) => {
+        match op() {
+            Err(e) if attempt < IN_USE_RETRIES && retryable(&e) => {
                 attempt += 1;
                 std::thread::sleep(backoff * attempt);
             }
@@ -168,10 +175,9 @@ pub(crate) fn file_stamp_existing(started: &str, offset_secs: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_stamp, file_stamp_existing, rename_with_retry, RENAME_RETRIES};
+    use super::{file_stamp, file_stamp_existing, retry_io, IN_USE_RETRIES};
     use std::cell::Cell;
     use std::io::{Error, ErrorKind};
-    use std::path::Path;
     use std::time::Duration;
 
     #[test]
@@ -184,31 +190,30 @@ mod tests {
     }
 
     #[test]
-    fn rename_is_retried_while_the_error_is_transient_and_then_gives_up() {
+    fn an_operation_is_retried_while_the_error_is_transient_and_then_gives_up() {
         let calls = Cell::new(0);
-        let flaky = |_: &Path, _: &Path| {
+        let flaky = || {
             calls.set(calls.get() + 1);
             if calls.get() < 3 {
                 Err(Error::from(ErrorKind::PermissionDenied))
             } else {
-                Ok(())
+                Ok(7)
             }
         };
         let retry = |e: &Error| e.kind() == ErrorKind::PermissionDenied;
-        let p = Path::new("x");
-        assert!(rename_with_retry(p, p, flaky, retry, Duration::ZERO).is_ok());
+        assert_eq!(retry_io(flaky, retry, Duration::ZERO).unwrap(), 7);
         assert_eq!(calls.get(), 3);
 
         calls.set(0);
-        let always = |_: &Path, _: &Path| {
+        let always = || -> std::io::Result<()> {
             calls.set(calls.get() + 1);
             Err(Error::from(ErrorKind::PermissionDenied))
         };
-        assert!(rename_with_retry(p, p, always, retry, Duration::ZERO).is_err());
-        assert_eq!(calls.get(), RENAME_RETRIES + 1);
+        assert!(retry_io(always, retry, Duration::ZERO).is_err());
+        assert_eq!(calls.get(), IN_USE_RETRIES + 1);
 
         calls.set(0);
-        assert!(rename_with_retry(p, p, always, |_| false, Duration::ZERO).is_err());
+        assert!(retry_io(always, |_| false, Duration::ZERO).is_err());
         assert_eq!(calls.get(), 1);
     }
 }

@@ -4,7 +4,7 @@
   import Toggle from '../../lib/components/Toggle.svelte';
   import { when } from '../fmt';
   import { tm } from '../i18n';
-  import { prefs } from '../state.svelte';
+  import { prefs, session } from '../state.svelte';
   import { updates } from '../updates.svelte';
 
   const s = $derived(prefs.value);
@@ -13,7 +13,7 @@
   const note = $derived.by(() => {
     if (!st) return '';
     if (updates.checking || st.phase === 'checking') return tm('upd.checking');
-    if (st.blocked_by_recording) return tm('upd.blockedRec');
+    if (st.blocked_by_recording) return tm(session.stuck ? 'm.stuckLine' : 'upd.blockedRec');
     if (st.phase === 'error') return tm(st.error === 'network' ? 'upd.err.network' : st.error === 'signature' ? 'upd.err.signature' : 'upd.err.generic');
     if (st.available) return tm('upd.found', { v: st.available.version });
     return last ? tm('upd.latest') : '';

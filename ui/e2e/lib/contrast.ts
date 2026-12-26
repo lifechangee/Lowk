@@ -6,6 +6,8 @@ export interface ContrastIssue {
   ratio: number;
   need: number;
   color: string;
+  said: boolean;
+  quiet: boolean;
   rect: { x: number; y: number; w: number; h: number };
 }
 
@@ -13,7 +15,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
   const boxes = await page.evaluate(
     ({ rootSel, ignore }) => {
       const root = document.querySelector(rootSel) ?? document.body;
-      const res: { sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] = [];
+      const res: { said: boolean; quiet: boolean; sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] = [];
       const modal = document.querySelector('[role=dialog]');
       const menu = document.querySelector('[role=menu]');
       const over = menu?.getBoundingClientRect();
@@ -70,7 +72,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
           });
           if (Object.keys(rows).length) cells = { l: ov.left, t: ov.top, w: ov.width, h: ov.height, rows };
         }
-        res.push({ cells, sel: el.tagName.toLowerCase() + (cls ? '.' + cls : ''), text: txt.trim().slice(0, 40), color: `${m[0]},${m[1]},${m[2]},${a}`, size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight) || 400, x: u.x, y: u.y, w: u.width, h: u.height });
+        res.push({ said: !!el.closest('.said'), quiet: !!el.closest('.chip, .spk, .st, .tbl th') || el.matches('.hints.keys > span > .lbl'), cells, sel: el.tagName.toLowerCase() + (cls ? '.' + cls : ''), text: txt.trim().slice(0, 40), color: `${m[0]},${m[1]},${m[2]},${a}`, size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight) || 400, x: u.x, y: u.y, w: u.width, h: u.height });
       }
       return res;
     },
@@ -81,7 +83,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
   const png = (await page.screenshot()).toString('base64');
   await style.evaluate((n) => n.remove());
   return page.evaluate(
-    async ({ png, boxes }: { png: string; boxes: { sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] }) => {
+    async ({ png, boxes }: { png: string; boxes: { said: boolean; quiet: boolean; sel: string; text: string; color: string; size: number; weight: number; x: number; y: number; w: number; h: number; cells?: { l: number; t: number; w: number; h: number; rows: Record<number, string[]> } }[] }) => {
       const img = new Image();
       img.src = 'data:image/png;base64,' + png;
       await img.decode();
@@ -92,7 +94,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
       g.drawImage(img, 0, 0);
       const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       const lum = (r: number, gg: number, b: number) => 0.2126 * lin(r) + 0.7152 * lin(gg) + 0.0722 * lin(b);
-      const out: { sel: string; text: string; ratio: number; need: number; color: string; rect: { x: number; y: number; w: number; h: number } }[] = [];
+      const out: { sel: string; text: string; ratio: number; need: number; color: string; said: boolean; quiet: boolean; rect: { x: number; y: number; w: number; h: number } }[] = [];
       for (const b of boxes) {
         const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y));
         const w = Math.min(img.width - x, Math.ceil(b.w)), h = Math.min(img.height - y, Math.ceil(b.h));
@@ -119,7 +121,7 @@ export async function measureContrast(page: Page, rootSel: string, ignore: strin
         const ratio = ratios[Math.floor(ratios.length * 0.1)]!;
         const large = b.size >= 24 || (b.size >= 18.66 && b.weight >= 700);
         const need = large ? 3 : 4.5;
-        if (ratio < need) out.push({ sel: b.sel, text: b.text, ratio: Math.round(ratio * 100) / 100, need, color: b.color, rect: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) } });
+        if (ratio < need) out.push({ sel: b.sel, text: b.text, ratio: Math.round(ratio * 100) / 100, need, color: b.color, said: b.said, quiet: b.quiet, rect: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) } });
       }
       return out;
     },

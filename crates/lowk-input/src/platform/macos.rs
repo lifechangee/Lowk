@@ -38,6 +38,7 @@ extern "C" {
     fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventGetIntegerValueField(event: CFTypeRef, field: u32) -> i64;
+    fn CGEventKeyboardGetUnicodeString(event: CFTypeRef, max: usize, len: *mut usize, out: *mut u16);
     fn CGEventGetFlags(event: CFTypeRef) -> u64;
     fn CGEventGetLocation(event: CFTypeRef) -> CGPoint;
     fn CGEventCreate(source: CFTypeRef) -> CFTypeRef;
@@ -89,6 +90,7 @@ extern "C" {
     fn AXIsProcessTrusted() -> bool;
 }
 
+const LEFT_DOWN: u32 = 1;
 const KEY_DOWN: u32 = 10;
 const KEY_UP: u32 = 11;
 const FLAGS_CHANGED: u32 = 12;
@@ -133,6 +135,13 @@ struct Ctx {
     last_mods: AtomicU8,
 }
 
+fn event_char(event: CFTypeRef) -> Option<char> {
+    let (mut buf, mut len) = ([0u16; 4], 0usize);
+    // SAFETY: `event` is valid for the duration of the callback; the buffer holds `max` units.
+    unsafe { CGEventKeyboardGetUnicodeString(event, buf.len(), &mut len, buf.as_mut_ptr()) };
+    char::decode_utf16(buf.into_iter().take(len)).next()?.ok()
+}
+
 fn handle(ctx: &Ctx, ty: u32, event: CFTypeRef) -> bool {
     // OS: the system disables a tap whose callback is too slow and only reports it as an event https://developer.apple.com/documentation/coregraphics/cgeventtype/tapdisabledbytimeout
     if ty == TAP_DISABLED_TIMEOUT || ty == TAP_DISABLED_USER {
@@ -143,6 +152,10 @@ fn handle(ctx: &Ctx, ty: u32, event: CFTypeRef) -> bool {
         }
         ctx.last_mods.store(0, Ordering::Relaxed);
         ctx.engine.on_raw(Raw::Reset);
+        return false;
+    }
+    if ty == LEFT_DOWN {
+        ctx.engine.click();
         return false;
     }
     // SAFETY: `event` is valid for the duration of the callback.
@@ -160,11 +173,12 @@ fn handle(ctx: &Ctx, ty: u32, event: CFTypeRef) -> bool {
                     CGEventGetIntegerValueField(event, FIELD_AUTOREPEAT),
                 )
             };
-            ctx.engine.on_raw(Raw::Key {
+            let key = Raw::Key {
                 code: from_mac_vk(vk as u16),
                 down: ty == KEY_DOWN,
                 repeat: rep != 0,
-            })
+            };
+            ctx.engine.on_key(key, || event_char(event))
         }
         OTHER_DOWN | OTHER_UP => {
             // SAFETY: `event` is valid for the duration of the callback.
@@ -243,8 +257,12 @@ impl TapOs for MacOs {
     }
 
     fn create(&mut self) -> bool {
-        let mask: u64 =
-            (1 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED) | (1 << OTHER_DOWN) | (1 << OTHER_UP);
+        let mask: u64 = (1 << LEFT_DOWN)
+            | (1 << KEY_DOWN)
+            | (1 << KEY_UP)
+            | (1 << FLAGS_CHANGED)
+            | (1 << OTHER_DOWN)
+            | (1 << OTHER_UP);
         let ctx = self.ctx;
         // SAFETY: the callback and `ctx` outlive the tap; they are freed only after the tap is destroyed.
         let make = |active: bool| unsafe {
@@ -319,6 +337,10 @@ impl TapOs for MacOs {
         // SAFETY: `ctx` is the leaked Box that lives until the hook thread frees it after `destroy`.
         unsafe { (*self.ctx).last_mods.store(0, Ordering::Relaxed) };
         self.engine().on_raw(Raw::Reset);
+    }
+
+    fn lost(&mut self) {
+        self.engine().lost();
     }
 
     fn sample(&mut self) -> OsSample {
@@ -511,5 +533,25 @@ pub fn cursor_position() -> (f64, f64) {
         let p = CGEventGetLocation(e);
         CFRelease(e);
         (p.x, p.y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_left_click_reaches_the_typing_follower() {
+        let (tx, _binds) = mpsc::channel();
+        let engine = Arc::new(Engine::new(tx));
+        let (tx, typed) = mpsc::channel();
+        engine.watch_typing(Some(tx));
+        let ctx = Ctx {
+            engine,
+            tap: AtomicPtr::new(null_mut()),
+            last_mods: AtomicU8::new(0),
+        };
+        assert!(!handle(&ctx, 1, null_mut()), "a click is never swallowed");
+        assert_eq!(typed.try_recv(), Ok(crate::Typed::Click));
     }
 }

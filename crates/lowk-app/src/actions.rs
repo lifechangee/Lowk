@@ -22,6 +22,27 @@ pub fn spawn(st: Arc<AppState>, rx: Receiver<BindEvent>) {
         .expect("spawn actions thread");
 }
 
+fn dropped_while_saving(action: ActionId, phase: SessionPhase) -> bool {
+    use ActionId::*;
+    phase == SessionPhase::Stopping
+        && matches!(
+            action,
+            MarkMoment
+                | PinMoment
+                | CycleScenario
+                | ToggleMic
+                | Ask
+                | AskBrief
+                | AskComplement
+                | AskSay
+                | AskFactcheck
+                | AskFollowup
+                | AskRecap
+                | AskTemplate
+                | Screenshot
+        )
+}
+
 const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(140);
 
 pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
@@ -35,6 +56,9 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 let to_pill = st.pill_moving.load(Ordering::SeqCst) == 1
                     || (!stealth.guard.is_visible(lowk_stealth::OVERLAY) && pill_up(stealth));
                 if !to_pill {
+                    if down {
+                        crate::commands::stealth::hold_started(st);
+                    }
                     stealth.controller.move_hold(ev.phase, cursor);
                     if !down {
                         crate::commands::stealth::remember_position(st);
@@ -67,6 +91,7 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 }
             }
             _ if !down => {}
+            a if dropped_while_saving(a, st.session.phase()) => {}
             ActionId::MarkMoment => {
                 if st.session.mark_moment() {
                     st.emitter
@@ -138,18 +163,10 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
             ActionId::ToggleOverlay => crate::visibility::toggle(st)?,
             ActionId::ToggleCaptureVisible => {
                 if down {
-                    let stealth = st.stealth()?;
-                    let on = !stealth.capture.applied();
-                    stealth.capture.change(on, "bind", &|v| {
-                        st.settings
-                            .patch(SettingsPatch(
-                                serde_json::json!({ "stealth": { "overlay_capture_visible": v } }),
-                            ))
-                            .map(|_| ())
-                    })?;
+                    crate::visibility::show_to_others(st, !st.stealth()?.capture.applied(), "bind")?;
                 }
             }
-            ActionId::PanicHide => st.stealth()?.controller.panic_hide(),
+            ActionId::PanicHide => crate::visibility::panic_key(st)?,
             ActionId::ToggleMain => crate::windows::open_main(&st.app),
             ActionId::Screenshot => {
                 let shots = crate::commands::capture::capture_into_queue(st)?;
@@ -184,6 +201,8 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                     "binds://failed",
                     serde_json::json!({ "action": ev.action, "perm": perm }),
                 );
+            } else if ev.action == ActionId::ToggleRecord {
+                crate::commands::session::tell_refused_start(st, e.code);
             }
         }
     }
@@ -203,7 +222,12 @@ fn resolve_default(ts: &[Template], want: &str) -> String {
         .into_iter()
         .find(|id| ts.iter().any(|t| t.id == *id))
         .map(str::to_string)
-        .or_else(|| ts.first().map(|t| t.id.clone()))
+        .or_else(|| {
+            ts.iter()
+                .find(|t| t.id != TEMPLATE_LIVE_CODE)
+                .or(ts.first())
+                .map(|t| t.id.clone())
+        })
         .unwrap_or_else(|| TEMPLATE_BRIEF.to_string())
 }
 
@@ -230,11 +254,39 @@ fn cycle_template(st: &AppState, forward: bool) {
     let n = visible.len();
     let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
     *cur = visible[j].id.clone();
+    st.emitter
+        .broadcast("overlay://template", serde_json::json!({ "id": *cur }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_that_would_wait_for_the_call_are_dropped_while_it_is_being_saved() {
+        use ActionId::*;
+        for a in [
+            MarkMoment,
+            PinMoment,
+            CycleScenario,
+            ToggleMic,
+            Ask,
+            AskBrief,
+            AskComplement,
+            AskSay,
+            AskFactcheck,
+            AskFollowup,
+            AskRecap,
+            AskTemplate,
+            Screenshot,
+        ] {
+            assert!(dropped_while_saving(a, SessionPhase::Stopping), "{a:?}");
+            assert!(!dropped_while_saving(a, SessionPhase::Recording), "{a:?}");
+        }
+        for a in [PanicHide, ToggleRecord, ToggleOverlay, ToggleMain, CancelAnswer] {
+            assert!(!dropped_while_saving(a, SessionPhase::Stopping), "{a:?}");
+        }
+    }
 
     #[test]
     fn default_template_falls_back_when_deleted() {

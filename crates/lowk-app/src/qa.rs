@@ -5,6 +5,19 @@ use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
+static HANG_STOP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn stop_step(step: &'static str) {
+    let hang = std::mem::take(&mut *HANG_STOP.lock().unwrap());
+    if hang == step {
+        tracing::warn!(step, "QA: the stop hangs here");
+        loop {
+            std::thread::park();
+        }
+    }
+    *HANG_STOP.lock().unwrap() = hang;
+}
+
 pub fn spawn(st: Shared) {
     let port: u16 = std::env::var("LOWK_QA_PORT")
         .ok()
@@ -172,13 +185,22 @@ fn run(st: &Shared, line: &str) -> String {
         }
         "hover-state" => match st.stealth() {
             Ok(s) => format!(
-                "{{\"mode\":\"{}\",\"ignores_mouse\":{}}}",
+                "{{\"mode\":\"{}\",\"ignores_mouse\":{},\"cursor\":{}}}",
                 serde_json::to_string(&s.controller.mode())
                     .unwrap_or_default()
                     .trim_matches('"'),
                 s.overlay
                     .ignores_mouse()
-                    .map_or("null".to_string(), |b| b.to_string())
+                    .map_or("null".to_string(), |b| b.to_string()),
+                st.app
+                    .cursor_position()
+                    .ok()
+                    .zip(st.app.primary_monitor().ok().flatten())
+                    .map_or("null".to_string(), |(p, m)| format!(
+                        "[{},{}]",
+                        p.x / m.scale_factor(),
+                        p.y / m.scale_factor()
+                    ))
             ),
             Err(e) => e.to_string(),
         },
@@ -264,7 +286,15 @@ fn run(st: &Shared, line: &str) -> String {
             last
         }
         "llm-replay" => {
-            let n: u32 = rest.parse().unwrap_or(30);
+            let words: Vec<&str> = rest
+                .strip_prefix("text ")
+                .map_or(vec![], |t| t.split(' ').collect());
+            let words: Vec<String> = words.iter().map(|w| w.replace("\\n", "\n")).collect();
+            let n: u32 = if words.is_empty() {
+                rest.parse().unwrap_or(30)
+            } else {
+                words.len() as u32
+            };
             let req = lowk_types::Ulid::new();
             st.emit(lowk_types::AppEvent::Llm(lowk_types::LlmEvent::Start {
                 req_id: req,
@@ -273,7 +303,11 @@ fn run(st: &Shared, line: &str) -> String {
             for i in 0..n {
                 st.emit(lowk_types::AppEvent::Llm(lowk_types::LlmEvent::Delta {
                     req_id: req,
-                    text: format!("{}. **Пункт {}**: довольно длинное объяснение, которое занимает несколько строк в окне ответа.\n", i + 1, i + 1),
+                    text: if words.is_empty() {
+                        format!("{}. **Пункт {}**: довольно длинное объяснение, которое занимает несколько строк в окне ответа.\n", i + 1, i + 1)
+                    } else {
+                        format!("{} ", words[i as usize])
+                    },
                 }));
                 std::thread::sleep(Duration::from_millis(15));
             }
@@ -313,6 +347,44 @@ fn run(st: &Shared, line: &str) -> String {
                 "error: macOS only".into()
             }
         }
+        "film" => {
+            let v: Vec<&str> = rest.split_whitespace().collect();
+            let n = |i: usize| v.get(i).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let Some(path) = v.get(6) else {
+                return "usage: film X Y W H SCALE MS PATH".into();
+            };
+            let r = lowk_types::Rect {
+                x: n(0),
+                y: n(1),
+                w: n(2),
+                h: n(3),
+            };
+            #[cfg(target_os = "macos")]
+            {
+                match lowk_capture::film(r, n(4), Duration::from_millis(n(5) as u64)) {
+                    Ok(f) => std::fs::write(path, &f.gray).map_or_else(
+                        |e| format!("error: {e}"),
+                        |_| serde_json::json!({ "w": f.width, "h": f.height, "at": f.at_ms }).to_string(),
+                    ),
+                    Err(e) => format!("error: {e}"),
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (r, path);
+                "error: macOS only".into()
+            }
+        }
+        "hang-stop" => {
+            *HANG_STOP.lock().unwrap() = rest.to_string();
+            "ok".into()
+        }
+        "stuck" => serde_json::to_string(&st.session.stuck()).unwrap_or_default(),
+        "stuck-restart" => {
+            format!("{:?}", crate::commands::settings::restart_stuck(st))
+        }
+        "stuck-window" => crate::stuck_ui::qa_state(st),
+        "stuck-outcome" => serde_json::to_string(&st.stuck_outcome_take()).unwrap_or_default(),
         "backdrop-info" => backdrop_info(st),
         "backdrop-set" => backdrop_set(st, rest),
         "backdrop-close" => {

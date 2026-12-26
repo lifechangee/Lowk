@@ -1,6 +1,6 @@
 use lowk_types::{Frame16k, Stream};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::hash_map::{Entry, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -80,14 +80,44 @@ impl WavWriter {
 
     pub fn finish(mut self) -> std::io::Result<u64> {
         self.f.flush()?;
-        let bytes = (self.pos * 2).min(u32::MAX as u64) as u32;
-        let f = self.f.get_mut();
-        f.set_len(HEADER + self.pos * 2)?;
-        f.seek(SeekFrom::Start(0))?;
-        f.write_all(&header(bytes))?;
-        f.sync_data()?;
+        seal(self.f.get_mut(), self.pos)?;
         Ok(self.pos)
     }
+}
+
+fn seal(f: &mut File, samples: u64) -> std::io::Result<()> {
+    let bytes = (samples * 2).min(u32::MAX as u64) as u32;
+    f.set_len(HEADER + samples * 2)?;
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&header(bytes))?;
+    f.sync_data()
+}
+
+fn size_on_disk(path: &Path) -> std::io::Result<u64> {
+    Ok(fs::metadata(path)?.len())
+}
+
+fn salvage(path: &Path, size: std::io::Result<u64>, written: u64) -> u64 {
+    let samples = match size {
+        Ok(len) => len.saturating_sub(HEADER) / 2,
+        Err(e) => {
+            tracing::warn!(?e, "call audio left as it is");
+            return written;
+        }
+    };
+    let sealed = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut f| seal(&mut f, samples));
+    if let Err(e) = sealed {
+        tracing::warn!(?e, "closing call audio failed");
+    }
+    samples
+}
+
+enum Track {
+    Open(WavWriter),
+    Closed(u64),
 }
 
 pub struct WavReader {
@@ -167,8 +197,7 @@ pub fn list_audio(dir: &Path) -> Vec<StreamAudio> {
 pub struct AudioKeeper {
     dir: PathBuf,
     t0_mono: u64,
-    w: Mutex<HashMap<Stream, WavWriter>>,
-    failed: Mutex<bool>,
+    tracks: Mutex<HashMap<Stream, Track>>,
 }
 
 impl AudioKeeper {
@@ -177,48 +206,49 @@ impl AudioKeeper {
         Ok(Self {
             dir,
             t0_mono,
-            w: Mutex::new(HashMap::new()),
-            failed: Mutex::new(false),
+            tracks: Mutex::new(HashMap::new()),
         })
     }
 
-    pub fn write(&self, f: &Frame16k) {
+    pub fn write(&self, f: &Frame16k) -> Option<std::io::Error> {
         let at = f.t_mono_ns.saturating_sub(self.t0_mono) * SAMPLE_RATE / 1_000_000_000;
-        let mut g = self.w.lock();
-        if let std::collections::hash_map::Entry::Vacant(v) = g.entry(f.stream) {
-            match WavWriter::create(&self.dir.join(stream_file(f.stream))) {
-                Ok(w) => {
-                    v.insert(w);
-                }
+        let path = self.dir.join(stream_file(f.stream));
+        let mut g = self.tracks.lock();
+        let track = match g.entry(f.stream) {
+            Entry::Occupied(o) => o.into_mut(),
+            Entry::Vacant(v) => match WavWriter::create(&path) {
+                Ok(w) => v.insert(Track::Open(w)),
                 Err(e) => {
-                    let mut failed = self.failed.lock();
-                    if !*failed {
-                        *failed = true;
-                        tracing::warn!(?e, "cannot save call audio");
-                    }
-                    return;
+                    tracing::warn!(?e, stream = ?f.stream, "cannot save call audio");
+                    v.insert(Track::Closed(0));
+                    return Some(e);
                 }
-            }
-        }
-        if let Some(w) = g.get_mut(&f.stream) {
-            if let Err(e) = w.write_at(at, &f.pcm) {
-                tracing::warn!(
-                    ?e,
-                    "saving call audio failed; dropping the stream's audio from here"
-                );
-                g.remove(&f.stream);
-            }
-        }
+            },
+        };
+        let Track::Open(w) = track else { return None };
+        let e = w.write_at(at, &f.pcm).err()?;
+        tracing::warn!(?e, stream = ?f.stream, "saving call audio stopped");
+        let written = w.samples();
+        *track = Track::Closed(salvage(&path, size_on_disk(&path), written));
+        Some(e)
     }
 
     pub fn finish(&self) -> bool {
-        let writers: Vec<WavWriter> = self.w.lock().drain().map(|(_, w)| w).collect();
         let mut any = false;
-        for w in writers {
-            match w.finish() {
-                Ok(n) => any |= n > 0,
-                Err(e) => tracing::warn!(?e, "closing call audio failed"),
-            }
+        for (stream, track) in self.tracks.lock().iter_mut() {
+            let samples = match std::mem::replace(track, Track::Closed(0)) {
+                Track::Closed(n) => n,
+                Track::Open(w) => {
+                    let written = w.samples();
+                    w.finish().unwrap_or_else(|e| {
+                        tracing::warn!(?e, "closing call audio failed");
+                        let path = self.dir.join(stream_file(*stream));
+                        salvage(&path, size_on_disk(&path), written)
+                    })
+                }
+            };
+            *track = Track::Closed(samples);
+            any |= samples > 0;
         }
         any
     }
@@ -278,5 +308,72 @@ mod tests {
         drop(w);
         let r = WavReader::open(&p).unwrap();
         assert_eq!(r.len_samples(), 1000);
+    }
+
+    fn samples_in(d: &Path, s: Stream) -> u64 {
+        list_audio(d)
+            .iter()
+            .find(|a| a.stream == s)
+            .map_or(0, |a| a.samples)
+    }
+
+    fn break_disk(k: &AudioKeeper, s: Stream) {
+        let mut g = k.tracks.lock();
+        let Some(Track::Open(w)) = g.get_mut(&s) else {
+            panic!("no open file")
+        };
+        w.flush().unwrap();
+        let read_only = File::open(k.dir.join(stream_file(s))).unwrap();
+        w.f = BufWriter::with_capacity(0, read_only);
+    }
+
+    #[test]
+    fn a_failed_write_keeps_what_was_recorded() {
+        let d = tempfile::tempdir().unwrap();
+        let k = AudioKeeper::create(d.path().to_path_buf(), 1_000).unwrap();
+        k.write(&frame(Stream::Me, 0, 320, 0.5));
+        k.write(&frame(Stream::System, 0, 320, 0.5));
+        break_disk(&k, Stream::Me);
+        k.write(&frame(Stream::Me, 20, 320, 0.5));
+        k.write(&frame(Stream::Me, 40, 320, 0.5));
+        k.write(&frame(Stream::System, 20, 320, 0.5));
+        assert!(k.finish());
+        assert_eq!(samples_in(d.path(), Stream::Me), 320, "me.wav");
+        assert_eq!(samples_in(d.path(), Stream::System), 640, "system.wav");
+        let h = fs::read(d.path().join("me.wav")).unwrap();
+        assert_eq!(u32::from_le_bytes([h[40], h[41], h[42], h[43]]), 640);
+    }
+
+    #[test]
+    fn a_frame_after_finish_does_not_erase_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        let k = AudioKeeper::create(d.path().to_path_buf(), 1_000).unwrap();
+        k.write(&frame(Stream::Me, 0, 320, 0.5));
+        assert!(k.finish());
+        k.write(&frame(Stream::Me, 20, 160, 0.5));
+        assert_eq!(samples_in(d.path(), Stream::Me), 320);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_created_is_reported_once() {
+        let d = tempfile::tempdir().unwrap();
+        let k = AudioKeeper::create(d.path().to_path_buf(), 1_000).unwrap();
+        fs::create_dir(d.path().join("me.wav")).unwrap();
+        assert!(k.write(&frame(Stream::Me, 0, 320, 0.5)).is_some());
+        assert!(k.write(&frame(Stream::Me, 20, 320, 0.5)).is_none());
+        assert!(!k.finish());
+    }
+
+    #[test]
+    fn a_file_whose_size_cannot_be_read_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("me.wav");
+        let mut w = WavWriter::create(&p).unwrap();
+        w.write_at(0, &[0.1; 1000]).unwrap();
+        w.flush().unwrap();
+        drop(w);
+        let kept = salvage(&p, Err(std::io::Error::other("no size")), 1000);
+        assert_eq!(fs::metadata(&p).unwrap().len(), HEADER + 2000, "bytes on disk");
+        assert_eq!(kept, 1000);
     }
 }

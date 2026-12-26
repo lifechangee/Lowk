@@ -31,16 +31,24 @@
   <div class="brand"><Mark size={22} /><span class="lbl">{tm('app.name')}</span></div>
 
   <div class="nc" data-np-trigger data-tour="newcall">
-    {#if session.phase === 'recording'}
-      <div class="recpill" role="status">
-        <div class="r1"><RecDot pulse /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
+    {#if session.phase !== 'idle'}
+      <div class="recpill" class:hung={session.stuck} role="status">
+        {#if session.stuck}
+          <div class="hline"><i class="sdot"></i><p class="stuck">{tm('m.stuckLine')}</p></div>
+        {:else}
+          <div class="r1"><RecDot pulse={session.phase !== 'stopping'} /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
+        {/if}
         <div class="r2">
           <Button size="sm" onclick={() => session.callId && router.go(hrefs.call(session.callId))}>{tm('common.open')}</Button>
-          <Button size="sm" variant="stop" onclick={() => session.stop()}>{tm('common.stop')}</Button>
+          {#if session.stuck}
+            <Button size="sm" variant="primary" onclick={() => void api.stuckRestart()}>{tm('m.stuckRestart')}</Button>
+          {:else}
+            <Button size="sm" variant="stop" disabled={session.phase === 'stopping'} onclick={() => session.stop()}>{tm(session.phase === 'stopping' ? 'docs.instr.saving' : 'common.stop')}</Button>
+          {/if}
         </div>
       </div>
     {:else}
-      <Button variant="primary" block pressed={ui.newCallOpen || undefined} onclick={() => { ui.newCallFolder = null; ui.newCallOpen = !ui.newCallOpen; }}>
+      <Button variant="primary" block title={recKey || undefined} pressed={ui.newCallOpen || undefined} onclick={() => { ui.newCallFolder = null; ui.newCallOpen = !ui.newCallOpen; }}>
         <RecDot onprimary />{tm('main.newCall')}{#if recKey}<Kbd text={recKey} onprimary />{/if}
       </Button>
     {/if}
@@ -79,21 +87,28 @@
     <button class="help" aria-label={tm('main.nav.tour')} title={tm('main.nav.tour')} data-testid="tour-open" onclick={() => tour.start()}><Icon name="help" /></button>
   </div>
 
-  {#if ui.newCallOpen && session.phase !== 'recording'}
+  {#if ui.newCallOpen && session.phase === 'idle'}
     <Lazy load={views.newCall} silent {folderHint} onclose={() => { ui.newCallOpen = false; ui.newCallFolder = null; }} />
   {/if}
 </aside>
 
 <style>
-  .side { position: relative; z-index: 30; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--side); border-right: 1px solid var(--line); padding: var(--s3) var(--s2) var(--s2); gap: var(--s2); }
+  .side { position: relative; z-index: 30; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--side); border-right: 1px solid var(--line); padding: var(--s3) var(--s2) var(--s2); gap: var(--s2); }
   .brand { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s2); font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
   .nc { padding: 0 var(--s1); }
-  .nc :global(.btn.block) { justify-content: center; }
+  .nc :global(.btn.block) { justify-content: center; padding: 0 var(--s1); }
+  .nc :global(kbd) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .recpill { display: flex; flex-direction: column; justify-content: center; gap: var(--s2); height: 80px; box-sizing: border-box; padding: 0 var(--s3); border-radius: var(--r); border: 1px solid rgba(255, 77, 79, 0.4); background: var(--recbg); min-width: 0; }
   .r1 { display: flex; align-items: center; gap: var(--s2); height: 20px; min-width: 0; font-size: 13px; }
   .r1 .t { font: 600 12px/16px var(--mono); flex: none; }
   .r1 .m { color: var(--tx2); font-size: 12px; min-width: 0; }
   .r2 { display: flex; gap: var(--s2); }
+  .recpill.hung { height: auto; padding: var(--s2) var(--s3); border-color: var(--line); background: var(--panel); }
+  .hline { display: flex; align-items: flex-start; gap: var(--s2); }
+  .sdot { margin-top: 4px; }
+  .stuck { margin: 0; font-size: 12px; line-height: 16px; color: var(--tx); min-width: 0; }
+  .hung .r2 { flex-wrap: wrap; }
+  .hung .r2 :global(button) { padding: 0 var(--s2); }
   .nav { display: flex; flex-direction: column; }
   .ni { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s2); border-radius: var(--r); color: var(--tx2); text-decoration: none; font-size: 13px; min-width: 0; }
   .ni .lbl { flex: 1; min-width: 0; }

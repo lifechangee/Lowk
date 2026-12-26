@@ -29,7 +29,7 @@ async function act(page: Page, a: string | undefined) {
   if (!a) return;
   const newCall = () => page.locator('.side .nc button.btn.primary').click();
   if (a === 'tpl-edit') { await page.locator('[data-tpl=complement] .main').click(); await page.waitForSelector('[data-testid=tpl-editor]'); }
-  if (a === 'tpl-new') { await page.locator('.foot button.primary').click(); await page.locator('[data-testid=tpl-editor] button.primary').click(); await page.waitForSelector('[data-testid=tpl-editor] [role=alert]'); await page.waitForTimeout(600); }
+  if (a === 'tpl-new') { await page.locator('.foot button.primary').click(); await page.locator('[data-testid=tpl-editor] button.primary').click(); await page.waitForSelector('[data-testid=tpl-editor] [role=alert]'); await page.locator('.foot button.primary').scrollIntoViewIfNeeded(); await page.waitForTimeout(600); await page.locator('.foot button.primary').evaluate((e) => e.scrollIntoView({ block: 'end' })); }
   if (a === 'tpl-delete') { await page.locator('[data-tpl=objection] .main').click(); await page.locator('[data-testid=tpl-editor] button.danger').click(); await page.waitForSelector('.modal'); }
   if (a === 'tab-readable') await page.getByRole('tab').nth(1).click();
   if (a === 'tab-summary') await page.getByRole('tab').nth(2).click();
@@ -115,13 +115,13 @@ async function analyse(page: Page, o: { project: string; group: string; id: stri
     size: o.size,
     mockup: o.mockup,
     shot: sp.rel,
-    issues: issues.map((i) => ({ ...i, fid: classify(i.rule, i.sel, key) })),
+    issues: issues.map((i) => ({ ...i, fid: classify(i.rule, i.sel, key, i.msg) })),
     contrast: contrast.map((c) => ({ ...c, fid: classify('contrast', c.sel, key) })),
   });
   if (o.baseline) {
     await expect(page).toHaveScreenshot(`${o.group}-${o.id}-${o.lang}-${o.size}.png`, { mask: (o.mask ?? []).map((m) => page.locator(m)) });
   }
-  const unknown = issues.filter((i) => !classify(i.rule, i.sel, key));
+  const unknown = issues.filter((i) => !classify(i.rule, i.sel, key, i.msg));
   const unknownC = contrast.filter((c) => c.ratio < 3 && !classify('contrast', c.sel, key));
   expect.soft(unknown, `layout lint (${key})`).toEqual([]);
   expect.soft(unknownC, `contrast (${key})`).toEqual([]);
@@ -165,8 +165,10 @@ for (const lang of LANGS) {
               await page.goto(`/overlay.html?${q}`);
               await page.waitForSelector('.frame');
               await settle(page);
+              if (st.run) await page.evaluate((code) => new Function('s', code)(Reflect.get(window, '__ovStore')), st.run);
               for (const k of st.keys ?? []) await page.keyboard.press(k);
-              if (st.keys) await page.waitForTimeout(150);
+              if (st.keys || st.run) await page.waitForTimeout(150);
+              for (const id of st.shows ?? []) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
               await analyse(page, {
                 project: info.project.name, group: 'overlay', id: `${st.id}-${bg}-t${t}`, title: `${st.title} / ${bg} / opacity ${t}`, lang, size: size.id,
                 root: '.frame', ignore: OVERLAY_IGNORE, grid: [], gridPad: ['.ov', '.head', '.foot', '.ans', '.sub'], mockup: 'ov', mask: ['.rec .lbl'], baseline: size.id === 'L',

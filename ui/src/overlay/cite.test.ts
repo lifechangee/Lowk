@@ -53,7 +53,7 @@ describe('citation markers', () => {
 describe('numbered source chips', () => {
   it('prefixes the number, groups by document and leaves numberless chips as before', () => {
     const groups = groupSources([ref(1, { kind: 'instructions', id: 'f' }), ref(2, { page: 3, chunk_id: 'a' }), ref(2, { id: 'doc-2', page: 5, chunk_id: 'b' }), ref(null, { id: 'old' })], 'ru');
-    expect(groups.map((g) => g.label)).toEqual(['1 · Инструкции папки', '2 · Doc 2 · стр. 3, 5', 'Doc null']);
+    expect(groups.map((g) => g.label)).toEqual(['1 · Инструкции папки', '2 · Doc 2, стр. 3, 5', 'Doc null']);
   });
 });
 
@@ -64,7 +64,7 @@ describe('answer footer chips', () => {
     const chips = answerChips(own, map, [1, 3, 1, 9], 'ru');
     expect(chips.map((c) => c.label)).toEqual(['1 · Инструкции папки', '3 · Doc 3']);
     expect(answerChips(own, map, [3], 'ru').map((c) => c.label)).toEqual(['3 · Doc 3']);
-    expect(answerChips([], map, [2, 1], 'ru').map((c) => c.label)).toEqual(['1 · Инструкции папки', '2 · Doc 2 · стр. 3']);
+    expect(answerChips([], map, [2, 1], 'ru').map((c) => c.label)).toEqual(['1 · Инструкции папки', '2 · Doc 2, стр. 3']);
   });
   it('keeps numberless chips as they were, after numbered ones', () => {
     expect(answerChips([ref(null, { id: 'old' }), ref(2)], map, [], 'ru').map((c) => c.label)).toEqual(['2 · Doc 2', 'Doc null']);
@@ -74,7 +74,7 @@ describe('answer footer chips', () => {
 describe('call-level citation map', () => {
   const turn = (s: OverlayStore, req: string, refs: SourceRef[]) => {
     s.applyLlm({ type: 'start', req_id: req, qa_id: `q-${req}` });
-    s.applyLlm({ type: 'sources', req_id: req, sources: refs, withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: req, sources: refs, withheld: 0, unsearched: false });
     s.applyLlm({ type: 'done', req_id: req, truncated: false, usage: null });
   };
   it('survives the next answer, picks up new documents and resets with the call', () => {
