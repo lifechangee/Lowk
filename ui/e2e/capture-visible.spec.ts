@@ -11,17 +11,14 @@ test.describe('settings switch', () => {
     const sw = page.getByRole('switch', { name: 'Show the overlay in screen recordings' });
     await expect(sw).toBeVisible();
     await expect(sw).toHaveAttribute('aria-checked', 'false');
-    await expect(page.getByText('Turn on to make the overlay visible in screenshots and screen sharing. It is hidden by default.')).toBeVisible();
-    await sw.click();
-    await expect(sw).toHaveAttribute('aria-checked', 'true');
-    await sw.click();
-    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(sw).toBeDisabled();
+    await expect(page.getByText('Works only during a call.')).toBeVisible();
   });
 
   test('Russian wording as decided', async ({ page }) => {
     await page.goto('/main.html?lang=ru#/settings/general');
     await expect(page.getByRole('switch', { name: 'Показывать оверлей на записи экрана' })).toBeVisible();
-    await expect(page.getByText('Включите, чтобы оверлей был виден в скриншотах и при показе экрана. По умолчанию он скрыт.')).toBeVisible();
+    await expect(page.getByText('Работает только во время созвона.')).toBeVisible();
   });
 
   test('Hotkeys page lists the unbound «Overlay visibility for capture» action', async ({ page }) => {

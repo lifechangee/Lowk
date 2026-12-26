@@ -168,6 +168,7 @@ for (const lang of LANGS) {
               if (st.run) await page.evaluate((code) => new Function('s', code)(Reflect.get(window, '__ovStore')), st.run);
               for (const k of st.keys ?? []) await page.keyboard.press(k);
               if (st.keys || st.run) await page.waitForTimeout(150);
+              for (const id of st.shows ?? []) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
               await analyse(page, {
                 project: info.project.name, group: 'overlay', id: `${st.id}-${bg}-t${t}`, title: `${st.title} / ${bg} / opacity ${t}`, lang, size: size.id,
                 root: '.frame', ignore: OVERLAY_IGNORE, grid: [], gridPad: ['.ov', '.head', '.foot', '.ans', '.sub'], mockup: 'ov', mask: ['.rec .lbl'], baseline: size.id === 'L',

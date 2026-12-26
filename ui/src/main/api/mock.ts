@@ -188,7 +188,10 @@ export class MockBackend implements Backend {
     const scenario = this.#callScenario();
     if (!d) { d = makeDetail(meta, scenario); this.#details.set(id, d); }
     const summarized = this.#summaries.has(id) || ((scenario === 'assist' || scenario === 'run') && !!d.summary);
-    return { ...structuredClone(d), meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
+    const copy = structuredClone(d);
+    const said = (globalThis as { __lowkMockAnswer?: string }).__lowkMockAnswer;
+    if (said && copy.qa[0]) copy.qa[0].answer = said;
+    return { ...copy, meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
   }
   async callImage(id: string, relPath: string): Promise<string> {
     const detail = await this.callGet(id);

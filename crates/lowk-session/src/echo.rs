@@ -1,4 +1,4 @@
-use lowk_types::{MonoNs, Stream, SttEvent};
+use lowk_types::{MonoNs, Stream, SttEvent, SttKind};
 use std::collections::VecDeque;
 
 const OVERLAP_NS: u64 = 1_000_000_000;
@@ -142,7 +142,7 @@ impl EchoGuard {
     }
 
     fn near_miss(&self, ev: &SttEvent) -> Option<(u64, u64)> {
-        if ev.stream != Stream::Me {
+        if ev.stream != Stream::Me || ev.kind != SttKind::Final {
             return None;
         }
         let (t0, t1) = (ev.t_start_ns, ev.t_audio_end_ns);
@@ -187,7 +187,6 @@ impl EchoGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowk_types::SttKind;
 
     const S: u64 = 1_000_000_000;
     fn ev(stream: Stream, utt: u64, a: u64, b: u64, text: &str) -> SttEvent {
@@ -354,6 +353,9 @@ mod tests {
         g.note_system(&at(Stream::System, (0, 3000), QUESTION));
         let repeat = at(Stream::Me, (2600, 4600), QUESTION);
         assert_eq!(g.near_miss(&repeat), Some((400, 1000)));
+        let mut partial = repeat.clone();
+        partial.kind = SttKind::Partial;
+        assert_eq!(g.near_miss(&partial), None);
         assert_eq!(g.near_miss(&at(Stream::Me, (3300, 5000), QUESTION)), None);
         assert_eq!(
             g.near_miss(&at(Stream::Me, (2600, 4600), "совсем другое дело")),

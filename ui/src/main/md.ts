@@ -23,19 +23,29 @@ export function inline(s: string): Inline[] {
 const cells = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 const isSep = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 
-export function blocks(md: string): Block[] {
+function fenceAt(line: string): { pad: number; run: string } | null {
+  const m = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+  return m && (m[2]![0] === '~' || !m[3]!.includes('`')) ? { pad: m[1]!.length, run: m[2]! } : null;
+}
+
+export function blocks(md: string, comments = false): Block[] {
+  const hidden = (line: string) => !comments && /^<!--.*-->\s*$/.test(line);
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
   const out: Block[] = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
-    if (!line.trim() || /^<!--.*-->\s*$/.test(line)) { i++; continue; }
+    if (!line.trim() || hidden(line)) { i++; continue; }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) { out.push({ k: 'h', level: h[1]!.length, text: inline(h[2]!.trim()) }); i++; continue; }
-    if (line.startsWith('```')) {
+    const fence = fenceAt(line);
+    if (fence) {
+      const { pad, run } = fence;
+      const indent = new RegExp(`^\\s{0,${pad}}`);
+      const close = new RegExp(`^\\s{0,${pad + 3}}${run[0]}{${run.length},}\\s*$`);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !lines[i]!.startsWith('```')) body.push(lines[i++]!);
+      while (i < lines.length && !close.test(lines[i]!)) body.push(lines[i++]!.replace(indent, ''));
       i++;
       out.push({ k: 'code', text: body.join('\n') });
       continue;
@@ -71,7 +81,7 @@ export function blocks(md: string): Block[] {
       continue;
     }
     const para = [lines[i++]!.trim()];
-    while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|```|\s*[-*]\s|\s*\d+[.)]\s|>|\|)/.test(lines[i]!) && !/^<!--.*-->\s*$/.test(lines[i]!)) para.push(lines[i++]!.trim());
+    while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|\s*[-*]\s|\s*\d+[.)]\s|>|\|)/.test(lines[i]!) && !fenceAt(lines[i]!) && !hidden(lines[i]!)) para.push(lines[i++]!.trim());
     out.push({ k: 'p', text: inline(para.join(' ')) });
   }
   return out;

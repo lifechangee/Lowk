@@ -785,7 +785,7 @@ fn a_dropped_value_is_not_written_back() {
 
 fn nothing_leaves_unasked(got: &Settings) {
     assert_eq!(got.llm.provider, LlmProvider::Ollama);
-    assert_eq!(got.llm.base_url, "http://127.0.0.1:11434/v1");
+    assert_eq!(got.llm.base_url, lowk_types::DEFAULT_OPENROUTER_URL);
     assert!(!got.llm.presend);
     assert!(got.llm.data_collection_deny);
     assert_eq!(got.stt.engine, "nemotron-local");
@@ -807,6 +807,19 @@ fn broken_toml_loads_with_the_private_values() {
     nothing_leaves_unasked(&got);
     assert_eq!(got.templates.len(), 7);
     assert_eq!(FileSettingsStore::open(d.path()).unwrap().get(), got);
+}
+
+#[test]
+fn a_cloud_provider_picked_after_a_lost_llm_section_is_reached_at_its_own_address() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("settings.toml"), "[llm]\nmodel = 5").unwrap();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    let got = s
+        .patch(SettingsPatch(
+            serde_json::json!({ "llm": { "provider": "openrouter" } }),
+        ))
+        .unwrap();
+    assert_eq!(got.llm.base_url, lowk_types::DEFAULT_OPENROUTER_URL);
 }
 
 #[test]

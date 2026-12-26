@@ -178,6 +178,7 @@ impl Parser {
         let full = full.trim().to_owned();
         if full.is_empty() {
             self.last_partial.clear();
+            self.t_start = None;
         } else if full != self.last_partial {
             self.last_partial = full.clone();
             out.push(self.mk(SttKind::Partial, full, now));
@@ -481,6 +482,21 @@ mod tests {
         assert_eq!(texts(&p.on_message(gap, 5)), vec![]);
         let next = p.on_message(&result(false, "ok"), 6);
         assert_eq!(texts(&next), vec![(SttKind::Partial, 2, 0, "ok")]);
+    }
+
+    #[test]
+    fn a_noise_word_that_is_taken_back_does_not_stamp_the_next_speech() {
+        let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+        p.sent(T0, 0);
+        let result = |fin: bool, start: f64, t: &str| {
+            format!(
+                r#"{{"type":"Results","is_final":{fin},"speech_final":false,"start":{start},"duration":1.0,"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#
+            )
+        };
+        p.on_message(&result(false, 1.0, "um"), 1);
+        p.on_message(&result(true, 1.0, ""), 2);
+        let next = p.on_message(&result(false, 9.0, "ok"), 3);
+        assert_eq!(next[0].t_start_ns, T0 + 9_000_000_000);
     }
 
     #[test]

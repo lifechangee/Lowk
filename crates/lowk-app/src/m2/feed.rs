@@ -213,8 +213,20 @@ impl Services {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn update_folder(&self, id: &Ulid, patch: lowk_store::FolderPatch) -> Result<FolderMeta> {
-        let meta = self.vault.update_folder(id, patch)?;
+        self.update_folder_then(id, patch, || {})
+    }
+
+    pub(crate) fn update_folder_then(
+        &self,
+        id: &Ulid,
+        patch: lowk_store::FolderPatch,
+        written: impl FnOnce(),
+    ) -> Result<FolderMeta> {
+        let meta = self.vault.update_folder(id, patch);
+        written();
+        let meta = meta?;
         if let Err(e) = self.index_folder_one(id) {
             tracing::warn!(?e, "index folder row not updated at once");
         }
@@ -353,7 +365,13 @@ mod tests {
             allow_cloud: Some(false),
             ..FolderPatch::default()
         };
-        svc.update_folder(&id, patch).unwrap();
+        let mut told = false;
+        svc.update_folder_then(&id, patch, || {
+            told = true;
+            assert_eq!(withheld(), 0, "told after the index update");
+        })
+        .unwrap();
+        assert!(told);
         assert_eq!(withheld(), 1);
     }
 }

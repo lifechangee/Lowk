@@ -132,9 +132,10 @@ fn open_index(vault: &Vault) -> Result<Index> {
 }
 
 fn damaged(e: &AppError) -> bool {
+    let never_opens = ["not a database", "malformed", "unsupported file format"];
     e.detail
         .as_deref()
-        .is_some_and(|d| d.contains("not a database") || d.contains("malformed"))
+        .is_some_and(|d| never_opens.iter().any(|why| d.contains(why)))
 }
 
 impl Services {
@@ -366,6 +367,25 @@ mod startup_tests {
         }
         std::fs::write(&p, "not a database at all, ".repeat(200)).unwrap();
         open_index(&vault).unwrap();
+    }
+
+    #[test]
+    fn an_index_this_sqlite_can_never_open_is_rebuilt() {
+        let header = |at: usize, bytes: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            let vault = Vault::open(&dir.path().join("vault")).unwrap();
+            let p = index_path(&vault);
+            drop(open_index(&vault).unwrap());
+            let mut file = std::fs::read(&p).unwrap();
+            file[at..at + bytes.len()].copy_from_slice(bytes);
+            std::fs::write(&p, file).unwrap();
+            for suffix in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{suffix}", p.display()));
+            }
+            open_index(&vault).map(|_| ())
+        };
+        header(44, &[0, 0, 0, 9]).expect("a newer schema format");
+        header(100, &[0xff; 100]).expect("a torn first page");
     }
 
     #[test]

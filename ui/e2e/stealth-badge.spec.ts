@@ -107,6 +107,7 @@ test('the switch that shows the overlay in recordings works only during a call',
   await page.waitForSelector('.recpill');
   await page.evaluate(() => (location.hash = '#/settings/general'));
   await expect(hint).toHaveCount(0);
+  await expect(page.getByText('Turn on to make the overlay visible in screenshots and screen sharing. It is hidden by default.')).toBeVisible();
   await toggle.click();
   await expect(toggle).toBeChecked();
 });

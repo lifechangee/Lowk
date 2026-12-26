@@ -50,6 +50,10 @@ fn announce_engine_needed(st: &AppState) {
     crate::windows::open_main(&st.app);
 }
 
+fn needs_ready_engine(vault: Option<&lowk_store::Vault>, folder: Option<&FolderRef>) -> bool {
+    !folder.is_some_and(|f| vault.is_some_and(|v| !crate::m2::folder_allows_cloud(v, f)))
+}
+
 fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
     if demo_allowed() {
         if std::env::var_os("LOWK_DEMO").is_some() || !st.engine_ready() {
@@ -58,13 +62,8 @@ fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
         return Ok(o);
     }
     o.demo = false;
-    let local_only = o.folder.as_ref().is_some_and(|f| {
-        let vault = st.vault.read();
-        vault
-            .as_ref()
-            .is_some_and(|v| !crate::m2::folder_allows_cloud(v, f))
-    });
-    if !local_only && !st.engine_ready() {
+    let needs_engine = needs_ready_engine(st.vault.read().as_ref(), o.folder.as_ref());
+    if needs_engine && !st.engine_ready() {
         announce_engine_needed(st);
         return Err(AppError::new(ErrorCode::EngineNotReady));
     }
@@ -369,6 +368,25 @@ mod install_dispatch_tests {
         assert!(refusal_opens_main(ErrorCode::PermMicrophone));
         assert!(!refusal_opens_main(ErrorCode::EngineNotReady));
         assert!(!refusal_opens_main(ErrorCode::SessionBusy));
+    }
+
+    #[test]
+    fn only_a_folder_that_allows_the_cloud_is_refused_for_an_unready_engine() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = lowk_store::Vault::open(d.path()).unwrap();
+        let folder = |title: &str, allow_cloud| {
+            let new = NewFolder {
+                title: title.into(),
+                allow_cloud,
+                instructions: String::new(),
+            };
+            vault.create_folder(new).unwrap().id
+        };
+        let needs = |f: &FolderRef| needs_ready_engine(Some(&vault), Some(f));
+        assert!(!needs(&folder("Private", false)));
+        assert!(needs(&folder("Open", true)));
+        assert!(needs(&FolderRef::Unsorted));
+        assert!(needs_ready_engine(Some(&vault), None));
     }
 
     #[test]

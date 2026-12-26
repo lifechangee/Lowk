@@ -650,26 +650,42 @@ fn a_question_that_got_no_answer_text_is_not_saved() {
 
 #[test]
 fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_block_is_closed() {
-    let r = rig(|d| {
-        let mut s = Settings::default();
-        s.ui.language = UiLanguage::En;
-        d.settings = Arc::new(MemSettingsStore::new(s));
-        d.hints = Arc::new(BrokenAnswer {
-            written: "```py\nx = 1",
-            code: ErrorCode::Network,
-        })
-    });
-    let rx = r.session.subscribe();
-    r.session.start(opts(false)).unwrap();
-    r.session.ask(brief(Some("q"))).unwrap();
-    wait_llm_end(&rx);
-    r.session.stop().unwrap();
-    let entries = r.store.entries.lock().unwrap();
-    assert!(
-        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
-            if answer == "```py\nx = 1\n```\n\n(answer cut off)")),
-        "{entries:?}"
-    );
+    for (written, closed) in [
+        ("```py\nx = 1", "```py\nx = 1\n```"),
+        ("~~~py\nx = 1", "~~~py\nx = 1\n~~~"),
+        ("````md\n```\nx\n```", "````md\n```\nx\n```\n````"),
+        (
+            "1. Step:\n   ```py\n   x = 1",
+            "1. Step:\n   ```py\n   x = 1\n   ```",
+        ),
+        ("- ```\n  x", "- ```\n  x\n  ```"),
+        ("> ~~~\n> x", "> ~~~\n> x\n> ~~~"),
+        ("Use ``` to open a block", "Use ``` to open a block"),
+        ("> ```\n> x\n", "> ```\n> x\n> ```"),
+    ] {
+        let r = rig(|d| {
+            let mut s = Settings::default();
+            s.ui.language = UiLanguage::En;
+            d.settings = Arc::new(MemSettingsStore::new(s));
+            d.hints = Arc::new(BrokenAnswer {
+                written,
+                code: ErrorCode::Network,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("q"))).unwrap();
+        wait_llm_end(&rx);
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        let want = format!("{closed}\n\n(answer cut off)");
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, CallEntry::Qa { answer, .. } if *answer == want)),
+            "{written:?}: {entries:?}"
+        );
+    }
 }
 
 struct OverTheLimit;
@@ -4215,4 +4231,39 @@ fn only_a_stop_that_reached_the_store_has_heard_everything() {
             assert_eq!(r.session.phase(), SessionPhase::Stopping);
         });
     }
+}
+
+struct FailsLater(Mutex<std::sync::mpsc::Receiver<()>>);
+impl HintGenerator for FailsLater {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        self.0.lock().unwrap().recv().unwrap();
+        Err(AppError::new(ErrorCode::Network))
+    }
+}
+
+#[test]
+fn my_words_said_to_a_question_that_was_not_saved_stay_in_the_transcript_only() {
+    let (fail, held) = std::sync::mpsc::channel();
+    let r = rig(|d| d.hints = Arc::new(FailsLater(Mutex::new(held))));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    let t = now_mono_ns() / 1_000_000_000 + 1;
+    r.session.inject_stt(ev(Stream::Me, 1, t, t + 1, "мой ответ"));
+    fail.send(()).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, CallEntry::Final { event } if event.text == "мой ответ")),
+        "{entries:?}"
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|e| matches!(e, CallEntry::Qa { .. } | CallEntry::MyAnswer { .. })),
+        "{entries:?}"
+    );
 }

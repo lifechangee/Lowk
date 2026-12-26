@@ -261,6 +261,22 @@ mod tests {
         crate::commands::vault::save_folder(None, &vault, &session, &open_id, local_only).unwrap();
         assert!(session.state().cloud_cut);
         session.stop().unwrap();
+
+        let card = |allow_cloud| lowk_store::FolderPatch {
+            allow_cloud: Some(allow_cloud),
+            ..Default::default()
+        };
+        vault.update_folder(&open_id, card(true)).unwrap();
+        start(&open.id).unwrap();
+        vault.update_folder(&open_id, card(false)).unwrap();
+        let rename = crate::commands::vault::FolderUpdate {
+            title: Some("Renamed".into()),
+            ..Default::default()
+        };
+        let refused = crate::commands::vault::save_folder(None, &vault, &session, &open_id, rename);
+        assert_eq!(refused.unwrap_err().code, ErrorCode::SessionBusy);
+        assert!(session.state().cloud_cut);
+        session.stop().unwrap();
     }
 
     #[test]

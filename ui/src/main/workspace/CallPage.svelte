@@ -259,10 +259,8 @@
     { id: 'shots' as const, label: tm('main.screenshots'), count: detail?.shots.length ?? 0 },
     { id: 'sources' as const, label: tm('main.sources'), count: sources.length },
   ]);
-  const bold = (s: string): { b: boolean; t: string }[] => s.split(/\*\*(.+?)\*\*/g).map((t, i) => ({ b: i % 2 === 1, t })).filter((x) => x.t);
 </script>
 
-{#snippet answer(text: string)}{#each bold(text) as p, i (i)}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}{/snippet}
 {#snippet srcs(list: SourceRef[] | undefined, held: number | undefined)}
   {#if (list?.length ?? 0) > 0 || (held ?? 0) > 0}
     <div class="srcs" data-testid="answer-sources">
@@ -338,7 +336,7 @@
               {@const q = detail.qa[it.i]!}
               <div class="qa ind">
                 <div class="q"><Icon name="sparkle" size={12} /><span class="lbl">{tm('m.aiHint')} · {q.template} · {clock(q.at_s)}</span></div>
-                <p>{@render answer(q.answer)}</p>
+                <div class="said"><Md md={q.answer} comments /></div>
                 {@render srcs(q.sources, q.withheld)}
                 {#if q.my_answer}<div class="mine"><div class="q"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><i>«{q.my_answer}»</i></div>{/if}
               </div>
@@ -400,7 +398,7 @@
           {#each detail.qa as q (q.id)}
             <div class="chain3">
               <div class="st q"><div class="lab"><span class="lbl">{tm('m.question')} · {clock(q.at_s)} · {speaker(q.question_stream)}</span></div><div class="box">{q.question}</div></div>
-              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box">{@render answer(q.answer)}{@render srcs(q.sources, q.withheld)}</div></div>
+              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box"><div class="said"><Md md={q.answer} comments /></div>{@render srcs(q.sources, q.withheld)}</div></div>
               <div class="st mine"><div class="lab"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><div class="box">{q.my_answer ? `«${q.my_answer}»` : tm('m.noMyAnswer')}</div></div>
             </div>
           {:else}
@@ -478,7 +476,9 @@
   .ind { margin-left: 148px; }
   .qa { margin-top: var(--s2); margin-bottom: var(--s2); border: 1px solid var(--line); border-left: 2px solid var(--ac); border-radius: 4px 12px 12px 4px; background: var(--panel); padding: var(--s3) var(--s4); }
   .qa .q { font: 600 var(--fs-xs) var(--font); letter-spacing: 0.03em; color: var(--ac); margin-bottom: var(--s2); display: flex; gap: var(--s2); align-items: center; }
-  .qa p { margin: 0 0 var(--s1); }
+  .said { margin: 0 0 var(--s1); min-width: 0; }
+  .said :global(.md) { color: inherit; font-size: inherit; line-height: inherit; }
+  .said :global(.md > :last-child) { margin-bottom: 0; }
   .srcs { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; margin-top: var(--s2); }
   .sl { font: 600 var(--fs-xs) var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx3); margin-right: var(--s1); }
   .held { display: inline-flex; align-items: center; gap: var(--s1); height: 24px; padding: 0 var(--s2); border-radius: var(--r-sm); border: 1px dashed var(--line-strong); color: var(--tx2); font-size: 12px; max-width: 280px; }
