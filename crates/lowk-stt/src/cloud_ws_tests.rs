@@ -434,6 +434,43 @@ fn silence_the_service_has_covered_is_not_a_backlog() {
 }
 
 #[test]
+fn silence_soniox_has_covered_is_not_a_backlog() {
+    let (url, _) = mock(|_, mut ws| {
+        while let Ok(m) = hear(&mut ws) {
+            if matches!(m, Message::Binary(_)) {
+                say(&mut ws, json!({"tokens": [], "total_audio_proc_ms": 5000}));
+            }
+        }
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    rig.audio(0, 80_000);
+    wait_until("the covered silence", || {
+        rig.stats.acked_ns.load(Ordering::Relaxed) == 6_000_000_000
+    });
+    assert!(rig.sink.texts().is_empty());
+    rig.stop(ms(3000));
+}
+
+#[test]
+fn audio_after_a_fatal_error_is_not_a_backlog() {
+    let (url, _) = mock(|_, mut ws| {
+        let _ = ws.read();
+        let _ = ws.close(Some(CloseFrame {
+            code: CloseCode::Policy,
+            reason: "no".into(),
+        }));
+        while ws.read().is_ok() {}
+    });
+    let mut rig = start(link(Vendor::Soniox, url));
+    rig.audio(0, 1600);
+    wait_until("the error", || !rig.sink.recoverable().is_empty());
+    std::thread::sleep(ms(100));
+    rig.stats.note_pushed(62_000_000_000);
+    assert_eq!(rig.stats.backlog_ms(), 0);
+    rig.stop(ms(3000));
+}
+
+#[test]
 fn stop_does_not_send_a_long_backlog_to_a_slow_peer_to_the_end() {
     let (url, _) = mock(|_, mut ws| {
         say(&mut ws, words("here", 0, 100));

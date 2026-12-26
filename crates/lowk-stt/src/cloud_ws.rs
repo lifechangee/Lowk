@@ -750,6 +750,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
             });
         }
         if failure.fatal {
+            stats.note_acked(MonoNs::MAX);
             while !matches!(feed.rx.recv(), Ok(Out::Stop) | Err(_)) {}
             return;
         }

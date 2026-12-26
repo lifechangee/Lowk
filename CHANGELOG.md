@@ -30,6 +30,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - When speech recognition stops for good during a call, the saved call now says that the end is not in the transcript.
 - Hotkeys pressed while a call is being saved no longer block the record and panic keys when saving hangs.
 - The panic key now also cancels the screen area selection, instead of bringing it back at the next press.
+- Cloud speech: silence that Soniox reports as processed, and speech recognition that has stopped for good, are no longer shown as a delay of the transcript.
 
 ## [0.1.3]
 
