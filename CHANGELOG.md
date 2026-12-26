@@ -26,6 +26,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
 - A start that is refused no longer sends the previous call for transcription a second time.
+- Pause closes the sentence being spoken, so it is saved at once and words said after Resume do not join it.
 
 ## [0.1.3]
 

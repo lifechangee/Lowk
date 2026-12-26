@@ -1564,7 +1564,7 @@ impl Inner {
 
     fn pause_resume(&self, pause: bool) -> Result<()> {
         let mut out = Out::default();
-        {
+        let engines = {
             let mut c = self.core();
             let (from, to) = if pause {
                 (SessionPhase::Recording, SessionPhase::Paused)
@@ -1578,8 +1578,12 @@ impl Inner {
             }
             self.paused.store(pause, Ordering::SeqCst);
             c.set_phase(to, &mut out);
-        }
+            c.engines.clone().filter(|_| pause)
+        };
         self.flush(out);
+        for e in engines.iter().flat_map(|e| e.values()) {
+            let _ = e.lock().unwrap().flush();
+        }
         Ok(())
     }
 
