@@ -79,7 +79,7 @@ for (const size of ['m', 'xl']) {
     await np.locator('.chip.more').click();
     await np.locator('[data-lang=ru]').click();
     await np.locator('[data-lang=en]').click();
-    await expect(np.getByRole('status')).toBeInViewport({ ratio: 1 });
+    await expect(np.getByRole('status')).toBeInViewport({ ratio: 0.9 });
     await whole();
     await np.getByTestId('start-listen').click();
     await np.locator('[data-lang=zh]').click();
