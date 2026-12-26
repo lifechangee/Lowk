@@ -1032,7 +1032,7 @@ impl HintGenerator for SeenHints {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.seen.lock().unwrap().push(req.clone());
@@ -1051,7 +1051,7 @@ impl HintGenerator for SeenHints {
             }
             srcs.push(c.source_ref.clone());
         }
-        on_sources(srcs, req.pack.withheld);
+        on_sources(srcs, req.pack.withheld, req.pack.unsearched);
         on_delta("ответ");
         Ok(HintOutcome {
             answer: "ответ".into(),
@@ -1127,6 +1127,91 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     assert_eq!(q2.exclude.len(), 3);
     assert!(!hints.seen.lock().unwrap()[1].first_turn);
     r.session.stop().unwrap();
+}
+
+struct BrokenSearch;
+impl Retriever for BrokenSearch {
+    fn retrieve(&self, _q: &RetrievalQuery) -> Result<Vec<ContextChunk>> {
+        Err(AppError::new(ErrorCode::Io).with_detail("the index is busy"))
+    }
+}
+
+#[test]
+fn a_failed_file_search_is_told_with_the_answer_only_where_files_were_wanted() {
+    let ask = |folder: StartOpts, template: &str| {
+        let r = rig(|d| {
+            d.retriever = Arc::new(BrokenSearch);
+            d.hints = Arc::new(SeenHints {
+                seen: Mutex::new(vec![]),
+                refuse: None,
+                cloud: true,
+            });
+        });
+        let rx = r.session.subscribe();
+        r.session.start(folder).unwrap();
+        r.session
+            .ask(AskRequest {
+                template_id: template.into(),
+                ..brief(Some("Какая ставка?"))
+            })
+            .unwrap();
+        let told = wait_llm_end(&rx)
+            .into_iter()
+            .find_map(|e| match e {
+                LlmEvent::Sources { unsearched, .. } => Some(unsearched),
+                _ => None,
+            })
+            .unwrap();
+        r.session.stop().unwrap();
+        told
+    };
+    assert!(ask(user_folder_opts(), TEMPLATE_BRIEF));
+    assert!(!ask(user_folder_opts(), TEMPLATE_RECAP));
+    assert!(!ask(opts(false), TEMPLATE_BRIEF));
+}
+
+#[test]
+fn the_file_search_gets_the_whole_question_said_in_several_lines_and_the_shown_one_stays() {
+    let spy = Arc::new(SpyRetriever::default());
+    let s2 = spy.clone();
+    let r = rig(move |d| {
+        d.retriever = Arc::new(SpyHandle(s2));
+        d.hints = Arc::new(SeenHints {
+            seen: Mutex::new(vec![]),
+            refuse: None,
+            cloud: true,
+        });
+    });
+    let rx = r.session.subscribe();
+    r.session.start(user_folder_opts()).unwrap();
+    let say = |stream, utt, start, text: &str| {
+        r.session.inject_stt(ev(stream, utt, start, start + 2, text));
+    };
+    say(Stream::System, 1, 1, "Давайте про погоду.");
+    say(Stream::System, 2, 100, "Расскажите про тариф Альфа.");
+    say(Stream::Me, 3, 103, "Да, слушаю.");
+    say(Stream::System, 4, 106, "И сколько");
+    say(Stream::System, 5, 109, "он стоит?");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(
+        spy.queries.lock().unwrap()[0].text,
+        "Расскажите про тариф Альфа. И сколько он стоит?"
+    );
+    let long = "слово ".repeat(100);
+    say(Stream::System, 6, 112, &long);
+    say(Stream::System, 7, 115, "А гарантия?");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(spy.queries.lock().unwrap()[1].text, "А гарантия?");
+    r.session.stop().unwrap();
+    assert!(r
+        .store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CallEntry::Qa { question, .. } if question == "он стоит?")));
 }
 
 #[test]
@@ -1527,7 +1612,7 @@ impl HintGenerator for ImgHints {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.seen
@@ -1537,7 +1622,7 @@ impl HintGenerator for ImgHints {
         if self.fail {
             return Err(AppError::new(ErrorCode::ImageTooLarge));
         }
-        on_sources(vec![], 0);
+        on_sources(vec![], 0, false);
         on_delta("ответ");
         Ok(HintOutcome {
             answer: "ответ".into(),
@@ -2435,7 +2520,7 @@ impl HintGenerator for Overlap {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         use std::sync::atomic::Ordering::SeqCst;
@@ -2512,7 +2597,7 @@ impl HintGenerator for Presender {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.asked
@@ -2727,7 +2812,7 @@ impl HintGenerator for EndlessAnswer {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         d("Начало ответа");
@@ -2816,7 +2901,7 @@ impl HintGenerator for Flaky {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.asked.lock().unwrap().push(req.delta.len());

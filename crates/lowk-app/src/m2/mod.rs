@@ -224,7 +224,7 @@ impl Retriever for DynRetriever {
     fn retrieve_pack(&self, q: &RetrievalQuery) -> Result<ContextPack> {
         match self.0.read().as_ref() {
             Some(i) => i.retrieve_pack(q),
-            None => Ok(ContextPack::default()),
+            None => Err(AppError::new(ErrorCode::VaultNotOpen).with_detail("no index")),
         }
     }
     fn current(&self, ids: &[String], cloud_provider: bool) -> Result<Vec<ContextChunk>> {

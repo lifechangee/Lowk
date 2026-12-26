@@ -153,6 +153,15 @@ impl LlmHints {
         }
     }
 
+    fn has_files(&self, folder: &FolderRef) -> bool {
+        matches!(folder, FolderRef::User(_))
+            && self
+                .vault
+                .read()
+                .as_ref()
+                .is_none_or(|v| v.list_docs(folder).map_or(true, |d| !d.is_empty()))
+    }
+
     fn route_for(&self, allows_cloud: bool, call: Option<CallId>) -> Result<route::Route> {
         let s = self.env.settings.get();
         route::resolve(
@@ -362,7 +371,7 @@ impl LlmHints {
     fn generate_inner(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
         rec: &mut AskRecord,
     ) -> Result<HintOutcome> {
@@ -417,7 +426,10 @@ impl LlmHints {
                 tracing::warn!(?e, "the conversation cannot be checked; asking without documents");
                 unchecked.get_or_insert_with(|| ledger.clone());
                 drop_all(ledger);
-                *pack = ContextPack::default();
+                *pack = ContextPack {
+                    unsearched: true,
+                    ..ContextPack::default()
+                };
             }
         };
         check(&mut conv.ledger, &mut pack);
@@ -507,7 +519,8 @@ impl LlmHints {
                 (built, sent_images) = build(&conv.ledger, &pack, edges[0])?;
             }
         }
-        on_sources(built.sources.clone(), built.withheld);
+        let unsearched = joins && pack.unsearched && self.has_files(&req.folder);
+        on_sources(built.sources.clone(), built.withheld, unsearched);
         rec.compact_ms = t_compact.elapsed().as_millis() as u64;
         rec.image_encode_ms = image_ms.get();
         rec.prompt_build_ms = build_ms.get();
@@ -653,7 +666,7 @@ impl HintGenerator for LlmHints {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         let mut rec = AskRecord::new(req);
@@ -782,7 +795,7 @@ mod tests {
     fn run(r: &Rig, req: &HintRequest) -> Result<HintOutcome> {
         let mut req = req.clone();
         req.folder_allows_cloud &= r.hints.folder_allows_cloud(&req.folder);
-        r.hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {})
+        r.hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {})
     }
 
     fn image_parts(j: &serde_json::Value) -> Vec<String> {
@@ -1204,7 +1217,7 @@ mod tests {
         req.folder_allows_cloud = false;
         let e = r
             .hints
-            .generate_ex(&req, &mut |_, _| {}, &mut |_| {})
+            .generate_ex(&req, &mut |_, _, _| {}, &mut |_| {})
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
         assert!(cloud.requests().is_empty());
@@ -1638,7 +1651,7 @@ mod tests {
             let out = self
                 .r
                 .hints
-                .generate_ex(&self.ask, &mut |s, _| *sources = s, &mut |_| {})
+                .generate_ex(&self.ask, &mut |s, _, _| *sources = s, &mut |_| {})
                 .unwrap();
             self.ask.first_turn = false;
             self.ask.delta = vec![];
@@ -2078,6 +2091,57 @@ mod tests {
         assert!(third.iter().any(|m| m.to_string().contains("без документов")));
     }
 
+    fn told(hints: &LlmHints, ask: &HintRequest) -> bool {
+        let mut told = None;
+        hints
+            .generate_ex(ask, &mut |_, _, u| told = Some(u), &mut |_| {})
+            .unwrap();
+        told.unwrap()
+    }
+
+    #[test]
+    fn a_lost_file_search_is_told_only_when_the_folder_has_files() {
+        let mut k = Kit::new("told");
+        assert!(!told(&k.r.hints, &k.ask));
+
+        k.ask.pack.unsearched = true;
+        assert!(told(&k.r.hints, &k.ask), "the search failed");
+        let empty = FolderRef::User(new_folder(&k.r, "Пустая", true, ""));
+        let mut without = request(empty, vec![]);
+        without.pack.unsearched = true;
+        assert!(!told(&k.r.hints, &without), "a folder without files");
+        let mut recap = k.ask.clone();
+        recap.template_id = TEMPLATE_RECAP.into();
+        assert!(!told(&k.r.hints, &recap), "a style that does not use files");
+
+        k.ask.pack.unsearched = false;
+        k.ask();
+        k.r.svc
+            .index
+            .before_read(Box::new(|| Err(AppError::new(ErrorCode::Io))));
+        assert!(told(&k.r.hints, &k.ask), "the conversation could not be checked");
+    }
+
+    #[test]
+    fn a_search_without_an_open_index_fails_and_does_not_pretend_to_find_nothing() {
+        let none = crate::m2::DynRetriever(Arc::new(RwLock::new(None)));
+        let q = RetrievalQuery {
+            text: "q".into(),
+            scope: RetrievalScope {
+                folder: None,
+                call: None,
+                all_folders: false,
+            },
+            budget_tokens: 100,
+            exclude: vec![],
+            cloud_provider: false,
+            pinned_budget_tokens: 100,
+            include_folder_context: true,
+            include_previous_calls: true,
+        };
+        assert!(none.retrieve_pack(&q).is_err());
+    }
+
     #[test]
     fn a_call_without_documents_needs_no_index() {
         let srv = MockServer::start(|_, _| Reply::answer(&["ok"]));
@@ -2089,7 +2153,7 @@ mod tests {
         for first in [true, false] {
             ask.first_turn = first;
             ask.delta = lines(u64::from(!first), 1);
-            hints.generate_ex(&ask, &mut |_, _| {}, &mut |_| {}).unwrap();
+            hints.generate_ex(&ask, &mut |_, _, _| {}, &mut |_| {}).unwrap();
         }
         let sent = asks(&srv).pop().unwrap()["messages"].to_string();
         assert!(

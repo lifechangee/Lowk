@@ -747,7 +747,19 @@ impl Session {
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
         let joins = joins_conversation(&template.id);
-        let (delta, prev_cursor, my_gen, question, origin, my_answer, folder, call, first_turn, cite_docs) = {
+        let (
+            delta,
+            prev_cursor,
+            my_gen,
+            question,
+            search_text,
+            origin,
+            my_answer,
+            folder,
+            call,
+            first_turn,
+            cite_docs,
+        ) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -779,6 +791,7 @@ impl Session {
                 c.llm_cursor = c.transcript.next_seq();
             }
             let typed = req.typed_text.clone().filter(|t| !t.trim().is_empty());
+            let mut search_text = None;
             let (question, origin) = match typed {
                 Some(t) => (Some(t), Some(QaOrigin::Typed)),
                 None => {
@@ -791,6 +804,7 @@ impl Session {
                     } else {
                         latest_question(delta.iter())
                     };
+                    search_text = line.map(|l| c.transcript.search_text(l));
                     match line {
                         Some(l) if l.stream == Stream::System => {
                             (Some(l.text.clone()), Some(QaOrigin::System))
@@ -816,6 +830,7 @@ impl Session {
                 prev,
                 my_gen,
                 question.unwrap_or_default(),
+                search_text,
                 origin,
                 my,
                 c.folder.clone(),
@@ -879,7 +894,7 @@ impl Session {
                         .deps
                         .retriever
                         .retrieve_pack(&RetrievalQuery {
-                            text: question.clone(),
+                            text: search_text.unwrap_or_else(|| question.clone()),
                             scope: RetrievalScope {
                                 folder: Some(*fid),
                                 call,
@@ -894,7 +909,10 @@ impl Session {
                         })
                         .unwrap_or_else(|e| {
                             tracing::warn!(?e, "retrieval failed; asking without context");
-                            ContextPack::default()
+                            ContextPack {
+                                unsearched: true,
+                                ..ContextPack::default()
+                            }
                         }),
                     _ => ContextPack::default(),
                 };
@@ -923,7 +941,7 @@ impl Session {
                     },
                 };
                 let n_images = hint_req.images.len() as u32;
-                let mut sources = |s: Vec<SourceRef>, withheld: u32| {
+                let mut sources = |s: Vec<SourceRef>, withheld: u32, unsearched: bool| {
                     me.bus.emit(AppEvent::Llm(LlmEvent::Meta {
                         req_id,
                         model: me.deps.hints.model(),
@@ -934,6 +952,7 @@ impl Session {
                         req_id,
                         sources: s,
                         withheld,
+                        unsearched,
                     }));
                 };
                 let mut written = String::new();

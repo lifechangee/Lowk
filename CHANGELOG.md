@@ -10,6 +10,8 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
 - The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
 - An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written.
+- When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
+- The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
 
 ## [0.1.3]
 

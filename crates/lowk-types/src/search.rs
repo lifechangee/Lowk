@@ -121,6 +121,8 @@ pub struct ContextPack {
     pub relevant: Vec<crate::ContextChunk>,
     pub withheld: u32,
     pub pinned_dropped: u32,
+    #[serde(default)]
+    pub unsearched: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

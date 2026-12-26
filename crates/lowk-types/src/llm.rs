@@ -84,6 +84,7 @@ pub enum LlmEvent {
         req_id: ReqId,
         sources: Vec<SourceRef>,
         withheld: u32,
+        unsearched: bool,
     },
     Meta {
         req_id: ReqId,

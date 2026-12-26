@@ -45,6 +45,7 @@ export const overlay = {
   'overlay.code.step': 'Step {n} of {all}',
   'overlay.code.done': 'Done',
   'overlay.src.page': 'p. {n}',
+  'overlay.src.unsearched': 'No files: search failed',
   'overlay.src.withheld': 'withheld (local-only): {n}',
   'overlay.pill.start': 'Start recording',
   'overlay.captureVisible': 'Visible to all',

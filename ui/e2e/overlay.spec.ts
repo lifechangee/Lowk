@@ -43,7 +43,7 @@ test('F5 source numbers and file names stay legible over a split backdrop', asyn
     const s = Reflect.get(window, '__ovStore');
     const ref = (cite: number, title: string) => ({ kind: 'doc', id: `d${cite}`, folder: { kind: 'unsorted' }, title, at_s: null, page: null, heading_path: [], chunk_id: `c${cite}`, pinned: false, cite });
     s.applyLlm({ type: 'start', req_id: 'sp', qa_id: 'sp' });
-    s.applyLlm({ type: 'sources', req_id: 'sp', sources: [ref(1, 'Отчёт за третий квартал по сегментам.pdf'), ref(2, 'Маркетинг и привлечение клиентов.xlsx'), ref(3, 'Созвон.md')], withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'sp', sources: [ref(1, 'Отчёт за третий квартал по сегментам.pdf'), ref(2, 'Маркетинг и привлечение клиентов.xlsx'), ref(3, 'Созвон.md')], withheld: 0, unsearched: false });
     s.applyLlm({ type: 'delta', req_id: 'sp', seq: 0, text: 'Маржа [1] выросла за счёт партнёрского канала [2], и это видно по каждому сегменту отдельно [3].' });
     s.applyLlm({ type: 'done', req_id: 'sp', truncated: false, usage: null });
   });

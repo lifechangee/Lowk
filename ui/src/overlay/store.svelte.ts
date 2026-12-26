@@ -102,6 +102,7 @@ export class OverlayStore {
   draft = $state('');
   sources = $state<SourceRef[]>([]);
   withheld = $state(0);
+  unsearched = $state(false);
   citeRefs = $state<Record<number, SourceRef>>({});
   hasAnswered = $state(false);
   fresh = $state(false);
@@ -126,7 +127,7 @@ export class OverlayStore {
   showPill = $derived(this.pillWindow ?? (this.visibility === 'pill' && this.phase !== 'recording' && this.phase !== 'paused'));
 
   #noteTimer: ReturnType<typeof setTimeout> | undefined;
-  #next = { sources: [] as SourceRef[], withheld: 0, images: 0 };
+  #next = { sources: [] as SourceRef[], withheld: 0, unsearched: false, images: 0 };
   #template = '';
   #sentences: string[] = [];
   #reading: Reading = { said: -1, used: 0 };
@@ -195,6 +196,7 @@ export class OverlayStore {
     this.copied = false;
     this.sources = this.#next.sources;
     this.withheld = this.#next.withheld;
+    this.unsearched = this.#next.unsearched;
     this.imagesSent = this.#next.images;
     this.said = -1;
     this.#heardTo = -1;
@@ -225,7 +227,7 @@ export class OverlayStore {
       this.#started.add(e.req_id);
       this.#seq = -1;
       if (this.streaming && this.fresh) this.cut = true;
-      this.#next = { sources: [], withheld: 0, images: 0 };
+      this.#next = { sources: [], withheld: 0, unsearched: false, images: 0 };
       this.answerError = false;
       this.errorCode = null;
       this.aiIssue = null;
@@ -244,8 +246,9 @@ export class OverlayStore {
       if (this.fresh) this.imagesSent = e.images;
     } else if (e.type === 'sources') {
       if (this.#req !== e.req_id) return;
-      Object.assign(this.#next, { sources: e.sources, withheld: e.withheld });
-      if (this.fresh) Object.assign(this, { sources: e.sources, withheld: e.withheld });
+      const { sources, withheld, unsearched } = e;
+      Object.assign(this.#next, { sources, withheld, unsearched });
+      if (this.fresh) Object.assign(this, { sources, withheld, unsearched });
       for (const s of e.sources) if (typeof s.cite === 'number' && !(s.cite in this.citeRefs)) this.citeRefs[s.cite] = s;
     } else if (e.type === 'delta') {
       if (this.#req !== e.req_id || !this.streaming) return;
@@ -376,6 +379,7 @@ export class OverlayStore {
     this.errorCode = null;
     this.sources = [];
     this.withheld = 0;
+    this.unsearched = false;
     this.citeRefs = {};
     this.imagesSent = 0;
     this.hasAnswered = false;

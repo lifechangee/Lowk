@@ -36,7 +36,7 @@ async function answer(page: Page, text: string, opts: { done?: boolean; sources?
       const s = (Reflect.get(window, '__ovStore') as OverlayStore);
       s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
       if (o.images) s.applyLlm({ type: 'meta', req_id: 'g', model: 'deepseek/deepseek-v4.1-flash', images: o.images } as never);
-      if (o.sources) s.applyLlm({ type: 'sources', req_id: 'g', sources: refs, withheld: 0 });
+      if (o.sources) s.applyLlm({ type: 'sources', req_id: 'g', sources: refs, withheld: 0, unsearched: false });
       s.applyLlm({ type: 'delta', req_id: 'g', seq: 0, text });
       if (o.cancel) s.applyLlm({ type: 'error', req_id: 'g', error: { code: 'llm_cancelled', params: {}, detail: null } as never });
       else if (o.done !== false) s.applyLlm({ type: 'done', req_id: 'g', truncated: false, usage: null });

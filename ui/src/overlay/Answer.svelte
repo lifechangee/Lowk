@@ -18,7 +18,7 @@
   const cited = $derived(blocks.flatMap((b) => blockParts(b).flatMap((p) => (p.cite === undefined ? [] : [p.cite]))));
     const isFile = (r?: SourceRef) => !!r && r.kind !== 'instructions';
   const ready = $derived(store.hasAnswered && !store.streaming);
-  const noFiles = $derived(ready && !store.cancelled && !store.cut && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
+  const noFiles = $derived(ready && !store.unsearched && !store.cancelled && !store.cut && store.codeLine === null && !!store.answer && Object.values(store.citeRefs).some(isFile) && !cited.some((n) => isFile(store.citeRefs[n])));
   const sources = $derived(noFiles || store.cancelled || store.codeLine !== null ? [] : answerChips(store.sources, store.citeRefs, cited, lang));
   const steps = $derived(blocks.flatMap((b) => (b.kind === 'code' ? [Math.max(...b.lines.map((l) => l.n ?? -1))] : [])).filter((n) => n >= 0));
   const step = $derived.by(() => {
@@ -165,8 +165,9 @@
         {:else if store.cut}<span class="st" data-blk role="status" data-testid="ans-cut">{ot('overlay.answer.cut', lang)}</span>{/if}
         {#if store.imagesSent > 0}<span class="st" data-blk data-testid="ans-images">{ot('overlay.answer.imagesSent', lang, { n: store.imagesSent })}</span>{/if}
         {#if step}<span class="st" data-blk data-testid="ans-step">{step}</span>{/if}
-        {#if sources.length || store.withheld || noFiles}
+        {#if sources.length || store.withheld || store.unsearched || noFiles}
           <div class="srcs" use:hscroll data-testid="ans-srcs">
+            {#if store.unsearched}<span class="st" data-blk role="status" data-testid="ans-unsearched">{ot('overlay.src.unsearched', lang)}</span>{/if}
             {#if noFiles}<span class="st" data-blk data-testid="ans-no-files">{ot('overlay.src.none', lang)}</span>{/if}
             {#each sources as s, i (i)}<button class="chip" data-blk type="button" title={s.ref.title} onclick={() => source?.openSource?.(s.ref)}><span class="lbl">{s.label}</span></button>{/each}
             {#if store.withheld}<span class="st" data-blk>{ot('overlay.src.withheld', lang, { n: store.withheld })}</span>{/if}

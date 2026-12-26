@@ -104,6 +104,7 @@ impl BuiltTurn {
             req_id,
             sources: self.sources.clone(),
             withheld: self.withheld,
+            unsearched: false,
         }
     }
 }
@@ -373,6 +374,7 @@ mod tests {
             relevant: vec![r1, r2],
             withheld: 2,
             pinned_dropped: 1,
+            unsearched: false,
         };
         let b = PromptBuilder::new("deepseek/deepseek-v4.1-flash-1017");
         let t = b.build(&BuildInput {

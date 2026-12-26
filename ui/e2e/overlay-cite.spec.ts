@@ -24,7 +24,7 @@ async function answer(page: Page) {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t: string) => { (window as unknown as W).__copied = t; return Promise.resolve(); } } });
     const s = (window as unknown as W).__ovStore;
     s.applyLlm({ type: 'start', req_id: 'c1', qa_id: 'q-c1' });
-    s.applyLlm({ type: 'sources', req_id: 'c1', sources: refs, withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'c1', sources: refs, withheld: 0, unsearched: false });
     s.applyLlm({ type: 'delta', req_id: 'c1', text, seq: 0 });
     s.applyLlm({ type: 'done', req_id: 'c1', truncated: false, usage: null });
   }, { refs, text: TEXT });
@@ -89,7 +89,7 @@ test('a marker still being streamed is not shown, and an earlier answer\'s numbe
   await page.evaluate(() => {
     const s = (window as unknown as W).__ovStore;
     s.applyLlm({ type: 'start', req_id: 'c2', qa_id: 'q-c2' });
-    s.applyLlm({ type: 'sources', req_id: 'c2', sources: [], withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'c2', sources: [], withheld: 0, unsearched: false });
     s.applyLlm({ type: 'delta', req_id: 'c2', text: 'Как и раньше [3', seq: 0 });
   });
   const text = page.getByTestId('ans-body').locator('.bt');
@@ -112,7 +112,7 @@ test('an answer that cites no file says so beside the text, not inside it or in 
   await page.evaluate(() => {
     const s = Reflect.get(window, '__ovStore');
     s.applyLlm({ type: 'start', req_id: 'c3', qa_id: 'q-c3' });
-    s.applyLlm({ type: 'sources', req_id: 'c3', sources: [], withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'c3', sources: [], withheld: 0, unsearched: false });
     s.applyLlm({ type: 'delta', req_id: 'c3', text: 'Инфляция - это рост цен [1].', seq: 0 });
   });
   await expect(mark).toHaveCount(0);
@@ -126,4 +126,24 @@ test('an answer that cites no file says so beside the text, not inside it or in 
 async function dir() {
   await mkdir(SHOTS, { recursive: true });
   return SHOTS;
+}
+
+for (const bg of ['dark', 'light']) {
+  for (const px of [12, 18]) {
+    test(`a failed file search is one line at the answer, ${bg} at ${px} px`, async ({ page }, info) => {
+      await page.goto(`/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=${bg}&mode=interactive&scenario=assist`);
+      await page.waitForSelector('.ans .body');
+      await page.evaluate((px) => {
+        const s = (window as unknown as W).__ovStore;
+        s.fontPx = px;
+        s.applyLlm({ type: 'start', req_id: 'u1', qa_id: 'q-u1' });
+        s.applyLlm({ type: 'sources', req_id: 'u1', sources: [], withheld: 0, unsearched: true });
+        s.applyLlm({ type: 'delta', req_id: 'u1', text: 'Ставка обычно около 5%, уточните в договоре.', seq: 0 });
+        s.applyLlm({ type: 'done', req_id: 'u1', truncated: false, usage: null });
+      }, px);
+      await expect(page.getByTestId('ans-unsearched')).toHaveText('Без файлов: поиск не сработал');
+      await expect(page.getByTestId('ans-unsearched')).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: join(await dir(), `unsearched-${info.project.name}-${bg}-${px}.png`) });
+    });
+  }
 }

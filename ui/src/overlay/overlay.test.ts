@@ -422,7 +422,7 @@ describe('sources and refusals', () => {
     s.applyLlm({ type: 'sources', req_id: 'b19', sources: [
       { ...doc, kind: 'instructions', id: 'folder-1', title: 'Инструкции папки' },
       ...Array.from({ length: 5 }, (_, i) => ({ ...doc, chunk_id: `chunk-${i}` })),
-    ], withheld: 2 });
+    ], withheld: 2, unsearched: false });
     s.imagesSent = 1;
     const streaming = render(Answer, { props: { store: s } }).body;
     expect(streaming).toContain('ans-cancel');
@@ -443,15 +443,26 @@ describe('sources and refusals', () => {
     const src = { kind: 'doc', id: 'd1', folder: { kind: 'unsorted' }, title: 'Spec.pdf', at_s: null, page: 12, heading_path: [], chunk_id: null, pinned: false } as never;
     s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q1' });
     s.applyLlm({ type: 'delta', req_id: 'r1', text: 'a' });
-    s.applyLlm({ type: 'sources', req_id: 'other', sources: [src], withheld: 0 });
+    s.applyLlm({ type: 'sources', req_id: 'other', sources: [src], withheld: 0, unsearched: false });
     expect(s.sources).toHaveLength(0);
-    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [src], withheld: 2 });
+    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [src], withheld: 2, unsearched: false });
     expect(s.sources).toHaveLength(1);
     expect(s.withheld).toBe(2);
     s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
     expect(s.sources).toHaveLength(1);
     s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b' });
     expect(s.sources).toHaveLength(0);
+  });
+
+  it('remembers that the file search failed for this answer only', () => {
+    const s = new OverlayStore();
+    s.applyLlm({ type: 'start', req_id: 'r1', qa_id: 'q1' });
+    s.applyLlm({ type: 'sources', req_id: 'r1', sources: [], withheld: 0, unsearched: true });
+    s.applyLlm({ type: 'delta', req_id: 'r1', text: 'a' });
+    expect(s.unsearched).toBe(true);
+    s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
+    s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b' });
+    expect(s.unsearched).toBe(false);
   });
 
   it('shows why an ask was refused; a cancel is not an error', () => {
