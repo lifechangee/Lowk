@@ -145,12 +145,7 @@ impl Drop for WorkerHandle {
     }
 }
 
-pub fn spawn_worker(
-    stream: Stream,
-    sink: FrameSink,
-    ev: AudioEventSink,
-    aec: Option<AecLink>,
-) -> WorkerHandle {
+pub fn spawn_worker(stream: Stream, sink: FrameSink, aec: Option<AecLink>) -> WorkerHandle {
     let shared = Arc::new(StreamShared::default());
     let (attach_tx, attach_rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -161,7 +156,7 @@ pub fn spawn_worker(
     let (sh, st) = (shared.clone(), stop.clone());
     let join = std::thread::Builder::new()
         .name(name.into())
-        .spawn(move || worker_loop(stream, sh, st, attach_rx, sink, ev, aec))
+        .spawn(move || worker_loop(stream, sh, st, attach_rx, sink, aec))
         .expect("spawn audio worker");
     WorkerHandle {
         shared,
@@ -177,7 +172,6 @@ fn worker_loop(
     stop: Arc<AtomicBool>,
     attach_rx: Receiver<HeapCons<f32>>,
     sink: FrameSink,
-    ev: AudioEventSink,
     aec: Option<AecLink>,
 ) {
     let mut cons: Option<HeapCons<f32>> = None;
@@ -298,7 +292,6 @@ fn worker_loop(
             std::thread::sleep(Duration::from_millis(3));
         }
     }
-    let _ = ev;
 }
 
 pub struct Meter {
@@ -423,7 +416,6 @@ mod tests {
         let w = spawn_worker(
             Stream::System,
             Arc::new(move |f| g2.lock().unwrap().push(f)),
-            Arc::new(|_| {}),
             None,
         );
         let mut ring = w.new_ring(48_000);
@@ -454,12 +446,7 @@ mod tests {
         for rate in [16_000u32, 24_000, 32_000, 44_100, 48_000, 96_000] {
             let got: Arc<Mutex<Vec<Frame16k>>> = Arc::default();
             let g2 = got.clone();
-            let w = spawn_worker(
-                Stream::Me,
-                Arc::new(move |f| g2.lock().unwrap().push(f)),
-                Arc::new(|_| {}),
-                None,
-            );
+            let w = spawn_worker(Stream::Me, Arc::new(move |f| g2.lock().unwrap().push(f)), None);
             let mut ring = w.new_ring(rate);
             let x = sine(440.0, rate, 1.5, 0.4);
             let chunk = (rate / 100) as usize;
@@ -486,12 +473,7 @@ mod tests {
     fn rate_flip_a2dp_to_hfp_and_back_keeps_time() {
         let got: Arc<Mutex<Vec<Frame16k>>> = Arc::default();
         let g2 = got.clone();
-        let w = spawn_worker(
-            Stream::Me,
-            Arc::new(move |f| g2.lock().unwrap().push(f)),
-            Arc::new(|_| {}),
-            None,
-        );
+        let w = spawn_worker(Stream::Me, Arc::new(move |f| g2.lock().unwrap().push(f)), None);
         let mut ring = w.new_ring(48_000);
         for rate in [48_000u32, 24_000, 16_000, 24_000, 48_000] {
             let x = sine(440.0, rate, 0.5, 0.4);
@@ -511,7 +493,7 @@ mod tests {
 
     #[test]
     fn zero_run_counts_and_resets() {
-        let w = spawn_worker(Stream::System, Arc::new(|_| {}), Arc::new(|_| {}), None);
+        let w = spawn_worker(Stream::System, Arc::new(|_| {}), None);
         let mut ring = w.new_ring(48_000);
         for _ in 0..40 {
             ring.push(&[0.0; 480], 48_000, now_mono_ns());

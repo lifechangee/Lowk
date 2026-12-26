@@ -34,6 +34,8 @@ export const errors = {
   'error.api_key_rejected': 'The provider rejected the API key. Check it in Settings',
   'error.no_vision': 'The selected model cannot read images',
   'error.stealth_unavailable': 'Window hiding is not available on this system',
+  'error.main_closed_unshielded': 'The main window could not be hidden from screen sharing, so it was closed',
+  'error.main_visible_to_others': 'The system cannot hide the main window: others can see it. The switch is off',
   'error.session_busy': 'A recording is already running',
   'error.session_idle': 'There is no recording right now',
   'error.bind_conflict': 'This key combination is already taken',

@@ -72,3 +72,22 @@ test('the badge claims all of Lowk is hidden only while hide_main is on', async 
     }
   }
 });
+
+test('a main window the system cannot hide says that others see it', async ({ page }) => {
+  for (const [lang, label, why] of [['en', 'others can see this window', 'others can see it'], ['ru', 'это окно видно другим', 'другие его видят']] as const) {
+    await page.goto(`/main.html?lang=${lang}&mainRefused=1#/settings/general`);
+    await expect(badge(page)).toHaveAttribute('data-level', 'risk');
+    await expect(badge(page)).toHaveText(label);
+    await badge(page).click();
+    await expect(page.getByTestId('stealth-popover').getByRole('alert')).toContainText(why);
+    await page.screenshot({ path: `e2e/out/badge-${lang}-main-refused.png` });
+  }
+});
+
+test('a check without a screen grab says the screen was not looked at', async ({ page }) => {
+  await page.goto('/main.html?lang=en&pixels=skipped#/');
+  await badge(page).click();
+  await page.getByTestId('stealth-popover').getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByTestId('stealth-report')).toContainText('was not checked');
+  await expect(badge(page)).toHaveAttribute('data-level', 'safe');
+});

@@ -42,7 +42,6 @@ pub trait Retriever: Send + Sync {
 pub trait OverlayController: Send + Sync {
     fn show(&self) -> Result<()>;
     fn hide(&self);
-    fn panic_hide(&self);
     fn set_mode(&self, m: OverlayMode) -> Result<()>;
     fn mode(&self) -> OverlayMode;
     fn move_hold(&self, phase: Phase, cursor: Arc<dyn CursorSource>);

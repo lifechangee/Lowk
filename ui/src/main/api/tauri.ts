@@ -123,6 +123,7 @@ export class TauriBackend implements Backend {
     return Object.fromEntries(PERMS.map((k) => [k, s[k] ?? 'unknown'])) as Record<PermKind, PermState>;
   }
   async stealthStatus(): Promise<StealthStatus> { return commands.stealthStatus(); }
+  async stealthMainRefused(): Promise<boolean> { return commands.stealthMainRefused(); }
   async stealthSelftest(): Promise<SelfTestReport> { return ok(await commands.stealthSelftest()); }
   onStealthStatus(cb: (s: StealthStatus) => void): () => void { return TauriBackend.#listen(EVENTS.stealthStatus, cb); }
   async permRequest(kind: PermKind): Promise<PermState> { return ok(await commands.permRequest(kind)); }

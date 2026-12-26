@@ -32,6 +32,15 @@ pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
     }
 }
 
+fn cut_off_marker(stream: Stream, lang: UiLanguage) -> &'static str {
+    match (lang, stream) {
+        (UiLanguage::En, Stream::Me) => "The end of what you said is not in the transcript",
+        (UiLanguage::En, _) => "The end of what the others said is not in the transcript",
+        (_, Stream::Me) => "Конец вашей речи не распознан",
+        (_, _) => "Конец речи собеседника не распознан",
+    }
+}
+
 #[derive(Clone, Copy)]
 enum MicReq {
     Mode(MicMode),
@@ -287,7 +296,20 @@ impl SttSink for SessionSink {
     fn error(&self, e: SttError) {
         if let Some(i) = self.0.upgrade() {
             tracing::warn!(?e, "stt error");
-            i.core().stt_errors.push(e.clone());
+            {
+                let lang = i.deps.settings.get().ui.language;
+                let mut c = i.core();
+                if e.code == Some(ErrorCode::SttBacklog) {
+                    let lines = c.transcript.lines();
+                    let last = lines.iter().rev().find(|l| l.stream == e.stream);
+                    let at_s = last.map_or(0, |l| l.offset_s);
+                    c.push_entry(CallEntry::Marker {
+                        at_s,
+                        text: cut_off_marker(e.stream, lang).into(),
+                    });
+                }
+                c.stt_errors.push(e.clone());
+            }
             i.bus.emit(AppEvent::SttError(e));
         }
     }

@@ -266,7 +266,7 @@ impl WindowBackend for Win {
 
     fn is_visible(&self) -> bool {
         // SAFETY: valid HWND.
-        unsafe { IsWindowVisible(self.hwnd()).as_bool() }
+        unsafe { IsWindowVisible(self.hwnd()).as_bool() && !IsIconic(self.hwnd()).as_bool() }
     }
 
     fn set_interaction(&self, i: Interaction) -> Result<()> {
