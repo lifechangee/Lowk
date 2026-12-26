@@ -9,6 +9,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
 - Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
 - The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
+- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 
 ## [0.1.3]
 

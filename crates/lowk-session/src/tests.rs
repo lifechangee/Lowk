@@ -695,6 +695,108 @@ fn s4_echo_is_not_transcribed_journaled_or_collected_as_my_answer() {
 }
 
 #[test]
+fn a_shown_line_dropped_as_echo_goes_away_and_the_early_send_goes_on() {
+    const QUESTION: &str = "Расскажите о себе подробнее.";
+    let h = Arc::new(Presender::default());
+    let r = presend_rig(h.clone(), true);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let mut open = ev(Stream::Me, 1, 0, 1, "Расскажите о");
+    open.kind = SttKind::Partial;
+    r.session.inject_engine_stt(open);
+    r.session.inject_engine_stt(ev(Stream::System, 1, 0, 3, QUESTION));
+    r.session.inject_engine_stt(ev(Stream::Me, 1, 0, 3, QUESTION));
+    r.session
+        .inject_engine_stt(ev(Stream::System, 2, 6, 8, "Почему вы ушли?"));
+    wait_for("early send past the dropped line", || {
+        h.sent.lock().unwrap().iter().sum::<usize>() == 2
+    });
+    let shown: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Stt(s) if s.stream == Stream::Me => Some((s.kind, s.text)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown.last(), Some(&(SttKind::Final, String::new())));
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(!entries
+        .iter()
+        .any(|e| matches!(e, CallEntry::Final { event } if event.stream == Stream::Me)));
+}
+
+#[test]
+fn an_empty_engine_final_removes_the_shown_partial() {
+    let r = rig(|_| {});
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let mut open = ev(Stream::Me, 1, 0, 1, "эм");
+    open.kind = SttKind::Partial;
+    r.session.inject_engine_stt(open);
+    r.session.inject_engine_stt(ev(Stream::Me, 1, 0, 2, " \u{FFFD} "));
+    r.session.inject_engine_stt(ev(Stream::Me, 2, 3, 4, "  "));
+    let lines = r.session.snapshot().transcript;
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].is_final && lines[0].text.is_empty());
+    let last = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::Stt(s) => Some((s.utt, s.kind, s.text)),
+            _ => None,
+        })
+        .last();
+    assert_eq!(last, Some((1, SttKind::Final, String::new())));
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(!entries.iter().any(|e| matches!(e, CallEntry::Final { .. })));
+}
+
+#[test]
+fn an_empty_system_final_keeps_the_heard_words_for_the_echo_guard() {
+    const QUESTION: &str = "Расскажите о себе подробнее.";
+    let r = rig(|_| {});
+    r.session.start(opts(false)).unwrap();
+    let mut heard = ev(Stream::System, 1, 0, 3, QUESTION);
+    heard.kind = SttKind::Partial;
+    r.session.inject_engine_stt(heard);
+    r.session.inject_engine_stt(ev(Stream::System, 1, 0, 3, " "));
+    r.session.inject_engine_stt(ev(Stream::Me, 1, 0, 3, QUESTION));
+    let lines = r.session.snapshot().transcript;
+    assert!(lines.iter().all(|l| l.stream != Stream::Me));
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn a_correction_does_not_bring_the_echo_back() {
+    const QUESTION: &str = "Расскажите о себе подробнее.";
+    let r = correction_rig(|t| t.starts_with("fake").then(|| QUESTION.to_owned()), 10);
+    r.session.start(opts(false)).unwrap();
+    r.session
+        .inject_engine_stt(ev(Stream::System, 900, 0, 100, QUESTION));
+    for i in 0..12 {
+        r.audio.push_frame(frame(Stream::Me, 1_000 + i));
+    }
+    r.session.stop().unwrap();
+    let texts: Vec<_> = r
+        .session
+        .snapshot()
+        .transcript
+        .into_iter()
+        .filter(|l| l.stream == Stream::Me)
+        .map(|l| l.text)
+        .collect();
+    assert!(
+        !texts.is_empty() && texts.iter().all(|t| t.starts_with("fake")),
+        "{texts:?}"
+    );
+    let entries = r.store.entries.lock().unwrap();
+    assert!(entries.iter().any(
+        |e| matches!(e, CallEntry::Final { event } if event.stream == Stream::Me && event.text.starts_with("fake"))
+    ));
+}
+
+#[test]
 fn s5_target_lost_and_restored_reach_the_bus_in_the_session_state() {
     let r = rig(|_| {});
     let rx = r.session.subscribe();
