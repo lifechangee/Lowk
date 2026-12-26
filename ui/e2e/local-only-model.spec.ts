@@ -79,6 +79,22 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(need(page)).toHaveCount(0);
     });
 
+    test('during a cloud call in the folder, without a model the switch stays greyed with the reason', async ({ page }) => {
+      await page.goto(`/main.html?lang=${lang}&stt=cloud&localModel=none#/`);
+      await expect(page.locator('.tb')).toBeVisible();
+      await cloudSpeech(page);
+      const cloudFolder = await page.evaluate(async (folder) => {
+        const [state, api] = ['/src/main/state.svelte.ts', '/src/main/api/index.ts'];
+        await (await import(state)).session.start(folder, null, 'x');
+        return (await (await import(api)).api.sessionState()).cloud_folder;
+      }, ACME);
+      expect(cloudFolder).toEqual({ kind: 'user', id: ACME });
+      await page.evaluate((f) => { location.hash = `#/folder/${f}`; }, ACME);
+      await expect(box(page)).toBeDisabled();
+      await expect(need(page)).toContainText(t.reason);
+      await expect(need(page).getByRole('link', { name: t.link })).toBeVisible();
+    });
+
     test('an installed model that cannot run does not count', async ({ page }) => {
       await page.goto(`/main.html?lang=${lang}&runtime=missing#/folder/${ACME}`);
       await expect(box(page)).toBeDisabled();
