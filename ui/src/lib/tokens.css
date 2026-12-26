@@ -163,7 +163,7 @@ body {
   overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased;
 }
-body.overlay { background: transparent; user-select: none; }
+body.overlay { background: transparent; user-select: none; -webkit-font-smoothing: auto; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

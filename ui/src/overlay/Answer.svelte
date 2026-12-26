@@ -6,6 +6,7 @@
   import type { SourceRef } from '../lib/ipc/bindings';
   import { answerBlocks, blockParts, inlineCode, type Cell, type Sentence } from './blocks';
   import { ot } from './i18n';
+  import { shortKey } from './keys';
   import { copyPlainAnswer } from './clipboard';
   import { hscroll } from './hscroll';
   import { answerProblem } from './problem';
@@ -155,7 +156,7 @@
       {:else if store.coding}
       {:else if slow}<span class="empty" role="status">{@render ticking(slow)}</span>
       {:else if problem}<span class="why" role="alert" data-testid="ans-problem">{problem.text}</span>
-      {:else if store.phase !== 'idle'}<span class="empty">{ot(store.waiting ? 'overlay.answer.thinking' : 'overlay.answer.empty', lang, { key: store.keys.ask })}</span>
+      {:else if store.phase !== 'idle'}<span class="empty">{ot(store.waiting ? 'overlay.answer.thinking' : 'overlay.answer.empty', lang, { key: shortKey(store.keys.ask) })}</span>
       {/if}
     </div>
   </div>

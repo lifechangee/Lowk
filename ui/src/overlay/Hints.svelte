@@ -2,12 +2,12 @@
   import type { OverlayStore } from './store.svelte';
   import type { OverlaySource } from './source';
   import { ot, type OKey } from './i18n';
+  import { shortKey } from './keys';
   import { problems, type SettingsPage } from './problem';
 
   let { store, source }: { store: OverlayStore; source: OverlaySource } = $props();
   const lang = $derived(store.lang);
   const list = $derived(problems(store));
-  const short = (key: string) => key.replace('Shift', '⇧').replace('Enter', '↵');
   const keys = $derived.by(() => {
     const k = store.keys;
     const typing = store.mode === 'interactive';
@@ -57,7 +57,7 @@
     <div class="hints" data-testid={p.id}>
       <span class="toast amber" role="alert" data-blk><span class="lbl">{p.text}</span></span>
       {#if p.settings}{@render settings(p.settings)}
-      {:else if p.retry}<button class="tb" data-blk type="button" data-testid="ans-retry" onclick={() => source.ask()}><span class="lbl">{ot('overlay.answer.retry', lang)}</span> <kbd data-blk>{short(store.keys.ask)}</kbd></button>{/if}
+      {:else if p.retry}<button class="tb" data-blk type="button" data-testid="ans-retry" onclick={() => source.ask()}><span class="lbl">{ot('overlay.answer.retry', lang)}</span> <kbd data-blk>{shortKey(store.keys.ask)}</kbd></button>{/if}
     </div>
   {/each}
   {#if !store.note && !list.length}
@@ -65,7 +65,7 @@
       <div class="hints"><span class="toast amber" role="status" data-blk><span class="lbl">{ot('overlay.move.badge', lang, { key: store.keys.move })}</span></span></div>
     {:else}
       <div class="hints keys" bind:this={row}>
-        {#each keys as [key, label] (label)}<span><kbd data-blk>{short(key)}</kbd><span class="lbl">{ot(label, lang)}</span></span>{/each}
+        {#each keys as [key, label] (label)}<span><kbd data-blk>{shortKey(key)}</kbd><span class="lbl">{ot(label, lang)}</span></span>{/each}
       </div>
     {/if}
   {/if}

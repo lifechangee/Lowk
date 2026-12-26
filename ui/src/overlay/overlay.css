@@ -88,7 +88,8 @@
 .ov.interactive .head { cursor: grab; }
 .rec { display: flex; align-items: center; gap: 8px; font: 500 12px/16px var(--mono); }
 .rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--recs); animation: pulse 1.6s infinite; flex: none; }
-.rec .lbl { min-width: 59.3px; }
+.rec .lbl { display: inline-grid; }
+.rec .lbl::after { content: '00:00:00'; height: 0; overflow: hidden; visibility: hidden; font: 500 12px/16px var(--mono); }
 .rec.off i { animation: none; background: transparent; border: 1.5px dashed var(--tx2); }
 .rec.off { color: var(--tx2); font-family: var(--font); }
 @keyframes pulse {
@@ -120,9 +121,10 @@
 
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 8px; background: var(--chip); border: 1px solid transparent; font-size: 12px; line-height: 16px; color: var(--quiet); flex: none; text-shadow: none; white-space: nowrap; }
 .head > .shots { background: none; padding-right: 0; }
+.shots .lbl { font-weight: 500; }
 .shots-wrap { display: flex; gap: 4px; align-items: center; flex: none; }
 .thumb { width: 22px; height: 18px; border-radius: 4px; border: 1px solid var(--chipbd); background: linear-gradient(135deg, rgba(var(--fg), 0.55), rgba(var(--fg), 0.2)); }
-img.thumb { object-fit: cover; display: block; background: none; }
+img.thumb { object-fit: cover; display: block; background: none; border: 0; outline: 1px solid var(--chipbd); outline-offset: -1px; }
 .thumb.t1 { filter: brightness(0.85); }
 .thumb.t2 { filter: brightness(1.1); }
 .clr { all: unset; box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--tx2); cursor: inherit; text-shadow: none; }

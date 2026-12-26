@@ -9,6 +9,7 @@ import { plainAnswer } from './clipboard';
 import { answerProblem, problems } from './problem';
 import Header from './Header.svelte';
 import Hints from './Hints.svelte';
+import Subtitle from './Subtitle.svelte';
 import type { OverlaySource } from './source';
 
 describe('tone', () => {
@@ -132,6 +133,18 @@ describe('the sketch values', () => {
     expect(s).toContain('--mrgb:14,28,76;');
     expect(s).toContain('--said:.56;');
     expect(screen('light', '8,8,8', '10,11,15')).toContain('--mrgb:0,0,0;');
+  });
+  it('writes Shift as ⇧ in the keys named in sentences', () => {
+    const s = new OverlayStore();
+    s.isMac = false;
+    expect(render(Subtitle, { props: { store: s } }).body).toContain('Нажмите Ctrl+⇧+R, чтобы начать запись');
+    s.phase = 'recording';
+    expect(render(Answer, { props: { store: s, source: {} as OverlaySource } }).body).toContain('Ctrl+↵');
+  });
+  it('the overlay window keeps the default font smoothing, the main window stays antialiased', () => {
+    const css = readFileSync(new URL('../lib/tokens.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\nbody \{[^}]*-webkit-font-smoothing: antialiased;/);
+    expect(css).toMatch(/\nbody\.overlay \{[^}]*-webkit-font-smoothing: auto;[^}]*\}\n:focus-visible/);
   });
   it('quiet text is 60%', () => {
     expect(readFileSync(new URL('./overlay.css', import.meta.url), 'utf8')).toContain('--quiet: rgba(var(--fg), calc(0.6 + var(--tra, 0)));');

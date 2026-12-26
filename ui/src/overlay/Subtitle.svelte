@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { OverlayStore } from './store.svelte';
   import { ot } from './i18n';
+  import { shortKey } from './keys';
   import { follow } from './follow';
 
   let { store }: { store: OverlayStore } = $props();
@@ -11,7 +12,7 @@
 
 <div class="sub" class:named data-blk data-testid="sub">
   {#if store.phase === 'idle'}
-    <span class="wait" data-blk data-gt>{ot('overlay.start', lang, { key: store.keys.record })}</span>
+    <span class="wait" data-blk data-gt>{ot('overlay.start', lang, { key: shortKey(store.keys.record) })}</span>
   {:else if store.lines.length}
     <div class="hist" use:follow={{ idleMs: 4000 }} data-testid="sub-hist">
       {#each store.lines as l (l.stream + ':' + l.utt)}

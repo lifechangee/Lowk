@@ -761,3 +761,37 @@ for (const gap of ['\n', '\n\n']) {
     expect(title!.top - say!.bottom).toBeCloseTo(12, 0);
   });
 }
+
+test('sketch values: font smoothing, count weight, timer width and thumbnail outline', async ({ page }) => {
+  await open(page, 'scenario=assist', 14);
+  expect(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('-webkit-font-smoothing'))).not.toBe('antialiased');
+  await expect(page.locator('.head .shots .lbl')).toHaveCSS('font-weight', '500');
+  const [timer, eight] = await page.locator('.head .rec .lbl').evaluate((e) => {
+    const probe = e.parentElement!.appendChild(document.createElement('span'));
+    probe.textContent = '00:00:00';
+    probe.style.font = '500 12px/16px var(--mono)';
+    const out = [e.getBoundingClientRect().width, probe.getBoundingClientRect().width];
+    probe.remove();
+    return out;
+  });
+  expect(timer).toBeCloseTo(eight!, 1);
+  const thumb = page.locator('.head img.thumb').first();
+  await expect(thumb).toHaveCSS('border-top-width', '0px');
+  await expect(thumb).toHaveCSS('outline-style', 'solid');
+  await expect(thumb).toHaveCSS('outline-width', '1px');
+  await expect(thumb).toHaveCSS('outline-offset', '-1px');
+  expect(Number((await thumb.evaluate((e) => getComputedStyle(e).outlineColor)).match(/[\d.]+/g)![3])).toBeCloseTo(0.17, 2);
+});
+
+test('the style menu rings the selected item for the keyboard only', async ({ page }) => {
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  const sel = page.locator('.menu button.sel');
+  await page.locator('.head .tpl').click();
+  await expect(sel).toBeFocused();
+  await expect(sel).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu')).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await expect(sel).toBeFocused();
+  await expect(sel).toHaveCSS('outline-style', 'solid');
+});
