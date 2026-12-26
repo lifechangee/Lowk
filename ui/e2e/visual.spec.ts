@@ -115,13 +115,13 @@ async function analyse(page: Page, o: { project: string; group: string; id: stri
     size: o.size,
     mockup: o.mockup,
     shot: sp.rel,
-    issues: issues.map((i) => ({ ...i, fid: classify(i.rule, i.sel, key) })),
+    issues: issues.map((i) => ({ ...i, fid: classify(i.rule, i.sel, key, i.msg) })),
     contrast: contrast.map((c) => ({ ...c, fid: classify('contrast', c.sel, key) })),
   });
   if (o.baseline) {
     await expect(page).toHaveScreenshot(`${o.group}-${o.id}-${o.lang}-${o.size}.png`, { mask: (o.mask ?? []).map((m) => page.locator(m)) });
   }
-  const unknown = issues.filter((i) => !classify(i.rule, i.sel, key));
+  const unknown = issues.filter((i) => !classify(i.rule, i.sel, key, i.msg));
   const unknownC = contrast.filter((c) => c.ratio < 3 && !classify('contrast', c.sel, key));
   expect.soft(unknown, `layout lint (${key})`).toEqual([]);
   expect.soft(unknownC, `contrast (${key})`).toEqual([]);
@@ -165,8 +165,9 @@ for (const lang of LANGS) {
               await page.goto(`/overlay.html?${q}`);
               await page.waitForSelector('.frame');
               await settle(page);
+              if (st.run) await page.evaluate((code) => new Function('s', code)(Reflect.get(window, '__ovStore')), st.run);
               for (const k of st.keys ?? []) await page.keyboard.press(k);
-              if (st.keys) await page.waitForTimeout(150);
+              if (st.keys || st.run) await page.waitForTimeout(150);
               await analyse(page, {
                 project: info.project.name, group: 'overlay', id: `${st.id}-${bg}-t${t}`, title: `${st.title} / ${bg} / opacity ${t}`, lang, size: size.id,
                 root: '.frame', ignore: OVERLAY_IGNORE, grid: [], gridPad: ['.ov', '.head', '.foot', '.ans', '.sub'], mockup: 'ov', mask: ['.rec .lbl'], baseline: size.id === 'L',
