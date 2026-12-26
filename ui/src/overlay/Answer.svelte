@@ -66,14 +66,19 @@
   }
 
   let run = 0;
-  const stop = () => void run++;
+  let atEnd = false;
+  function stop() {
+    run++;
+    atEnd = false;
+  }
   function keepInView() {
     const el = body?.querySelector<HTMLElement>('.now, .cur');
     const root = body?.closest<HTMLElement>('.ov');
-    if (!body || !el || !root) return;
-    const me = ++run;
-    const lines = el.classList.contains('now') ? 3 * (store.fontPx + 6) : 24;
-    const y = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - lines;
+    if (!body || !root) return;
+    stop();
+    const me = run;
+    const lead = el?.classList.contains('now') ? 3 * (store.fontPx + 6) : 24;
+    const y = el ? Math.max(0, el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - lead) : null;
     const from = body.scrollTop;
     const t0 = performance.now();
     const h0 = root.getBoundingClientRect().height;
@@ -83,9 +88,12 @@
       const goal = store.panel || h;
       const shrinking = Math.abs(h - goal) > 0.5;
       const part = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : shrinking && h0 - goal > 1 ? (h0 - h) / (h0 - goal) : Math.min(1, (now - t0) / 300);
-      body.scrollTop = from + (Math.max(0, y) - from) * Math.min(1, Math.max(0, part));
+      body.scrollTop = from + ((y ?? body.scrollHeight - body.clientHeight) - from) * Math.min(1, Math.max(0, part));
       if (shrinking || part < 1) requestAnimationFrame(step);
-      else look();
+      else {
+        atEnd = y === null;
+        look();
+      }
     };
     requestAnimationFrame(step);
   }
@@ -102,7 +110,10 @@
   });
   $effect(() => {
     if (!body) return;
-    const ro = new ResizeObserver(look);
+    const ro = new ResizeObserver(() => {
+      if (atEnd && body) body.scrollTop = body.scrollHeight;
+      look();
+    });
     ro.observe(body);
     for (const el of body.children) ro.observe(el);
     return () => ro.disconnect();
@@ -190,6 +201,6 @@
         {:else}<button class="tb" data-blk type="button" data-testid="ans-retry" onclick={() => source?.ask()}><span class="lbl">{ot('overlay.answer.retry', lang)}</span></button>{/if}
       </div>
     {/if}
-    {#if more}<button class="tb more" data-blk type="button" data-testid="ans-more" onwheel={(e) => body?.scrollBy(0, e.deltaY)} onclick={showMore}><span class="lbl">{moreLabel}</span></button>{/if}
+    {#if more}<button class="tb more" data-blk type="button" data-testid="ans-more" onwheel={(e) => { stop(); body?.scrollBy(0, e.deltaY); }} onclick={showMore}><span class="lbl">{moreLabel}</span></button>{/if}
   </div>
 </div>

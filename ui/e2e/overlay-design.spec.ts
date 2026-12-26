@@ -795,3 +795,51 @@ test('the style menu rings the selected item for the keyboard only', async ({ pa
   await expect(sel).toBeFocused();
   await expect(sel).toHaveCSS('outline-style', 'solid');
 });
+
+async function longAnswer(page: Page, kind: 'code' | 'reading') {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).layout = { bottom: false, limit: 664, own: null, height: 384, above: 0, inset: 0 }));
+  const text = kind === 'code' ? `Считаю по шагам.\n\n**Значения**\n\n\`\`\`js\n${Array.from({ length: 40 }, (_, i) => `const value${i} = ${i};`).join('\n')}\n\`\`\`` : `${LONG}\n\n${LONG}\n\n${LONG}`;
+  await page.evaluate(([text, template]) => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    s.applyLlm({ type: 'start', req_id: 'end', qa_id: 'q-end' as never });
+    s.applyLlm({ type: 'meta', req_id: 'end', template_id: template, images: 0 } as never);
+    s.applyLlm({ type: 'delta', req_id: 'end', seq: 0, text: text! });
+    s.applyLlm({ type: 'done', req_id: 'end', truncated: false, usage: null });
+  }, [text, kind === 'code' ? 'livecode' : 'brief']);
+  await page.waitForTimeout(300);
+}
+const step = (page: Page, kind: 'code' | 'reading', at: 'middle' | 'end') =>
+  page.evaluate(([kind, at]) => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    if (kind === 'code') s.setCodeLine(at === 'end' ? 40 : 20);
+    else s.said = at === 'end' ? document.querySelectorAll('.ans .s').length - 1 : 4;
+  }, [kind, at] as const);
+const scrolled = (page: Page) => page.getByTestId('ans-body').evaluate((e) => ({ top: e.scrollTop, left: e.scrollHeight - e.clientHeight - e.scrollTop }));
+
+for (const kind of ['code', 'reading'] as const) {
+  test(`${kind}: a jump from the middle to the end leaves the end in view`, async ({ page }) => {
+    await longAnswer(page, kind);
+    expect((await scrolled(page)).top).toBe(0);
+    await step(page, kind, 'middle');
+    await expect.poll(async () => (await scrolled(page)).top).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect((await scrolled(page)).left).toBeGreaterThan(40);
+    await step(page, kind, 'end');
+    await expect.poll(async () => (await scrolled(page)).left).toBeLessThanOrEqual(1);
+    await expect(page.locator(kind === 'code' ? '.ans .cl' : '.ans .s').last()).toBeInViewport();
+  });
+}
+
+test('after the end, a scroll by hand stays when the window changes', async ({ page }) => {
+  await longAnswer(page, 'reading');
+  await step(page, 'reading', 'end');
+  await expect.poll(async () => (await scrolled(page)).left).toBeLessThanOrEqual(1);
+  await page.getByTestId('ans-body').hover();
+  await page.mouse.wheel(0, -200);
+  await expect.poll(async () => (await scrolled(page)).left).toBeGreaterThan(100);
+  await page.evaluate(() => ((Reflect.get(window, '__ovStore') as OverlayStore).fontPx = 16));
+  await page.waitForTimeout(500);
+  expect((await scrolled(page)).left).toBeGreaterThan(100);
+});
