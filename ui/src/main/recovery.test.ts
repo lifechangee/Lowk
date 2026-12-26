@@ -39,8 +39,8 @@ describe('stuckNotice, when the small window could not be shown', () => {
   const call = { kind: 'recovered', id: ID, title: 'Sync', duration_s: 754 } as const;
   it('tells a whole, a partial and a failed recovery', () => {
     locale.setting = 'en';
-    expect(stuckNotice({ ...call, partly: false })).toEqual(recoveryNotice([call]));
-    expect(stuckNotice({ ...call, partly: true }).text).toBe('Call partly recovered: “Sync”, 13 min.');
-    expect(stuckNotice({ kind: 'failed', file: '/v/call.jsonl' })).toMatchObject({ file: '/v/call.jsonl' });
+    expect(stuckNotice({ ...call, partly: false })).toEqual({ ...recoveryNotice([call]), lasting: false });
+    expect(stuckNotice({ ...call, partly: true })).toMatchObject({ text: 'Call partly recovered: “Sync”, 13 min.', lasting: true });
+    expect(stuckNotice({ kind: 'failed', file: '/v/call.jsonl' })).toMatchObject({ file: '/v/call.jsonl', lasting: true });
   });
 });

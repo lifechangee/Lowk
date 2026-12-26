@@ -201,9 +201,15 @@ for (const lang of ['ru', 'en'] as const) {
 }
 
 test('a failed recovery the small window could not show is told by the main window', async ({ page }) => {
+  await page.clock.install();
   await page.goto('/main.html?lang=en&outcome=failed#/');
-  await expect(page.getByText('The call could not be recovered.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible();
+  const notice = page.locator('.toast');
+  await expect(notice).toContainText('The call could not be recovered.');
+  await expect(notice.getByRole('button', { name: 'Show file' })).toBeVisible();
+  await page.clock.fastForward('01:00:00');
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: 'Close' }).click();
+  await expect(notice).toHaveCount(0);
 });
 
 for (const [mode, ok] of [['fail', false], ['slow', true]] as const) {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { en, ru } from '../lib/i18n';
 import { api } from './api';
-import { session } from './state.svelte';
+import { session, ui } from './state.svelte';
 
 vi.stubGlobal('location', { hash: '' });
 
@@ -41,5 +41,23 @@ describe('a stuck Stop', () => {
     expect(session.stuck).toBe(true);
     session.sync({ ...st, phase: 'idle' });
     expect(session.stuck).toBe(false);
+  });
+});
+
+describe('a lasting notice', () => {
+  it('outlives its time and other notices until it is closed', () => {
+    vi.useFakeTimers();
+    ui.notify('lost', { label: 'Show', run: () => {}, dismissLabel: 'Close' }, 0);
+    vi.advanceTimersByTime(3_600_000);
+    expect(ui.toast).toBe('lost');
+    ui.notify('saved');
+    expect(ui.toast).toBe('saved');
+    vi.advanceTimersByTime(5000);
+    expect(ui.toast).toBe('lost');
+    ui.closeToast();
+    ui.notify('saved');
+    vi.advanceTimersByTime(5000);
+    expect(ui.toast).toBeNull();
+    vi.useRealTimers();
   });
 });

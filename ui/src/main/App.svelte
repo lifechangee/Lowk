@@ -34,7 +34,8 @@
     void api.stuckOutcomeTake().then((o) => {
       if (!o) return;
       const n = stuckNotice(o);
-      ui.notify(n.text, 'href' in n ? { label: tm('m.recovered.open'), run: () => router.go(n.href) } : { label: tm('m.stuckShowFile'), run: () => void api.revealPath(n.file) }, 20000);
+      const action = 'href' in n ? { label: tm('m.recovered.open'), run: () => router.go(n.href) } : { label: tm('m.stuckShowFile'), run: () => void api.revealPath(n.file) };
+      ui.notify(n.text, n.lasting ? { ...action, dismissLabel: tm('common.close') } : action, n.lasting ? 0 : 20000);
     }).catch(() => undefined);
   }
 
@@ -182,7 +183,7 @@
   {#if dnd.call}
     <div class="ghost pop" style:left="{(dnd.x + 12) / zoom}px" style:top="{(dnd.y + 12) / zoom}px"><Icon name="doc" size={14} /><span class="lbl">{dnd.call.title}</span></div>
   {/if}
-  {#if ui.toast}<div class="toast" role="status"><span class="lbl">{ui.toast}</span>{#if ui.toastAction}{@const act = ui.toastAction}<button class="ta" onclick={() => { act.run(); ui.toast = null; ui.toastAction = null; }}>{act.label}</button>{#if act.dismissLabel}<button class="ta" onclick={() => { ui.toast = null; ui.toastAction = null; }}>{act.dismissLabel}</button>{/if}{/if}</div>{/if}
+  {#if ui.toast}<div class="toast" role="status"><span class="lbl">{ui.toast}</span>{#if ui.toastAction}{@const act = ui.toastAction}<button class="ta" onclick={() => { act.run(); ui.closeToast(); }}>{act.label}</button>{#if act.dismissLabel}<button class="ta" onclick={() => { ui.closeToast(); }}>{act.dismissLabel}</button>{/if}{/if}</div>{/if}
 {/if}
 
 <style>

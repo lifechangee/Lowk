@@ -16,9 +16,9 @@ export function recoveryNotice(list: RecoveredCall[]): RecoveryNotice | null {
   return { text, href: hrefs.call(last.id) };
 }
 
-export function stuckNotice(o: StuckOutcome): { text: string; href: string } | { text: string; file: string } {
-  if (o.kind === 'failed') return { text: tm('m.stuckFailed'), file: o.file };
+export function stuckNotice(o: StuckOutcome): { text: string; lasting: boolean } & ({ href: string } | { file: string }) {
+  if (o.kind === 'failed') return { text: tm('m.stuckFailed'), file: o.file, lasting: true };
   const whole = recoveryNotice([o])!;
-  if (!o.partly) return whole;
-  return { text: tm('m.stuckPartly', { title: o.title.trim() || tm('m.recovered.untitled'), len: saved(o.duration_s) }), href: whole.href };
+  if (!o.partly) return { ...whole, lasting: false };
+  return { text: tm('m.stuckPartly', { title: o.title.trim() || tm('m.recovered.untitled'), len: saved(o.duration_s) }), href: whole.href, lasting: true };
 }

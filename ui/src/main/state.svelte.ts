@@ -398,6 +398,13 @@ class Ui {
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void; dismissLabel?: string } | null>(null);
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #held: { msg: string; action: { label: string; run: () => void; dismissLabel?: string } | null } | null = null;
+  closeToast(): void {
+    if (this.#timer) clearTimeout(this.#timer);
+    if (this.#held?.msg === this.toast) this.#held = null;
+    this.toast = this.#held?.msg ?? null;
+    this.toastAction = this.#held?.action ?? null;
+  }
   withdraw(action: { label: string; run: () => void }): void {
     if (this.toastAction?.run !== action.run) return;
     this.toast = null;
@@ -407,7 +414,8 @@ class Ui {
     this.toast = msg;
     this.toastAction = action;
     if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.toast = null; this.toastAction = null; }, ms ?? (action ? 6000 : 3200));
+    if (ms === 0) this.#held = { msg, action };
+    else this.#timer = setTimeout(() => this.closeToast(), ms ?? (action ? 6000 : 3200));
   }
 }
 export const ui = new Ui();
