@@ -20,6 +20,7 @@ pub struct QaOutput {
 pub struct QaTracker {
     records: Vec<QaRecord>,
     open: Option<usize>,
+    unsaved: Vec<QaId>,
     partial: String,
     mic_on: bool,
     started_at: MonoNs,
@@ -33,6 +34,7 @@ impl Default for QaTracker {
         Self {
             records: vec![],
             open: None,
+            unsaved: vec![],
             partial: String::new(),
             mic_on: true,
             started_at: 0,
@@ -125,6 +127,8 @@ impl QaTracker {
                     Some(o) if o > i => Some(o - 1),
                     other => other,
                 };
+            } else {
+                self.unsaved.push(*qa);
             }
         }
     }
@@ -260,7 +264,7 @@ impl QaTracker {
             self.partial.clear();
             out.updates.push(self.update(Some(i), MyAnswerState::Closed, at));
             let r = &self.records[i];
-            if !r.my_answer.is_empty() {
+            if !r.my_answer.is_empty() && !self.unsaved.contains(&r.qa_id) {
                 out.closed.push(ClosedAnswer {
                     qa_id: r.qa_id,
                     text: r.my_answer.clone(),

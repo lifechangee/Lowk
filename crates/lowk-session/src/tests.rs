@@ -4219,3 +4219,38 @@ fn only_a_stop_that_reached_the_store_has_heard_everything() {
         });
     }
 }
+
+struct FailsLater(Mutex<std::sync::mpsc::Receiver<()>>);
+impl HintGenerator for FailsLater {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        self.0.lock().unwrap().recv().unwrap();
+        Err(AppError::new(ErrorCode::Network))
+    }
+}
+
+#[test]
+fn my_words_said_to_a_question_that_was_not_saved_stay_in_the_transcript_only() {
+    let (fail, held) = std::sync::mpsc::channel();
+    let r = rig(|d| d.hints = Arc::new(FailsLater(Mutex::new(held))));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    let t = now_mono_ns() / 1_000_000_000 + 1;
+    r.session.inject_stt(ev(Stream::Me, 1, t, t + 1, "мой ответ"));
+    fail.send(()).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, CallEntry::Final { event } if event.text == "мой ответ")),
+        "{entries:?}"
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|e| matches!(e, CallEntry::Qa { .. } | CallEntry::MyAnswer { .. })),
+        "{entries:?}"
+    );
+}
