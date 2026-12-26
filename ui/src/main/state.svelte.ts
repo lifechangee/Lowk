@@ -86,14 +86,14 @@ class Library {
   async deleteFolder(key: FolderKey): Promise<boolean> {
     const f = this.folder(key);
     if (!f) return false;
-    if (this.recordingIn(key)) { ui.notify(tm('m.folderDelete.recording')); return false; }
+    if (this.recordingIn(key)) { ui.notify(tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording')); return false; }
     try {
       await api.folderDelete(key);
       await this.reload();
       ui.notify(tm('m.folderDeleted', { title: f.title }), { label: tm('m.undo'), run: () => void this.restoreFolder(key, false) });
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.folderDelete.recording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording') : errText(e));
       return false;
     }
   }
@@ -107,7 +107,7 @@ class Library {
       await this.reload();
       return true;
     } catch (e) {
-      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm('m.rename.folderRecording') : errText(e));
+      ui.notify(e instanceof CommandError && e.app.code === 'session_busy' ? tm(session.stuck ? 'm.stuckLine' : 'm.rename.folderRecording') : errText(e));
       return false;
     }
   }

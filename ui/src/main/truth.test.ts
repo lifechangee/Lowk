@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { en, ru } from '../lib/i18n';
-import { api, CommandError } from './api';
+import { api, CommandError, folderKey } from './api';
+import { tm } from './i18n';
 import { appErrorText } from './errors';
 import { library, prefs, session, ui } from './state.svelte';
 
@@ -157,5 +158,27 @@ describe('the retry offer of a failed start', () => {
     expect(ui.toastAction).not.toBeNull();
     session.sync(st);
     expect([ui.toast, ui.toastAction]).toEqual([null, null]);
+  });
+});
+
+describe('a stuck Stop is not called a recording', () => {
+  const busy = () => new CommandError({ code: 'session_busy', params: {} });
+  it('names the stuck Stop when a rename or a folder delete is refused', async () => {
+    session.stuck = true;
+    vi.spyOn(api, 'callRename').mockRejectedValueOnce(busy());
+    await library.rename('call', 'c', 'x');
+    expect(ui.toast).toBe(tm('m.stuckLine'));
+    ui.toast = null;
+    await library.reload();
+    const folder = library.folders[0]!;
+    const key = folderKey(folder.id);
+    vi.spyOn(library, 'recordingIn').mockReturnValueOnce(true);
+    await library.deleteFolder(key);
+    expect(ui.toast).toBe(tm('m.stuckLine'));
+    ui.toast = null;
+    vi.spyOn(api, 'folderDelete').mockRejectedValueOnce(busy());
+    await library.deleteFolder(key);
+    expect(ui.toast).toBe(tm('m.stuckLine'));
+    session.stuck = false;
   });
 });

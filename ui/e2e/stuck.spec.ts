@@ -258,3 +258,21 @@ for (const theme of ['dark', 'light'] as const) {
     await page.screenshot({ path: `${OUT}/${info.project.name}-home-ru-${theme}.png` });
   });
 }
+
+test('nothing calls a stuck Stop a recording: update notice, update card, paused re-transcription', async ({ page }) => {
+  const line = 'The last call got stuck while saving';
+  const stuck = 'stuck=01JC8Z3K6Q9X2M4N7R5T0V0102';
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/main.html?lang=en&update=available&${stuck}#/`);
+  const notice = page.getByTestId('update-notice');
+  await notice.getByRole('button', { name: 'Update' }).click();
+  await expect(notice).toHaveAttribute('data-phase', 'ready');
+  await expect(notice).toContainText(line);
+  await expect(notice.getByRole('button')).toHaveText(['Later']);
+  await page.goto(`/main.html?lang=en&update=recording&${stuck}#/settings/general`);
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByTestId('update-note')).toHaveText(line);
+  await page.goto(`/main.html?lang=en&retx=pause&${stuck}#/call/01JC8Z3K6Q9X2M4N7R5T0V0101`);
+  await page.getByTestId('retx-bar').getByRole('button', { name: 'Re-transcribe recording' }).click();
+  await expect(page.getByTestId('retx-state')).toHaveText(line);
+});

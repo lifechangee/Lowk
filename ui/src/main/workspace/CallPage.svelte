@@ -22,7 +22,7 @@
   import RunResult from './RunResult.svelte';
   import { chatText } from './meeting';
   import { pointsMarkdown, reviewText } from './review';
-  import { library, ui } from '../state.svelte';
+  import { library, session, ui } from '../state.svelte';
 
   let { id, at = null, match = null }: { id: string; at?: number | null; match?: string | null } = $props();
 
@@ -298,7 +298,7 @@
         <div class="retx" data-testid="retx-bar">
           {#if retx.running}
             <div class="rp" role="status">
-              <span class="lbl rt" data-testid="retx-state">{retx.paused ? tm('m.retx.paused') : retx.total_s > 0 ? tm('m.retx.progress', { done: clock(retx.done_s), total: clock(retx.total_s), pct: retxPct }) : tm('m.retx.starting')}</span>
+              <span class="lbl rt" data-testid="retx-state">{retx.paused ? tm(session.stuck ? 'm.stuckLine' : 'm.retx.paused') : retx.total_s > 0 ? tm('m.retx.progress', { done: clock(retx.done_s), total: clock(retx.total_s), pct: retxPct }) : tm('m.retx.starting')}</span>
               <span class="bar" role="progressbar" aria-label={tm('m.retx.title')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={retxPct} data-testid="retx-progress"><i style:width="{retxPct}%"></i></span>
             </div>
             <Button size="sm" onclick={retxCancel}>{tm('common.cancel')}</Button>
