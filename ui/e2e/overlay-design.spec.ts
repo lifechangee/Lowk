@@ -3,6 +3,7 @@ import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 import { measureContrast } from './lib/contrast';
 import { rects } from './lib/rects';
+import { screenFromClient } from './lib/screen';
 
 test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US', timezoneId: 'UTC' });
 
@@ -245,6 +246,7 @@ for (const lang of LANGS) {
 }
 
 test('resize handles: bottom edge and corner exist while clickable, never while click-through, and report pointer deltas', async ({ page }) => {
+  await screenFromClient(page);
   await open(page, 'mode=passive&scenario=assist', 14);
   await expect(page.getByTestId('ov-resize')).toHaveCount(0);
   await page.evaluate(() => (Reflect.get(window, '__ovStore') as OverlayStore).setMode('interactive'));

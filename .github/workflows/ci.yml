@@ -152,6 +152,8 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - name: Install Playwright browser
         run: pnpm --dir ui exec playwright install --with-deps ${{ matrix.browser }}
+      - name: Install Inter, a font from the product's --font list
+        run: sudo apt-get install -y fonts-inter
       - name: Playwright tests
         run: pnpm --dir ui e2e --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
       - name: Upload Playwright artifacts

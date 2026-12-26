@@ -60,6 +60,23 @@ test('header popover has the same language selector', async ({ page }) => {
   await expect.poll(() => started(page)).toEqual(['ru']);
 });
 
+test('the new call popover keeps Start on screen in the smallest window with every language shown and taller text', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 520 });
+  await page.goto('/main.html?lang=ru#/settings/general');
+  await page.addStyleTag({ content: '.np * { line-height: 28px !important }' });
+  await page.locator('.side .nc button.btn.primary').click();
+  const np = page.locator('.np');
+  await np.locator('.chip.more').click();
+  const start = np.locator('button.btn.primary');
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await np.getByTestId('start-listen').click();
+  await np.locator('[data-lang=zh]').click();
+  await expect(np.locator('[data-lang=zh]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await start.click();
+  await expect.poll(() => started(page)).toContain('zh');
+});
+
 test('russian UI: language names and labels are translated', async ({ page }) => {
   await page.goto('/main.html?lang=ru#/');
   await page.locator('.side .nc button.btn.primary').click();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { OverlayStore } from '../src/overlay/store.svelte';
+import { screenFromClient } from './lib/screen';
 
 async function open(page: Page, q: string) {
   await page.setViewportSize({ width: 600, height: 700 });
@@ -104,6 +105,7 @@ test('pressing the resize edge does not jump to a height from before the press',
 });
 
 test('a dragged pill gets its last position once, and stops following after the release', async ({ page }) => {
+  await screenFromClient(page);
   await page.setViewportSize({ width: 600, height: 700 });
   await page.goto('/overlay.html?view=pill&still=1&bare=1&bg=dark&lang=ru');
   const b = (await page.locator('.pill').boundingBox())!;

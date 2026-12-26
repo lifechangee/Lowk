@@ -50,17 +50,20 @@
   </div>
   <div class="fld"><label for="np-folder">{tm('m.folder')}</label><div id="np-folder"><Select label={tm('m.folder')} value={folder} options={folderOptions} onchange={(v) => (folderChoice = v)} /></div></div>
   <div class="fld"><label for="np-src">{tm('m.audioSource')}</label><div id="np-src"><SourcePicker size="md" label={tm('m.audioSource')} value={source} onchange={(v) => (sourceChoice = v)} /></div></div>
-  <div class="fld"><span class="flbl">{tm('m.callLangsShort')}</span><LangPicker value={langs} supported={callLangs.supported} label={tm('m.callLangs')} onchange={(v) => (langChoice = v)} /></div>
+  <div class="fld langs"><span class="flbl">{tm('m.callLangsShort')}</span><LangPicker value={langs} supported={callLangs.supported} label={tm('m.callLangs')} onchange={(v) => (langChoice = v)} /></div>
   <Button variant="primary" block disabled={!scenario} onclick={start}><RecDot onprimary />{tm('main.startRecording')}</Button>
 </div>
 
 <style>
-  .np { position: absolute; z-index: 45; top: 92px; left: var(--s2); width: 320px; max-width: calc(100vw - 32px); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
+  .np { position: absolute; z-index: 45; top: 92px; left: var(--s2); width: 320px; max-width: calc(100vw - 32px); max-height: calc(100% - 92px - var(--s2)); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
   .choices { display: flex; flex-direction: column; gap: var(--s2); }
   .choices button { text-align: left; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--tx); cursor: pointer; font: 13px/20px var(--font); }
   .choices button.selected { border-color: var(--ac); background: var(--hv); }
   .choices span { color: var(--tx2); }
   .fld { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
   .flbl, .fld label { font: 600 var(--fs-xs) var(--font); text-transform: uppercase; letter-spacing: 0.08em; color: var(--tx3); }
+  .choices, .langs { overflow: auto; padding: var(--s1); margin: calc(-1 * var(--s1)); }
+  .choices { min-height: 72px; }
+  .langs { min-height: 56px; }
   .np :global(.btn.block) { justify-content: center; }
 </style>

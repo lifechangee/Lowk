@@ -117,7 +117,7 @@ for (const lang of ['ru', 'en'] as const) {
     });
   }
 
-  test(`window heights as in the sketch, ${lang} @mac-fonts`, async ({ page }) => {
+  test(`window heights as in the sketch, ${lang} @machine-specific`, async ({ page }) => {
     const ru = lang === 'ru';
     await open(page, { kind: 'restarting' }, ru);
     for (const [id, view, height] of WINDOWS(lang)) {
