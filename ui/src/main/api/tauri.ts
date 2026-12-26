@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { commands, EVENTS, on } from '../../lib/ipc';
-import type { AboutInfo, KeyCheck, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { AboutInfo, KeyCheck, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, StuckOutcome, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type NavRoute, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
 
 export { CommandError };
@@ -36,6 +36,8 @@ export class TauriBackend implements Backend {
   async stuckEditSaved(ticket: number, ok: boolean): Promise<void> { await commands.stuckEditSaved(ticket, ok); }
   async stuckRestart(): Promise<void> { await commands.stuckPress('restart'); }
   onStuckSave(cb: (ticket: number) => void): () => void { return TauriBackend.#listen('stuck://save', cb); }
+  async stuckOutcomeTake(): Promise<StuckOutcome | null> { return commands.stuckOutcomeTake(); }
+  onStuckOutcome(cb: () => void): () => void { return TauriBackend.#listen('stuck://outcome', cb); }
   async settingsWarning(): Promise<boolean> { return commands.settingsWarning(); }
   async settingsWarningDismiss(): Promise<void> { await commands.settingsWarningDismiss(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }

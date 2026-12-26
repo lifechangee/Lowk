@@ -1,4 +1,4 @@
-import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, StuckOutcome, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
@@ -97,6 +97,8 @@ export class MockBackend implements Backend {
   async stuckEditSaved(ticket: number, ok: boolean): Promise<void> { (globalThis as { __lowkStuckSaved?: unknown }).__lowkStuckSaved = { ticket, ok }; }
   async stuckRestart(): Promise<void> { (globalThis as { __lowkStuckRestart?: number }).__lowkStuckRestart = 1; }
   onStuckSave(cb: (ticket: number) => void): () => void { (globalThis as { __lowkStuckSave?: typeof cb }).__lowkStuckSave = cb; return () => {}; }
+  async stuckOutcomeTake(): Promise<StuckOutcome | null> { return qp('outcome') === 'failed' ? { kind: 'failed', file: '/vault/call.jsonl' } : null; }
+  onStuckOutcome(): () => void { return () => {}; }
   async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }
   async settingsWarningDismiss(): Promise<void> { sessionStorage.setItem('mock.warningDismissed', '1'); }
   async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }
@@ -519,6 +521,8 @@ export class MockBackend implements Backend {
   }
   async docGetMd(id: string): Promise<string> { return this.#docMds.get(id) ?? docMd(this.#doc(id)); }
   async docSaveMd(id: string, md: string): Promise<Document> {
+    if (qp('docsave') === 'fail') throw appErr('io');
+    if (qp('docsave') === 'slow') await new Promise((done) => setTimeout(done, 6000));
     const d = this.#doc(id);
     this.#docMds.set(id, md);
     d.status = 'indexing';

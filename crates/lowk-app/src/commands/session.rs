@@ -417,7 +417,11 @@ mod tests {
         let (ran, runs) = std::sync::mpsc::channel();
         let press = || {
             let (saving, ran) = (saving.clone(), ran.clone());
-            wait_turn(&WAITING, move || saving.load(Ordering::SeqCst), move || ran.send(()).unwrap())
+            wait_turn(
+                &WAITING,
+                move || saving.load(Ordering::SeqCst),
+                move || ran.send(()).unwrap(),
+            )
         };
         assert!(press(), "the first press waits");
         assert!(!press(), "not more than one");

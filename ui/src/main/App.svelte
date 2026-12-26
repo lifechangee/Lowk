@@ -5,7 +5,7 @@
   import { locale } from '../lib/i18n/locale.svelte';
   import { api, folderKey } from './api';
   import { tm } from './i18n';
-  import { recoveryNotice } from './recovery';
+  import { recoveryNotice, stuckNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
   import LocalOnlyDialog from './LocalOnlyDialog.svelte';
@@ -30,6 +30,14 @@
   let paletteSeen = $state(false);
   $effect(() => { if (ui.paletteOpen) paletteSeen = true; });
 
+  function tellStuck() {
+    void api.stuckOutcomeTake().then((o) => {
+      if (!o) return;
+      const n = stuckNotice(o);
+      ui.notify(n.text, 'href' in n ? { label: tm('m.recovered.open'), run: () => router.go(n.href) } : { label: tm('m.stuckShowFile'), run: () => void api.revealPath(n.file) }, 20000);
+    }).catch(() => undefined);
+  }
+
   onMount(() => {
     attachEvents();
     const listening = api.onNav(() => void followNav());
@@ -41,15 +49,17 @@
         const n = recoveryNotice(list);
         if (n) ui.notify(n.text, { label: tm('m.recovered.open'), run: () => router.go(n.href) }, 20000);
       }).catch(() => undefined);
+      tellStuck();
       void callLangs.load();
       void index.refresh();
       if (!prefs.value.onboarding?.done && router.route.name !== 'onboarding') router.go(hrefs.onboarding(prefs.value.onboarding?.step ?? 0));
       ready = true;
       void listening.then(followNav);
     })();
+    const stopStuck = api.onStuckOutcome(tellStuck);
     const stopUpdates = updates.start();
     const stopIndex = api.onIndexStatus((s) => { index.status = s; });
-    return () => { stopUpdates(); stopIndex(); };
+    return () => { stopStuck(); stopUpdates(); stopIndex(); };
   });
 
   const zoom = $derived(Math.min(1.6, Math.max(0.8, (prefs.value.ui?.font_px ?? 14) / 14)));

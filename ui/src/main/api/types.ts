@@ -30,7 +30,7 @@ import type {
   PermKind,
   QaOrigin,
   Scenario,
-  RecoveredCall,
+  StuckOutcome, RecoveredCall,
   PermState,
   PinnedUsage,
   ReindexScope,
@@ -197,6 +197,8 @@ export interface Backend {
   stuckEditSaved(ticket: number, ok: boolean): Promise<void>;
   stuckRestart(): Promise<void>;
   onStuckSave(cb: (ticket: number) => void): () => void;
+  stuckOutcomeTake(): Promise<StuckOutcome | null>;
+  onStuckOutcome(cb: () => void): () => void;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;

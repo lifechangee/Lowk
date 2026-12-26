@@ -175,20 +175,53 @@ test('long titles stay on one line and lengths read well', async ({ page }) => {
 });
 
 for (const lang of ['ru', 'en'] as const) {
-  test(`main window: one line and Restart in place of Saving, ${lang}`, async ({ page }, info) => {
-    const [line, button] = lang === 'ru' ? ['Прошлый звонок завис при сохранении', 'Перезапустить'] : ['The last call got stuck while saving', 'Restart'];
-    await page.setViewportSize({ width: 1000, height: 700 });
-    await page.goto(`/main.html?lang=${lang}&stuck=01JC8Z3K6Q9X2M4N7R5T0V0101#/`);
-    const pill = page.locator('.recpill');
-    await expect(pill.locator('.stuck')).toHaveText(line);
-    await pill.getByRole('button', { name: lang === 'ru' ? 'Открыть' : 'Open' }).click();
-    const bar = page.locator('.livebar');
-    await expect(bar.locator('.m')).toHaveText(line);
-    await expect(bar.getByRole('button', { name: lang === 'ru' ? 'Стоп' : 'Stop' })).toHaveCount(0);
-    expect(await pill.evaluate((e) => [e, ...e.querySelectorAll<HTMLElement>('.stuck, button')].filter((x) => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1).length)).toBe(0);
-    await page.screenshot({ path: `${OUT}/${info.project.name}-main-${lang}.png` });
-    await bar.getByRole('button', { name: button }).click();
-    expect(await page.evaluate(() => Reflect.get(window, '__lowkStuckRestart'))).toBe(1);
+  for (const theme of ['dark', 'light'] as const) {
+    test(`main window: one line and Restart in place of Saving, ${lang} ${theme}`, async ({ page }, info) => {
+      const [line, button] = lang === 'ru' ? ['Прошлый звонок завис при сохранении', 'Перезапустить'] : ['The last call got stuck while saving', 'Restart'];
+      await page.setViewportSize({ width: 1000, height: 700 });
+      await page.goto(`/main.html?lang=${lang}&stuck=01JC8Z3K6Q9X2M4N7R5T0V0101#/`);
+      if (theme === 'light') await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+      const pill = page.locator('.recpill');
+      await expect(pill.locator('.stuck')).toHaveText(line);
+      await expect(pill.locator('.t')).toHaveCount(0);
+      await pill.getByRole('button', { name: lang === 'ru' ? 'Открыть' : 'Open' }).click();
+      const bar = page.locator('.livebar');
+      await expect(bar.locator('.m')).toHaveText(line);
+      await expect(bar.locator('.t')).toHaveCount(0);
+      await expect(bar.getByRole('button')).toHaveText([button]);
+      expect((await bar.locator('.m').boundingBox())!.height).toBe(20);
+      const [open, restart] = await pill.getByRole('button').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().top));
+      expect(open).toBe(restart);
+      expect(await pill.evaluate((e) => [e, ...e.querySelectorAll<HTMLElement>('.stuck, button')].filter((x) => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1).length)).toBe(0);
+      await page.screenshot({ path: `${OUT}/${info.project.name}-main-${lang}-${theme}.png` });
+      await bar.getByRole('button', { name: button }).click();
+      expect(await page.evaluate(() => Reflect.get(window, '__lowkStuckRestart'))).toBe(1);
+    });
+  }
+}
+
+test('a failed recovery the small window could not show is told by the main window', async ({ page }) => {
+  await page.goto('/main.html?lang=en&outcome=failed#/');
+  await expect(page.getByText('The call could not be recovered.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible();
+});
+
+for (const [mode, ok] of [['fail', false], ['slow', true]] as const) {
+  test(`a document save that ${mode === 'fail' ? 'fails' : 'takes over five seconds'} is answered ok: ${ok}`, async ({ page }) => {
+    await page.goto(`/main.html?lang=en&docsave=${mode}#/doc/01JC8Z3K6Q9X2M4N7R5T0V0401`);
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await page.locator('.cm-content, textarea.fb').first().click();
+    await page.keyboard.type('edit');
+    await page.evaluate(() => void Reflect.get(window, '__lowkStuckSave')(3));
+    const answer = () => page.evaluate(() => Reflect.get(window, '__lowkStuckSaved'));
+    if (mode === 'slow') {
+      await page.waitForTimeout(5200);
+      expect(await answer()).toBeUndefined();
+    }
+    await expect.poll(answer).toEqual({ ticket: 3, ok });
+    const still = () => page.evaluate(() => Reflect.get(window, '__lowkStuckEdit'));
+    if (ok) await expect.poll(still).toBeNull();
+    else expect(await still()).toBeTruthy();
   });
 }
 

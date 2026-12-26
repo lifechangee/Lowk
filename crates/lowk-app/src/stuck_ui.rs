@@ -876,15 +876,20 @@ mod tests {
         assert_eq!(click(&model, Button::Restart, t), None, "not on screen");
         model.lock().appear(t);
         assert_eq!(click(&model, Button::Restart, t), None);
-        assert_eq!(click(&model, Button::Restart, t + CLICK_GUARD), Some(Effect::Restart));
+        assert_eq!(
+            click(&model, Button::Restart, t + CLICK_GUARD),
+            Some(Effect::Restart)
+        );
     }
 
     #[test]
     fn eight_seconds_start_on_screen_and_a_refused_window_hands_over() {
-        let outcome = || Mutex::new(Model {
-            outcome: Some(recovered(false)),
-            ..Model::default()
-        });
+        let outcome = || {
+            Mutex::new(Model {
+                outcome: Some(recovered(false)),
+                ..Model::default()
+            })
+        };
         let model = outcome();
         let t = Instant::now();
         assert_eq!(after_show(&model, true, t), Shown::LeavesFrom(t));
