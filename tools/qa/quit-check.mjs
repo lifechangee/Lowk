@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ const app = resolve(process.env.LOWK_QA_APP ?? join(root, 'target/debug/bundle/m
 const keep = process.argv.includes('--keep');
 if (process.platform !== 'darwin') { console.log('quit check is macOS only'); process.exit(0); }
 if (!existsSync(app)) { console.error(`no qa bundle at ${app}: just build-qa`); process.exit(2); }
-if (lowkRunning()) { console.error('another Lowk is running'); process.exit(2); }
+const bundled = `${realpathSync(app)}/Contents/MacOS/`;
+if (lowkRunning() || spawnSync('pgrep', ['-f', `^${bundled}`]).status === 0) { console.error('another Lowk is running'); process.exit(2); }
 
 const until = async (ms, probe) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
@@ -45,7 +46,29 @@ const familyOf = (top) => {
   for (let i = 0; i < family.length; i++) family.push(...all.filter((p) => p.ppid === family[i].pid));
   return family;
 };
-const survivors = (started, work) => processes().filter((p) => p.command.includes(work) || started.some((s) => s.pid === p.pid && s.command === p.command));
+const ours = (started) => processes().filter((p) => p.command.startsWith(bundled) || started.some((s) => s.pid === p.pid && s.command === p.command));
+const survivors = (started, work) => [...ours(started), ...processes().filter((p) => p.command.includes(work))];
+
+const end = (started) => {
+  for (let i = 0; i < 50; i++) {
+    const left = ours(started);
+    if (!left.length) return true;
+    for (const p of left) spawnSync('kill', ['-9', String(p.pid)]);
+    spawnSync('sleep', ['0.1']);
+  }
+  return !ours(started).length;
+};
+
+let current = null;
+const cleanUp = () => {
+  if (!current) return true;
+  const { started, work } = current;
+  const ended = end(started);
+  if (keep) console.log(work); else rmSync(work, { recursive: true, force: true });
+  current = null;
+  return ended;
+};
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanUp(); process.exit(1); });
 
 async function start(work, started) {
   const cmd = openQa(app, {
@@ -54,7 +77,7 @@ async function start(work, started) {
     LOWK_QA_ME_FILE: join(work, 'silence.wav'),
     LOWK_QA_SYSTEM_FILE: join(work, 'silence.wav'),
   });
-  const pid = Number(need(await until(10_000, () => cmd('pid')), 'the app did not answer on the qa channel, check for a Lowk left running'));
+  const pid = Number(need(await until(10_000, () => cmd('pid')), 'the app did not answer on the qa channel'));
   const own = need(familyOf(pid)[0], 'the started process is gone');
   started.push(own);
   return { cmd, pid };
@@ -76,6 +99,7 @@ async function run(name, leave) {
   const started = [];
   const began = Date.now();
   let problem = null;
+  current = { started, work };
   try {
     mkdirSync(data);
     writeFileSync(join(data, 'settings.toml'), `[onboarding]\ndone = true\nrecording_notice_ack = true\n[vault]\npath = "${vault}"\n[overlay]\nadaptive_scrim = false\n`);
@@ -113,8 +137,10 @@ async function run(name, leave) {
   } catch (e) {
     problem = e.message;
   } finally {
-    for (const p of survivors(started, work)) if (started.some((s) => s.pid === p.pid)) spawnSync('kill', ['-9', String(p.pid)]);
-    if (keep) console.log(work); else rmSync(work, { recursive: true, force: true });
+    if (!cleanUp()) {
+      console.log(verdictOf(false), name, `cannot end what this run started, stopping: ${ours(started).map((p) => p.pid).join(' ')}`, problem ?? '');
+      process.exit(1);
+    }
   }
   console.log(verdictOf(!problem), name, `${((Date.now() - began) / 1000).toFixed(1)} s`, problem ?? '');
   return !problem;
