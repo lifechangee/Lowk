@@ -661,6 +661,7 @@ fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_bl
         ("- ```\n  x", "- ```\n  x\n  ```"),
         ("> ~~~\n> x", "> ~~~\n> x\n> ~~~"),
         ("Use ``` to open a block", "Use ``` to open a block"),
+        ("> ```\n> x\n", "> ```\n> x\n> ```"),
     ] {
         let r = rig(|d| {
             let mut s = Settings::default();

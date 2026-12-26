@@ -23,6 +23,7 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 pub const PIN_WINDOW_S: u32 = 60;
 
 fn cut_off(mut written: String, lang: UiLanguage) -> String {
+    written.truncate(written.trim_end().len());
     if let Some(fence) = closing_fence(&written) {
         written.push('\n');
         written.push_str(&fence);
