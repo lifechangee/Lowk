@@ -51,7 +51,7 @@
 .ov.easing { transition: height 0.7s ease-in-out; }
 .ov.sizing { transition: none; }
 .ov.bottom { top: auto; bottom: var(--inset, 0); }
-.ov:is(.hover, .moving) { transition-property: background-color, border-color, color, box-shadow, text-shadow; }
+.ov:is(.still, .moving) { transition-property: background-color, border-color, color, box-shadow, text-shadow; }
 .ov .scrim {
   --band: 4px;
   position: absolute; inset: -1px; border-radius: inherit; overflow: hidden; pointer-events: none;

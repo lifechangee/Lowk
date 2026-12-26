@@ -78,6 +78,7 @@ export class OverlayStore {
   scenario = $state<Scenario | null>(null);
   templateId = $state('explain');
   menuOpen = $state(false);
+  still = $state(false);
 
   lines = $state<SubLine[]>([]);
   sub = $derived<SubLine | null>(this.lines.length ? this.lines[this.lines.length - 1]! : null);
@@ -327,6 +328,7 @@ export class OverlayStore {
   }
 
   setMode(m: OverlayMode): void {
+    if (m !== this.mode) this.still = m === 'hover';
     this.mode = m;
     if (m !== 'interactive' && m !== 'hover') this.menuOpen = false;
   }

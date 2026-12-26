@@ -238,6 +238,7 @@
   }
   function seen() {
     act();
+    store.still = false;
     nativeClick = true;
   }
   function up(e: PointerEvent) {
@@ -289,7 +290,7 @@
 {#if store.showPill}
   <div class="ovp" {style} style:width="100%" style:height="100%"><Pill {store} {source} /></div>
 {:else}
-  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={dragStop} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} class:easing class:sizing={resizing} class:bottom={store.layout?.bottom} class:idle={store.phase === 'idle'} {style} style:--inset={`${store.layout?.inset ?? 0}px`} style:height={height ? `${height}px` : '100%'} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
+  <div role="presentation" bind:this={root} onpointerdown={(e) => { press(e); down(e); }} onclickcapture={seen} oncontextmenu={(e) => e.preventDefault()} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={dragStop} class="ov" class:interactive={store.mode === 'interactive'} class:moving={store.mode === 'moving'} class:hover={store.mode === 'hover'} class:still={store.still} class:easing class:sizing={resizing} class:bottom={store.layout?.bottom} class:idle={store.phase === 'idle'} {style} style:--inset={`${store.layout?.inset ?? 0}px`} style:height={height ? `${height}px` : '100%'} data-mode={store.mode} data-scenario={store.scenario ?? 'none'}>
     <div class="scrim" style={scrimStyle} aria-hidden="true">{#each rowStyles as rs}<i style={rs}></i>{/each}</div>
     <Header {store} {source} />
     <Subtitle {store} />

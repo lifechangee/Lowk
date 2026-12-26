@@ -44,6 +44,44 @@ test('the window shrinks when the panel has finished easing, however long that t
   await expect.poll(() => fits(page), { timeout: 3000 }).toEqual([240]);
 });
 
+const easing = (page: Page) => page.locator('.ov').evaluate((e) => e.getAnimations().some((a) => 'transitionProperty' in a && a.transitionProperty === 'height' && a.playState === 'running'));
+const finish = (page: Page) => page.locator('.ov').evaluate((e) => e.getAnimations().forEach((a) => a.finish()));
+const slow = (page: Page) => page.addStyleTag({ content: '.ov { transition-duration: 30s !important }' });
+
+test('the style menu under Ctrl eases the height both ways, and the next press of Ctrl ends an easing at once', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, 'mode=hover');
+  await slow(page);
+  const small = await height(page);
+  await page.locator('.head .tpl').click({ modifiers: ['Control'] });
+  await expect.poll(() => easing(page)).toBe(true);
+  await finish(page);
+  const tall = await height(page);
+  expect(tall).toBeGreaterThan(small);
+  await page.getByRole('menuitemradio').first().click({ modifiers: ['Control'] });
+  await expect.poll(() => easing(page)).toBe(true);
+  await finish(page);
+  expect(await height(page)).toBe(small);
+  await store(page, (s) => s.setMode('passive'));
+  await answer(page, 'a', LONG);
+  expect(await easing(page)).toBe(true);
+  await store(page, (s) => s.setMode('hover'));
+  expect(await easing(page)).toBe(false);
+  expect(await height(page)).toBeGreaterThan(tall);
+});
+
+test('the whole answer asked for under Ctrl eases in', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, 'mode=passive');
+  await answer(page, 'a', LONG);
+  await store(page, (s) => (s.said = 1));
+  await page.waitForTimeout(300);
+  await store(page, (s) => s.setMode('hover'));
+  await slow(page);
+  await page.getByTestId('ans-more').click({ modifiers: ['Control'] });
+  await expect.poll(() => easing(page)).toBe(true);
+});
+
 test('nothing changes size while the user types, including when an answer ends', async ({ page }) => {
   await open(page, 'mode=interactive');
   const small = await height(page);
