@@ -30,6 +30,7 @@ const answer = async (page: Page, id: string, text: string, template?: string) =
 
 const height = (page: Page) => page.locator('.ov').evaluate((e: HTMLElement) => e.offsetHeight);
 const fits = (page: Page) => page.evaluate(() => (Reflect.get(window, '__ovFit') as number[] | undefined) ?? []);
+const late = (page: Page) => page.evaluate(() => Reflect.set(window, '__ovFitLate', 200));
 
 test('the window shrinks when the panel has finished easing, however long that takes', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -57,6 +58,7 @@ async function easesUnderCtrl(page: Page, menus: number) {
 test('the style menu under Ctrl eases the height both ways, and the next press of Ctrl ends an easing at once', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page, 'mode=hover');
+  await late(page);
   await slow(page);
   const small = await height(page);
   await page.keyboard.down('Control');
@@ -79,21 +81,33 @@ test('the style menu under Ctrl eases the height both ways, and the next press o
   await page.keyboard.up('Control');
 });
 
-test('the whole answer asked for under Ctrl eases in and back', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await open(page, 'mode=passive');
-  await answer(page, 'a', LONG);
-  await store(page, (s) => (s.said = 1));
-  await page.waitForTimeout(300);
-  await page.keyboard.down('Control');
-  await slow(page);
-  await page.getByTestId('ans-more').click();
-  await easesUnderCtrl(page, 0);
-  await finish(page);
-  await page.getByTestId('ans-more').click();
-  await easesUnderCtrl(page, 0);
-  await page.keyboard.up('Control');
-});
+for (const { name, text, template, shorten } of [
+  { name: 'answer', text: LONG, template: undefined, shorten: (s: OverlayStore) => (s.said = 1) },
+  { name: 'code', text: CODE, template: 'livecode', shorten: (s: OverlayStore) => s.setCodeLine(5) },
+]) {
+  test(`the whole ${name} asked for under Ctrl grows to its full height and back`, async ({ page }) => {
+    await open(page, 'mode=passive');
+    await answer(page, 'a', text, template);
+    const whole = await height(page);
+    await store(page, shorten);
+    await expect.poll(() => height(page)).toBeLessThan(whole);
+    const short = await height(page);
+    await expect.poll(async () => (await fits(page)).at(-1)).toBe(short);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await late(page);
+    await page.keyboard.down('Control');
+    await slow(page);
+    await page.getByTestId('ans-more').click();
+    await easesUnderCtrl(page, 0);
+    await finish(page);
+    expect(await height(page)).toBe(whole);
+    await page.getByTestId('ans-more').click();
+    await easesUnderCtrl(page, 0);
+    await finish(page);
+    expect(await height(page)).toBe(short);
+    await page.keyboard.up('Control');
+  });
+}
 
 test('nothing changes size while the user types, including when an answer ends', async ({ page }) => {
   await open(page, 'mode=interactive');

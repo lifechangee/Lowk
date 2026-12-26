@@ -32,6 +32,7 @@ async function openMenu(page: Page, room: number, l: object, styles = 0) {
   await page.evaluate(
     ([room, styles]) => {
       Reflect.set(window, '__ovRoom', room);
+      Reflect.set(window, '__ovFitLate', 50);
       const s = Reflect.get(window, '__ovStore') as OverlayStore;
       const one = s.templates[0]!;
       if (styles) s.templates = Array.from({ length: styles }, (_, i) => (i ? { ...one, id: `own-${i}` } : one));

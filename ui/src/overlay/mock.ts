@@ -201,6 +201,8 @@ export class MockSource implements OverlaySource {
     const l = this.#store.layout;
     const room = Reflect.get(window, '__ovRoom') as number | undefined;
     this.#store.layout = { bottom: l?.bottom ?? false, limit: l?.limit ?? 664, own: l?.own ?? null, inset: l?.inset ?? 0, height, above: Math.min(above, room ?? above), revision: (l?.revision ?? 0) + 1 };
+    const late = Reflect.get(window, '__ovFitLate') as number | undefined;
+    if (late) return new Promise((r) => setTimeout(r, late));
   }
   showToOthers(on: boolean): void {
     const s = this.#store;

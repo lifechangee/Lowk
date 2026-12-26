@@ -84,6 +84,7 @@
   let resized = -1;
   let turn = 0;
   let shrinking = false;
+  let pending = 0;
   let easing = $state(false);
   let resizing = $state(false);
   let resizeFrom = 0;
@@ -114,6 +115,7 @@
     asked = menu;
     turn++;
     shrinking = false;
+    pending = 0;
     const { top, full, below } = menuBox(menu);
     const need = Math.max(0, Math.ceil(full + 2 * MENU_GAP - top));
     try {
@@ -133,7 +135,7 @@
     const held = (store.mode === 'hover' || store.mode === 'moving' || store.typing) && !acted && store.menuOpen === menuWas;
     acted = false;
     menuWas = store.menuOpen;
-    let height = store.panel;
+    let height = pending || store.panel;
     if (!held || !height) {
       const { rest, text } = contentHeights(root);
       const next = panelHeight({ rest, text, hasText: store.hasAnswered, writing: store.streaming && store.fresh, grown, now: store.panel, font: store.fontPx, short: store.short, limit, own: layout.own, held: resized === store.askSeq });
@@ -165,9 +167,11 @@
     if (height === store.panel && above === (have.above ?? 0) && (height === have.height || shrinking)) return;
     const me = ++turn;
     shrinking = false;
+    pending = height;
     const tall = have.height ?? height;
     if (height > tall || above !== (have.above ?? 0)) await source.fit(Math.max(height, tall), above);
     if (me !== turn) return;
+    pending = 0;
     const got = store.layout!;
     const target = Math.min(height, got.height ?? height);
     easing = target < store.panel;
@@ -283,6 +287,7 @@
     e.stopPropagation();
     turn++;
     shrinking = false;
+    pending = 0;
     resizeFrom = store.layout?.revision ?? 0;
     resizing = true;
     source.resizeStart?.(root?.offsetHeight ?? 0);
