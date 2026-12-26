@@ -27,6 +27,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - General questions (a term, a theory, common practice) are answered from general knowledge; facts about your own project still come only from your files. A folder instruction that says "only the documents" is respected.
 - An answer that cites none of your files says so beside the text, and remarks about missing materials no longer appear inside an answer you may be reading aloud.
 - Settings: "Make default" for answer templates is gone, it had no effect on calls. The ask key uses the template selected now, and each call mode starts with its own.
+- The pulsing record dot uses less of the processor during a call.
 
 ### Fixed
 - Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
