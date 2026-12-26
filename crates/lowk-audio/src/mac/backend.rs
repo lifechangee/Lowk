@@ -85,7 +85,7 @@ impl Drop for Handle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(j) = self.join.take() {
-            let _ = j.join();
+            crate::join_until(j, std::time::Instant::now() + crate::JOIN_LIMIT);
         }
     }
 }

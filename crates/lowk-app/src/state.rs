@@ -1,4 +1,5 @@
 use crate::emitter::UiEmitter;
+use crate::stuck::AfterStuck;
 use lowk_input::InputManager;
 use lowk_session::Session;
 use lowk_stealth::{SamplerSlot, Stealth};
@@ -66,6 +67,8 @@ pub struct AppState {
     watcher_stop: Mutex<Option<Arc<AtomicBool>>>,
     open_vault_lock: Mutex<()>,
     recovered: Mutex<Vec<RecoveredCall>>,
+    after_stuck: Mutex<Option<AfterStuck>>,
+    stuck_outcome: Mutex<Option<StuckOutcome>>,
 }
 
 pub struct AppStateInit {
@@ -125,6 +128,8 @@ impl AppState {
             watcher_stop: Mutex::new(None),
             open_vault_lock: Mutex::new(()),
             recovered: Mutex::new(vec![]),
+            after_stuck: Mutex::new(crate::stuck::received()),
+            stuck_outcome: Mutex::new(None),
         }
     }
 
@@ -172,6 +177,23 @@ impl AppState {
         std::mem::take(&mut *self.recovered.lock())
     }
 
+    pub fn stuck_outcome_take(&self) -> Option<StuckOutcome> {
+        let waiting = self.after_stuck.lock().is_some();
+        if waiting {
+            if let Err(e) = self.open_vault(None) {
+                tracing::warn!(?e, "no library to recover the call from");
+            }
+            if self.after_stuck.lock().take().is_some() {
+                *self.stuck_outcome.lock() = Some(StuckOutcome::Failed {
+                    file: resolve_vault_path(&self.settings.get().vault.path)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        self.stuck_outcome.lock().take()
+    }
+
     pub fn emit(&self, ev: AppEvent) {
         use lowk_types::EventSink;
         self.emitter.emit(ev);
@@ -194,13 +216,16 @@ impl AppState {
         }
         let vault = Vault::open(&dir)?;
         if self.session.state().phase == SessionPhase::Idle {
-            match vault.reconcile_recordings() {
-                Ok(done) if !done.is_empty() => {
-                    tracing::info!(calls = done.len(), "finished calls left recording");
-                    queue_recovered(&mut self.recovered.lock(), done);
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(?e, "stale recordings could not be reconciled"),
+            let mut done = vault.reconcile_recordings().unwrap_or_else(|e| {
+                tracing::warn!(?e, "stale recordings could not be reconciled");
+                vec![]
+            });
+            if let Some(after) = self.after_stuck.lock().take() {
+                *self.stuck_outcome.lock() = Some(crate::stuck::outcome(&vault, after, &mut done));
+            }
+            if !done.is_empty() {
+                tracing::info!(calls = done.len(), "finished calls left recording");
+                queue_recovered(&mut self.recovered.lock(), done);
             }
         }
         let info = VaultInfo {

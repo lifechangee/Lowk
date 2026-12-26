@@ -454,8 +454,9 @@ impl CaptureHandle for Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        let until = std::time::Instant::now() + crate::JOIN_LIMIT;
         for j in self.joins.drain(..) {
-            let _ = j.join();
+            crate::join_until(j, until);
         }
     }
 }

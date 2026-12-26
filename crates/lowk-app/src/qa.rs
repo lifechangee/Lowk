@@ -5,6 +5,19 @@ use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
+static HANG_STOP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn stop_step(step: &'static str) {
+    let hang = std::mem::take(&mut *HANG_STOP.lock().unwrap());
+    if hang == step {
+        tracing::warn!(step, "QA: the stop hangs here");
+        loop {
+            std::thread::park();
+        }
+    }
+    *HANG_STOP.lock().unwrap() = hang;
+}
+
 pub fn spawn(st: Shared) {
     let port: u16 = std::env::var("LOWK_QA_PORT")
         .ok()
@@ -362,6 +375,16 @@ fn run(st: &Shared, line: &str) -> String {
                 "error: macOS only".into()
             }
         }
+        "hang-stop" => {
+            *HANG_STOP.lock().unwrap() = rest.to_string();
+            "ok".into()
+        }
+        "stuck" => serde_json::to_string(&st.session.stuck()).unwrap_or_default(),
+        "stuck-restart" => {
+            use tauri::Manager as _;
+            format!("{:?}", crate::commands::settings::stuck_restart(st.app.state()))
+        }
+        "stuck-outcome" => serde_json::to_string(&st.stuck_outcome_take()).unwrap_or_default(),
         "backdrop-info" => backdrop_info(st),
         "backdrop-set" => backdrop_set(st, rest),
         "backdrop-close" => {

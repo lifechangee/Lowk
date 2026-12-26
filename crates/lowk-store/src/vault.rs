@@ -263,6 +263,10 @@ impl VaultInner {
     pub(crate) fn trash_root(&self) -> PathBuf {
         self.root.join(TRASH_DIR)
     }
+    pub fn journal_path(&self, id: &Ulid) -> PathBuf {
+        self.live_dir().join(format!("{id}.jsonl"))
+    }
+
     pub(crate) fn live_dir(&self) -> PathBuf {
         self.service().join("state").join("live")
     }

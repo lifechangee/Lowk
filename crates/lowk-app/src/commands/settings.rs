@@ -1,4 +1,5 @@
 use crate::state::Shared;
+use crate::stuck::{AfterStuck, AFTER_STUCK_ENV, WAIT_ENV};
 use lowk_types::*;
 use tauri::State;
 
@@ -128,33 +129,100 @@ pub fn app_relaunch(st: State<'_, Shared>) {
     relaunch(&st.app);
 }
 
+const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[tauri::command]
+#[specta::specta]
+pub fn stuck_restart(st: State<'_, Shared>) -> Result<()> {
+    let Some(stuck) = st.session.stuck() else {
+        return Err(AppError::new(ErrorCode::InvalidArgument).with_detail("no stuck stop"));
+    };
+    let after = AfterStuck {
+        call: st.session.state().call,
+        partly: stuck.lost_lines || !st.session.all_heard(),
+    };
+    tracing::warn!(lost_lines = stuck.lost_lines, "restarting after a stuck stop");
+    relaunch_with(&st.app, Some(&after.note()))?;
+    leave_after(LEAVE_LIMIT, || {
+        tracing::warn!("the old process did not exit in time, forcing it");
+        lowk_index::embedder::local::stop_workers();
+        // SAFETY: `_exit` takes no pointers and does not return.
+        unsafe { libc::_exit(0) }
+    });
+    Ok(())
+}
+
+fn leave_after(limit: std::time::Duration, leave: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        leave();
+    });
+}
+
+pub(crate) fn replacement(program: &std::path::Path, note: &str) -> std::process::Command {
+    let mut new = lowk_platform::process::command(program);
+    new.env(AFTER_STUCK_ENV, note)
+        .env(WAIT_ENV, "1")
+        .stdin(std::process::Stdio::piped());
+    new
+}
+
 #[cfg(target_os = "macos")]
-fn wait_then(pid: u32, program: &str, target: &std::path::Path) -> std::process::Command {
+fn wait_then(pid: u32, program: &str, args: &[std::ffi::OsString]) -> std::process::Command {
     let mut shell = lowk_platform::process::command("/bin/sh");
     shell
         .arg("-c")
         .arg(format!(
-            "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {program} \"$1\""
+            "while /bin/kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {program} \"$@\""
         ))
         .arg("sh")
-        .arg(target);
+        .args(args);
     shell
 }
 
-pub fn relaunch(app: &tauri::AppHandle) {
-    #[cfg(target_os = "macos")]
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bundle) = exe
-            .ancestors()
-            .nth(3)
-            .filter(|p| p.extension().is_some_and(|e| e == "app"))
-        {
-            let _ = wait_then(std::process::id(), "/usr/bin/open -n", bundle).spawn();
-            app.exit(0);
-            return;
-        }
+#[cfg(target_os = "macos")]
+fn open_args(bundle: &std::path::Path, note: Option<&str>) -> Vec<std::ffi::OsString> {
+    let mut open: Vec<std::ffi::OsString> = vec![];
+    #[cfg(feature = "qa")]
+    for (k, v) in std::env::vars().filter(|(k, _)| k.starts_with("LOWK_")) {
+        open.extend(["--env".into(), format!("{k}={v}").into()]);
     }
-    app.request_restart();
+    if let Some(note) = note {
+        open.extend(["--env".into(), format!("{AFTER_STUCK_ENV}={note}").into()]);
+    }
+    open.push(bundle.into());
+    open
+}
+
+pub fn relaunch(app: &tauri::AppHandle) {
+    if let Err(e) = relaunch_with(app, None) {
+        tracing::error!(?e, "the new copy could not be started");
+    }
+}
+
+fn relaunch_with(app: &tauri::AppHandle, note: Option<&str>) -> Result<()> {
+    let failed = |e: std::io::Error| AppError::new(ErrorCode::Io).with_detail(e.to_string());
+    let exe = std::env::current_exe().map_err(failed)?;
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+    {
+        wait_then(std::process::id(), "/usr/bin/open -n", &open_args(bundle, note))
+            .spawn()
+            .map_err(failed)?;
+        app.exit(0);
+        return Ok(());
+    }
+    let Some(note) = note else {
+        app.request_restart();
+        return Ok(());
+    };
+    let mut new = replacement(&exe, note).spawn().map_err(failed)?;
+    std::mem::forget(new.stdin.take());
+    app.exit(0);
+    Ok(())
 }
 
 #[cfg(any(windows, test))]
@@ -364,7 +432,7 @@ mod relaunch_tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let mut waiter = super::wait_then(old.id(), "/usr/bin/touch", &marker)
+        let mut waiter = super::wait_then(old.id(), "/usr/bin/touch", &[marker.clone().into()])
             .spawn()
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -374,5 +442,23 @@ mod relaunch_tests {
         waiter.wait().unwrap();
         assert!(!early, "started beside the old process");
         assert!(marker.exists(), "never started");
+    }
+
+    #[test]
+    fn open_hands_the_note_to_the_new_copy() {
+        let args = super::open_args(std::path::Path::new("/A/Lowk.app"), Some("abc,partly"));
+        let tail: Vec<_> = args.iter().rev().take(3).rev().collect();
+        assert_eq!(tail, ["--env", "LOWK_AFTER_STUCK=abc,partly", "/A/Lowk.app"]);
+    }
+
+    #[test]
+    fn the_old_process_is_made_to_leave_only_after_the_limit() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t0 = std::time::Instant::now();
+        super::leave_after(std::time::Duration::from_millis(200), move || {
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(200));
     }
 }

@@ -83,6 +83,13 @@ pub struct SessionState {
     pub cloud_folder: Option<FolderRef>,
     #[serde(default)]
     pub auto_stop: Option<AutoStop>,
+    #[serde(default)]
+    pub stuck: Option<Stuck>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct Stuck {
+    pub lost_lines: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

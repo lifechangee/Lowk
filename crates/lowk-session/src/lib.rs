@@ -9,8 +9,8 @@ mod transcript;
 
 pub use bus::EventBus;
 pub use deps::{
-    AskPhases, AudioTap, CallRecorder, CallStore, HintGenerator, HintOutcome, HintRequest, MemCallStore,
-    NoShots, NullCallStore, Preflight, PresendRequest, SessionDeps, ShotSource, StubHints,
+    stuck_deadline, AskPhases, AudioTap, CallRecorder, CallStore, HintGenerator, HintOutcome, HintRequest,
+    MemCallStore, NoShots, NullCallStore, Preflight, PresendRequest, SessionDeps, ShotSource, StubHints,
 };
 pub use lowk_types::{CloseReason, QaRecord, QaUpdate};
 pub use qa::QaTracker;

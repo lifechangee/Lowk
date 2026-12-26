@@ -115,7 +115,7 @@ pub fn setup(app: &mut App, state: Shared) -> Result<(), Box<dyn std::error::Err
         .on_menu_event(move |app, event| match event.id().as_ref() {
             OPEN_ID => windows::open_main(app),
             QUIT_ID => {
-                if state_for_menu.session.state().phase == SessionPhase::Idle {
+                if state_for_menu.session.phase() == SessionPhase::Idle || state_for_menu.session.stuck().is_some() {
                     app.exit(0);
                 } else {
                     tracing::warn!(phase = ?state_for_menu.session.state().phase, "ignoring tray quit request while a session is active");
