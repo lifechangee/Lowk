@@ -522,7 +522,7 @@ fn supervise(
                         Some("error") => sink.error(SttError {
                             stream,
                             message: v["message"].as_str().unwrap_or("worker error").to_owned(),
-                            recoverable: v["fatal"] != true,
+                            recoverable: true,
                             code: None,
                         }),
                         _ => {}

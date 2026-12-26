@@ -4347,3 +4347,32 @@ fn pause_closes_the_open_sentence_of_both_streams() {
     r.session.stop().unwrap();
     assert_eq!(r.session.phase(), SessionPhase::Idle);
 }
+
+#[test]
+fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
+    let (r, sinks) = probe_rig();
+    r.session.start(opts(false)).unwrap();
+    let before = marker_texts(&r).len();
+    let fail = |stream: Stream, recoverable: bool| {
+        for (s, sink) in sinks.lock().unwrap().iter() {
+            if *s == stream {
+                sink.error(SttError {
+                    stream,
+                    message: "gone".into(),
+                    recoverable,
+                    code: None,
+                });
+            }
+        }
+    };
+    fail(Stream::System, true);
+    assert_eq!(marker_texts(&r).len(), before);
+    fail(Stream::System, false);
+    fail(Stream::System, false);
+    fail(Stream::Me, false);
+    assert_eq!(
+        marker_texts(&r)[before..],
+        ["Конец речи собеседника не распознан", "Конец вашей речи не распознан"]
+    );
+    r.session.stop().unwrap();
+}
