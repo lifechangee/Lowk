@@ -336,7 +336,7 @@
               {@const q = detail.qa[it.i]!}
               <div class="qa ind">
                 <div class="q"><Icon name="sparkle" size={12} /><span class="lbl">{tm('m.aiHint')} · {q.template} · {clock(q.at_s)}</span></div>
-                <div class="said"><Md md={q.answer} /></div>
+                <div class="said"><Md md={q.answer} comments /></div>
                 {@render srcs(q.sources, q.withheld)}
                 {#if q.my_answer}<div class="mine"><div class="q"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><i>«{q.my_answer}»</i></div>{/if}
               </div>
@@ -398,7 +398,7 @@
           {#each detail.qa as q (q.id)}
             <div class="chain3">
               <div class="st q"><div class="lab"><span class="lbl">{tm('m.question')} · {clock(q.at_s)} · {speaker(q.question_stream)}</span></div><div class="box">{q.question}</div></div>
-              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box"><div class="said"><Md md={q.answer} /></div>{@render srcs(q.sources, q.withheld)}</div></div>
+              <div class="st ai"><div class="lab"><span class="lbl">{tm('m.aiHint')}</span><Tag text={q.template} /></div><div class="box"><div class="said"><Md md={q.answer} comments /></div>{@render srcs(q.sources, q.withheld)}</div></div>
               <div class="st mine"><div class="lab"><span class="lbl">{tm('m.myAnswer')}{q.my_answer_at_s !== null ? ' · ' + clock(q.my_answer_at_s) : ''}</span></div><div class="box">{q.my_answer ? `«${q.my_answer}»` : tm('m.noMyAnswer')}</div></div>
             </div>
           {:else}

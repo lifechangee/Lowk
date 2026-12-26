@@ -1,8 +1,8 @@
 <script lang="ts">
   import { blocks, type Inline } from './md';
 
-  let { md, cursor = false }: { md: string; cursor?: boolean } = $props();
-  const parsed = $derived(blocks(md));
+  let { md, cursor = false, comments = false }: { md: string; cursor?: boolean; comments?: boolean } = $props();
+  const parsed = $derived(blocks(md, comments));
 </script>
 
 {#snippet txt(parts: Inline[])}{#each parts as p, i (i)}{#if p.b}<b>{p.t}</b>{:else if p.code}<code>{p.t}</code>{:else}{p.t}{/if}{/each}{/snippet}
