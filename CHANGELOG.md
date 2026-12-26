@@ -57,7 +57,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
 - Privacy: a summary, readable text or cloud re-transcription that is already running sends nothing more, retries included, once the folder turns local only, the call is moved into such a folder or to the trash, or the folder card cannot be read. The earlier text stays.
 - Privacy: importing a "local only" folder into the same folder that allows the cloud now makes it local only, before any call is copied.
-- Re-transcription with Deepgram no longer starts while Soniox is the chosen cloud speech service, so the cloud speech key saved then is not sent to Deepgram; Lowk asks for a Deepgram key instead.
+- Re-transcription with Deepgram no longer starts while Soniox is the chosen cloud speech service; Lowk asks for a Deepgram key instead.
 - A start that is refused no longer sends the previous call for transcription a second time.
 - Pause closes the sentence being spoken, so it is saved at once and words said after Resume do not join it.
 - When speech recognition stops for good during a call, the saved call now says that the end is not in the transcript.

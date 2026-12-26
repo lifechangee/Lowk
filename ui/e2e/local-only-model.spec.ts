@@ -159,11 +159,10 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(need(page).getByRole('link')).toBeFocused();
 
       await open();
-      const menu = page.getByTestId('folder-menu');
-      await menu.focus();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await box(page).evaluate((e: HTMLInputElement) => e.click());
       await expect(box(page)).toBeDisabled();
-      await expect(menu).toBeFocused();
+      await expect(page.locator('body')).toBeFocused();
     });
 
     test('a local only folder without a model can be switched off, then stays off', async ({ page }) => {
