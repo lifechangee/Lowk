@@ -242,16 +242,20 @@ fn recovery_waits_for_an_unreadable_call_and_is_not_stuck_on_bad_text() {
     let path = root.join(rel);
     let mut mine = fs::read(&path).unwrap();
     mine.push(0xff);
-    fs::remove_file(&path).unwrap();
-    fs::create_dir(&path).unwrap();
+    fs::write(&path, &mine).unwrap();
     let v = Vault::open(&root).unwrap();
 
-    assert!(v.recover_call(&id).is_err());
-    assert!(path.is_dir());
-    assert_eq!(v.recoverable_calls().unwrap().len(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let before = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(v.recover_call(&id).is_err());
+        fs::set_permissions(&path, before).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), mine);
+        assert_eq!(v.recoverable_calls().unwrap().len(), 1);
+    }
 
-    fs::remove_dir(&path).unwrap();
-    fs::write(&path, mine).unwrap();
     v.recover_call(&id).unwrap();
     assert!(v.recoverable_calls().unwrap().is_empty());
 }
