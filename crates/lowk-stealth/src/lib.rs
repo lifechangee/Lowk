@@ -14,7 +14,9 @@ pub mod tone;
 
 pub use backend::{Readback, WindowBackend};
 pub use capture::CaptureSwitch;
-pub use controller::{AreaCtl, OverlayCtl, PillCtl, StuckCtl, WindowEventKind, AREA, MAIN, OVERLAY, PILL, STUCK};
+pub use controller::{
+    AreaCtl, OverlayCtl, PillCtl, StuckCtl, WindowEventKind, AREA, MAIN, OVERLAY, PILL, STUCK,
+};
 pub use guard::StealthGuard;
 pub use mode::{Interaction, ModeChange, ModeInput, ModeMachine};
 pub use policy::{WindowPolicy, WindowRole};

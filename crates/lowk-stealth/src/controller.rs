@@ -534,6 +534,9 @@ impl StuckCtl {
     pub fn is_visible(&self) -> bool {
         self.guard.is_visible(STUCK)
     }
+    pub fn verify(&self) -> StealthStatus {
+        self.guard.verify(STUCK)
+    }
     pub fn frame(&self) -> Rect {
         let b = self.backend.clone();
         run_main_sync(&self.main, move || b.frame())

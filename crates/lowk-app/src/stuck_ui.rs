@@ -14,12 +14,26 @@ const RESTART_SHOWS: Duration = Duration::from_millis(600);
 #[derive(Clone, Debug, PartialEq, serde::Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum View {
-    Stuck { lost_lines: bool },
-    Unsaved { title: String, lost_lines: bool },
-    Saving { title: String, lost_lines: bool },
-    SaveFailed { title: String },
+    Stuck {
+        lost_lines: bool,
+    },
+    Unsaved {
+        title: String,
+        lost_lines: bool,
+    },
+    Saving {
+        title: String,
+        lost_lines: bool,
+    },
+    SaveFailed {
+        title: String,
+    },
     Restarting,
-    Recovered { title: String, duration_s: u64, partly: bool },
+    Recovered {
+        title: String,
+        duration_s: u64,
+        partly: bool,
+    },
     Failed,
 }
 
@@ -220,10 +234,7 @@ impl Model {
     }
 
     fn expire(&mut self, shown_at: Instant) -> bool {
-        let whole = matches!(
-            self.outcome,
-            Some(StuckOutcome::Recovered { partly: false, .. })
-        );
+        let whole = matches!(self.outcome, Some(StuckOutcome::Recovered { partly: false, .. }));
         let gone = whole && self.appeared == Some(shown_at);
         if gone {
             self.outcome = None;
@@ -244,6 +255,24 @@ fn screen(st: &Shared) -> Option<StuckScreen> {
         light,
         ru: crate::area::lang(st) == "ru",
     })
+}
+
+#[cfg(feature = "qa")]
+pub fn qa_state(st: &Shared) -> String {
+    let view = serde_json::to_string(&MODEL.lock().view()).unwrap_or_default();
+    let clicks = MODEL.lock().takes_clicks(Instant::now());
+    let Ok(stealth) = st.stealth() else {
+        return format!("{{\"view\":{view}}}");
+    };
+    let Some(ctl) = &stealth.stuck else {
+        return format!("{{\"view\":{view},\"window\":false}}");
+    };
+    format!(
+        "{{\"view\":{view},\"visible\":{},\"capture\":\"{:?}\",\"frame\":{},\"clicks\":{clicks}}}",
+        ctl.is_visible(),
+        ctl.verify(),
+        serde_json::to_string(&ctl.frame()).unwrap_or_default(),
+    )
 }
 
 fn apply(st: &Shared) {
@@ -538,7 +567,10 @@ mod tests {
         m.saved(1, false, Instant::now());
         assert_eq!(m.press(Button::Restart), Effect::Save(2), "never discards");
         m.saved(1, true, Instant::now());
-        assert!(matches!(m.view(), Some(View::Saving { .. })), "a late first answer");
+        assert!(
+            matches!(m.view(), Some(View::Saving { .. })),
+            "a late first answer"
+        );
         m.saved(2, false, Instant::now());
         m.set_edit(None);
         assert_eq!(m.view(), Some(View::Stuck { lost_lines: false }));
@@ -630,7 +662,10 @@ mod tests {
     fn the_window_stands_where_the_overlay_stood_and_whole_on_that_screen() {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let screens = [r(0.0, 0.0, 1440.0, 900.0), r(1440.0, 0.0, 3840.0, 2100.0)];
-        assert_eq!(place(r(420.0, 48.0, 600.0, 384.0), (360.0, 160.0), &screens), (540.0, 48.0));
+        assert_eq!(
+            place(r(420.0, 48.0, 600.0, 384.0), (360.0, 160.0), &screens),
+            (540.0, 48.0)
+        );
         assert_eq!(
             place(r(1000.0, 800.0, 600.0, 384.0), (360.0, 160.0), &screens),
             (1080.0, 740.0)

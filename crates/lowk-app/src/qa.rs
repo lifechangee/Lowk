@@ -384,6 +384,7 @@ fn run(st: &Shared, line: &str) -> String {
             use tauri::Manager as _;
             format!("{:?}", crate::commands::settings::stuck_restart(st.app.state()))
         }
+        "stuck-window" => crate::stuck_ui::qa_state(st),
         "stuck-outcome" => serde_json::to_string(&st.stuck_outcome_take()).unwrap_or_default(),
         "backdrop-info" => backdrop_info(st),
         "backdrop-set" => backdrop_set(st, rest),
