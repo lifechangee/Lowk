@@ -6,25 +6,26 @@ test.use({ viewport: { width: 360, height: 320 }, deviceScaleFactor: 2 });
 const OUT = 'e2e/out/stuck';
 
 type Call = { cmd: string; args: unknown };
-type Mocked = Window & { __calls: Call[]; __fire(event: string, payload: unknown): void; __TAURI_INTERNALS__: unknown };
 
 const mock = (first: unknown) => {
-  const w = window as unknown as Mocked;
   const cbs: Record<number, (e: unknown) => void> = {};
   const handlers: Record<string, number[]> = {};
+  const calls: Call[] = [];
   let n = 1;
-  w.__calls = [];
-  w.__TAURI_INTERNALS__ = {
-    transformCallback: (cb: (e: unknown) => void) => ((cbs[n] = cb), n++),
-    unregisterCallback: (id: number) => delete cbs[id],
-    invoke: async (cmd: string, args: { event: string; handler: number }) => {
-      if (cmd === 'plugin:event|listen') (handlers[args.event] ??= []).push(args.handler);
-      else if (cmd === 'stuck_screen') return first;
-      else w.__calls.push({ cmd, args });
-      return null;
+  Object.assign(window, {
+    __calls: calls,
+    __fire: (event: string, payload: unknown) => (handlers[event] ?? []).forEach((id) => cbs[id]!({ event, id, payload })),
+    __TAURI_INTERNALS__: {
+      transformCallback: (cb: (e: unknown) => void) => ((cbs[n] = cb), n++),
+      unregisterCallback: (id: number) => delete cbs[id],
+      invoke: async (cmd: string, args: { event: string; handler: number }) => {
+        if (cmd === 'plugin:event|listen') (handlers[args.event] ??= []).push(args.handler);
+        else if (cmd === 'stuck_screen') return first;
+        else calls.push({ cmd, args });
+        return null;
+      },
     },
-  };
-  w.__fire = (event: string, payload: unknown) => (handlers[event] ?? []).forEach((id) => cbs[id]({ event, id, payload }));
+  });
 };
 
 const title = { ru: 'План запуска', en: 'Launch plan' };
@@ -75,8 +76,8 @@ async function open(page: Page, view: unknown, ru = true, light = false) {
   await page.goto('/stuck.html');
   await page.waitForSelector('[role=dialog]');
 }
-const fire = (page: Page, view: unknown, ru = true, light = false) => page.evaluate((s) => (window as unknown as Mocked).__fire('stuck://screen', s), { view, ru, light });
-const calls = (page: Page) => page.evaluate(() => (window as unknown as Mocked).__calls);
+const fire = (page: Page, view: unknown, ru = true, light = false) => page.evaluate((s) => Reflect.get(window, '__fire')('stuck://screen', s), { view, ru, light });
+const calls = (page: Page): Promise<Call[]> => page.evaluate(() => Reflect.get(window, '__calls'));
 const card = (page: Page) => page.getByRole('dialog');
 const later = (page: Page) => card(page).locator('button').nth(1).boundingBox();
 
