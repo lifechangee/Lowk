@@ -311,7 +311,10 @@ export class MockBackend implements Backend {
     const mode = qp('install');
     for (let i = 1; i <= 10; i++) {
       await delay(mode === 'slow' || mode === 'jitter' || mode === 'repair' ? 320 : 60);
-      if (this.#installCancel) throw new Error('cancelled');
+      if (this.#installCancel) {
+        for (const f of this.#engineSubs) f({ engine: id, file: '', phase: 'failed', done_bytes: 0, total_bytes: 0, message: 'cancelled' });
+        throw new Error('cancelled');
+      }
       const phase = i === 10 ? 'verifying' : 'downloading';
       if (mode === 'jitter' && phase === 'downloading') for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i - 3 * 1048576, total_bytes: total, message: null });
       for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i, total_bytes: total, message: null });
