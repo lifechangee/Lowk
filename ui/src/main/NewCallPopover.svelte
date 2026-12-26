@@ -38,7 +38,7 @@
     if (el && !el.contains(t) && !t.closest('.modal, .scrim, [data-np-trigger]')) onclose();
   }
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
+    if (e.key === 'Escape' && !e.defaultPrevented && !el?.querySelector('[role=listbox], [aria-modal=true]')) onclose();
   }
 </script>
 

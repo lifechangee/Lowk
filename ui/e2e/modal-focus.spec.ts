@@ -66,3 +66,23 @@ for (const item of ['Rename', 'Delete folder']) {
     await expect(row.getByRole('link')).toBeFocused();
   });
 }
+
+test('Escape in "Other…" from the new-call popover keeps the popover and the choices', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/home');
+  await page.locator('.side .nc button.btn.primary').click();
+  const np = page.locator('.np');
+  await np.getByTestId('start-listen').click();
+  const source = np.getByRole('button', { name: 'Audio source' });
+  await source.click();
+  await np.getByRole('option', { name: 'Other…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Choose an app' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Choose an app' })).toBeHidden();
+  await expect(np.getByTestId('start-listen')).toHaveAttribute('aria-pressed', 'true');
+  await source.click();
+  await page.keyboard.press('Escape');
+  await expect(np.getByRole('listbox')).toHaveCount(0);
+  await expect(np).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(np).toHaveCount(0);
+});
