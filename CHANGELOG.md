@@ -13,6 +13,10 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - When the search in your files fails or cannot run, the overlay says so under that answer instead of silently answering without them.
 - The file search now uses the whole question when it was said in several lines, not only the last one, so a follow-up such as "and what about its price?" finds the file.
 - If search, documents and summaries fail to start once, Lowk tries again when they are next needed instead of staying without them until a restart, and shows the real reason.
+- Settings: the switch that shows the overlay in screen recordings is greyed out outside a call instead of turning itself off without a word.
+- The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
+- With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
+- Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 
 ## [0.1.3]
 

@@ -67,6 +67,7 @@ export const m = {
   'm.hideMain': 'Hide the main window from screen sharing',
   'm.overlayVisible': 'Show the overlay in screen recordings',
   'm.overlayVisibleHint': 'Turn on to make the overlay visible in screenshots and screen sharing. It is hidden by default.',
+  'm.overlayVisibleCallOnly': 'Works only during a call.',
   'm.hideMainHint': 'The overlay has its own switch above; this one is for the main window',
   'm.hold': 'hold',
   'm.hw.chip': 'Chip',

@@ -361,20 +361,6 @@ describe('reading aloud and live coding', () => {
     s.full = true;
     expect(s.short).toBeNull();
   });
-  it('reports each finished phrase once with the sentences around the mark', () => {
-    const s = new OverlayStore();
-    const heard: unknown[][] = [];
-    s.onHeard = (...a) => heard.push(a);
-    me(s, 1, 'до ответа');
-    answered(s, 'r', text);
-    const said = 'Маржа выросла до двадцати трёх процентов';
-    s.applyStt({ stream: 'me', utt: 2, rev: 0, kind: 'partial', text: said, lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
-    expect(heard).toEqual([]);
-    me(s, 2, said);
-    me(s, 2, said);
-    me(s, 3, 'посмотрим на это иначе');
-    expect(heard.map(([p, near, from, to]) => [p, Array.isArray(near) && near.length, from, to])).toEqual([[said, 3, -1, 0], ['посмотрим на это иначе', 3, 0, 0]]);
-  });
   it('names the key that does not work', () => {
     const s = new OverlayStore();
     s.holdDegraded = true;
@@ -483,6 +469,10 @@ describe('subtitle history (O6)', () => {
   it('always ends with the newest line, corrections update in place', () => {
     const s = new OverlayStore();
     s.applyStt(stt('system', 5, 'final', 'старая'));
+    s.applyStt(stt('me', 3, 'partial', 'эхо'));
+    s.applyStt(stt('me', 3, 'final', ''));
+    s.applyStt(stt('me', 4, 'partial', ''));
+    expect(s.lines.map((l) => l.stream)).toEqual(['system']);
     s.applyStt(stt('system', 6, 'partial', 'нов'));
     s.applyStt(stt('system', 5, 'final', 'старая (исправлено)', 1));
     expect(s.lines.map((l) => l.text)).toEqual(['старая (исправлено)', 'нов']);

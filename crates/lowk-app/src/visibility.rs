@@ -786,9 +786,14 @@ mod tests {
                 "new.stealth.overlay_capture_visible&&!visibility::live",
             ),
             ("boot.rs", "guard.on_unshielded("),
+            ("probe.rs", "crate::visibility::panic_key(st)"),
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }
+        assert!(
+            !source("probe.rs").contains("set_panic("),
+            "probe.rs calls set_panic("
+        );
         for file in [
             "actions.rs",
             "area.rs",

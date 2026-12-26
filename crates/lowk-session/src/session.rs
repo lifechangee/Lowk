@@ -1823,7 +1823,7 @@ impl Inner {
 
     fn ingest_inner(&self, mut ev: SttEvent, from_engine: bool) {
         ev.text = lowk_types::text::clean_speech(&ev.text);
-        if ev.text.is_empty() {
+        if ev.text.is_empty() && ev.kind != SttKind::Final {
             return;
         }
         let mut out = Out::default();
@@ -1840,20 +1840,15 @@ impl Inner {
                     lang = ev.lang.as_deref().unwrap_or("none"), lang_src = ev.lang_src.as_deref().unwrap_or("none"),
                     chosen = %c.allowed_langs.join(","), outside = language_outside(ev.lang.as_deref(), &c.allowed_langs), "live final");
             }
-            if from_engine && !echo_guard_off() {
+            if from_engine && !echo_guard_off() && !ev.text.is_empty() {
                 c.echo.note_system(&ev);
-                match c.echo.filter_me(&ev) {
-                    Some(kept) => {
-                        if kept.text != ev.text {
-                            tracing::info!(utt = ev.utt, kind = ?ev.kind, "echo guard trimmed Me speech");
-                        }
-                        ev = kept;
-                    }
-                    None => {
-                        tracing::info!(utt = ev.utt, kind = ?ev.kind, chars = ev.text.chars().count(), "echo guard dropped Me speech");
-                        return;
-                    }
+                match c.echo.screen(ev.clone()) {
+                    Some(kept) => ev = kept,
+                    None => ev.text.clear(),
                 }
+            }
+            if ev.text.is_empty() && c.transcript.get(ev.stream, ev.utt).is_none() {
+                return;
             }
             if c.transcript.apply(&ev, &clock) == Applied::Stale {
                 return;
@@ -1865,7 +1860,7 @@ impl Inner {
             let qa = c.qa.on_stt(&ev);
             c.absorb_qa(qa, &mut out);
             corr = c.corrector.clone();
-            if ev.kind == SttKind::Final {
+            if ev.kind == SttKind::Final && !ev.text.is_empty() {
                 let cut = if from_engine && corr.is_some() {
                     c.rings
                         .as_ref()
@@ -1935,6 +1930,13 @@ impl Inner {
         {
             let mut c = self.core();
             let orig = c.pending_journal.remove(&(stream, utt));
+            let (result, reason) = match result {
+                Some(ev) if !echo_guard_off() => match c.echo.screen(ev) {
+                    Some(kept) => (Some(kept), reason),
+                    None => (None, "echo"),
+                },
+                other => (other, reason),
+            };
             let clock = c.clock;
             let applied = match (&result, clock) {
                 (Some(ev), Some(clock)) => c.transcript.apply(ev, &clock) != Applied::Stale,

@@ -112,8 +112,6 @@ export class OverlayStore {
   codeLine = $state<number | null>(null);
   followOff = $state(false);
   onCode: (lines: string[]) => void = () => {};
-  onHeard: (phrase: string, sentences: string[], from: number, to: number) => void = () => {};
-  #heardTo = -1;
 
   shots = $state(0);
   thumbs = $state<string[]>([]);
@@ -153,7 +151,6 @@ export class OverlayStore {
     const partial = e.kind === 'partial';
     if (this.sttErrors[stream]) delete this.sttErrors[stream];
     let i = -1;
-    let whole = !partial;
     for (let k = this.lines.length - 1; k >= 0; k--) {
       const l = this.lines[k]!;
       if (l.stream === stream && l.utt === e.utt) {
@@ -161,29 +158,27 @@ export class OverlayStore {
         break;
       }
     }
+    if (!e.text) {
+      if (i >= 0) this.lines.splice(i, 1);
+      return;
+    }
     if (i >= 0) {
       const cur = this.lines[i]!;
       if (e.rev < cur.rev || (partial && !cur.partial)) return;
-      whole &&= cur.partial;
       this.lines[i] = { stream, utt: e.utt, rev: e.rev, text: e.text, partial };
     } else {
       for (const l of this.lines) if (l.stream === stream && l.partial) l.partial = false;
       this.lines.push({ stream, utt: e.utt, rev: e.rev, text: e.text, partial });
       if (this.lines.length > MAX_SUB_LINES) this.lines.splice(0, this.lines.length - MAX_SUB_LINES);
     }
-    if (stream !== 'me' || !this.#follow() || !whole) return;
-    const from = this.#heardTo;
-    this.#heardTo = this.said;
-    const near = this.#sentences.slice(Math.max(from, 0), from + 4);
-    if (near.length) this.onHeard(e.text, near, from, this.said);
+    if (stream === 'me') this.#follow();
   }
 
-  #follow(): boolean {
-    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.followOff || this.scenario === 'listen') return false;
+  #follow(): void {
+    if (this.streaming || !this.hasAnswered || this.codeLine !== null || this.followOff || this.scenario === 'listen') return;
     const heard = this.lines.filter((l) => l.stream === 'me').map((l) => l.text.slice(this.#before.get(l.utt) ?? 0)).join(' ');
     this.#reading = readOn(this.#reading, this.#sentences, words(heard));
     this.said = this.#reading.said;
-    return true;
   }
 
   #show(): void {
@@ -199,7 +194,6 @@ export class OverlayStore {
     this.unsearched = this.#next.unsearched;
     this.imagesSent = this.#next.images;
     this.said = -1;
-    this.#heardTo = -1;
     this.full = false;
     this.#dropCode();
     this.askSeq++;

@@ -434,6 +434,7 @@ pub fn grab_scaled(rect: Rect, scale: f64) -> Result<(Vec<u8>, u32, u32)> {
     grab(rect, Some((w, h)), false)
 }
 
+#[cfg(feature = "qa")]
 pub struct Film {
     pub width: usize,
     pub height: usize,
@@ -441,6 +442,7 @@ pub struct Film {
     pub gray: Vec<u8>,
 }
 
+#[cfg(feature = "qa")]
 pub fn film(rect: Rect, scale: f64, length: Duration) -> Result<Film> {
     let content = SCShareableContent::get().map_err(|e| fail("shareable content", e))?;
     let displays = content.displays();

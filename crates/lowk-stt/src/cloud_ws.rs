@@ -384,6 +384,7 @@ fn pump(
                     stats.note_event(&ev);
                     sink.emit(ev);
                 }
+                stats.note_acked(c.parser.covered());
                 queue.confirm(c.parser.heard());
                 if c.parser.finished {
                     return false;
