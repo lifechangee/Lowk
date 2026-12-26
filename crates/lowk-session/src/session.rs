@@ -11,7 +11,7 @@ use lowk_stt::{CorrectionJob, CorrectionSink, Corrector, SttConfig, SttEngine};
 use lowk_types::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -111,6 +111,7 @@ struct Core {
     stt_loading: bool,
     mic_target: Option<Target>,
     lost_since: Option<Instant>,
+    lost_lines: Arc<AtomicBool>,
 }
 
 struct EarlySent {
@@ -144,6 +145,7 @@ impl Core {
                 cloud_cut: false,
                 cloud_folder: None,
                 auto_stop: None,
+                stuck: None,
             },
             clock: None,
             transcript: TranscriptBuf::default(),
@@ -182,6 +184,7 @@ impl Core {
             stt_loading: false,
             mic_target: None,
             lost_since: None,
+            lost_lines: Arc::default(),
         }
     }
 
@@ -238,6 +241,7 @@ impl Core {
     fn push_entry(&mut self, e: CallEntry) {
         if let Some(r) = self.recorder.as_mut() {
             if let Err(err) = r.push(e) {
+                self.lost_lines.store(true, Ordering::SeqCst);
                 tracing::warn!(?err, "call journal write failed");
             }
         }
@@ -282,6 +286,34 @@ struct Inner {
     ask_cancel: Mutex<Option<Arc<AtomicBool>>>,
     ask_gate: Mutex<()>,
     presend_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    watch: Mutex<Watch>,
+    announce: Mutex<()>,
+    seen: Mutex<SessionState>,
+    peek: Mutex<Weak<HashMap<Stream, SharedEngine>>>,
+    lost_lines: Arc<AtomicBool>,
+}
+
+struct Watch {
+    stops: u32,
+    stuck: Option<Stuck>,
+    step: &'static str,
+}
+
+struct StopGuard {
+    inner: Arc<Inner>,
+    done: Sender<()>,
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        let _announce = self.inner.announce.lock().unwrap();
+        let _ = self.done.send(());
+        let mut w = self.inner.watch.lock().unwrap();
+        w.stops -= 1;
+        if w.stops == 0 {
+            w.stuck = None;
+        }
+    }
 }
 
 pub struct Session {
@@ -350,12 +382,15 @@ impl CorrectionSink for SessionSink {
 
 impl Session {
     pub fn new(deps: SessionDeps) -> Self {
+        let core = Core::new();
+        let seen = Mutex::new(core.state.clone());
+        let lost_lines = core.lost_lines.clone();
         Self {
             inner: Arc::new_cyclic(|weak| Inner {
                 weak: weak.clone(),
                 deps,
                 bus: EventBus::default(),
-                core: Mutex::new(Core::new()),
+                core: Mutex::new(core),
                 qa_subs: Mutex::new(vec![]),
                 cancel: Arc::new(AtomicBool::new(false)),
                 paused: Arc::new(AtomicBool::new(false)),
@@ -365,6 +400,15 @@ impl Session {
                 ask_cancel: Mutex::new(None),
                 ask_gate: Mutex::new(()),
                 presend_cancel: Mutex::new(None),
+                watch: Mutex::new(Watch {
+                    stops: 0,
+                    stuck: None,
+                    step: "begin",
+                }),
+                announce: Mutex::new(()),
+                seen,
+                peek: Mutex::new(Weak::new()),
+                lost_lines,
             }),
         }
     }
@@ -386,10 +430,33 @@ impl Session {
     }
 
     pub fn state(&self) -> SessionState {
+        {
+            let w = self.inner.watch.lock().unwrap();
+            if w.stops > 0 {
+                let mut s = self.inner.seen.lock().unwrap().clone();
+                if w.stuck.is_some() {
+                    s.phase = SessionPhase::Stopping;
+                    s.stuck = w.stuck;
+                }
+                return s;
+            }
+        }
         self.inner.core().state.clone()
     }
 
+    pub fn stuck(&self) -> Option<Stuck> {
+        self.inner.watch.lock().unwrap().stuck
+    }
+
     pub fn snapshot(&self) -> SessionSnapshot {
+        if self.stuck().is_some() && self.inner.core.try_lock().is_err() {
+            return SessionSnapshot {
+                state: self.state(),
+                clock: None,
+                transcript: vec![],
+                queue: QueueState::default(),
+            };
+        }
         let c = self.inner.core();
         SessionSnapshot {
             state: c.state.clone(),
@@ -550,6 +617,7 @@ impl Session {
                 clock: Some(clock),
                 folder: o.folder.clone().unwrap_or(FolderRef::Unsorted),
                 state: c.state.clone(),
+                lost_lines: c.lost_lines.clone(),
                 ..Core::new()
             };
             c.state.demo = o.demo;
@@ -703,10 +771,11 @@ impl Session {
         let inner = &self.inner;
         let t0 = std::time::Instant::now();
         tracing::info!("call stop: pressed");
+        let guard = inner.arm_stop_guard();
         let mut out = Out::default();
         inner.core().begin_stop(&mut out)?;
         inner.flush(out);
-        inner.finish_stop(t0, false)
+        inner.finish_stop(t0, false, guard)
     }
 
     pub fn cancel_ask(&self) {
@@ -1142,7 +1211,13 @@ impl Inner {
         self.core.lock().unwrap()
     }
 
-    fn flush(&self, out: Out) {
+    fn flush(&self, mut out: Out) {
+        for ev in &mut out.events {
+            if let AppEvent::Session(s) = ev {
+                self.seen.lock().unwrap().clone_from(s);
+                s.stuck = self.watch.lock().unwrap().stuck;
+            }
+        }
         self.bus.emit_all(out.events);
         if !out.qa.is_empty() {
             let mut subs = self.qa_subs.lock().unwrap();
@@ -1153,6 +1228,77 @@ impl Inner {
         }
     }
 
+    fn arm_stop_guard(self: &Arc<Self>) -> StopGuard {
+        {
+            let mut w = self.watch.lock().unwrap();
+            if w.stops == 0 {
+                w.step = "begin";
+            }
+            w.stops += 1;
+        }
+        let (done, ended) = channel();
+        let inner = self.clone();
+        std::thread::Builder::new()
+            .name("lowk-stop-guard".into())
+            .spawn(move || {
+                let t0 = Instant::now();
+                let mut backlog = 0;
+                loop {
+                    backlog = inner.peek_backlog_ms().max(backlog);
+                    let left = (inner.deps.stuck_after)(backlog).saturating_sub(t0.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    let tick = left.min(Duration::from_millis(200));
+                    if ended.recv_timeout(tick) != Err(RecvTimeoutError::Timeout) {
+                        return;
+                    }
+                }
+                inner.report_stuck(&ended);
+            })
+            .expect("spawn stop guard");
+        StopGuard {
+            inner: self.clone(),
+            done,
+        }
+    }
+
+    fn peek_backlog_ms(&self) -> u32 {
+        let Some(engines) = self.peek.lock().unwrap().upgrade() else {
+            return 0;
+        };
+        engines
+            .values()
+            .filter_map(|e| e.try_lock().ok().map(|e| e.backlog_ms()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn report_stuck(&self, ended: &Receiver<()>) {
+        let _announce = self.announce.lock().unwrap();
+        if ended.try_recv() != Err(TryRecvError::Empty) {
+            return;
+        }
+        let stuck = Stuck {
+            lost_lines: self.lost_lines.load(Ordering::SeqCst),
+        };
+        let step = {
+            let mut w = self.watch.lock().unwrap();
+            w.stuck = Some(stuck);
+            w.step
+        };
+        tracing::error!(step, lost_lines = stuck.lost_lines, "call stop: stuck");
+        let mut state = self.seen.lock().unwrap().clone();
+        state.phase = SessionPhase::Stopping;
+        state.stuck = Some(stuck);
+        self.bus.emit(AppEvent::Session(state));
+    }
+
+    fn step(&self, step: &'static str) {
+        self.watch.lock().unwrap().step = step;
+        (self.deps.on_stop_step)(step);
+    }
+
     fn auto_stop_if_due(self: &Arc<Self>) -> bool {
         if self.core().lost_since.is_none() {
             return false;
@@ -1161,6 +1307,7 @@ impl Inner {
         if minutes == 0 {
             return false;
         }
+        let guard = self.arm_stop_guard();
         let mut out = Out::default();
         {
             let mut c = self.core();
@@ -1175,7 +1322,7 @@ impl Inner {
             .name("lowk-call-auto-stop".into())
             .spawn(move || {
                 me.flush(out);
-                if let Err(e) = me.finish_stop(Instant::now(), true) {
+                if let Err(e) = me.finish_stop(Instant::now(), true, guard) {
                     tracing::error!(?e, "could not save the call after the automatic stop");
                 }
             })
@@ -1183,7 +1330,7 @@ impl Inner {
         true
     }
 
-    fn finish_stop(&self, t0: Instant, auto: bool) -> Result<()> {
+    fn finish_stop(&self, t0: Instant, auto: bool, guard: StopGuard) -> Result<()> {
         let ms = |t: std::time::Instant| t.elapsed().as_millis() as u64;
         tracing::info!(
             ms = ms(t0),
@@ -1198,6 +1345,7 @@ impl Inner {
         if let Some(f) = self.ask_cancel.lock().unwrap().as_ref() {
             f.store(true, Ordering::SeqCst);
         }
+        self.step("threads");
         let (demo, threads) = {
             let mut c = self.core();
             (c.demo_thread.take(), std::mem::take(&mut c.threads))
@@ -1216,6 +1364,7 @@ impl Inner {
             c.absorb_qa(o, &mut out);
             c.recorder.take()
         };
+        self.step("store");
         let res = match recorder {
             Some(r) => r.finish(),
             None => Ok(None),
@@ -1241,6 +1390,7 @@ impl Inner {
             }
             c.set_phase(SessionPhase::Idle, &mut out);
         }
+        drop(guard);
         self.flush(out);
         tracing::info!(ms = ms(t0), "call stop: done (Idle)");
         res.map(|_| ())
@@ -1370,6 +1520,7 @@ impl Inner {
 
     fn setup(self: &Arc<Self>, o: &StartOpts, settings: &Settings) -> Result<CallId> {
         let clock = self.core().clock.expect("clock set in start");
+        self.lost_lines.store(false, Ordering::SeqCst);
         let wall = clock.t0_wall_ms;
         let (me_label, sys_label) = match settings.ui.language {
             UiLanguage::En => ("Me", "System"),
@@ -1496,6 +1647,7 @@ impl Inner {
         }
         let engines: Engines = Arc::new(engines);
         self.core().engines = Some(engines.clone());
+        *self.peek.lock().unwrap() = Arc::downgrade(&engines);
         self.cut_cloud_if_local_only(false);
         engine_watch::spawn(self, &engines);
 
@@ -1731,8 +1883,10 @@ impl Inner {
             let mut c = self.core();
             (c.capture.take(), c.engines.take())
         };
+        self.step("audio");
         drop(capture);
         tracing::info!(ms = ms(), "call stop: audio capture stopped");
+        self.step("engine");
         if let Some(engines) = &engines {
             std::thread::scope(|sc| {
                 for (stream, e) in engines.iter() {
@@ -1747,6 +1901,7 @@ impl Inner {
             });
             self.snapshot_diag(engines);
         }
+        self.step("corrector");
         let corr = self.core().corrector.take();
         if let Some(corr) = corr {
             corr.stop(CORRECTION_GRACE);

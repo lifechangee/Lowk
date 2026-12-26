@@ -224,6 +224,7 @@ fn events_roundtrip_and_names() {
             cloud_cut: false,
             cloud_folder: None,
             auto_stop: None,
+            stuck: None,
         }),
         AppEvent::Llm(LlmEvent::Delta {
             req_id: Ulid::new(),

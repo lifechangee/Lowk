@@ -49,6 +49,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("call stop: call file written", "ms ok"),
     ("call stop: done (Idle)", "ms"),
     ("call stop: pressed", ""),
+    ("call stop: stuck", "step lost_lines"),
     ("call stop: the call app is gone and nobody is speaking", "minutes"),
     ("call stop: worker threads joined", "ms"),
     ("cannot keep the call audio", ""),
