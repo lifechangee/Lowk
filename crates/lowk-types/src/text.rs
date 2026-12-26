@@ -115,10 +115,7 @@ fn strip_line_citations(line: &str, out: &mut String) {
     let mut rest = line;
     while let Some(c) = rest.chars().next() {
         if c == '`' {
-            let close = rest[1..]
-                .find(['`', '\n'])
-                .filter(|&i| rest.as_bytes()[1 + i] == b'`');
-            let end = close.map_or(1, |i| i + 2);
+            let end = code_span_len(rest);
             out.push_str(&rest[..end]);
             rest = &rest[end..];
         } else if let Some(len) = marker_len(rest) {
@@ -134,6 +131,22 @@ fn strip_line_citations(line: &str, out: &mut String) {
             rest = &rest[c.len_utf8()..];
         }
     }
+}
+
+fn code_span_len(s: &str) -> usize {
+    let ticks = |s: &str| s.len() - s.trim_start_matches('`').len();
+    let open = ticks(s);
+    let body = s[open..].split('\n').next().unwrap_or_default();
+    let mut at = 0;
+    while let Some(i) = body[at..].find('`') {
+        at += i;
+        let run = ticks(&body[at..]);
+        at += run;
+        if run == open {
+            return open + at;
+        }
+    }
+    open
 }
 
 fn marker_len(s: &str) -> Option<usize> {
@@ -270,6 +283,10 @@ mod tests {
         assert_eq!(strip_citations("до квартала [1] [3] , а"), "до квартала, а");
         assert_eq!(strip_citations("квартала [1][3], а"), "квартала, а");
         assert_eq!(strip_citations("`открытый [1]"), "`открытый");
+        for code in ["``a[1]``", "`` x ` y[2] ``", "```m[0][1]``` тут"] {
+            assert_eq!(strip_citations(&format!("{code} и [3].")), format!("{code} и."));
+        }
+        assert_eq!(strip_citations("``не закрыт` [1]"), "``не закрыт`");
     }
 
     #[test]
