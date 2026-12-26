@@ -12,7 +12,6 @@ const COMMANDS: &[&str] = &[
     "secret_delete",
     "app_quit",
     "app_relaunch",
-    "stuck_restart",
     "stuck_screen",
     "stuck_press",
     "stuck_fit",

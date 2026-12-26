@@ -17,7 +17,6 @@ export const commands = {
 	secretDelete: (providerId: string) => typedError<null, AppError>(__TAURI_INVOKE("secret_delete", { providerId })),
 	appQuit: () => __TAURI_INVOKE<void>("app_quit"),
 	appRelaunch: () => __TAURI_INVOKE<void>("app_relaunch"),
-	stuckRestart: () => typedError<null, AppError>(__TAURI_INVOKE("stuck_restart")),
 	mainOpen: () => __TAURI_INVOKE<void>("main_open"),
 	stuckScreen: () => __TAURI_INVOKE<{
 	view: View,

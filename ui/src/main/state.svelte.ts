@@ -330,7 +330,6 @@ class Session {
     await library.reload().catch(() => undefined);
     ui.justFinished = call;
     router.go(hrefs.home);
-    if (!this.autoStop) void focusMainWindow();
     setTimeout(() => { if (ui.justFinished === call) ui.justFinished = null; }, 6000);
   }
   #mirrorAudio(s: SessionState): void {
@@ -429,17 +428,6 @@ class Index {
   keywordOnly = $derived(this.status !== null && this.status.semantic.state !== 'ready');
 }
 export const index = new Index();
-
-export async function focusMainWindow(): Promise<void> {
-  if (!hasTauri) return;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    const w = getCurrentWindow();
-    await w.show();
-    await w.unminimize();
-    await w.setFocus();
-  } catch { }
-}
 
 export function attachEvents(): void {
   installs.ensure();

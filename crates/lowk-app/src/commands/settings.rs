@@ -132,8 +132,6 @@ pub fn app_relaunch(st: State<'_, Shared>) {
 const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 const LAST_WORDS: std::time::Duration = std::time::Duration::from_secs(1);
 
-#[tauri::command]
-#[specta::specta]
 pub fn stuck_restart(st: State<'_, Shared>) -> Result<()> {
     restart_stuck(&st)
 }

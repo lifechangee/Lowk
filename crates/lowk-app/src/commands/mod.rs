@@ -29,7 +29,6 @@ macro_rules! all_commands {
             crate::commands::settings::secret_delete,
             crate::commands::settings::app_quit,
             crate::commands::settings::app_relaunch,
-            crate::commands::settings::stuck_restart,
             crate::commands::settings::main_open,
             crate::stuck_ui::stuck_screen,
             crate::stuck_ui::stuck_press,
