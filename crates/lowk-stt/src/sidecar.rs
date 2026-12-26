@@ -22,6 +22,7 @@ const RESTART_WINDOW: Duration = Duration::from_secs(600);
 const QUEUE_FRAMES: usize = 1000;
 const KEEP_FRAMES: usize = 6000;
 const ACK_SLACK_NS: u64 = 2_000_000_000;
+const SAME_PLACE_NS: u64 = 1_000_000_000;
 const MAX_STOP_GRACE: Duration = Duration::from_secs(120);
 const STOP_SLACK: Duration = Duration::from_secs(3);
 
@@ -185,11 +186,20 @@ struct Unheard {
 }
 
 impl Unheard {
-    fn keep(&mut self, end_ns: u64, frame: Vec<u8>, done_ns: u64) {
-        self.frames.push_back((end_ns, frame));
+    fn prune(&mut self, done_ns: u64) {
         while self.frames.front().is_some_and(|f| f.0 <= done_ns) {
             self.frames.pop_front();
         }
+    }
+
+    fn start_ns(&self) -> Option<u64> {
+        let (_, frame) = self.frames.front()?;
+        Some(u64::from_le_bytes(frame.get(5..13)?.try_into().ok()?))
+    }
+
+    fn keep(&mut self, end_ns: u64, frame: Vec<u8>, done_ns: u64) {
+        self.frames.push_back((end_ns, frame));
+        self.prune(done_ns);
         while self.frames.len() > KEEP_FRAMES {
             self.evicted_end_ns = self.frames.pop_front().map_or(0, |f| f.0);
         }
@@ -447,7 +457,7 @@ fn supervise(
     let mut restarts = 0u32;
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     let mut unheard = Unheard::default();
-    let mut best_acked = 0u64;
+    let mut last_place: Option<u64> = None;
     loop {
         if sh.stop_requested.load(Ordering::SeqCst) {
             return;
@@ -523,6 +533,9 @@ fn supervise(
         };
 
         let replayed = !unheard.frames.is_empty();
+        if let Some(start) = unheard.start_ns() {
+            sh.stats.acked_ns.fetch_min(start, Ordering::Relaxed);
+        }
         for (_, frame) in &unheard.frames {
             if stdin.write_all(frame).is_err() {
                 break;
@@ -573,13 +586,12 @@ fn supervise(
         if stopping || sh.stop_requested.load(Ordering::SeqCst) {
             let grace = stop_grace(sh.stats.backlog_ms());
             let t0 = Instant::now();
-            while sh.alive.load(Ordering::SeqCst) && t0.elapsed() < grace {
+            while (sh.alive.load(Ordering::SeqCst) || child_exited(&sh).is_none()) && t0.elapsed() < grace {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            if sh.alive.load(Ordering::SeqCst) {
+            if !kill_child(&sh).is_some_and(|st| st.success()) {
                 sh.cut.store(true, Ordering::SeqCst);
             }
-            kill_child(&sh);
             let _ = reader.join();
             return;
         }
@@ -626,16 +638,22 @@ fn supervise(
             }
             return;
         }
-        let acked = sh.stats.acked_ns.load(Ordering::Relaxed);
-        let poisoned = replayed && sh.ready.load(Ordering::SeqCst) && acked <= best_acked;
-        best_acked = best_acked.max(acked);
-        if poisoned || unheard.evicted_end_ns > acked {
+        let place = sh.stats.acked_ns.load(Ordering::Relaxed);
+        let ready = sh.ready.load(Ordering::SeqCst);
+        let poisoned = replayed && ready && last_place.is_some_and(|l| l.abs_diff(place) <= SAME_PLACE_NS);
+        last_place = (ready && !poisoned).then_some(place);
+        if poisoned || unheard.evicted_end_ns > place {
             sh.stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
         }
         {
             let mut p = sh.progress.lock().unwrap();
-            if poisoned {
-                unheard = Unheard::default();
+            let done = if poisoned {
+                place + ACK_SLACK_NS
+            } else {
+                p.done_ns(place)
+            };
+            unheard.prune(done);
+            if poisoned && p.open.is_some_and(|o| o.t_start_ns <= done) {
                 p.open = None;
             }
             p.resume = p.open.map(|o| (o.utt, o.rev + 1));
@@ -748,7 +766,7 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\nsleep 1.2\necho '{{\"ev\":\"ready\"}}'\ncat > {}\n",
+                "#!/bin/sh\nsleep 1.2\necho '{{\"ev\":\"ready\"}}'\ncat > {}; true\n",
                 got.display()
             ),
         )
@@ -779,7 +797,8 @@ mod tests {
             langs: vec![],
             vocab_hints: vec![],
         };
-        e.start(&cfg, arc_sink()).unwrap();
+        let sink = arc_sink();
+        e.start(&cfg, sink.clone()).unwrap();
         assert!(!e.is_ready());
         e.push(&Frame16k {
             stream: Stream::Me,
@@ -796,6 +815,7 @@ mod tests {
         e.stop().unwrap();
         let n = std::fs::metadata(&got).map(|m| m.len()).unwrap_or(0);
         assert!(n > 320 * 2, "queued audio reached the worker: {n} bytes");
+        assert!(sink.errors.lock().unwrap().is_empty(), "a normal stop is silent");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1072,7 +1092,7 @@ mod tests {
             "replay",
             "echo '{\"ev\":\"ready\"}'\n\
              if [ ! -f ran ]; then touch ran; head -c 32650 >/dev/null; exit 3; fi\n\
-             exec cat > got",
+             cat > got; true",
             |e| e,
         );
         f.push(50);
@@ -1080,20 +1100,121 @@ mod tests {
     }
 
     #[cfg(unix)]
+    impl Fake {
+        fn wait_for_worker(&self, run: u64) {
+            self.wait("the restarted worker", |f| {
+                f.len("runs") >= 2 * run && f.engine.is_ready()
+            });
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn audio_that_crashes_the_worker_twice_is_given_up() {
         let mut f = Fake::new(
             "poison",
-            "echo x >> runs\necho '{\"ev\":\"ready\"}'\nhead -c 653 > got\n\
-             if [ -s got ]; then exit 3; fi",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\n\
+             if [ $(wc -c < runs) -le 4 ]; then head -c 653 >/dev/null; exit 3; fi\n\
+             cat > got; true",
             |e| e,
         );
         f.push(1);
-        f.wait("the third worker", |f| f.len("runs") >= 6);
+        f.wait_for_worker(3);
         f.engine.stop().unwrap();
-        assert_eq!(f.len("runs"), 6);
+        assert!(f.len("got") < AUDIO_FRAME_BYTES, "{} bytes", f.len("got"));
         assert!(f.errors().iter().all(|e| e.recoverable), "{:?}", f.errors());
         assert!(f.engine.stats().unwrap().dropped_frames > 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_crash_elsewhere_during_the_replay_keeps_the_audio() {
+        let mut f = Fake::new(
+            "unrelated",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\n\
+             case $(wc -c < runs) in\n\
+             *2) head -c 97950 >/dev/null; echo '{\"ev\":\"ack\",\"t_ns\":3000000001}'; exit 3;;\n\
+             *4) head -c 653 >/dev/null; exit 3;;\n\
+             esac\n\
+             cat > got; true",
+            |e| e,
+        );
+        f.push(150);
+        f.wait("the rest of the audio", |f| {
+            f.len("got") >= 100 * AUDIO_FRAME_BYTES
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audio_already_turned_into_text_is_not_sent_again() {
+        let mut f = Fake::new(
+            "done",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\n\
+             if [ $(wc -c < runs) -le 2 ]; then head -c 1306 >/dev/null\n\
+             echo '{\"ev\":\"stt\",\"kind\":\"final\",\"utt\":1,\"rev\":0,\"text\":\"да\",\"t_start_ns\":1,\"t_audio_end_ns\":40000001}'\n\
+             exit 3; fi\n\
+             cat > got; true",
+            |e| e,
+        );
+        f.push(2);
+        f.wait_for_worker(2);
+        f.engine.stop().unwrap();
+        assert!(f.len("got") < AUDIO_FRAME_BYTES, "{} bytes", f.len("got"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audio_sent_again_counts_as_backlog() {
+        let mut f = Fake::new(
+            "lag",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\n\
+             if [ $(wc -c < runs) -le 2 ]; then head -c 97950 >/dev/null\n\
+             echo '{\"ev\":\"ack\",\"t_ns\":3000000001}'; exit 3; fi\n\
+             cat >/dev/null; true",
+            |e| e,
+        );
+        f.push(150);
+        f.wait("the replayed audio in the backlog", |f| {
+            f.len("runs") >= 4 && f.engine.backlog_ms() >= 1_900
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_crashes_while_stop_drains_says_the_end_is_missing() {
+        let mut f = Fake::new(
+            "drain",
+            "echo '{\"ev\":\"ready\"}'\nhead -c 671 >/dev/null\nexit 3",
+            |e| e,
+        );
+        f.push(1);
+        f.engine.stop().unwrap();
+        let codes: Vec<_> = f.errors().iter().map(|e| e.code).collect();
+        assert_eq!(codes, [Some(ErrorCode::SttBacklog)]);
+    }
+
+    #[test]
+    fn audio_is_kept_up_to_a_limit() {
+        let mut u = Unheard::default();
+        for end in 1..=KEEP_FRAMES as u64 + 1 {
+            u.keep(end, Vec::new(), 0);
+        }
+        assert_eq!((u.frames.len(), u.evicted_end_ns), (KEEP_FRAMES, 1));
+    }
+
+    #[test]
+    fn audio_just_acknowledged_is_still_kept() {
+        let mut p = Progress::default();
+        assert_eq!(p.done_ns(5_000_000_000), 3_000_000_000);
+        p.final_end_ns = 4_000_000_000;
+        assert_eq!(p.done_ns(5_000_000_000), 4_000_000_000);
+        p.open = Some(Open {
+            utt: 1,
+            rev: 0,
+            t_start_ns: 2_000_000_000,
+        });
+        assert_eq!(p.done_ns(9_000_000_000), 1_999_999_999);
     }
 
     #[cfg(unix)]
@@ -1106,7 +1227,7 @@ mod tests {
              echo '{\"ev\":\"stt\",\"kind\":\"partial\",\"utt\":1,\"rev\":3,\"text\":\"при\",\"t_start_ns\":1,\"t_audio_end_ns\":2}'\n\
              exit 3; fi\n\
              echo '{\"ev\":\"stt\",\"kind\":\"final\",\"utt\":1,\"rev\":0,\"text\":\"привет\",\"t_start_ns\":1,\"t_audio_end_ns\":3}'\n\
-             exec cat >/dev/null",
+             cat >/dev/null; true",
             |e| e,
         );
         f.push(1);
@@ -1122,7 +1243,7 @@ mod tests {
         let f = Fake::new(
             "spread",
             "echo x >> runs\nif [ $(wc -c < runs) -le 12 ]; then exit 3; fi\n\
-             echo '{\"ev\":\"ready\"}'\nexec cat >/dev/null",
+             echo '{\"ev\":\"ready\"}'\ncat >/dev/null; true",
             |e| e.with_restart_window(Duration::ZERO),
         );
         f.wait("the seventh worker", |f| {

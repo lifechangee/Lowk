@@ -1,7 +1,7 @@
 use crate::aec::{aec_should_run, AecLink};
 use crate::pipeline::{spawn_worker, Meter, RingIn, WorkerHandle};
 use crate::target_watch::{SystemFaults, TargetWatch};
-use crate::wasapi_rules::{append_mono, default_moved, drain};
+use crate::wasapi_rules::{append_mono, default_moved, drain, padding};
 use crate::{
     start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
     MIC_NONE,
@@ -595,7 +595,7 @@ fn spawn_capture(
                         }
                         allowed() && alive.get() && !moved.get()
                     };
-                    let r = capture_loop(c, attach(), &stop, &keep, || {
+                    let r = capture_loop(c, attach(), gate.is_none(), &stop, &keep, || {
                         tell(target.present());
                         tell(faults.working());
                         report(None);
@@ -686,6 +686,7 @@ impl RingFactory {
 fn capture_loop(
     mut client: AudioClient,
     mut ring: RingIn,
+    loopback: bool,
     stop: &AtomicBool,
     keep: &dyn Fn() -> bool,
     on_ready: impl FnOnce(),
@@ -734,11 +735,12 @@ fn capture_loop(
         if got {
             ring.push(&mono, RATE, now_mono_ns());
             last_push = Instant::now();
-        } else if last_push.elapsed() >= Duration::from_millis(20) {
-            let ms = last_push.elapsed().as_millis().min(200) as usize;
-            mono.resize(ms * RATE as usize / 1000, 0.0);
-            ring.push(&mono, RATE, now_mono_ns());
-            last_push += Duration::from_millis(ms as u64);
+        } else if let Some(due) = padding(loopback, last_push.elapsed()) {
+            let ms = due.as_millis() as u64;
+            mono.resize(ms as usize * RATE as usize / 1000, 0.0);
+            last_push += Duration::from_millis(ms);
+            let behind_ns = last_push.elapsed().as_nanos() as u64;
+            ring.push(&mono, RATE, now_mono_ns().saturating_sub(behind_ns));
         }
         let _ = ev.wait_for_event(20);
     }

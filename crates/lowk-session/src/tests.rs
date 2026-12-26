@@ -3430,6 +3430,18 @@ impl lowk_stt::SttEngine for Cut {
     }
     fn stop(&mut self) -> Result<()> {
         if let Some(sink) = self.2.take() {
+            sink.emit(SttEvent {
+                stream: self.1,
+                utt: 1,
+                rev: 0,
+                kind: SttKind::Final,
+                text: format!("{:?}", self.1),
+                lang: None,
+                lang_src: None,
+                t_start_ns: now_mono_ns() + 100_000_000_000,
+                t_audio_end_ns: now_mono_ns() + 101_000_000_000,
+                t_emit_ns: now_mono_ns(),
+            });
             sink.error(SttError {
                 stream: self.1,
                 message: "cut".into(),
@@ -3478,4 +3490,10 @@ fn a_transcript_cut_off_at_stop_says_so_where_it_ends() {
         .collect();
     assert_eq!(marks.len(), 2, "one line for each side: {entries:?}");
     assert_ne!(marks[0], marks[1]);
+    assert!(
+        entries.iter().any(
+            |e| matches!(e, CallEntry::Marker { at_s, text } if *at_s >= 99 && text.contains("не распознан"))
+        ),
+        "the mark sits where the recognised speech ends: {entries:?}"
+    );
 }

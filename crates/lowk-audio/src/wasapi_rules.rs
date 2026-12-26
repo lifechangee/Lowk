@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 pub fn drain<E>(
     mut next_packet: impl FnMut() -> Result<u32, E>,
     mut read: impl FnMut() -> Result<(), E>,
@@ -19,6 +21,14 @@ pub fn append_mono(stereo_f32: &[u8], silent: bool, out: &mut Vec<f32>) {
         let r = f32::from_le_bytes([f[4], f[5], f[6], f[7]]);
         (l + r) * 0.5
     }));
+}
+
+const LATE_PACKET: Duration = Duration::from_millis(100);
+const MAX_PADDING: Duration = Duration::from_millis(200);
+
+pub fn padding(loopback: bool, idle: Duration) -> Option<Duration> {
+    let due = idle.checked_sub(LATE_PACKET)?;
+    (loopback && !due.is_zero()).then(|| due.min(MAX_PADDING))
 }
 
 pub fn default_moved(opened: Option<&str>, current: Option<&str>) -> bool {
@@ -56,6 +66,20 @@ mod tests {
         append_mono(&bytes, false, &mut out);
         append_mono(&bytes, true, &mut out);
         assert_eq!(out, vec![0.375, 0.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn silence_is_filled_only_behind_what_a_late_packet_could_still_cover() {
+        let ms = Duration::from_millis;
+        assert_eq!(padding(true, ms(40)), None, "a late packet is not silence");
+        assert_eq!(padding(true, ms(100)), None);
+        assert_eq!(padding(true, ms(130)), Some(ms(30)));
+        assert_eq!(padding(true, ms(900)), Some(ms(200)));
+        assert_eq!(
+            padding(false, ms(900)),
+            None,
+            "a microphone never stops delivering"
+        );
     }
 
     #[test]

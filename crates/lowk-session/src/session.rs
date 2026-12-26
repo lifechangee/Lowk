@@ -302,9 +302,9 @@ impl SttSink for SessionSink {
                 let lang = i.deps.settings.get().ui.language;
                 let mut c = i.core();
                 if e.code == Some(ErrorCode::SttBacklog) {
-                    let at_s = c
-                        .clock
-                        .map_or(0, |k| (k.offset_ns(now_mono_ns()) / 1_000_000_000) as u32);
+                    let lines = c.transcript.lines();
+                    let last = lines.iter().rev().find(|l| l.stream == e.stream);
+                    let at_s = last.map_or(0, |l| l.offset_s);
                     c.push_entry(CallEntry::Marker {
                         at_s,
                         text: cut_off_marker(e.stream, lang).into(),
