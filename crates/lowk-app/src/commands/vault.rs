@@ -504,6 +504,7 @@ pub struct ImportSummary {
     pub skipped: u32,
     pub ids_reassigned: u32,
     pub folders_merged: u32,
+    pub folders_made_local: u32,
 }
 
 pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportSummary> {
@@ -515,6 +516,7 @@ pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportS
             v.import_vault(src)
         }
     })?;
+    st.session.folder_privacy_changed();
     if let Ok(svc) = st.svc() {
         svc.request_reconcile();
     }
@@ -528,6 +530,7 @@ pub(crate) fn import_any(st: &AppState, src: &std::path::Path) -> Result<ImportS
         skipped: r.skipped as u32,
         ids_reassigned: r.ids_reassigned as u32,
         folders_merged: r.folders_merged as u32,
+        folders_made_local: r.folders_made_local as u32,
     })
 }
 

@@ -567,6 +567,7 @@ export type ImportSummary = {
 	skipped: number,
 	ids_reassigned: number,
 	folders_merged: number,
+	folders_made_local: number,
 };
 
 export type IndexFolder = {

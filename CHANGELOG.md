@@ -56,6 +56,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Dialogs take the keyboard focus: Tab stays inside, and the focus goes back where it was after closing.
 - Code in a saved answer on the call page keeps its indentation; long lines scroll.
 - Privacy: a summary, readable text or cloud re-transcription that is already running sends nothing more, retries included, once the folder turns local only, the call is moved into such a folder or to the trash, or the folder card cannot be read. The earlier text stays.
+- Privacy: importing a "local only" folder into the same folder that allows the cloud now makes it local only, before any call is copied.
 
 ## [0.1.2]
 
