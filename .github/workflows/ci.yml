@@ -22,12 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       os: ${{ steps.f.outputs.os }}
+      ui: ${{ steps.f.outputs.ui }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
         id: f
         with:
           filters: |
+            ui:
+              - 'ui/**'
+              - 'crates/lowk-stealth/tests/fixtures/**'
+              - 'docs/design/lowk-mockups-v3.html'
+              - '.github/workflows/ci.yml'
             os:
               - 'crates/lowk-audio/**'
               - 'crates/lowk-stealth/**'
@@ -124,8 +130,9 @@ jobs:
         run: pnpm --dir ui licenses list --prod --json > /dev/null
 
   # The Playwright suite against the mock backend (`just e2e`). Pixel baselines are local, so they are not compared here.
-  # Manual until it has been green several times; then the `if` also takes pull_request.
+  # Manual until it has been green several times; then the `if` also takes pull requests with `needs.changes.outputs.ui`.
   e2e:
+    needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:

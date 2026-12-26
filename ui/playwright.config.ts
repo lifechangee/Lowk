@@ -19,6 +19,6 @@ export default defineConfig({
     command: 'pnpm exec vite build && pnpm exec vite --port 1431 --strictPort --host 127.0.0.1',
     url: 'http://127.0.0.1:1431/main.html',
     reuseExistingServer: false,
-    timeout: 60_000,
+    timeout: 120_000,
   },
 });

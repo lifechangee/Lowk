@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 const DIST = join(process.cwd(), 'dist');
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 export const FIRST_CONTENT_BUDGET_MS = 150;
+const FIRST_LOAD_BUDGET_MS = 250;
 
 let server: Server;
 let base = '';
@@ -67,7 +68,8 @@ test('overlay start-up: first content <= 150 ms cold and warm, without waiting f
     await context.close();
   }
   console.log(`overlay first content, ms: cold ${cold.map(Math.round)}, warm ${warm.map(Math.round)}`);
-  expect(median(cold)).toBeLessThanOrEqual(browserName === 'webkit' ? 250 : FIRST_CONTENT_BUDGET_MS);
+  expect(cold[0]).toBeLessThanOrEqual(FIRST_LOAD_BUDGET_MS);
+  expect(median(cold)).toBeLessThanOrEqual(browserName === 'webkit' ? FIRST_LOAD_BUDGET_MS : FIRST_CONTENT_BUDGET_MS);
   expect(median(warm)).toBeLessThanOrEqual(FIRST_CONTENT_BUDGET_MS);
 });
 

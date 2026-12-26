@@ -23,6 +23,8 @@ test('F2c sidebar New call button keeps its label and key hint inside it, howeve
   const button = page.locator('.side .nc button.btn.primary');
   const key = button.locator('kbd');
   await expect(key).toHaveText('Ctrl+Shift+R');
+  await expect(button).toHaveAttribute('title', 'Ctrl+Shift+R');
+  expect(await key.evaluate((e) => e.scrollWidth - e.clientWidth), 'the default hint is whole').toBeLessThanOrEqual(0);
   for (const text of ['Ctrl+Shift+R', 'Ctrl+Alt+Shift+PageDown']) {
     await key.evaluate((e, t) => (e.textContent = t), text);
     const issues = (await page.evaluate(lintInPage, { root: '.side .nc' })) as Issue[];

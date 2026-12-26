@@ -48,7 +48,7 @@
         </div>
       </div>
     {:else}
-      <Button variant="primary" block pressed={ui.newCallOpen || undefined} onclick={() => { ui.newCallFolder = null; ui.newCallOpen = !ui.newCallOpen; }}>
+      <Button variant="primary" block title={recKey || undefined} pressed={ui.newCallOpen || undefined} onclick={() => { ui.newCallFolder = null; ui.newCallOpen = !ui.newCallOpen; }}>
         <RecDot onprimary />{tm('main.newCall')}{#if recKey}<Kbd text={recKey} onprimary />{/if}
       </Button>
     {/if}
