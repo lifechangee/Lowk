@@ -17,9 +17,11 @@ case "$triple" in
     export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
     export TRANSCRIBE_CMAKE_ARGS="${TRANSCRIBE_CMAKE_ARGS:-} -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded";;
 esac
-args=(--release --manifest-path workers/lowk-stt-worker/Cargo.toml --no-default-features)
+built="workers/lowk-stt-worker/target/release/lowk-stt-worker$ext"
+args=(--release --manifest-path workers/lowk-stt-worker/Cargo.toml --target-dir workers/lowk-stt-worker/target --no-default-features)
 [ -n "$feat" ] && args+=(--features "$feat")
+rm -f "$built"
 cargo build "${args[@]}"
 mkdir -p crates/lowk-app/binaries
-cp "workers/lowk-stt-worker/target/release/lowk-stt-worker$ext" "crates/lowk-app/binaries/lowk-stt-worker-$triple$ext"
+cp "$built" "crates/lowk-app/binaries/lowk-stt-worker-$triple$ext"
 ls -l "crates/lowk-app/binaries/lowk-stt-worker-$triple$ext"

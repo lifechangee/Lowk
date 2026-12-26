@@ -5,9 +5,7 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 triple="$(rustc -vV | sed -n 's/^host: //p')"
 ext=""; case "$triple" in *windows*) ext=".exe";; esac
 src="workers/lowk-embed-worker/target/release/lowk-embed-worker$ext"
-if [ ! -x "$src" ] || [ -n "${LOWK_REBUILD_EMBED:-}" ]; then
-  workers/lowk-embed-worker/build.sh
-fi
+workers/lowk-embed-worker/build.sh
 mkdir -p crates/lowk-app/binaries
 cp "$src" "crates/lowk-app/binaries/lowk-embed-worker-$triple$ext"
 ls -l "crates/lowk-app/binaries/lowk-embed-worker-$triple$ext"

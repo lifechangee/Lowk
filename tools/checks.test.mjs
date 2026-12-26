@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clicksOk, drawnProblem, fullScreenPlace, fullScreenProblem, changedPixels, MIN_CHANGED } from './qa/film-verdict.mjs';
 import { QA_MARKERS, qaMarkersIn } from './qa/qa-channel.mjs';
-import { echoMeasured, exitCode, notCheckedList, permissionVerdicts, NOT_CHECKED } from './qa/verdict.mjs';
+import { echoMeasured, exitCode, notCheckedList, permissionVerdicts, workerVersionOk, NOT_CHECKED } from './qa/verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps = [];
@@ -199,4 +199,57 @@ test('release check: a tagged version is refused while [Unreleased] has entries'
   assert.equal(release('', 'v1.0.0').status, 0);
   assert.equal(release('\n### Added\n\n', 'v1.0.0').status, 0);
   assert.equal(release('\n- not in any version\n').status, 0);
+});
+
+test('bundle: the STT worker must answer with the bundle version', () => {
+  assert.equal(workerVersionOk('lowk-stt-worker 0.1.3\n', '0.1.3'), true);
+  assert.equal(workerVersionOk('lowk-stt-worker 0.0.1\n', '0.1.3'), false);
+  assert.equal(workerVersionOk('', '0.1.3'), false);
+  assert.equal(workerVersionOk('lowk-stt-worker \n', ''), false);
+});
+
+const tools = (files, scripts, fakes) => {
+  const dir = tree({ ...files, ...Object.fromEntries(Object.entries(fakes).map(([n, body]) => [`bin/${n}`, `#!/usr/bin/env bash\nset -eu\n${body}\n`])) }, scripts);
+  for (const path of [...Object.keys(fakes).map((n) => `bin/${n}`), ...scripts]) chmodSync(join(dir, path), 0o755);
+  const run = (script, env = {}) => bash(dir, ['-c', `PATH="$PWD/bin:$PATH" HOME="$PWD" ${script}`], env);
+  return { dir, run };
+};
+
+const LEFTOVER = 'workers/lowk-stt-worker/target/release/lowk-stt-worker';
+const FAKE_RUSTC = 'echo "host: aarch64-apple-darwin"';
+const FAKE_CARGO = `out="\${CARGO_TARGET_DIR:-workers/lowk-stt-worker/target}"
+while [ $# -gt 0 ]; do [ "$1" = --target-dir ] && out="$2"; shift; done
+[ -n "\${NOTHING_BUILT:-}" ] && exit 0
+mkdir -p "$out/release"
+echo fresh > "$out/release/lowk-stt-worker"`;
+
+test('speech worker: only what this build made is staged, wherever CARGO_TARGET_DIR points', () => {
+  for (const target of ['', 'elsewhere', join(tmpdir(), 'lowk-checks-absolute-target')]) {
+    const { dir, run } = tools({ [LEFTOVER]: 'leftover\n' }, ['tools/build-worker.sh', 'tools/worker-isa-flags.sh'], { rustc: FAKE_RUSTC, cargo: FAKE_CARGO });
+    if (target.startsWith(tmpdir())) temps.push(target);
+    const r = run('tools/build-worker.sh', { CARGO_TARGET_DIR: target });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(join(dir, 'crates/lowk-app/binaries/lowk-stt-worker-aarch64-apple-darwin'), 'utf8'), 'fresh\n', `CARGO_TARGET_DIR=${target}`);
+  }
+  const { run } = tools({ [LEFTOVER]: 'leftover\n' }, ['tools/build-worker.sh', 'tools/worker-isa-flags.sh'], { rustc: FAKE_RUSTC, cargo: FAKE_CARGO });
+  assert.notEqual(run('tools/build-worker.sh', { NOTHING_BUILT: '1' }).status, 0);
+});
+
+test('embed worker: built on every run, and a new llama.cpp tag is fetched again', () => {
+  const { dir, run } = tools({}, ['tools/build-embed-worker.sh', 'workers/lowk-embed-worker/build.sh', 'tools/worker-isa-flags.sh'], {
+    rustc: FAKE_RUSTC,
+    git: 'mkdir -p "${@: -1}/.git"; [ -z "${CLONE_DIES:-}" ] || exit 1; echo "$5" > "${@: -1}/tag"',
+    cmake: '[ "$1" = --build ] || exit 0; echo "${@: -1}" > jobs; mkdir -p .build/out; cp .build/llama.cpp/tag .build/out/llama-server',
+  });
+  const staged = () => readFileSync(join(dir, 'crates/lowk-app/binaries/lowk-embed-worker-aarch64-apple-darwin'), 'utf8');
+  for (const tag of ['v1', 'v2']) {
+    const r = run('tools/build-embed-worker.sh', { LLAMA_CPP_TAG: tag });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(staged(), `${tag}\n`);
+  }
+  assert.notEqual(run('tools/build-embed-worker.sh', { LLAMA_CPP_TAG: 'v3', CLONE_DIES: '1' }).status, 0);
+  const again = run('tools/build-embed-worker.sh', { LLAMA_CPP_TAG: 'v3', CARGO_BUILD_JOBS: '3' });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(staged(), 'v3\n');
+  assert.equal(readFileSync(join(dir, 'workers/lowk-embed-worker/jobs'), 'utf8'), '3\n');
 });
