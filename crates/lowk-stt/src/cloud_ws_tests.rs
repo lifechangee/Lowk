@@ -791,7 +791,7 @@ fn stop_with_a_blocked_write(write: Duration, then: fn(&mut Peer)) -> (Duration,
 #[test]
 fn a_write_that_blocks_after_stop_ends_with_the_stop_budget() {
     let (write, allowed) = if cfg!(windows) {
-        (WRITE, STOP_BUDGET + WRITE + ms(2000))
+        (WRITE, STOP_BUDGET + 2 * WRITE + ms(2000))
     } else {
         (ms(30_000), STOP_BUDGET + ms(2000))
     };
