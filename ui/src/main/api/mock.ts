@@ -1,8 +1,8 @@
-import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
-import { CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
+import { type NavRoute, CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
 const qp = (name: string): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
@@ -76,10 +76,24 @@ export class MockBackend implements Backend {
       ],
     };
     if (qp('readable') === 'localonly') for (const folder of this.#folders) folder.allow_cloud = false;
+    if (qp('card') === 'bad') this.#folders[0]!.allow_cloud = false;
     if (qp('empty')) { this.#folders = []; this.#calls = []; this.#documents = []; }
     for (const f of this.#folders) this.#instructions.set(folderKey(f.id), makeFolderDetail(f).instructions);
   }
 
+  #nav = qp('nav');
+  emitNav = (): void => {};
+  async onNav(cb: () => void): Promise<void> { this.emitNav = cb; }
+  async navTake(): Promise<NavRoute | null> {
+    const [kind, value] = this.#nav?.split(':') ?? [];
+    this.#nav = null;
+    if (!value) return null;
+    if (kind === 'engine') return { kind: 'engine', need: { engine: 'soniox', kind: value as 'cloud', size_mb: 0 } };
+    return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
+  }
+  async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }
+  async settingsWarningDismiss(): Promise<void> { sessionStorage.setItem('mock.warningDismissed', '1'); }
+  async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : null;
@@ -344,12 +358,11 @@ export class MockBackend implements Backend {
   async secretStatus(p: SecretProvider): Promise<boolean> { return this.#secrets.has(p); }
   async secretSet(p: SecretProvider, value: string): Promise<void> { if (value.trim()) this.#secrets.add(p); }
   async secretDelete(p: SecretProvider): Promise<void> { this.#secrets.delete(p); }
-  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }> {
-    if (p === 'openrouter') {
-      try { await this.llmKeyTest(); return { ok: true, balance: '$4.20' }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
-    }
-    await delay(500);
-    return this.#secrets.has(p) ? { ok: true } : { ok: false };
+  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }> {
+    try {
+      const check = await this.llmKeyTest(p);
+      return { ok: true, check, ...(p === 'openrouter' ? { balance: '$4.20' } : {}) };
+    } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
   }
   async pickVaultDir(): Promise<string | null> { return this.#os === 'windows' ? 'D:\\Notes\\Lowk' : '~/Obsidian/Lowk'; }
   async revealPath(_path: string): Promise<void> { await delay(); }
@@ -803,10 +816,13 @@ export class MockBackend implements Backend {
     if (mode === 'one') return [o];
     return [o, { kind: 'lmstudio', base_url: 'http://127.0.0.1:1234/v1', models: [{ name: 'llama-3.2-3b', vision: false }] }];
   }
-  async llmKeyTest(): Promise<void> {
+  async llmKeyTest(providerId: string): Promise<KeyCheck> {
     await delay(400);
-    if (!this.#secrets.has('openrouter')) throw appErr('api_key_missing');
+    if (!this.#secrets.has(providerId as SecretProvider)) throw appErr('api_key_missing');
+    if (providerId === 'stt-cloud') return 'saved';
     if (qp('key') === 'bad') throw appErr('llm_provider');
+    if (qp('key') === 'rejected') throw appErr('api_key_rejected');
+    return 'works';
   }
 
   async llmModels(): Promise<string[]> { return ['deepseek-flash', 'deepseek-v4-pro']; }

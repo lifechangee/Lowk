@@ -3,6 +3,7 @@ use lowk_types::*;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
+use tauri::Manager;
 
 pub fn spawn(st: Arc<AppState>, rx: Receiver<BindEvent>) {
     std::thread::Builder::new()
@@ -180,6 +181,9 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                     serde_json::json!({ "action": ev.action, "perm": perm }),
                 );
             } else if ev.action == ActionId::ToggleRecord && e.code != ErrorCode::EngineNotReady {
+                if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+                    crate::commands::search::hold(crate::commands::search::NavRoute::Notice { code: e.code });
+                }
                 crate::windows::open_main(&st.app);
                 st.emitter.broadcast(
                     lowk_types::events::APP_NOTICE,

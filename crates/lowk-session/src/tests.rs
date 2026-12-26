@@ -2890,6 +2890,37 @@ fn a_call_without_a_chosen_source_is_refused_before_anything_is_saved() {
     assert_eq!(settings.get().audio.last_source, None);
 }
 
+struct BrokenAudio;
+impl lowk_audio::AudioBackend for BrokenAudio {
+    fn list_apps(&self) -> Result<Vec<AudioApp>> {
+        Ok(vec![])
+    }
+    fn list_mics(&self) -> Result<Vec<DeviceInfo>> {
+        Ok(vec![])
+    }
+    fn start(
+        &mut self,
+        _: &lowk_audio::CaptureConfig,
+        _: lowk_audio::FrameSink,
+        _: lowk_audio::AudioEventSink,
+    ) -> Result<Box<dyn lowk_audio::CaptureHandle>> {
+        Err(AppError::new(ErrorCode::AudioDevice))
+    }
+}
+
+#[test]
+fn a_failing_device_is_not_reported_as_a_missing_source() {
+    let mut s = Settings::default();
+    s.audio.default_source = Some(Target::WholeSystem);
+    let r = rig(move |d| {
+        d.settings = Arc::new(MemSettingsStore::new(s));
+        d.audio = Arc::new(Mutex::new(BrokenAudio));
+    });
+    let e = r.session.start(opts(false)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::AudioDevice);
+    assert_eq!(r.session.state().phase, SessionPhase::Idle);
+}
+
 struct LosesOnStop(lowk_stt::FakeEngine, Stream, u64);
 impl lowk_stt::SttEngine for LosesOnStop {
     fn descriptor(&self) -> &EngineDescriptor {

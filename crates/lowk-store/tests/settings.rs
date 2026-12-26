@@ -107,6 +107,8 @@ fn unknown_keys_survive_and_corrupt_file_is_backed_up() {
     assert!(s.load_warning().is_some());
     assert!(d.path().join("settings.toml.bad").exists());
     assert_eq!(s.get().ui.font_px, Settings::default().ui.font_px);
+    s.dismiss_warning();
+    assert_eq!(s.load_warning(), None);
 }
 
 #[test]

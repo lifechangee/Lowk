@@ -30,6 +30,15 @@
   let confirmEmpty = $state(false);
   let renaming = $state(false);
   let docCount = $state<number | null>(null);
+  let cardUnreadable = $state('');
+  let refused = $state(0);
+  const fail = (e: unknown) => { refused += 1; ui.notify(errText(e)); };
+
+  $effect(() => {
+    const k = folder;
+    if (meta && !meta.allow_cloud) void api.folderCardUnreadable(k).then((bad) => { cardUnreadable = bad ? k : ''; });
+    else cardUnreadable = '';
+  });
 
   $effect(() => {
     const k = folder;
@@ -46,7 +55,7 @@
     { value: 'auto', label: tm('m.folderMic.auto') },
   ]);
   async function setMic(mic: MicPreset) {
-    try { await api.folderUpdate(folder, { mic }); await library.reload(); } catch (e) { ui.notify(errText(e)); }
+    try { await api.folderUpdate(folder, { mic }); await library.reload(); } catch (e) { fail(e); }
   }
   const retxOptions: Array<{ value: RetxPreset; label: string }> = $derived([
     { value: 'inherit', label: tm('m.folderMic.inherit') },
@@ -54,7 +63,7 @@
     { value: 'off', label: tm('m.folderRetx.off') },
   ]);
   async function setRetx(retx: RetxPreset) {
-    try { await api.folderUpdate(folder, { retx }); await library.reload(); } catch (e) { ui.notify(errText(e)); }
+    try { await api.folderUpdate(folder, { retx }); await library.reload(); } catch (e) { fail(e); }
   }
   async function setLocalOnly(box: HTMLInputElement) {
     const [key, localOnly] = [folder, box.checked];
@@ -64,7 +73,7 @@
         if (cloud && folderKey(cloud) === key) { box.checked = false; ui.localOnlyAsk = key; return; }
       }
       await api.folderUpdate(key, { allow_cloud: !localOnly }); await library.reload();
-    } catch (e) { box.checked = !localOnly; ui.notify(errText(e)); }
+    } catch (e) { fail(e); }
   }
   async function exportFolder() {
     try {
@@ -83,15 +92,18 @@
 
 <div class="page">
   <div class="cin chead">
+    {#if cardUnreadable === folder}<p class="cardbad" role="alert" data-testid="folder-card-unreadable">{tm('m.folderCardUnreadable')}</p>{/if}
     <div class="row1">
       <div class="hd">
         <InlineTitle value={title} bind:editing={renaming} readonly={system} testid="folder-title" onsave={(t) => library.rename('folder', folder, t)} />
+        {#key refused}
         <div class="meta">
           <span>{tPlural('main.calls', calls.length)}</span>
           {#if meta}<span class="micsel" data-testid="folder-mic"><span class="micl">{tm('m.folderMic')}</span><Select label={tm('m.folderMic')} value={meta.mic ?? 'inherit'} options={micOptions} onchange={setMic} /></span>{/if}
           {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label>{/if}
           {#if meta && !system}<span class="micsel" data-testid="folder-retx"><span class="micl">{tm('m.folderRetx')}</span><Select label={tm('m.folderRetx')} value={meta.retx ?? 'inherit'} options={retxOptions} onchange={setRetx} /></span>{/if}
         </div>
+        {/key}
       </div>
       {#if isTrash}
         <Button variant="danger" icon="trash" disabled={library.trashCount === 0} onclick={() => (confirmEmpty = true)}>{tm('m.emptyTrash')}</Button>
@@ -184,6 +196,7 @@
 </Modal>
 
 <style>
+  .cardbad { margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border: 1px solid rgba(245, 165, 36, 0.75); background: rgba(245, 165, 36, 0.2); border-radius: var(--r); font-size: 13px; line-height: 20px; }
   .page { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .cin { max-width: 768px; width: 100%; margin: 0 auto; padding: 0 var(--s8); }
   .chead { padding-top: var(--s6); padding-bottom: var(--s4); }

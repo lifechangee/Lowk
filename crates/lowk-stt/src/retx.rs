@@ -449,7 +449,7 @@ impl Transcriber for DeepgramBatch {
                         .to_owned());
                 }
                 Err(ureq::Error::StatusCode(c @ (401 | 403))) => {
-                    return Err(AppError::new(ErrorCode::ApiKeyMissing)
+                    return Err(AppError::new(ErrorCode::ApiKeyRejected)
                         .with_detail(format!("deepgram rejected the key (HTTP {c})")));
                 }
                 Err(ureq::Error::StatusCode(c @ 400..=499)) if c != 429 => {
@@ -858,7 +858,7 @@ mod tests {
         let mut dg = DeepgramBatch::with_endpoint("SECRET-KEY".into(), &[], url);
         let e = dg.transcribe(&vec![0.1; 1600], None).unwrap_err();
         srv.join().unwrap();
-        assert_eq!(e.code, ErrorCode::ApiKeyMissing);
+        assert_eq!(e.code, ErrorCode::ApiKeyRejected);
         assert!(!format!("{e:?}").contains("SECRET"));
     }
 }

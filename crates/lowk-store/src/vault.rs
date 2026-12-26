@@ -1,4 +1,4 @@
-use crate::call_codec::{self, CallDoc, CallFm};
+use crate::call_codec::{self, Block, CallDoc, CallFm};
 use crate::fm;
 use crate::folder_codec::{self, FolderDoc};
 use crate::util::*;
@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 pub const SERVICE_DIR: &str = ".lowk";
 pub const FOLDER_FILE: &str = "_folder.md";
-const CALLS_SUBDIR: &str = "Calls";
+pub(crate) const CALLS_SUBDIR: &str = "Calls";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +57,7 @@ pub(crate) struct FileRec {
     pub title: String,
     pub hash: String,
     pub deleted: bool,
+    pub spoken: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -301,8 +302,17 @@ impl VaultInner {
                 "call" => {
                     let doc = call_codec::parse(&text);
                     let meta = meta_of(&doc, &rel, folder.clone(), deleted)?;
+                    let spoken = doc
+                        .blocks()
+                        .iter()
+                        .map(|b| match b {
+                            Block::Turn { text, .. } | Block::Marker { text, .. } => text.len(),
+                            _ => 0,
+                        })
+                        .sum();
                     Some(FileRec {
                         id,
+                        spoken,
                         kind: ItemKind::Call,
                         title: doc.fm.title.clone(),
                         rel: rel.clone(),
@@ -314,6 +324,7 @@ impl VaultInner {
                 }
                 "doc" => Some(FileRec {
                     id,
+                    spoken: 0,
                     kind: ItemKind::Doc,
                     title: f.get("title").map(fm::scalar).unwrap_or_default(),
                     rel: rel.clone(),
@@ -360,6 +371,12 @@ impl VaultInner {
                 if let Some(rec) = self.read_rec(&f, &fref, false, rel) {
                     if seen.insert(rec.id) {
                         sc.files.push(rec);
+                    } else if let Some(shown) = sc
+                        .files
+                        .iter_mut()
+                        .find(|f| f.id == rec.id && f.spoken < rec.spoken)
+                    {
+                        *shown = rec;
                     }
                 }
             }
@@ -385,6 +402,24 @@ impl VaultInner {
             }
         }
         Ok(sc)
+    }
+
+    pub(crate) fn active_copies(&self, id: &Ulid) -> Result<Vec<(PathBuf, String)>> {
+        let mut files = vec![];
+        for e in fs::read_dir(&self.root)?.flatten() {
+            if !is_hidden(&e.file_name().to_string_lossy()) {
+                walk_md(&e.path(), &mut files);
+            }
+        }
+        let id = id.to_string();
+        Ok(files
+            .into_iter()
+            .filter_map(|f| {
+                let bytes = fs::read(&f).ok()?;
+                (call_codec::parse(&String::from_utf8_lossy(&bytes)).fm.id == id)
+                    .then(|| (f, hash_bytes(&bytes)))
+            })
+            .collect())
     }
 
     fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<(Ulid, Option<FolderDoc>, String)> {
@@ -906,6 +941,16 @@ impl VaultInner {
             };
         }
         let tdir = self.trash_root().join(id.to_string());
+        if self
+            .trash_items()?
+            .iter()
+            .any(|i| i.id == *id && tdir.join(&i.names[0]).exists())
+        {
+            return Err(err(
+                ErrorCode::AlreadyExists,
+                "another copy of this item is in the trash",
+            ));
+        }
         let mut folder = None;
         let (kind, title, orig, names, moves): (
             ItemKind,
@@ -1257,12 +1302,17 @@ impl VaultInner {
         if it.kind == ItemKind::Folder {
             walk(&self.trash_root().join(it.id.to_string()), &mut ids);
         }
+        let mut kept = vec![];
+        for other in self.trash_items()?.into_iter().filter(|i| i.id != it.id) {
+            walk(&self.trash_root().join(other.id.to_string()), &mut kept);
+        }
         let live: HashSet<Ulid> = self
             .scan()?
             .files
             .iter()
             .filter(|f| !f.deleted)
             .map(|f| f.id)
+            .chain(kept)
             .collect();
         for id in ids.into_iter().filter(|id| !live.contains(id)) {
             for d in ["audio", "revisions"] {
@@ -1285,10 +1335,6 @@ impl VaultInner {
 
     pub(crate) fn rescan_meta(&self, id: &Ulid) -> Option<CallMeta> {
         self.find(id).ok().and_then(|r| r.meta)
-    }
-
-    pub(crate) fn scan_find_path(&self, id: &Ulid) -> Option<PathBuf> {
-        self.find(id).ok().map(|r| self.root.join(r.rel))
     }
 
     pub(crate) fn op_lock(&self) -> parking_lot::MutexGuard<'_, ()> {

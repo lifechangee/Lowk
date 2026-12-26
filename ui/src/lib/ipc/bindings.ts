@@ -7,6 +7,8 @@ export const commands = {
 	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
 	settingsPatch: (patch: SettingsPatch) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("settings_patch", { patch })),
 	templateDefaults: () => __TAURI_INVOKE<Template[]>("template_defaults"),
+	settingsWarning: () => __TAURI_INVOKE<boolean>("settings_warning"),
+	settingsWarningDismiss: () => __TAURI_INVOKE<void>("settings_warning_dismiss"),
 	networkStatus: () => __TAURI_INVOKE<NetworkStatus>("network_status"),
 	networkCheck: (proxy: string) => typedError<NetworkCheck, AppError>(__TAURI_INVOKE("network_check", { proxy })),
 	localeGet: () => __TAURI_INVOKE<string>("locale_get"),
@@ -138,7 +140,7 @@ export const commands = {
 	embedderInstallCancel: () => typedError<null, AppError>(__TAURI_INVOKE("embedder_install_cancel")),
 	sourceOpen: (source: SourceRef) => typedError<null, AppError>(__TAURI_INVOKE("source_open", { source })),
 	settingsOpen: (page: string) => typedError<null, AppError>(__TAURI_INVOKE("settings_open", { page })),
-	navTake: () => __TAURI_INVOKE<{ kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | null>("nav_take"),
+	navTake: () => __TAURI_INVOKE<{ kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | { kind: "notice"; code: ErrorCode } | { kind: "engine"; need: EngineNeeded } | null>("nav_take"),
 	llmSummarize: (call: Ulid) => typedError<null, AppError>(__TAURI_INVOKE("llm_summarize", { call })),
 	llmTidyInstructions: (folder: Ulid, notes: string) => typedError<string, AppError>(__TAURI_INVOKE("llm_tidy_instructions", { folder, notes })),
 	llmReadableText: (call: Ulid) => typedError<string, AppError>(__TAURI_INVOKE("llm_readable_text", { call })),
@@ -474,6 +476,13 @@ export type EngineInfo = {
 
 export type EngineKind = "local" | "cloud";
 
+export type EngineNeeded = {
+	engine: string,
+	kind: string,
+	size_mb: number,
+	downloading: boolean,
+};
+
 export type EngineProgress = {
 	engine: string,
 	file: string,
@@ -483,7 +492,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "api_key_rejected" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing" | "call_folder_gone";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -700,7 +709,7 @@ export type MoveProgress = {
 
 export type MyAnswerState = "before_first_ask" | "listening" | "paused" | "limit" | "closed";
 
-export type NavRoute = { kind: "source"; source: SourceRef } | { kind: "settings"; page: string };
+export type NavRoute = { kind: "source"; source: SourceRef } | { kind: "settings"; page: string } | { kind: "notice"; code: ErrorCode } | { kind: "engine"; need: EngineNeeded };
 
 export type NetworkCheck = {
 	ok: boolean,

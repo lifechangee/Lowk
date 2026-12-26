@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { commands, EVENTS, on } from '../../lib/ipc';
-import type { AboutInfo, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
-import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
+import type { AboutInfo, KeyCheck, AiIssue, AppError, BindReport, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchQuery, SearchResults, SelfTestReport, SessionState, Settings, SourceInfo, Template, StartOpts, StealthStatus, SttDiagnostics, SttEvent, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import { CommandError, detectOs, folderKey, folderRef, type Backend, type EngineNeeded, type NavRoute, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider } from './types';
 
 export { CommandError };
 
@@ -27,6 +27,13 @@ export class TauriBackend implements Backend {
 
   async localeGet(): Promise<string> { return commands.localeGet(); }
   async settingsGet(): Promise<Settings> { return commands.settingsGet(); }
+  async navTake(): Promise<NavRoute | null> { return (await commands.navTake()) as NavRoute | null; }
+  async onNav(cb: () => void): Promise<void> {
+    const { listen } = await import('@tauri-apps/api/event');
+    await Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => cb())));
+  }
+  async settingsWarning(): Promise<boolean> { return commands.settingsWarning(); }
+  async settingsWarningDismiss(): Promise<void> { await commands.settingsWarningDismiss(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }
   async settingsPatch(patch: unknown): Promise<Settings> { return ok(await commands.settingsPatch(patch)); }
 
@@ -63,6 +70,9 @@ export class TauriBackend implements Backend {
       const d = ok(await commands.folderGet(ref));
       return { meta: d.meta, instructions: d.instructions };
     } catch { return null; }
+  }
+  async folderCardUnreadable(key: FolderKey): Promise<boolean> {
+    try { ok(await commands.folderGet(folderRef(key))); return false; } catch (e) { return e instanceof CommandError && e.app.code === 'not_found'; }
   }
   async callGet(id: string): Promise<CallDetail | null> {
     try { return ok(await commands.callGet(id)) as CallDetail; } catch (e) {
@@ -134,9 +144,8 @@ export class TauriBackend implements Backend {
   async llmModels(): Promise<string[]> { return ok(await commands.llmModels()); }
   async secretSet(p: SecretProvider, value: string): Promise<void> { ok(await commands.secretSet(p, value)); }
   async secretDelete(p: SecretProvider): Promise<void> { ok(await commands.secretDelete(p)); }
-  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }> {
-    if (p !== 'openrouter') return { ok: await this.secretStatus(p) };
-    try { await this.llmKeyTest(); return { ok: true }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
+  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; error?: AppError }> {
+    try { return { ok: true, check: await this.llmKeyTest(p) }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
   }
   async pickVaultDir(): Promise<string | null> {
     const r = await invoke<string | string[] | null>('plugin:dialog|open', { options: { multiple: false, directory: true } });
@@ -164,16 +173,20 @@ export class TauriBackend implements Backend {
   }
   async docList(folder: FolderKey): Promise<Document[]> { return ok(await commands.docList(folderRef(folder))); }
   async docGet(id: string): Promise<Document | null> { try { return ok(await commands.docGet(id)); } catch { return null; } }
+  async #sized(paths: string[]): Promise<PickedFile[]> {
+    const sizes = await commands.fileSizes(paths).catch((): number[] => []);
+    return paths.map((path, i) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: sizes[i] ?? 0 }));
+  }
   async pickDocuments(): Promise<PickedFile[] | null> {
     const r = await invoke<string[] | string | null>('plugin:dialog|open', { options: { multiple: true, directory: false, filters: [{ name: 'Documents', extensions: ['pdf', 'docx', 'pptx', 'key', 'xlsx', 'csv', 'tsv', 'txt', 'md', 'png', 'jpg', 'jpeg', 'heic', 'webp', 'tif', 'tiff'] }] } });
     if (!r) return null;
-    return (Array.isArray(r) ? r : [r]).map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: 0 }));
+    return this.#sized(Array.isArray(r) ? r : [r]);
   }
   onFileDrop(cb: (files: PickedFile[]) => void): () => void {
     let off: (() => void) | undefined;
     let dead = false;
     void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === 'drop') cb(e.payload.paths.map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path, size_bytes: 0 })));
+      if (e.payload.type === 'drop') void this.#sized(e.payload.paths).then(cb);
     })).then((u) => (dead ? u() : (off = u))).catch(() => undefined);
     return () => { dead = true; off?.(); };
   }
@@ -209,7 +222,7 @@ export class TauriBackend implements Backend {
   async llmSummarizeCancel(call: string): Promise<void> { ok(await commands.llmSummarizeCancel(call)); }
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void { return TauriBackend.#listen('summary://event', cb); }
   async llmProviderStatus(): Promise<LlmProviderStatus> { return ok(await commands.llmProviderStatus()); }
-  async llmKeyTest(): Promise<void> { ok(await commands.llmKeyTest()); }
+  async llmKeyTest(providerId: string): Promise<KeyCheck> { return ok(await commands.llmKeyTest(providerId)); }
   async llmDetectLocal(): Promise<LocalServer[]> { return ok(await commands.llmDetectLocal()); }
 
   async retxStatus(call: string): Promise<RetxStatus> { return ok(await commands.retxStatus(call)); }
