@@ -1165,7 +1165,7 @@ mod tests {
         let root = d.path().join("disk");
         let v = Vault::open(&root).unwrap();
         let w = renamed_during_a_call(&v);
-        fs::rename(&root, d.path().join("unplugged")).unwrap();
+        fs::remove_dir_all(&root).unwrap();
         assert!(w.finish().is_err());
         assert!(!root.exists());
     }

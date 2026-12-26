@@ -58,16 +58,20 @@ fn record_without_moving(v: &Vault, id: Ulid, md: &std::path::Path) {
 fn a_delete_that_stops_halfway_stays_listed_and_restores() {
     let (_d, v) = open();
     let (id, md, _) = call(&v);
+    let assets = md.with_extension("assets");
     let tdir = v.root().join(format!(".lowk/trash/{id}"));
-    fs::create_dir_all(&tdir).unwrap();
-    let blocker = tdir.join(md.with_extension("assets").file_name().unwrap());
-    fs::write(&blocker, b"in the way").unwrap();
+    let blocker = tdir.join(assets.file_name().unwrap());
+    let viewer = cfg!(windows).then(|| fs::File::open(assets.join("shot.png")).unwrap());
+    if viewer.is_none() {
+        fs::create_dir_all(&tdir).unwrap();
+        fs::write(&blocker, b"in the way").unwrap();
+    }
     assert!(v.delete(&id).is_err());
     assert_eq!(v.trash_items().unwrap().len(), 1);
     v.restore(&id).unwrap();
     assert!(md.is_file() && md.with_extension("assets").join("shot.png").is_file());
     assert!(v.trash_items().unwrap().is_empty());
-    assert!(blocker.is_file());
+    assert_eq!(blocker.is_file(), viewer.is_none());
 }
 
 #[test]
