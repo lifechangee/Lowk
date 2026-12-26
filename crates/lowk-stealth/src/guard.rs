@@ -232,12 +232,17 @@ impl StealthGuard {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (label, w) in wins {
-            if !w.visible.load(Ordering::SeqCst) || w.verify_inflight.swap(true, Ordering::SeqCst) {
+            let policy = *w.policy.lock();
+            let beside = policy.capture_excluded && !policy.is_stealth();
+            if !(beside || w.visible.load(Ordering::SeqCst)) || w.verify_inflight.swap(true, Ordering::SeqCst)
+            {
                 continue;
             }
             let this = self.clone();
             self.inner.main.run(Box::new(move || {
-                this.reassert_core(&label, &w);
+                if !beside || (w.backend.is_visible() && !w.backend.verify(&policy).matches(&policy)) {
+                    this.reassert_core(&label, &w);
+                }
                 w.verify_inflight.store(false, Ordering::SeqCst);
             }));
         }
@@ -453,6 +458,50 @@ mod tests {
         m.0.lock().excluded = false;
         g.on_policy_change();
         assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_watchdog_notices_a_main_window_that_lost_its_protection_without_an_event() {
+        let (g, _o, m) = guard();
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = told.clone();
+        g.on_unshielded(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        g.set_policy("main", WindowPolicy::main(true)).unwrap();
+        let reset = |refuse| {
+            let mut s = m.0.lock();
+            s.refuse_flag = refuse;
+            s.excluded = false;
+            s.calls.clear();
+        };
+        m.0.lock().visible = true;
+        reset(false);
+        g.watchdog_tick();
+        assert!(m.0.lock().excluded, "put back");
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        m.0.lock().calls.clear();
+        g.watchdog_tick();
+        assert!(
+            !m.calls().contains(&"apply".into()),
+            "a protected window is only read"
+        );
+
+        reset(true);
+        g.watchdog_tick();
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+
+        m.0.lock().visible = false;
+        reset(true);
+        g.watchdog_tick();
+        assert_eq!(told.load(Ordering::SeqCst), 1, "closed from view: silent");
+        assert!(!m.calls().contains(&"apply".into()));
+
+        m.0.lock().visible = true;
+        g.set_policy("main", WindowPolicy::main(false)).unwrap();
+        m.0.lock().calls.clear();
+        g.watchdog_tick();
+        assert!(m.calls().is_empty(), "the switch is off: {:?}", m.calls());
     }
 
     #[test]

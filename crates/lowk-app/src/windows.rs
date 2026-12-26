@@ -160,7 +160,7 @@ pub fn enforce_visible_main(st: &AppState) {
     let on_screen = st
         .app
         .get_webview_window(MAIN)
-        .is_some_and(|w| w.is_visible().unwrap_or(true));
+        .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
     if on_screen {
         enforce_main(st);
     }
