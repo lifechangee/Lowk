@@ -77,7 +77,7 @@
 </script>
 
 <h2>{tm('m.set.llm')}</h2>
-<SettingRow label={tm('m.llmProvider')}>
+<SettingRow label={tm('m.llmProvider')} hint={llm.provider === 'ollama' || llm.provider === 'lmstudio' || llm.provider === 'llama_server' ? tm('m.localContextHint') : undefined}>
   <Select label={tm('m.llmProvider')} value={llm.provider ?? 'openrouter'} options={providers.map((p) => ({ value: p, label: p === 'openrouter' ? 'OpenRouter' : p === 'deepseek' ? tm('m.deepseekDirect') : p === 'ollama' ? 'Ollama' : p === 'lmstudio' ? 'LM Studio' : p === 'llama_server' ? 'llama-server' : tm('m.customEndpoint') }))} onchange={chooseProvider} />
 </SettingRow>
 <SettingRow label={tm('m.llmModel')} hint={tm('m.llmModelHint')}>
@@ -131,7 +131,7 @@
 <SettingRow label={tm('summary.settings.localUrl')} hint={tm('summary.settings.localUrlHint')}>
   <TextInput bind:value={localUrl} mono label={tm('summary.settings.localUrl')} placeholder="http://localhost:11434/v1" onchange={() => prefs.patch({ llm: { local_base_url: (localUrl = localUrl.trim()) } })} />
 </SettingRow>
-<SettingRow label={tm('summary.settings.localModel')}>
+<SettingRow label={tm('summary.settings.localModel')} hint={tm('m.localContextHint')}>
   <TextInput bind:value={localModel} mono label={tm('summary.settings.localModel')} onchange={() => prefs.patch({ llm: { local_model: (localModel = localModel.trim()) } })} />
 </SettingRow>
 <KeyCard provider="openrouter" title={tm('settings.apiKey')} placeholder="sk-or-v1-…" />

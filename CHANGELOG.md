@@ -8,6 +8,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - When saving a call hangs after Stop, a small window (hidden from screen sharing) says so, offers to restart Lowk and saves an unsaved document edit first. After the restart it says whether the call was recovered. The tray icon gets a dot, and the main window shows the same line with a Restart button.
 
 ### Fixed
+- Settings, AI provider: where a local model is chosen, a hint says that documents need a context of at least 16 thousand tokens.
 - A folder can no longer be switched to "local only" while no speech model is installed on this computer: the switch says why and links to Settings, instead of the next call refusing to start.
 - Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
 - A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.

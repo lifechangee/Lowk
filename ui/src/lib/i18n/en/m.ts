@@ -100,6 +100,7 @@ export const m = {
   'm.visionModelHint': 'Only used when the main model cannot read images. DeepSeek V4.1 Flash reads them itself, so screenshots go to it by default.',
   'm.localVisionModel': 'Local screenshot model',
   'm.localVisionModelHint': 'For local-only folders: screenshots go to this model only, never to the cloud',
+  'm.localContextHint': 'Working with documents needs a model with a context of at least 16 thousand tokens, set in Ollama / LM Studio; otherwise part of the text will not reach it.',
   'm.llmProvider': 'LLM provider',
   'm.deepseekDirect': 'DeepSeek (direct)',
   'm.deepseekKeyHint': 'Get a key at platform.deepseek.com. Works without OpenRouter.',

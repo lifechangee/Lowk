@@ -100,6 +100,7 @@ export const m = {
   'm.visionModelHint': 'Нужна, только если основная модель не читает картинки. DeepSeek V4.1 Flash читает их сам, поэтому скриншоты по умолчанию идут ему.',
   'm.localVisionModel': 'Локальная модель для скриншотов',
   'm.localVisionModelHint': 'Для папок «только локально»: скриншоты уходят только на неё, в облако никогда',
+  'm.localContextHint': 'Для работы с документами нужна модель с контекстом от 16 тысяч токенов (задаётся в Ollama / LM Studio), иначе часть текста до неё не дойдёт.',
   'm.llmProvider': 'Провайдер нейронки',
   'm.deepseekDirect': 'DeepSeek (напрямую)',
   'm.deepseekKeyHint': 'Ключ с platform.deepseek.com. Работает без OpenRouter.',
