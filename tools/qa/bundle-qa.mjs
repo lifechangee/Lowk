@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qaMarkersIn } from './qa-channel.mjs';
-import { exitCode, notCheckedList, permissionVerdicts } from './verdict.mjs';
+import { exitCode, notCheckedList, permissionVerdicts, workerVersionOk } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -74,6 +74,9 @@ if (sig === 'adhoc') rec('INFO', 'signing identity: ad-hoc', 'set LOWK_SIGN_IDEN
 else rec('INFO', `signing identity: ${sig}`);
 const worker = join(APP, 'Contents/MacOS/lowk-stt-worker');
 check(existsSync(worker) && run('/usr/bin/codesign', ['--verify', worker]).status === 0, 'STT worker is inside the bundle and signed');
+const bundleVersion = plist('CFBundleShortVersionString').stdout.trim();
+const workerVersion = run(worker, ['--version'], { timeout: 30000 }).stdout ?? '';
+check(workerVersionOk(workerVersion, bundleVersion), `STT worker is the bundle's version (${bundleVersion})`, workerVersion.trim() || 'no answer');
 const exe = join(APP, 'Contents/MacOS/lowk');
 const bin = readFileSync(exe);
 const qaFound = qaMarkersIn(bin);

@@ -3,9 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 TAG="${LLAMA_CPP_TAG:-v0.7.0}"
 SRC=".build/llama.cpp"
-if [ ! -d "$SRC/.git" ]; then
+if [ ! -d "$SRC/.git" ] || [ "$(cat .build/tag 2>/dev/null)" != "$TAG" ]; then
+  rm -rf .build
   mkdir -p .build
   git clone --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp "$SRC"
+  echo "$TAG" > .build/tag
 fi
 flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF
        -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON

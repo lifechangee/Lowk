@@ -205,7 +205,7 @@ jobs:
           APP=target/release/bundle/macos/Lowk.app/Contents/MacOS
           ls -l "$APP"
           test -x "$APP/lowk-stt-worker" && test -x "$APP/lowk-embed-worker"
-          "$APP/lowk-stt-worker" --version
+          test "$("$APP/lowk-stt-worker" --version)" = "lowk-stt-worker $(plutil -extract CFBundleShortVersionString raw "$APP/../Info.plist")"
       - name: the qa feature cannot be built in release
         run: tools/qa/check-no-qa-release.sh
 

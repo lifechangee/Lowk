@@ -19,3 +19,5 @@ export const permissionVerdicts = (log) => {
     return { kind, state, verdict: state === 'Granted' ? 'PASS' : unknowable ? 'INFO' : 'NEEDS-GRANT' };
   });
 };
+
+export const workerVersionOk = (stdout, bundleVersion) => bundleVersion !== '' && stdout.trim() === `lowk-stt-worker ${bundleVersion}`;
