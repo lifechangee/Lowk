@@ -41,8 +41,8 @@ pub fn recovered_take(st: State<'_, Shared>) -> Vec<RecoveredCall> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn stuck_outcome_take(st: State<'_, Shared>) -> Option<StuckOutcome> {
-    st.stuck_outcome_take()
+pub fn stuck_outcome_take() -> Option<StuckOutcome> {
+    crate::stuck_ui::for_main()
 }
 
 #[tauri::command(async)]

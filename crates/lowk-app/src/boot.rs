@@ -279,6 +279,12 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let st2 = state.clone();
     state.driver.run(move || visibility::settle(&st2));
+    if after_stuck && s.onboarding.done {
+        #[cfg(target_os = "macos")]
+        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    } else {
+        windows::open_main(&handle);
+    }
     if after_stuck {
         let st2 = state.clone();
         std::thread::spawn(move || {
@@ -286,12 +292,6 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
                 crate::stuck_ui::outcome(&st2, outcome);
             }
         });
-    }
-    if after_stuck && s.onboarding.done {
-        #[cfg(target_os = "macos")]
-        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
-    } else {
-        windows::open_main(&handle);
     }
     Ok(())
 }

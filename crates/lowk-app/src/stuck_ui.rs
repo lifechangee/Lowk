@@ -83,7 +83,9 @@ struct Model {
     ticket: u32,
     restarting: bool,
     outcome: Option<StuckOutcome>,
+    for_main: Option<StuckOutcome>,
     appeared: Option<Instant>,
+    sized: bool,
 }
 
 impl Model {
@@ -96,7 +98,9 @@ impl Model {
             ticket: 0,
             restarting: false,
             outcome: None,
+            for_main: None,
             appeared: None,
+            sized: false,
         }
     }
 
@@ -133,6 +137,10 @@ impl Model {
     }
 
     fn set_stuck(&mut self, stuck: Option<Stuck>) {
+        if self.stuck.is_none() && stuck.is_some() {
+            self.later = false;
+            self.save = Save::Idle;
+        }
         self.stuck = stuck;
         if stuck.is_some() {
             self.outcome = None;
@@ -223,6 +231,23 @@ impl Model {
         first
     }
 
+    fn off_screen(&mut self) {
+        self.appeared = None;
+    }
+
+    fn wanted(&self, call: bool) -> bool {
+        let after_restart = self.stuck.is_none() && !self.restarting;
+        self.sized && self.view().is_some() && !(call && after_restart)
+    }
+
+    fn hand_over(&mut self) -> bool {
+        if self.stuck.is_some() || self.outcome.is_none() {
+            return false;
+        }
+        self.for_main = self.outcome.take();
+        true
+    }
+
     fn takes_clicks(&self, now: Instant) -> bool {
         self.appeared
             .is_some_and(|t| now.duration_since(t) >= CLICK_GUARD)
@@ -243,18 +268,71 @@ impl Model {
     }
 }
 
+fn redraw(model: &Mutex<Model>, tray: &dyn Fn(bool), tell: &dyn Fn(View), settle: &dyn Fn()) {
+    let (stuck, view) = {
+        let m = model.lock();
+        (m.stuck.is_some(), m.view())
+    };
+    tray(stuck);
+    match view {
+        Some(view) => tell(view),
+        None => {
+            let mut m = model.lock();
+            m.off_screen();
+            m.sized = false;
+        }
+    }
+    settle();
+}
+
+fn note_stuck(model: &Mutex<Model>, stuck: Option<Stuck>) -> bool {
+    let mut m = model.lock();
+    let news = m.stuck != stuck;
+    if news {
+        m.set_stuck(stuck);
+    }
+    news
+}
+
+fn click(model: &Mutex<Model>, button: Button, now: Instant) -> Option<Effect> {
+    let mut m = model.lock();
+    m.takes_clicks(now).then(|| m.press(button))
+}
+
+#[derive(Debug, PartialEq)]
+enum Shown {
+    Nothing,
+    LeavesFrom(Instant),
+    TellMain,
+}
+
+fn after_show(model: &Mutex<Model>, on_screen: bool, now: Instant) -> Shown {
+    let mut m = model.lock();
+    if !on_screen {
+        return if m.hand_over() {
+            Shown::TellMain
+        } else {
+            Shown::Nothing
+        };
+    }
+    if m.appear(now) {
+        Shown::LeavesFrom(now)
+    } else {
+        Shown::Nothing
+    }
+}
+
 static MODEL: Mutex<Model> = Mutex::new(Model::new());
 
-fn screen(st: &Shared) -> Option<StuckScreen> {
-    let view = MODEL.lock().view()?;
+fn dress(st: &Shared, view: View) -> StuckScreen {
     let light = st
         .stealth()
         .is_ok_and(|s| s.current_tone().tone == ToneKind::Light);
-    Some(StuckScreen {
+    StuckScreen {
         view,
         light,
         ru: crate::area::lang(st) == "ru",
-    })
+    }
 }
 
 #[cfg(feature = "qa")]
@@ -279,37 +357,69 @@ fn apply(st: &Shared) {
     let theirs = st.clone();
     st.driver.run(move || {
         let st = theirs;
-        #[cfg(any(windows, target_os = "macos"))]
-        crate::tray::stuck_changed(&st.app, MODEL.lock().stuck.is_some());
-        match screen(&st) {
-            Some(screen) => {
-                if let Err(e) = st.app.emit_to(STUCK, "stuck://screen", screen) {
+        redraw(
+            &MODEL,
+            &|_stuck| {
+                #[cfg(any(windows, target_os = "macos"))]
+                crate::tray::stuck_changed(&st.app, _stuck);
+            },
+            &|view| {
+                if let Err(e) = st.app.emit_to(STUCK, "stuck://screen", dress(&st, view)) {
                     tracing::warn!(%e, "the stuck Stop window was not told what to show");
                 }
-            }
-            None => {
-                MODEL.lock().appeared = None;
-                crate::visibility::stuck_window(&st, false);
-            }
-        }
+            },
+            &|| crate::visibility::settle(&st),
+        );
     });
 }
 
 pub fn session(st: &Shared) {
-    let stuck = st.session.stuck();
-    {
-        let mut m = MODEL.lock();
-        if m.stuck == stuck {
-            return;
-        }
-        m.set_stuck(stuck);
+    if note_stuck(&MODEL, st.session.stuck()) {
+        apply(st);
     }
+}
+
+fn tell_main(st: &Shared) {
+    crate::windows::open_main(&st.app);
+    st.emitter.to_main("stuck://outcome", serde_json::Value::Null);
     apply(st);
 }
 
 pub fn outcome(st: &Shared, outcome: StuckOutcome) {
     MODEL.lock().outcome = Some(outcome);
-    apply(st);
+    let no_window = st.stealth().map_or(true, |s| s.stuck.is_none());
+    if no_window && MODEL.lock().hand_over() {
+        tell_main(st);
+    } else {
+        apply(st);
+    }
+}
+
+pub fn for_main() -> Option<StuckOutcome> {
+    MODEL.lock().for_main.take()
+}
+
+pub fn wanted(call: bool) -> bool {
+    MODEL.lock().wanted(call)
+}
+
+pub fn hidden() {
+    MODEL.lock().off_screen();
+}
+
+pub fn shown(st: &Shared, on_screen: bool) {
+    match after_show(&MODEL, on_screen, Instant::now()) {
+        Shown::Nothing => {}
+        Shown::TellMain => {
+            let theirs = st.clone();
+            st.driver.run(move || tell_main(&theirs));
+        }
+        Shown::LeavesFrom(since) => later(RECOVERED_FOR, st, move |st| {
+            if MODEL.lock().expire(since) {
+                apply(&st);
+            }
+        }),
+    }
 }
 
 pub fn edit(st: &Shared, title: Option<String>) {
@@ -336,8 +446,8 @@ pub fn press(st: &Shared, button: Button) {
 }
 
 pub fn window_press(st: &Shared, button: Button) {
-    if MODEL.lock().takes_clicks(Instant::now()) {
-        press(st, button);
+    if let Some(effect) = click(&MODEL, button, Instant::now()) {
+        run(st, effect);
     }
 }
 
@@ -436,22 +546,15 @@ fn fit(st: &Shared, height: f64) {
         let (x, y) = place(anchor, (own.w, own.h), &ctl.display_frames());
         ctl.set_origin(x, y);
     });
-    let now = Instant::now();
-    let shown = MODEL.lock().appear(now);
-    crate::visibility::stuck_window(st, true);
-    if shown {
-        later(RECOVERED_FOR, st, move |st| {
-            if MODEL.lock().expire(now) {
-                apply(&st);
-            }
-        });
-    }
+    MODEL.lock().sized = true;
+    crate::visibility::settle(st);
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn stuck_screen(st: State<'_, Shared>) -> Option<StuckScreen> {
-    screen(&st)
+    let view = MODEL.lock().view();
+    view.map(|view| dress(&st, view))
 }
 
 #[tauri::command(async)]
@@ -505,6 +608,10 @@ mod tests {
             duration_s: 47,
             partly,
         }
+    }
+
+    fn failed() -> StuckOutcome {
+        StuckOutcome::Failed { file: "f".into() }
     }
 
     fn title() -> String {
@@ -674,5 +781,117 @@ mod tests {
             place(r(5100.0, 2000.0, 1200.0, 768.0), (720.0, 320.0), &screens),
             (4560.0, 1780.0)
         );
+    }
+
+    #[test]
+    fn nothing_holds_the_model_while_the_screen_is_drawn() {
+        let model = Mutex::new(stuck(false));
+        let free = |what: &str| assert!(model.try_lock().is_some(), "{what}");
+        redraw(&model, &|_| free("tray"), &|_| free("tell"), &|| free("settle"));
+        model.lock().later = true;
+        redraw(&model, &|_| free("tray"), &|_| free("tell"), &|| free("settle"));
+    }
+
+    #[test]
+    fn a_new_stuck_stop_starts_clean() {
+        for pressed in [Button::Later, Button::OpenDocument] {
+            let mut m = stuck(false);
+            m.set_stuck(None);
+            m.press(pressed);
+            m.set_stuck(Some(Stuck { lost_lines: false }));
+            assert_eq!(m.view(), Some(View::Stuck { lost_lines: false }), "{pressed:?}");
+        }
+        let mut m = with_edit();
+        m.press(Button::Restart);
+        m.saved(1, false, Instant::now());
+        m.press(Button::DiscardEdit);
+        m.set_stuck(None);
+        m.restarting = false;
+        m.set_stuck(Some(Stuck { lost_lines: false }));
+        assert!(matches!(m.view(), Some(View::Unsaved { .. })), "{:?}", m.view());
+    }
+
+    #[test]
+    fn the_click_guard_starts_again_after_the_window_was_off_the_screen() {
+        let mut m = stuck(false);
+        let t = Instant::now();
+        m.appear(t);
+        m.off_screen();
+        let back = t + Duration::from_secs(9);
+        m.appear(back);
+        assert!(!m.takes_clicks(back + Duration::from_millis(499)));
+        assert!(m.takes_clicks(back + CLICK_GUARD));
+    }
+
+    #[test]
+    fn the_outcome_is_not_over_a_new_call() {
+        for outcome in [recovered(false), recovered(true), failed()] {
+            let mut m = Model {
+                outcome: Some(outcome),
+                sized: true,
+                ..Model::default()
+            };
+            assert!(m.wanted(false));
+            assert!(!m.wanted(true), "{:?}", m.view());
+            m.sized = false;
+            assert!(!m.wanted(false), "the page has not sized it yet");
+        }
+        let mut m = stuck(false);
+        m.sized = true;
+        assert!(m.wanted(false));
+        m.press(Button::Later);
+        assert!(!m.wanted(false));
+    }
+
+    #[test]
+    fn an_outcome_the_window_cannot_show_goes_to_the_main_window() {
+        let mut m = Model {
+            outcome: Some(failed()),
+            ..Model::default()
+        };
+        assert!(m.hand_over());
+        assert_eq!(m.view(), None);
+        assert!(matches!(m.for_main.take(), Some(StuckOutcome::Failed { .. })));
+        assert!(!m.hand_over(), "told once");
+        let mut m = stuck(false);
+        assert!(!m.hand_over(), "a stuck Stop has the main window line");
+    }
+
+    #[test]
+    fn a_save_that_answers_after_the_limit_changes_nothing() {
+        let mut m = with_edit();
+        m.press(Button::Restart);
+        m.saved(1, false, Instant::now());
+        assert_eq!(m.saved(1, true, Instant::now()), Effect::Nothing);
+        assert_eq!(m.view(), Some(View::SaveFailed { title: title() }));
+    }
+
+    #[test]
+    fn a_click_reaches_the_model_only_after_the_guard_and_news_only_once() {
+        let model = Mutex::new(Model::default());
+        let stuck = Some(Stuck { lost_lines: false });
+        assert!(note_stuck(&model, stuck));
+        assert!(!note_stuck(&model, stuck));
+        let t = Instant::now();
+        assert_eq!(click(&model, Button::Restart, t), None, "not on screen");
+        model.lock().appear(t);
+        assert_eq!(click(&model, Button::Restart, t), None);
+        assert_eq!(click(&model, Button::Restart, t + CLICK_GUARD), Some(Effect::Restart));
+    }
+
+    #[test]
+    fn eight_seconds_start_on_screen_and_a_refused_window_hands_over() {
+        let outcome = || Mutex::new(Model {
+            outcome: Some(recovered(false)),
+            ..Model::default()
+        });
+        let model = outcome();
+        let t = Instant::now();
+        assert_eq!(after_show(&model, true, t), Shown::LeavesFrom(t));
+        assert_eq!(after_show(&model, true, t + CLICK_GUARD), Shown::Nothing);
+        let model = outcome();
+        assert_eq!(after_show(&model, false, t), Shown::TellMain);
+        assert_eq!(after_show(&model, false, t), Shown::Nothing);
+        assert!(model.lock().for_main.is_some());
     }
 }

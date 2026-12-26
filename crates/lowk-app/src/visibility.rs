@@ -1,6 +1,6 @@
 use crate::follow_code::Seen;
 use crate::state::{AppState, Shared};
-use lowk_stealth::{CaptureSwitch, StealthGuard};
+use lowk_stealth::{CaptureSwitch, StealthGuard, StuckCtl};
 use lowk_types::*;
 use parking_lot::Mutex;
 use std::sync::mpsc::Receiver;
@@ -162,10 +162,25 @@ impl Released {
     }
 }
 
-fn reconcile(st: &AppState) {
+pub fn show_stuck(window: Option<&StuckCtl>) -> bool {
+    window.is_some_and(|w| {
+        w.show()
+            .inspect_err(|e| tracing::error!(%e, "stuck Stop window not shown (failed closed)"))
+            .is_ok()
+    })
+}
+
+pub fn hide_stuck(window: Option<&StuckCtl>) {
+    if let Some(w) = window {
+        w.hide();
+    }
+}
+
+fn reconcile(st: &Shared) {
     let Ok(stealth) = st.stealth() else { return };
     let t = std::time::Instant::now();
-    let want = *st.want.lock();
+    let mut want = *st.want.lock();
+    want.stuck = crate::stuck_ui::wanted(live(want.phase));
     let ov = st.settings.get().overlay;
     put(
         want,
@@ -178,17 +193,10 @@ fn reconcile(st: &AppState) {
                     p.hide();
                 }
             },
-            show_stuck: &|| {
-                if let Some(w) = &stealth.stuck {
-                    if let Err(e) = w.show() {
-                        tracing::error!(%e, "stuck Stop window not shown (failed closed)");
-                    }
-                }
-            },
+            show_stuck: &|| crate::stuck_ui::shown(st, show_stuck(stealth.stuck.as_ref())),
             hide_stuck: &|| {
-                if let Some(w) = &stealth.stuck {
-                    w.hide();
-                }
+                hide_stuck(stealth.stuck.as_ref());
+                crate::stuck_ui::hidden();
             },
         },
     );
@@ -268,11 +276,6 @@ pub fn phase(st: &AppState, phase: SessionPhase) {
             },
         },
     );
-}
-
-pub fn stuck_window(st: &AppState, wanted: bool) {
-    st.want.lock().stuck = wanted;
-    settle(st);
 }
 
 pub fn setting(st: &AppState, visibility: OverlayVisibility) {
@@ -466,6 +469,7 @@ mod tests {
         want: Want,
         guard: StealthGuard,
         ctl: Arc<OverlayCtl>,
+        stuck: StuckCtl,
     }
 
     impl Rig {
@@ -482,12 +486,15 @@ mod tests {
             guard
                 .protect_backend(PILL, WindowPolicy::pill(false), Arc::new(FakeBackend::new()))
                 .unwrap();
-            let _ = guard.protect_backend(STUCK, WindowPolicy::STUCK, Arc::new(stuck));
+            let stuck = Arc::new(stuck);
+            let _ = guard.protect_backend(STUCK, WindowPolicy::STUCK, stuck.clone());
+            let stuck = StuckCtl::new(guard.clone(), main.clone(), stuck);
             let ctl = OverlayCtl::new(guard.clone(), main, window);
             let rig = Rig {
                 want: Want::new(setting),
                 guard,
                 ctl,
+                stuck,
             };
             rig.put();
             rig
@@ -504,9 +511,9 @@ mod tests {
                     show_pill: &|| self.guard.show(PILL).unwrap(),
                     hide_pill: &|| self.guard.hide(PILL),
                     show_stuck: &|| {
-                        let _ = self.guard.show(STUCK);
+                        show_stuck(Some(&self.stuck));
                     },
-                    hide_stuck: &|| self.guard.hide(STUCK),
+                    hide_stuck: &|| hide_stuck(Some(&self.stuck)),
                 },
             );
         }
@@ -652,6 +659,8 @@ mod tests {
         rig.put();
         assert!(!rig.guard.is_visible(STUCK));
         assert!(!backend.0.lock().visible);
+        assert!(!show_stuck(Some(&rig.stuck)));
+        assert!(!show_stuck(None));
     }
 
     #[test]
