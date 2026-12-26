@@ -175,7 +175,9 @@ impl Vault {
             if name.starts_with('.') || !top.path().is_dir() {
                 continue;
             }
-            let card = fs::read_to_string(top.path().join(FOLDER_FILE)).ok();
+            let card = read_in_use(&top.path().join(FOLDER_FILE))
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok());
             let fid = card.as_deref().and_then(md_id);
             let existing = fid.and_then(|id| sc.folders.iter().find(|f| f.fref == FolderRef::User(id)));
             let target = if name == UNSORTED_DIR {

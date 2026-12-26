@@ -825,7 +825,10 @@ mod tests {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("src")
                 .join(f);
-            let code = std::fs::read_to_string(path).unwrap().replace([' ', '\n'], "");
+            let code: String = std::fs::read_to_string(path)
+                .unwrap()
+                .split_whitespace()
+                .collect();
             code.split("#[cfg(test)]").next().unwrap().to_owned()
         };
         for (file, call) in [

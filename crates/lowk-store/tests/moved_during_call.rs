@@ -231,6 +231,36 @@ fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
 }
 
 #[test]
+fn recovery_waits_for_an_unreadable_call_and_is_not_stuck_on_bad_text() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    say(&mut w, "last words");
+    let rel = w.rel_path();
+    std::mem::forget(w);
+    let root = v.root().to_path_buf();
+    drop(v);
+    let path = root.join(rel);
+    let mut mine = fs::read(&path).unwrap();
+    mine.push(0xff);
+    fs::write(&path, &mine).unwrap();
+    let v = Vault::open(&root).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let before = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(v.recover_call(&id).is_err());
+        fs::set_permissions(&path, before).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), mine);
+        assert_eq!(v.recoverable_calls().unwrap().len(), 1);
+    }
+
+    v.recover_call(&id).unwrap();
+    assert!(v.recoverable_calls().unwrap().is_empty());
+}
+
+#[test]
 fn deleting_the_shorter_of_two_copies_never_destroys_the_fuller_one() {
     let d = tempfile::tempdir().unwrap();
     let v = Vault::open(d.path()).unwrap();

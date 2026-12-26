@@ -66,6 +66,7 @@ pub(crate) struct FolderRec {
     pub dir: String,
     pub doc: Option<FolderDoc>,
     pub hash: String,
+    pub card_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -295,7 +296,7 @@ impl VaultInner {
                 }
             }
         }
-        let bytes = fs::read(path).ok()?;
+        let bytes = read_in_use(path).ok()?;
         let hash = hash_bytes(&bytes);
         let text = fm::normalize_eol(&String::from_utf8_lossy(&bytes));
         let (front, _) = fm::split(&text);
@@ -357,11 +358,11 @@ impl VaultInner {
                 continue;
             }
             let dir = e.path();
-            let (fref, doc, hash) = if name == UNSORTED_DIR {
-                (FolderRef::Unsorted, None, String::new())
+            let (fref, doc, hash, card_error) = if name == UNSORTED_DIR {
+                (FolderRef::Unsorted, None, String::new(), None)
             } else {
-                let (id, doc, hash) = self.load_or_adopt_folder(&dir, &name)?;
-                (FolderRef::User(id), doc, hash)
+                let (id, doc, hash, card_error) = self.load_or_adopt_folder(&dir, &name)?;
+                (FolderRef::User(id), doc, hash, card_error)
             };
             if let FolderRef::User(id) = &fref {
                 if !seen.insert(*id) {
@@ -389,6 +390,7 @@ impl VaultInner {
                 dir: name,
                 doc,
                 hash,
+                card_error: card_error.map(|e| format!("{:?} os={:?}", e.kind(), e.raw_os_error())),
             });
         }
         let tr = self.trash_root();
@@ -419,17 +421,23 @@ impl VaultInner {
         Ok(files
             .into_iter()
             .filter_map(|f| {
-                let bytes = fs::read(&f).ok()?;
+                let bytes = read_in_use(&f).ok()?;
                 (call_codec::parse(&String::from_utf8_lossy(&bytes)).fm.id == id)
                     .then(|| (f, hash_bytes(&bytes)))
             })
             .collect())
     }
 
-    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<(Ulid, Option<FolderDoc>, String)> {
+    fn load_or_adopt_folder(
+        &self,
+        dir: &Path,
+        name: &str,
+    ) -> Result<(Ulid, Option<FolderDoc>, String, Option<std::io::Error>)> {
         let f = dir.join(FOLDER_FILE);
-        let hash = || hash_bytes(&fs::read(&f).unwrap_or_default());
-        let mut doc = match fs::read_to_string(&f) {
+        let read = read_in_use(&f);
+        let mut hash = hash_bytes(read.as_deref().unwrap_or_default());
+        let text = read.and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+        let mut doc = match text {
             Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
@@ -437,7 +445,7 @@ impl VaultInner {
             {
                 FolderDoc::new("", name)
             }
-            _ => return Ok((stand_in_id(name), None, hash())),
+            other => return Ok((stand_in_id(name), None, hash, other.err())),
         };
         let id = match doc.id.parse::<Ulid>() {
             Ok(id) => id,
@@ -447,11 +455,13 @@ impl VaultInner {
                 if doc.title.is_empty() {
                     doc.title = name.to_string();
                 }
-                atomic_write(&f, folder_codec::render(&doc).as_bytes())?;
+                let card = folder_codec::render(&doc);
+                atomic_write(&f, card.as_bytes())?;
+                hash = hash_bytes(card.as_bytes());
                 id
             }
         };
-        Ok((id, Some(doc), hash()))
+        Ok((id, Some(doc), hash, None))
     }
 
     pub(crate) fn resync(&self) -> Result<()> {
@@ -563,7 +573,7 @@ impl VaultInner {
         if let Some(name) = last {
             let dir = self.root.join(&name);
             if dir.is_dir() {
-                if let Ok((found, doc, _)) = self.load_or_adopt_folder(&dir, &name) {
+                if let Ok((found, doc, ..)) = self.load_or_adopt_folder(&dir, &name) {
                     if found == *id {
                         return Some(doc.is_some_and(|d| d.allow_cloud));
                     }
@@ -575,7 +585,10 @@ impl VaultInner {
     }
 
     pub fn folders(&self) -> Result<Vec<FolderMeta>> {
-        let sc = self.scan()?;
+        Ok(Self::folder_metas(&self.scan()?))
+    }
+
+    fn folder_metas(sc: &Scan) -> Vec<FolderMeta> {
         let count = |r: &FolderRef| {
             sc.files
                 .iter()
@@ -628,7 +641,7 @@ impl VaultInner {
             path: TRASH_DIR.into(),
             call_count: count(&FolderRef::Trash),
         });
-        Ok(out)
+        out
     }
 
     pub fn create_folder(&self, f: NewFolder) -> Result<FolderMeta> {
@@ -645,10 +658,26 @@ impl VaultInner {
         atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&doc).as_bytes())?;
         self.resync()?;
         let fid = FolderRef::User(id);
-        self.folders()?
+        let sc = self.scan()?;
+        Self::folder_metas(&sc)
             .into_iter()
             .find(|m| m.id == fid)
-            .ok_or_else(|| err(ErrorCode::Io, "created folder not found"))
+            .ok_or_else(|| {
+                let made = dir.file_name().unwrap_or_default().to_string_lossy();
+                let seen = match sc.folders.iter().find(|f| f.dir == made) {
+                    None => "its directory was not listed".to_string(),
+                    Some(FolderRec {
+                        card_error: Some(e), ..
+                    }) => format!("its card was unreadable: {e}"),
+                    Some(FolderRec { doc: None, .. }) => "its card had no front matter".to_string(),
+                    Some(_) => "its card was read with another id".to_string(),
+                };
+                let listed = sc.folders.len();
+                err(
+                    ErrorCode::Io,
+                    format!("created folder not found: {seen}; {listed} listed"),
+                )
+            })
     }
 
     pub fn folder_doc(&self, id: &Ulid) -> Result<FolderDoc> {
