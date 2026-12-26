@@ -34,9 +34,14 @@
     {#if session.phase !== 'idle'}
       <div class="recpill" role="status">
         <div class="r1"><RecDot pulse={session.phase !== 'stopping'} /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
+        {#if session.stuck}<p class="stuck">{tm('m.stuckLine')}</p>{/if}
         <div class="r2">
           <Button size="sm" onclick={() => session.callId && router.go(hrefs.call(session.callId))}>{tm('common.open')}</Button>
-          <Button size="sm" variant="stop" disabled={session.phase === 'stopping'} onclick={() => session.stop()}>{tm(session.phase === 'stopping' ? 'docs.instr.saving' : 'common.stop')}</Button>
+          {#if session.stuck}
+            <Button size="sm" variant="primary" onclick={() => void api.stuckRestart()}>{tm('m.stuckRestart')}</Button>
+          {:else}
+            <Button size="sm" variant="stop" disabled={session.phase === 'stopping'} onclick={() => session.stop()}>{tm(session.phase === 'stopping' ? 'docs.instr.saving' : 'common.stop')}</Button>
+          {/if}
         </div>
       </div>
     {:else}
@@ -94,6 +99,9 @@
   .r1 .t { font: 600 12px/16px var(--mono); flex: none; }
   .r1 .m { color: var(--tx2); font-size: 12px; min-width: 0; }
   .r2 { display: flex; gap: var(--s2); }
+  .recpill:has(.stuck) { height: auto; padding-block: var(--s2); }
+  .stuck { margin: 0; font-size: 12px; line-height: 16px; }
+  .recpill:has(.stuck) .r2 { flex-wrap: wrap; }
   .nav { display: flex; flex-direction: column; }
   .ni { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s2); border-radius: var(--r); color: var(--tx2); text-decoration: none; font-size: 13px; min-width: 0; }
   .ni .lbl { flex: 1; min-width: 0; }

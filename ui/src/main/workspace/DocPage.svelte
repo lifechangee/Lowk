@@ -71,8 +71,12 @@
     }),
   );
 
-  async function save() {
-    if (!doc || saving || md === saved) return;
+  let pending: Promise<void> | null = null;
+  function save(): Promise<void> {
+    return (pending ??= write().finally(() => (pending = null)));
+  }
+  async function write() {
+    if (!doc || md === saved) return;
     saving = true;
     try {
       const sent = md;
@@ -83,6 +87,16 @@
     saving = false;
   }
   function revert() { md = saved; }
+  const unsaved = $derived(dirty && doc ? doc.title : null);
+  $effect(() => { void api.stuckEdit(unsaved); });
+  onMount(() => {
+    const off = api.onStuckSave(async (ticket) => {
+      await pending;
+      await save();
+      await api.stuckEditSaved(ticket, md === saved);
+    });
+    return () => { off(); void api.stuckEdit(null); };
+  });
   let discard = $state(false);
   function toggleEdit() {
     if (editing && dirty) { discard = true; return; }

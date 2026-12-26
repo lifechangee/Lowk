@@ -169,3 +169,33 @@ test('long titles stay on one line and lengths read well', async ({ page }) => {
   expect((await line.locator('b').boundingBox())!.height).toBe(20);
   await card(page).screenshot({ path: `${OUT}/long-2.png` });
 });
+
+for (const lang of ['ru', 'en'] as const) {
+  test(`main window: one line and Restart in place of Saving, ${lang}`, async ({ page }, info) => {
+    const [line, button] = lang === 'ru' ? ['Прошлый звонок завис при сохранении', 'Перезапустить'] : ['The last call got stuck while saving', 'Restart'];
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.goto(`/main.html?lang=${lang}&stuck=01JC8Z3K6Q9X2M4N7R5T0V0101#/`);
+    const pill = page.locator('.recpill');
+    await expect(pill.locator('.stuck')).toHaveText(line);
+    await pill.getByRole('button', { name: lang === 'ru' ? 'Открыть' : 'Open' }).click();
+    const bar = page.locator('.livebar');
+    await expect(bar.locator('.m')).toHaveText(line);
+    await expect(bar.getByRole('button', { name: lang === 'ru' ? 'Стоп' : 'Stop' })).toHaveCount(0);
+    expect(await pill.evaluate((e) => [e, ...e.querySelectorAll<HTMLElement>('.stuck, button')].filter((x) => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1).length)).toBe(0);
+    await page.screenshot({ path: `${OUT}/${info.project.name}-main-${lang}.png` });
+    await bar.getByRole('button', { name: button }).click();
+    expect(await page.evaluate(() => Reflect.get(window, '__lowkStuckRestart'))).toBe(1);
+  });
+}
+
+test('an unsaved document edit is reported and saved on request', async ({ page }) => {
+  await page.goto('/main.html?lang=en#/doc/01JC8Z3K6Q9X2M4N7R5T0V0401');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const reported = () => page.evaluate(() => Reflect.get(window, '__lowkStuckEdit'));
+  await page.locator('.cm-content, textarea.fb').first().click();
+  await page.keyboard.type('правка');
+  await expect.poll(reported).toBeTruthy();
+  await page.evaluate(() => Reflect.get(window, '__lowkStuckSave')(7));
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__lowkStuckSaved'))).toEqual({ ticket: 7, ok: true });
+  await expect.poll(reported).toBeNull();
+});

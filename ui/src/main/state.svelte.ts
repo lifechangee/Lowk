@@ -225,6 +225,7 @@ class Session {
   micOn = $state(true);
   micMode = $state<MicMode>('on');
   micAutoUnsupported = $state(false);
+  stuck = $state(false);
   elapsed = $derived(this.phase !== 'idle' ? Math.max(0, Math.floor((this.now - this.startedAt) / 1000)) : 0);
   #tick: ReturnType<typeof setInterval> | null = null;
   #off: (() => void) | null = null;
@@ -295,6 +296,7 @@ class Session {
   sync(s: SessionState): void {
     this.#mirrorMic(s);
     this.#mirrorAudio(s);
+    this.stuck = !!s.stuck;
     if (s.phase === 'starting') return;
     if (s.phase !== 'idle') {
       if (this.phase === 'idle' || (s.call && s.call !== this.callId)) this.#begin(s.call, SYS_UNSORTED, '');

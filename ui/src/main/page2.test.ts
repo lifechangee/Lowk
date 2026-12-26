@@ -33,3 +33,13 @@ describe('the recording warning of a call', () => {
     expect(session.systemIssue).toBeNull();
   });
 });
+
+describe('a stuck Stop', () => {
+  it('is known to the session until the call ends', () => {
+    const st = { call: 'c', demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false } as const;
+    session.sync({ ...st, phase: 'stopping', stuck: { lost_lines: false } });
+    expect(session.stuck).toBe(true);
+    session.sync({ ...st, phase: 'idle' });
+    expect(session.stuck).toBe(false);
+  });
+});

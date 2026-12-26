@@ -32,6 +32,10 @@ export class TauriBackend implements Backend {
     const { listen } = await import('@tauri-apps/api/event');
     await Promise.all(['nav://source', 'nav://settings'].map((name) => listen(name, () => cb())));
   }
+  async stuckEdit(title: string | null): Promise<void> { await commands.stuckEdit(title); }
+  async stuckEditSaved(ticket: number, ok: boolean): Promise<void> { await commands.stuckEditSaved(ticket, ok); }
+  async stuckRestart(): Promise<void> { await commands.stuckPress('restart'); }
+  onStuckSave(cb: (ticket: number) => void): () => void { return TauriBackend.#listen('stuck://save', cb); }
   async settingsWarning(): Promise<boolean> { return commands.settingsWarning(); }
   async settingsWarningDismiss(): Promise<void> { await commands.settingsWarningDismiss(); }
   async templateDefaults(): Promise<Template[]> { return commands.templateDefaults(); }

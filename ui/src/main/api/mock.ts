@@ -34,7 +34,7 @@ export class MockBackend implements Backend {
   #settings: Settings;
   #live = new Set<(l: LiveLine) => void>();
   #liveTimer: ReturnType<typeof setInterval> | null = null;
-  #session: SessionState = { phase: 'idle', call: null, demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false };
+  #session: SessionState = { phase: qp('stuck') ? 'stopping' : 'idle', call: qp('stuck'), demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false, stuck: qp('stuck') ? { lost_lines: false } : null };
   #documents: Document[] = makeDocuments(this.#now);
   #docMds = new Map<string, string>();
   #docSubs = new Set<(p: IngestProgress) => void>();
@@ -80,6 +80,7 @@ export class MockBackend implements Backend {
     if (qp('card') === 'bad') this.#folders[0]!.allow_cloud = false;
     if (qp('empty')) { this.#folders = []; this.#calls = []; this.#documents = []; }
     for (const f of this.#folders) this.#instructions.set(folderKey(f.id), makeFolderDetail(f).instructions);
+    if (qp('stuck')) this.#call(qp('stuck')!)!.ended = null;
   }
 
   #nav = qp('nav');
@@ -92,6 +93,10 @@ export class MockBackend implements Backend {
     if (kind === 'engine') return { kind: 'engine', need: { engine: 'soniox', kind: value as 'cloud', size_mb: 0 } };
     return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
   }
+  async stuckEdit(title: string | null): Promise<void> { (globalThis as { __lowkStuckEdit?: string | null }).__lowkStuckEdit = title; }
+  async stuckEditSaved(ticket: number, ok: boolean): Promise<void> { (globalThis as { __lowkStuckSaved?: unknown }).__lowkStuckSaved = { ticket, ok }; }
+  async stuckRestart(): Promise<void> { (globalThis as { __lowkStuckRestart?: number }).__lowkStuckRestart = 1; }
+  onStuckSave(cb: (ticket: number) => void): () => void { (globalThis as { __lowkStuckSave?: typeof cb }).__lowkStuckSave = cb; return () => {}; }
   async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }
   async settingsWarningDismiss(): Promise<void> { sessionStorage.setItem('mock.warningDismissed', '1'); }
   async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }

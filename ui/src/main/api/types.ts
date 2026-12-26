@@ -193,6 +193,10 @@ export interface Backend {
   settingsWarningDismiss(): Promise<void>;
   navTake(): Promise<NavRoute | null>;
   onNav(cb: () => void): Promise<void>;
+  stuckEdit(title: string | null): Promise<void>;
+  stuckEditSaved(ticket: number, ok: boolean): Promise<void>;
+  stuckRestart(): Promise<void>;
+  onStuckSave(cb: (ticket: number) => void): () => void;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;

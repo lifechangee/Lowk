@@ -279,6 +279,8 @@ export const m = {
   'm.micOff': 'Turn microphone off',
   'm.micOn': 'Turn microphone on',
   'm.folderMic.auto': 'Auto (when the call app is using the microphone)',
+  'm.stuckLine': 'The last call got stuck while saving',
+  'm.stuckRestart': 'Restart',
   'm.micAuto': 'Auto',
   'm.micAutoTitle': 'Auto: the microphone records only while the call app holds it open',
   'm.micAutoUnsupported': 'Auto works like «On»: the source is the whole system or detection is unavailable.',
