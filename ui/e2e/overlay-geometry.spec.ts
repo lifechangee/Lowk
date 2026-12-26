@@ -46,10 +46,15 @@ async function openMenu(page: Page, room: number, l: object, styles = 0) {
   const menu = page.getByRole('menu');
   const sides = new Set<boolean>();
   const look = async () => {
+    let seen = 0;
     for (let i = 0; i < 6; i++) {
       await page.waitForTimeout(30);
-      sides.add(await menu.evaluate((m) => m.classList.contains('above')));
+      const above = await menu.evaluate((m) => (m.classList.contains('unplaced') ? null : m.classList.contains('above')));
+      if (above === null) continue;
+      sides.add(above);
+      seen++;
     }
+    expect(seen).toBeGreaterThan(0);
   };
   await look();
   await expect(menu).toHaveCSS('opacity', '1');
