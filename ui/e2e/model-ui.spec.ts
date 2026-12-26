@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
+import { rects } from './lib/rects';
 
 test.use({ viewport: { width: 1280, height: 900 }, timezoneId: 'UTC' });
 
@@ -117,9 +118,10 @@ for (const lang of ['ru', 'en'] as Lang[]) {
       await expect(rows.getByTestId('model-row-stt').getByTestId('model-chip')).toHaveText(t.missing);
       await expect(rows.getByTestId('model-row-embedder').getByTestId('model-chip')).toHaveText(t.missing);
       const card = page.getByTestId('engine-card');
-      const [chip, name] = await Promise.all([card.getByTestId('model-chip').boundingBox(), card.locator('.name').boundingBox()]);
+      await expect(card.getByTestId('model-chip')).toBeVisible();
+      const sel = '[data-testid=engine-card] [data-testid=model-chip]';
+      const [chip, name, inner] = await rects(page, sel, '[data-testid=engine-card] .name', `${sel} span`);
       expect(Math.abs(chip!.y + chip!.height / 2 - (name!.y + name!.height / 2))).toBeLessThanOrEqual(2);
-      const inner = await card.getByTestId('model-chip').locator('span').boundingBox();
       expect(Math.abs(inner!.y + inner!.height / 2 - (chip!.y + chip!.height / 2))).toBeLessThanOrEqual(1);
       await lint(page, '.set main', 'providers with model rows');
     });

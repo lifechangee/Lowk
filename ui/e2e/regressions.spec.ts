@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { measureContrast } from './lib/contrast';
 import { lintInPage, dupWords, type Issue } from './lib/lint';
+import { rects } from './lib/rects';
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: 'en-US', timezoneId: 'UTC' });
 
@@ -74,10 +75,10 @@ test('F13b input row and hint footer do not overlap and fit the window', async (
   for (const q of ['', '&mode=interactive']) {
     await page.goto(`/overlay.html?still=1&bg=dark&t=60&lang=ru&bare=1${q}`);
     await page.waitForSelector('.ans');
-    const above = (await page.locator(q ? '.inp' : '.ans').boundingBox())!;
-    const foot = (await page.locator('.foot').boundingBox())!;
-    expect(above.y + above.height, 'row above the footer ends before it' + q).toBeLessThanOrEqual(foot.y + 0.5);
-    expect(foot.y + foot.height, 'footer inside window' + q).toBeLessThanOrEqual(384.5);
+    await page.waitForSelector(q ? '.inp' : '.ans');
+    const [above, foot] = await rects(page, q ? '.inp' : '.ans', '.foot');
+    expect(above!.y + above!.height, 'row above the footer ends before it' + q).toBeLessThanOrEqual(foot!.y + 0.5);
+    expect(foot!.y + foot!.height, 'footer inside window' + q).toBeLessThanOrEqual(384.5);
   }
 });
 
