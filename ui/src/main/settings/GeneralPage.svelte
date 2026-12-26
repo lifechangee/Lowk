@@ -6,7 +6,7 @@
   import Toggle from '../../lib/components/Toggle.svelte';
   import { tm } from '../i18n';
   import { hrefs, router } from '../router.svelte';
-  import { callLangs, prefs, sources } from '../state.svelte';
+  import { callLangs, prefs, session, sources } from '../state.svelte';
   import { tour } from '../tour/tour.svelte';
   import LangPicker from '../LangPicker.svelte';
   import { resolveSource } from '../source';
@@ -17,6 +17,7 @@
   const src = $derived(s.audio?.default_source);
   const micValue = $derived(((m: unknown) => (m === false || m === 'off' ? 'off' : m === 'auto' ? 'auto' : 'on'))(s.audio?.record_mic));
   const srcValue = $derived(resolveSource(src, sources.running, s.capture?.default_source));
+  const inCall = $derived(session.phase === 'recording');
 </script>
 
 <h2>{tm('m.set.general')}</h2>
@@ -47,8 +48,8 @@
 <SettingRow label={tm('m.captureMonitors')} hint={tm('m.captureMonitorsHint')}>
   <Select label={tm('m.captureMonitors')} value={s.capture?.monitors ?? 'all'} options={[{ value: 'all', label: tm('m.mon.all') }, { value: 'primary', label: tm('m.mon.primary') }, { value: 'active', label: tm('m.mon.active') }]} onchange={(v) => prefs.patch({ capture: { monitors: v as CaptureMonitors } })} />
 </SettingRow>
-<SettingRow label={tm('m.overlayVisible')} hint={tm('m.overlayVisibleHint')}>
-  <Toggle checked={s.stealth?.overlay_capture_visible ?? false} label={tm('m.overlayVisible')} onchange={(v) => prefs.patch({ stealth: { overlay_capture_visible: v } })} />
+<SettingRow label={tm('m.overlayVisible')} hint={tm(inCall ? 'm.overlayVisibleHint' : 'm.overlayVisibleCallOnly')}>
+  <Toggle checked={s.stealth?.overlay_capture_visible ?? false} label={tm('m.overlayVisible')} disabled={!inCall} onchange={(v) => prefs.patch({ stealth: { overlay_capture_visible: v } })} />
 </SettingRow>
 <SettingRow label={tm('m.hideMain')} hint={tm('m.hideMainHint')}>
   <Toggle checked={s.stealth?.hide_main ?? false} label={tm('m.hideMain')} onchange={(v) => prefs.patch({ stealth: { hide_main: v } })} />

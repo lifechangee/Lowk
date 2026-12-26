@@ -117,14 +117,6 @@ impl InputManager {
     pub fn request_input_monitoring(&self) -> bool {
         crate::platform::request_input_monitoring()
     }
-
-    pub fn record_start(&mut self) -> Result<Receiver<Trigger>> {
-        self.low.start_record()
-    }
-
-    pub fn record_stop(&mut self) {
-        self.low.stop_record();
-    }
 }
 
 impl InputBackend for InputManager {

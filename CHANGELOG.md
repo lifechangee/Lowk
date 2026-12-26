@@ -9,6 +9,9 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
 - Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
 - The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
+- Settings: the switch that shows the overlay in screen recordings is greyed out outside a call instead of turning itself off without a word.
+- The badge of a main window that could not be hidden no longer says a switch is off when it is on, or keeps the warning after the window was hidden.
+- With hand-edited settings, cloud search no longer sends the OpenRouter key to an address answers would never send it to.
 - Repeating a question aloud after it was asked no longer deletes your words as an echo, and a line of yours that turns out to be an echo disappears instead of holding up the call.
 
 ## [0.1.3]

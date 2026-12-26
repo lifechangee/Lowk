@@ -447,14 +447,6 @@ pub fn call_get_md(st: State<'_, Shared>, id: Ulid) -> Result<String> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn call_save_md(st: State<'_, Shared>, id: Ulid, md: String) -> Result<()> {
-    vault(&st)?.save_md(&id, &md)?;
-    changed(&st, StoreChangeKind::Updated, id, false);
-    Ok(())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn call_move(st: State<'_, Shared>, id: Ulid, to: FolderRef) -> Result<CallMeta> {
     let m = vault(&st)?.move_call(&id, &to)?;
     changed(&st, StoreChangeKind::Moved, id, false);
@@ -489,12 +481,6 @@ pub fn call_rename(st: State<'_, Shared>, id: Ulid, title: String) -> Result<Cal
 #[specta::specta]
 pub fn trash_empty(st: State<'_, Shared>) -> Result<u32> {
     Ok(vault(&st)?.empty_trash()? as u32)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn trash_delete_forever(st: State<'_, Shared>, id: Ulid) -> Result<()> {
-    vault(&st)?.delete_forever(&id)
 }
 
 #[tauri::command(async)]

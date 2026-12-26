@@ -1,9 +1,19 @@
+use super::route::provider_is_local;
 use super::Services;
 use lowk_index::embedder::{gemma_info, local, CloudEmbedder, LocalEmbedder, SharedEmbedder};
 use lowk_types::*;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+fn cloud_address(s: &LlmSettings) -> &str {
+    let takes_the_key = matches!(s.provider, LlmProvider::Openrouter | LlmProvider::Custom);
+    if takes_the_key && !provider_is_local(s) {
+        &s.base_url
+    } else {
+        DEFAULT_OPENROUTER_URL
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct EmbedState {
@@ -38,7 +48,7 @@ impl Services {
             EmbedderMode::Cloud => match self.env.keys.openrouter() {
                 Some(k) => {
                     let e: SharedEmbedder = Arc::new(CloudEmbedder::new(
-                        &s.llm.base_url,
+                        cloud_address(&s.llm),
                         &k,
                         &s.embedder.cloud_model,
                         local::INDEX_DIM,
@@ -105,5 +115,38 @@ impl Services {
         if let Some(c) = self.embed.cancel.lock().as_ref() {
             c.store(true, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_openrouter_key_goes_only_where_answers_would_take_it() {
+        let own = "https://own.example/v1";
+        let at = |provider, base_url: &str| {
+            let s = LlmSettings {
+                provider,
+                base_url: base_url.into(),
+                ..LlmSettings::default()
+            };
+            cloud_address(&s).to_string()
+        };
+        for provider in [LlmProvider::Openrouter, LlmProvider::Custom] {
+            assert_eq!(at(provider, own), own, "{provider:?}");
+        }
+        for provider in [
+            LlmProvider::Deepseek,
+            LlmProvider::Ollama,
+            LlmProvider::Lmstudio,
+            LlmProvider::LlamaServer,
+        ] {
+            assert_eq!(at(provider, own), DEFAULT_OPENROUTER_URL, "{provider:?}");
+        }
+        assert_eq!(
+            at(LlmProvider::Custom, "http://127.0.0.1:1234/v1"),
+            DEFAULT_OPENROUTER_URL
+        );
     }
 }

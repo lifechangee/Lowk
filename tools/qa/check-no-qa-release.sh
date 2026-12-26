@@ -10,6 +10,8 @@ for f in justfile .github/workflows/*.yml; do
   [ -f "$f" ] || { bad "$f is missing, not scanned"; continue; }
   grep -nE '(build|bundle|release)[^#]*--features[^#]*\bqa\b|--release[^#]*--features[^#]*\bqa\b|--features[^#]*\bqa\b[^#]*--release' "$f" && bad "$f enables the qa feature in a build/release command"
 done
+recorder="$(awk '/^pub (struct Film|fn film)/ { n++; if (prev != "#[cfg(feature = \"qa\")]") print FILENAME ": " $0 } { prev = $0 } END { if (n != 2) print "film recorder not found, check not proven" }' crates/lowk-capture/src/mac.rs)"
+[ -z "$recorder" ] || bad "the film screen recorder must exist only under the qa feature: $recorder"
 grep -q 'all(feature = "qa", not(debug_assertions))' crates/lowk-app/src/lib.rs || bad "compile_error! guard missing in crates/lowk-app/src/lib.rs"
 compile=unchecked
 if [ "${QA_GUARD_COMPILE:-1}" = "1" ]; then

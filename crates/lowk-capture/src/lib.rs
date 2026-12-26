@@ -6,8 +6,10 @@ pub mod geometry;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod prep;
+#[cfg(all(target_os = "macos", feature = "qa"))]
+pub use mac::film;
 #[cfg(target_os = "macos")]
-pub use mac::{film, grab_scaled, keep_window_titled, last_grab_json, SckGrab, SckSampler};
+pub use mac::{grab_scaled, keep_window_titled, last_grab_json, SckGrab, SckSampler};
 #[cfg(windows)]
 mod win;
 

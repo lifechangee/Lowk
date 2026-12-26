@@ -38,7 +38,7 @@ class Stealth {
   start(): () => void {
     void this.refresh();
     this.#off?.();
-    const off = api.onStealthStatus((s) => { this.status = s; this.report = null; });
+    const off = api.onStealthStatus((s) => { this.status = s; this.report = null; void this.refresh(); });
     const onFocus = () => void this.refresh();
     window.addEventListener('focus', onFocus);
     this.#off = () => { off(); window.removeEventListener('focus', onFocus); };

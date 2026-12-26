@@ -65,10 +65,10 @@ pub(crate) fn run(st: &Shared, line: &str) -> String {
             }
             "ok".into()
         }
-        ["panic"] => {
-            stealth.guard.set_panic(!stealth.guard.panic_active());
-            "ok".into()
-        }
+        ["panic"] => format!(
+            "{:?}",
+            crate::visibility::panic_key(st).map_err(|e| e.to_string())
+        ),
         ["overlay-move", ..] => {
             stealth.overlay.set_origin(f(1), f(2));
             crate::commands::stealth::remember_position(st);

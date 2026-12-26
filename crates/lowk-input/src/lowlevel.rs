@@ -2,8 +2,8 @@ use crate::engine::Engine;
 use crate::keys::is_known_code;
 use crate::platform::{self, HookError, HookHandle, HookInfo, PermSnapshot};
 use lowk_types::{
-    AppError, BindEvent, BindReport, BindSpec, BindStatus, BindStatusEntry, ErrorCode, InputBackend,
-    MouseBtn, PermKind, Result, Trigger,
+    BindEvent, BindReport, BindSpec, BindStatus, BindStatusEntry, InputBackend, MouseBtn, PermKind, Result,
+    Trigger,
 };
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -120,7 +120,7 @@ impl LowLevelBackend {
     }
 
     fn release_if_idle(&mut self) {
-        if self.active_binds == 0 && !self.watching && !self.engine.is_recording() {
+        if self.active_binds == 0 && !self.watching {
             self.drop_hook();
         }
     }
@@ -160,23 +160,6 @@ impl LowLevelBackend {
                 }
             })
             .collect()
-    }
-
-    pub fn start_record(&mut self) -> Result<Receiver<Trigger>> {
-        match self.ensure_hook(false) {
-            Ok(_) => Ok(self.engine.start_record()),
-            Err(HookError::Permission(PermKind::InputMonitoring)) => {
-                Err(AppError::new(ErrorCode::PermInputMonitoring))
-            }
-            Err(HookError::Permission(_)) => Err(AppError::new(ErrorCode::PermissionDenied)),
-            Err(HookError::Unsupported) => Err(AppError::new(ErrorCode::Unsupported)),
-            Err(HookError::Failed(s)) => Err(AppError::new(ErrorCode::Unknown).with_detail(s)),
-        }
-    }
-
-    pub fn stop_record(&mut self) {
-        self.engine.stop_record();
-        self.release_if_idle();
     }
 }
 
