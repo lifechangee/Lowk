@@ -35,6 +35,7 @@ export const errors = {
   'error.no_vision': 'Выбранная модель не умеет читать изображения',
   'error.stealth_unavailable': 'Скрытие окна недоступно на этой системе',
   'error.main_closed_unshielded': 'Не удалось скрыть главное окно от показа экрана, поэтому оно закрыто',
+  'error.quit_unsaved': 'Lowk не закрылся: правку в документе не удалось сохранить',
   'error.main_visible_to_others': 'Система не даёт скрыть главное окно: другие его видят. Переключатель выключен',
   'error.session_busy': 'Запись уже идёт',
   'error.session_idle': 'Сейчас нет записи',

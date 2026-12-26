@@ -61,6 +61,8 @@ enum Effect {
     Nothing,
     Restart,
     Save(u32),
+    Quit,
+    StayUnsaved,
     OpenDocument,
     OpenCall(Ulid),
     Reveal(String),
@@ -82,6 +84,7 @@ struct Model {
     save: Save,
     ticket: u32,
     restarting: bool,
+    quit: Option<u32>,
     outcome: Option<StuckOutcome>,
     for_main: Option<StuckOutcome>,
     appeared: Option<Instant>,
@@ -97,6 +100,7 @@ impl Model {
             save: Save::Idle,
             ticket: 0,
             restarting: false,
+            quit: None,
             outcome: None,
             for_main: None,
             appeared: None,
@@ -161,6 +165,22 @@ impl Model {
         }
     }
 
+    fn holds_edit(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    fn quit(&mut self) -> Effect {
+        if self.edit.is_none() {
+            return Effect::Quit;
+        }
+        if self.quit.is_some() {
+            return Effect::Nothing;
+        }
+        self.ticket += 1;
+        self.quit = Some(self.ticket);
+        Effect::Save(self.ticket)
+    }
+
     fn press(&mut self, button: Button) -> Effect {
         if self.restarting {
             return Effect::Nothing;
@@ -211,6 +231,14 @@ impl Model {
     }
 
     fn saved(&mut self, ticket: u32, ok: bool, now: Instant) -> Effect {
+        if self.quit == Some(ticket) {
+            self.quit = None;
+            if !ok {
+                return Effect::StayUnsaved;
+            }
+            self.edit = None;
+            return Effect::Quit;
+        }
         if self.save != Save::Running(ticket) || self.stuck.is_none() {
             return Effect::Nothing;
         }
@@ -428,8 +456,7 @@ pub fn edit(st: &Shared, title: Option<String>) {
 }
 
 pub fn holds_edit() -> bool {
-    let m = MODEL.lock();
-    m.stuck.is_some() && m.edit.is_some()
+    MODEL.lock().holds_edit()
 }
 
 pub fn bring_back(st: &Shared) -> bool {
@@ -442,6 +469,11 @@ pub fn bring_back(st: &Shared) -> bool {
 
 pub fn press(st: &Shared, button: Button) {
     let effect = MODEL.lock().press(button);
+    run(st, effect);
+}
+
+pub fn quit(st: &Shared) {
+    let effect = MODEL.lock().quit();
     run(st, effect);
 }
 
@@ -480,6 +512,15 @@ fn run(st: &Shared, effect: Effect) {
             }
         }),
         Effect::OpenDocument => crate::windows::open_main(&st.app),
+        Effect::Quit => st.app.exit(0),
+        Effect::StayUnsaved => {
+            tracing::warn!("not quitting, the document edit was not saved");
+            crate::windows::open_main(&st.app);
+            st.emitter.to_main(
+                lowk_types::events::APP_NOTICE,
+                serde_json::json!({ "code": "quit_unsaved" }),
+            );
+        }
         Effect::OpenCall(id) => open_call(st, id),
         Effect::Reveal(file) => {
             if let Err(e) = crate::commands::settings::reveal(std::path::Path::new(&file)) {
@@ -681,6 +722,23 @@ mod tests {
         m.saved(2, false, Instant::now());
         m.set_edit(None);
         assert_eq!(m.view(), Some(View::Stuck { lost_lines: false }));
+    }
+
+    #[test]
+    fn quit_saves_the_edit_first_and_stays_when_it_cannot() {
+        assert_eq!(Model::default().quit(), Effect::Quit);
+
+        let mut m = Model::default();
+        m.set_edit(Some(title()));
+        assert!(m.holds_edit(), "closing the main window keeps the page");
+        assert_eq!(m.quit(), Effect::Save(1));
+        assert_eq!(m.quit(), Effect::Nothing, "already saving");
+        assert_eq!(m.saved(1, false, Instant::now()), Effect::StayUnsaved);
+        assert_eq!(m.saved(1, true, Instant::now()), Effect::Nothing, "too late");
+        assert_eq!(m.quit(), Effect::Save(2), "asked again");
+        m.set_edit(None);
+        assert_eq!(m.saved(2, true, Instant::now()), Effect::Quit);
+        assert_eq!(m.quit(), Effect::Quit);
     }
 
     #[test]

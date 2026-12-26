@@ -120,6 +120,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ignored malformed settings field", ""),
     ("ignoring malformed SSE chunk", ""),
     ("ignoring tray quit request while a session is active", "phase"),
+    ("not quitting, the document edit was not saved", ""),
     ("index folder row not updated at once", ""),
     ("index reconcile failed", ""),
     ("index reconciled with the vault", "upserted removed known"),
