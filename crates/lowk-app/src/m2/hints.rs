@@ -1953,9 +1953,7 @@ mod tests {
                     k.ask_about("вопрос-два");
                     k.window(16_000);
                     k.compact_until(times);
-                    if fits {
-                        k.window(0);
-                    }
+                    k.window(if fits { 0 } else { 8_000 });
                     let summaries_before = summaries(&k.srv);
                     withdraw(&k);
                     k.quote_no_more.store(true, Ordering::SeqCst);
