@@ -321,10 +321,6 @@ impl Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::m2::fake_cloud::{self, Change};
-    use crate::m2::{Env, StaticKey};
-    use lowk_store::Vault;
-    use lowk_types::test_support::CollectEventSink;
     use std::sync::mpsc;
 
     #[test]
@@ -490,7 +486,10 @@ mod qa_tests {
 #[cfg(test)]
 mod key_tests {
     use super::*;
+    use crate::m2::fake_cloud::{self, Change};
+    use crate::m2::{Env, StaticKey};
     use lowk_llm::mock::{MockServer, Reply};
+    use lowk_store::Vault;
     use lowk_types::test_support::CollectEventSink;
 
     fn custom(url: &str) -> LlmSettings {
