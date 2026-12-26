@@ -51,6 +51,13 @@ async function openMenu(page: Page, room: number, l: object, styles = 0) {
     }
   };
   await look();
+  await expect(menu).toHaveCSS('opacity', '1');
+  const shown = {
+    before,
+    m: (await menu.boundingBox())!,
+    panel: (await page.locator('.ov').boundingBox())!,
+    scrolls: await menu.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto'),
+  };
   await page.evaluate(() => {
     Reflect.set(window, '__ovRoom', 2000);
     const s = Reflect.get(window, '__ovStore') as OverlayStore;
@@ -58,13 +65,9 @@ async function openMenu(page: Page, room: number, l: object, styles = 0) {
   });
   await look();
   expect(sides.size).toBe(1);
-  await expect(menu).toHaveCSS('opacity', '1');
   return {
+    ...shown,
     above: [...sides][0],
-    before,
-    m: (await menu.boundingBox())!,
-    panel: (await page.locator('.ov').boundingBox())!,
-    scrolls: await menu.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto'),
     pick: async () => {
       await menu.getByRole('menuitemradio').last().click();
       await expect(menu).toHaveCount(0);
@@ -99,6 +102,21 @@ for (const [side, room, l] of [
     expect(r.scrolls).toBe(true);
     if (side === 'below') expect(r.m.y + r.m.height).toBeLessThanOrEqual(r.panel.y + r.panel.height);
     await r.pick();
+  });
+}
+
+for (const fail of ['reject', 'hang', 'ignore']) {
+  test(`the list still shows below when the room cannot be asked: ${fail}`, async ({ page }) => {
+    await open(page, 'scenario=assist');
+    await layout(page, { bottom: true, revision: 100 });
+    await page.waitForTimeout(300);
+    await page.evaluate((fail) => Reflect.set(window, '__ovFitFail', fail), fail);
+    await page.locator('.head .tpl').click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toHaveCSS('opacity', '1');
+    await expect(menu).not.toHaveClass(/above/);
+    await menu.getByRole('menuitemradio').last().click();
+    await expect(menu).toHaveCount(0);
   });
 }
 

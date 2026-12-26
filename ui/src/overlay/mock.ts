@@ -192,7 +192,11 @@ export class MockSource implements OverlaySource {
     ((window as unknown as { __ovOpened?: SourceRef[] }).__ovOpened ??= []).push(s);
   }
 
-  fit(height: number, above: number): void {
+  fit(height: number, above: number): Promise<void> | void {
+    const fail = Reflect.get(window, '__ovFitFail') as 'reject' | 'hang' | 'ignore' | undefined;
+    if (fail === 'reject') return Promise.reject(new Error('fit'));
+    if (fail === 'hang') return new Promise(() => {});
+    if (fail) return;
     ((window as Window & { __ovFit?: number[] }).__ovFit ??= []).push(height);
     const l = this.#store.layout;
     const room = Reflect.get(window, '__ovRoom') as number | undefined;

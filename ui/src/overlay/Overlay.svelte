@@ -116,7 +116,10 @@
     shrinking = false;
     const { top, full, below } = menuBox(menu);
     const need = Math.max(0, Math.ceil(full + 2 * MENU_GAP - top));
-    await source.fit?.(layout.height ?? store.panel, need);
+    try {
+      await Promise.race([source.fit?.(layout.height ?? store.panel, need), new Promise((r) => setTimeout(r, 500))]);
+    } catch {
+    }
     if (!menu.isConnected) return;
     const above = store.layout?.above ?? 0;
     const under = (store.layout?.limit ?? 664) - below - 12;
