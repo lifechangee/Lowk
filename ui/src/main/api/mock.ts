@@ -295,7 +295,7 @@ export class MockBackend implements Backend {
     return (await this.engines()).map((d) => ({
       descriptor: d,
       fitness: { kind: 'recommended' as const },
-      installed: d.kind === 'cloud' || this.#engineInstalled.has(d.id),
+      installed: d.kind === 'cloud' || this.#engineInstalled.has(d.id) || (d.id === 'voxtral-mini' && qp('localModel') !== 'none'),
       recommended: d.id === 'whisper-large-v3-turbo',
       needs_key: d.kind === 'cloud',
       license_url: 'https://openmdw.ai/license/1-1/',

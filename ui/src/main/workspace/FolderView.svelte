@@ -14,6 +14,7 @@
   import { hrefs, router, type FolderTab } from '../router.svelte';
   import { callRow } from '../dnd.svelte';
   import InlineTitle from '../shell/InlineTitle.svelte';
+  import LocalModelNeeded, { localModel } from '../shell/LocalModelNeeded.svelte';
   import Select from '../../lib/components/Select.svelte';
   import type { MicPreset, RetxPreset } from '../../lib/ipc';
   import { library, ui } from '../state.svelte';
@@ -100,7 +101,7 @@
         <div class="meta">
           <span>{tPlural('main.calls', calls.length)}</span>
           {#if meta}<span class="micsel" data-testid="folder-mic"><span class="micl">{tm('m.folderMic')}</span><Select label={tm('m.folderMic')} value={meta.mic ?? 'inherit'} options={micOptions} onchange={setMic} /></span>{/if}
-          {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label>{/if}
+          {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} disabled={localModel.missing && meta.allow_cloud} aria-describedby={localModel.missing ? 'folder-local-needed' : undefined} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label><LocalModelNeeded id="folder-local-needed" />{/if}
           {#if meta && !system}<span class="micsel" data-testid="folder-retx"><span class="micl">{tm('m.folderRetx')}</span><Select label={tm('m.folderRetx')} value={meta.retx ?? 'inherit'} options={retxOptions} onchange={setRetx} /></span>{/if}
         </div>
         {/key}
@@ -224,6 +225,7 @@
   .more:hover, .more:focus-visible { background: var(--sel); color: var(--tx); }
   .privacy { display: inline-flex; align-items: center; gap: var(--s1); color: var(--tx2); font-size: 12px; cursor: pointer; }
   .privacy input { margin: 0; accent-color: var(--ac); }
+  .privacy:has(input:disabled) { opacity: 0.4; cursor: default; }
   .emptyrow { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s2); padding: var(--s10) var(--s8); color: var(--tx2); }
   .emptyrow b { color: var(--tx); font-weight: 600; font-size: 16px; line-height: 24px; }
   .emptyrow p { margin: 0 0 var(--s2); max-width: 420px; }
