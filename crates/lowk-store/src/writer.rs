@@ -494,7 +494,12 @@ impl CallWriter {
             self.sync()?;
         }
         if self.last_mat.elapsed() >= MATERIALIZE_EVERY {
-            self.materialize()?;
+            if self.unsynced {
+                self.sync()?;
+            }
+            if let Err(e) = self.write_md() {
+                tracing::warn!(?e, "call file write failed");
+            }
         }
         Ok(())
     }
@@ -781,8 +786,9 @@ impl Vault {
             duration_s: m.duration_s.unwrap_or(0),
         };
         for r in self.recoverable_calls()? {
-            if let Ok(m) = self.recover_call(&r.id) {
-                done.push(note(&m));
+            match self.recover_call(&r.id) {
+                Ok(m) => done.push(note(&m)),
+                Err(e) => tracing::warn!(?e, "a call could not be recovered"),
             }
         }
         for c in self.calls(None)? {
@@ -806,8 +812,9 @@ impl Vault {
                 d.fm.ended = Some(add_secs(&d.fm.started, u64::from(last)));
                 d.fm.duration_s = Some(u64::from(last));
             });
-            if let Ok(m) = upd {
-                done.push(note(&m));
+            match upd {
+                Ok(m) => done.push(note(&m)),
+                Err(e) => tracing::warn!(?e, "a call left recording could not be finished"),
             }
         }
         Ok(done)
@@ -901,6 +908,19 @@ mod segment_tests {
             "{text}"
         );
         assert!(recovered.duration_s.unwrap_or_default().abs_diff(5) <= 2);
+    }
+
+    #[test]
+    fn a_line_in_the_journal_is_not_reported_lost_when_the_call_file_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::create_in(dir.path()).unwrap();
+        let mut writer = vault.begin_call(test_call()).unwrap();
+        fs::remove_file(&writer.path).unwrap();
+        fs::create_dir_all(writer.path.join("blocker")).unwrap();
+        writer.last_mat = Instant::now() - MATERIALIZE_EVERY;
+        writer.push(final_event(1, 0, "строка", 1, 2)).unwrap();
+        let journal = fs::read_to_string(&writer.journal_path).unwrap();
+        assert!(journal.contains("строка"));
     }
 
     #[test]

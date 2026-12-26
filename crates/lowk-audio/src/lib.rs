@@ -23,6 +23,36 @@ pub use pipeline_file::{PipelineFileSource, PipelineOpts};
 
 pub const MIC_NONE: &str = "none";
 
+pub(crate) const JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) fn join_until(thread: std::thread::JoinHandle<()>, until: std::time::Instant) {
+    while !thread.is_finished() {
+        if std::time::Instant::now() >= until {
+            tracing::warn!("an audio thread did not end, going on without it");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = thread.join();
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_thread_that_never_ends_is_left_after_the_limit() {
+        let (_keep, wait) = std::sync::mpsc::channel::<()>();
+        let stuck = std::thread::spawn(move || {
+            let _ = wait.recv();
+        });
+        let t0 = Instant::now();
+        join_until(stuck, t0 + Duration::from_millis(100));
+        assert!(t0.elapsed() >= Duration::from_millis(100) && t0.elapsed() < Duration::from_secs(2));
+    }
+}
+
 use lowk_types::{AecMode, AppError, AudioApp, DeviceInfo, ErrorCode, Frame16k, Result, Stream, Target};
 use std::sync::{Arc, Mutex};
 
