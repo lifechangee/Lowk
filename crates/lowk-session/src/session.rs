@@ -21,6 +21,17 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 
 pub const PIN_WINDOW_S: u32 = 60;
 
+fn cut_off(mut written: String, lang: UiLanguage) -> String {
+    if written.matches("```").count() % 2 == 1 {
+        written.push_str("\n```");
+    }
+    written.push_str(match lang {
+        UiLanguage::En => "\n\n(answer cut off)",
+        _ => "\n\n(ответ оборван)",
+    });
+    written
+}
+
 const UNREADABLE_CHECKS_BEFORE_CUT: u8 = 3;
 
 pub fn mic_marker(on: bool, lang: UiLanguage) -> &'static str {
@@ -102,6 +113,8 @@ struct Core {
     materialize_failing: bool,
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
+    held_answers: HashMap<QaId, CallEntry>,
+    label_lang: UiLanguage,
     folder: FolderRef,
     cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
@@ -174,6 +187,8 @@ impl Core {
             materialize_failing: false,
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
+            held_answers: HashMap::new(),
+            label_lang: UiLanguage::Ru,
             folder: FolderRef::Unsorted,
             cite_docs: vec![],
             asked: false,
@@ -258,7 +273,12 @@ impl Core {
                 (Some(c), Some(t)) => (c.offset_ns(t) / 1_000_000_000) as u32,
                 _ => 0,
             };
-            self.push_entry(CallEntry::MyAnswer { qa_id, at_s, text });
+            let entry = CallEntry::MyAnswer { qa_id, at_s, text };
+            if self.pending_q.contains_key(&qa_id) {
+                self.held_answers.insert(qa_id, entry);
+            } else {
+                self.push_entry(entry);
+            }
         }
         out.qa.extend(o.updates);
     }
@@ -832,7 +852,19 @@ impl Session {
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
         let joins = joins_conversation(&template.id);
-        let (delta, prev_cursor, my_gen, question, origin, my_answer, folder, call, first_turn, cite_docs) = {
+        let (
+            delta,
+            prev_cursor,
+            my_gen,
+            question,
+            search_text,
+            origin,
+            my_answer,
+            folder,
+            call,
+            first_turn,
+            cite_docs,
+        ) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -864,6 +896,7 @@ impl Session {
                 c.llm_cursor = c.transcript.next_seq();
             }
             let typed = req.typed_text.clone().filter(|t| !t.trim().is_empty());
+            let mut search_text = None;
             let (question, origin) = match typed {
                 Some(t) => (Some(t), Some(QaOrigin::Typed)),
                 None => {
@@ -876,6 +909,7 @@ impl Session {
                     } else {
                         latest_question(delta.iter())
                     };
+                    search_text = line.map(|l| c.transcript.search_text(l));
                     match line {
                         Some(l) if l.stream == Stream::System => {
                             (Some(l.text.clone()), Some(QaOrigin::System))
@@ -901,6 +935,7 @@ impl Session {
                 prev,
                 my_gen,
                 question.unwrap_or_default(),
+                search_text,
                 origin,
                 my,
                 c.folder.clone(),
@@ -921,12 +956,11 @@ impl Session {
                 let _gate = me.ask_gate.lock().unwrap_or_else(|e| e.into_inner());
                 let _end = AskEnd(me.clone(), my_gen);
                 let fail = |error: AppError| {
+                    me.rewind(my_gen, prev_cursor);
                     let mut c = me.core();
-                    if c.ask_gen == my_gen {
-                        c.llm_cursor = prev_cursor;
-                    }
                     c.pending_q.remove(&qa_id);
                     c.pending_origin.remove(&qa_id);
+                    c.held_answers.remove(&qa_id);
                     c.qa.discard(&qa_id);
                     drop(c);
                     me.bus.emit(AppEvent::Llm(LlmEvent::Error { req_id, error }));
@@ -966,7 +1000,7 @@ impl Session {
                         .deps
                         .retriever
                         .retrieve_pack(&RetrievalQuery {
-                            text: question.clone(),
+                            text: search_text.unwrap_or_else(|| question.clone()),
                             scope: RetrievalScope {
                                 folder: Some(*fid),
                                 call,
@@ -981,7 +1015,10 @@ impl Session {
                         })
                         .unwrap_or_else(|e| {
                             tracing::warn!(?e, "retrieval failed; asking without context");
-                            ContextPack::default()
+                            ContextPack {
+                                unsearched: true,
+                                ..ContextPack::default()
+                            }
                         }),
                     _ => ContextPack::default(),
                 };
@@ -1010,7 +1047,7 @@ impl Session {
                     },
                 };
                 let n_images = hint_req.images.len() as u32;
-                let mut sources = |s: Vec<SourceRef>, withheld: u32| {
+                let mut sources = |s: Vec<SourceRef>, withheld: u32, unsearched: bool| {
                     me.bus.emit(AppEvent::Llm(LlmEvent::Meta {
                         req_id,
                         model: me.deps.hints.model(),
@@ -1021,6 +1058,7 @@ impl Session {
                         req_id,
                         sources: s,
                         withheld,
+                        unsearched,
                     }));
                 };
                 let mut written = String::new();
@@ -1035,20 +1073,6 @@ impl Session {
                 if hint_req.folder_allows_cloud {
                     me.ai_result(call, answered.as_ref().map(drop));
                 }
-                let answered = match answered {
-                    Err(e)
-                        if e.code == ErrorCode::LlmCancelled
-                            && me.cancel.load(Ordering::SeqCst)
-                            && !written.is_empty() =>
-                    {
-                        Ok(crate::HintOutcome {
-                            answer: written,
-                            truncated: true,
-                            ..Default::default()
-                        })
-                    }
-                    r => r,
-                };
                 match answered {
                     Ok(out) => {
                         if joins {
@@ -1069,19 +1093,45 @@ impl Session {
                             let ids: Vec<u64> = images.iter().map(|i| i.id).collect();
                             me.deps.shots.consume(&ids);
                         }
+                        let answer = if out.truncated {
+                            cut_off(out.answer, me.core().label_lang)
+                        } else {
+                            out.answer
+                        };
                         me.qa_finish(
                             qa_id,
                             req_id,
                             QaOutcome {
                                 template: &template.id,
                                 model: &me.deps.hints.model(),
-                                answer: out.answer,
+                                answer,
                                 truncated: out.truncated,
                                 usage: out.usage,
                                 images,
                             },
                             now_mono_ns(),
-                            hint_req.cancelled.load(Ordering::SeqCst),
+                            hint_req
+                                .cancelled
+                                .load(Ordering::SeqCst)
+                                .then(|| AppError::new(ErrorCode::LlmCancelled)),
+                        )
+                    }
+                    Err(error) if !written.trim().is_empty() => {
+                        me.rewind(my_gen, prev_cursor);
+                        let lang = me.core().label_lang;
+                        me.qa_finish(
+                            qa_id,
+                            req_id,
+                            QaOutcome {
+                                template: &template.id,
+                                model: &me.deps.hints.model(),
+                                answer: cut_off(written, lang),
+                                truncated: true,
+                                usage: None,
+                                images: vec![],
+                            },
+                            now_mono_ns(),
+                            Some(error),
                         )
                     }
                     Err(error) => fail(error),
@@ -1596,7 +1646,11 @@ impl Inner {
             .as_deref()
             .or((!remembered.is_empty()).then_some(remembered.as_slice()));
         let langs = lowk_types::langselect::resolve(requested, &settings.stt.languages, &engine_langs);
-        self.core().allowed_langs = langs.clone();
+        {
+            let mut c = self.core();
+            c.allowed_langs = langs.clone();
+            c.label_lang = settings.ui.language;
+        }
         let new_call = NewCall {
             title: o.title.clone().unwrap_or_else(|| default_title(wall, o.demo)),
             folder,
@@ -2137,6 +2191,13 @@ impl Inner {
         self.flush(out);
     }
 
+    fn rewind(&self, ask_gen: u64, cursor: u64) {
+        let mut c = self.core();
+        if c.ask_gen == ask_gen {
+            c.llm_cursor = cursor;
+        }
+    }
+
     fn qa_begin(
         &self,
         qa_id: QaId,
@@ -2167,7 +2228,7 @@ impl Inner {
         req_id: ReqId,
         outcome: QaOutcome<'_>,
         armed_at: MonoNs,
-        cancelled: bool,
+        error: Option<AppError>,
     ) {
         let QaOutcome {
             template,
@@ -2202,14 +2263,14 @@ impl Inner {
                     answer: answer.clone(),
                     origin,
                 });
+                if let Some(mine) = c.held_answers.remove(&qa_id) {
+                    c.push_entry(mine);
+                }
             }
             c.qa.set_hint(&qa_id, answer);
         }
-        if cancelled {
-            out.events.push(AppEvent::Llm(LlmEvent::Error {
-                req_id,
-                error: AppError::new(ErrorCode::LlmCancelled),
-            }));
+        if let Some(error) = error {
+            out.events.push(AppEvent::Llm(LlmEvent::Error { req_id, error }));
         } else {
             out.events.push(AppEvent::Llm(LlmEvent::Done {
                 req_id,
@@ -2264,7 +2325,7 @@ impl Inner {
                         images: vec![],
                     },
                     t0 + item.at_ms * NS_PER_MS,
-                    false,
+                    None,
                 );
             }
         });

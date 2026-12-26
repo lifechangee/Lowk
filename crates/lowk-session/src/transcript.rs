@@ -1,6 +1,9 @@
 use lowk_types::{SessionClock, Stream, SttEvent, SttKind, TranscriptLine, UttId};
 use std::collections::HashMap;
 
+const SEARCH_SPAN_S: u32 = 30;
+const SEARCH_CHARS: usize = 300;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Inserted(u64),
@@ -120,6 +123,26 @@ impl TranscriptBuf {
                     .map(|e| &e.line),
             )
         })
+    }
+
+    pub fn search_text(&self, question: &TranscriptLine) -> String {
+        let mut parts = vec![question.text.trim()];
+        let mut chars = parts[0].chars().count();
+        let before = self
+            .entries
+            .iter()
+            .rev()
+            .map(|e| &e.line)
+            .filter(|l| l.seq < question.seq && l.stream == question.stream && !l.text.trim().is_empty());
+        for l in before {
+            chars += 1 + l.text.trim().chars().count();
+            if question.offset_s.saturating_sub(l.offset_s) > SEARCH_SPAN_S || chars > SEARCH_CHARS {
+                break;
+            }
+            parts.push(l.text.trim());
+        }
+        parts.reverse();
+        parts.join(" ")
     }
 
     pub fn mark_sent(&mut self, lines: &[TranscriptLine]) {

@@ -565,7 +565,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     let order = std::cell::RefCell::new(vec![]);
     let out = hints.generate_ex(
         &req,
-        &mut |s, _| {
+        &mut |s, _, _| {
             order.borrow_mut().push("sources");
             srcs = s;
         },
@@ -662,7 +662,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
         format!("{preflight:?}"),
     );
     let req = hint_req(&svc, &private, "расскажи про квазар", "brief", true, false);
-    let gen = hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {});
+    let gen = hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {});
     r.add(
         gen.err().map(|e| e.code) == Some(ErrorCode::LocalOnlyBlocked) && srv.chat_requests().len() == n_chat,
         "local-only ask sends nothing to the cloud",
@@ -703,7 +703,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
     let n_chat = srv.chat_requests().len();
     let req = hint_req(&svc, &private, "расскажи про квазар", "brief", true, false);
     let mut got = String::new();
-    let res = hints.generate_ex(&req, &mut |_, _| {}, &mut |d| got.push_str(d));
+    let res = hints.generate_ex(&req, &mut |_, _, _| {}, &mut |d| got.push_str(d));
     let last = srv.chat_requests().into_iter().nth(n_chat);
     r.add(
         res.is_ok()
@@ -846,7 +846,7 @@ pub fn run_checks(o: &Options) -> Vec<Check> {
             let mut first: Option<Duration> = None;
             let mut n = 0;
             let mut srcs = 0;
-            let res = h.generate_ex(&req, &mut |s, _| srcs = s.len(), &mut |_| {
+            let res = h.generate_ex(&req, &mut |s, _, _| srcs = s.len(), &mut |_| {
                 n += 1;
                 first.get_or_insert_with(|| t0.elapsed());
             });

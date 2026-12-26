@@ -584,6 +584,174 @@ fn failed_ask_emits_error_and_arms_nothing() {
     assert!(r.session.qa_records().is_empty());
 }
 
+struct BrokenAnswer {
+    written: &'static str,
+    code: ErrorCode,
+}
+impl HintGenerator for BrokenAnswer {
+    fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
+        d(self.written);
+        Err(AppError::new(self.code))
+    }
+}
+
+#[test]
+fn an_answer_that_breaks_off_is_saved_as_far_as_it_got_and_still_reports_the_error() {
+    for code in [
+        ErrorCode::Network,
+        ErrorCode::LlmProvider,
+        ErrorCode::LlmCancelled,
+    ] {
+        let r = rig(|d| {
+            d.hints = Arc::new(BrokenAnswer {
+                written: "Начало [1] ответа",
+                code,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("Какая ставка?"))).unwrap();
+        let evs = wait_llm_end(&rx);
+        assert!(
+            matches!(evs.last(), Some(LlmEvent::Error { error, .. }) if error.code == code),
+            "{evs:?}"
+        );
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, CallEntry::Qa { question, answer, .. }
+                if question == "Какая ставка?" && answer == "Начало ответа\n\n(ответ оборван)")),
+            "{code:?}: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn a_question_that_got_no_answer_text_is_not_saved() {
+    for written in ["", " \n"] {
+        let r = rig(|d| {
+            d.hints = Arc::new(BrokenAnswer {
+                written,
+                code: ErrorCode::Network,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("q"))).unwrap();
+        wait_llm_end(&rx);
+        r.session.stop().unwrap();
+        assert!(r.session.qa_records().is_empty());
+        let entries = r.store.entries.lock().unwrap();
+        assert!(!entries.iter().any(|e| matches!(e, CallEntry::Qa { .. })));
+    }
+}
+
+#[test]
+fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_block_is_closed() {
+    let r = rig(|d| {
+        let mut s = Settings::default();
+        s.ui.language = UiLanguage::En;
+        d.settings = Arc::new(MemSettingsStore::new(s));
+        d.hints = Arc::new(BrokenAnswer {
+            written: "```py\nx = 1",
+            code: ErrorCode::Network,
+        })
+    });
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    wait_llm_end(&rx);
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
+            if answer == "```py\nx = 1\n```\n\n(answer cut off)")),
+        "{entries:?}"
+    );
+}
+
+struct OverTheLimit;
+impl HintGenerator for OverTheLimit {
+    fn generate(&self, _r: &HintRequest, _d: &mut dyn FnMut(&str)) -> Result<String> {
+        unreachable!("the session uses generate_ex")
+    }
+    fn generate_ex(
+        &self,
+        _r: &HintRequest,
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
+        d: &mut dyn FnMut(&str),
+    ) -> Result<HintOutcome> {
+        d("Начало");
+        Ok(HintOutcome {
+            answer: "Начало".into(),
+            truncated: true,
+            ..HintOutcome::default()
+        })
+    }
+}
+
+#[test]
+fn an_answer_cut_by_the_token_limit_is_marked_in_the_call_file() {
+    let r = rig(|d| d.hints = Arc::new(OverTheLimit));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    r.session.ask(brief(Some("q"))).unwrap();
+    let evs = wait_llm_end(&rx);
+    assert!(
+        matches!(evs.last(), Some(LlmEvent::Done { truncated: true, .. })),
+        "{evs:?}"
+    );
+    r.session.stop().unwrap();
+    let entries = r.store.entries.lock().unwrap();
+    assert!(
+        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
+            if answer == "Начало\n\n(ответ оборван)")),
+        "{entries:?}"
+    );
+}
+
+struct HeldAnswer(Mutex<std::sync::mpsc::Receiver<()>>);
+impl HintGenerator for HeldAnswer {
+    fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
+        d("раз");
+        let _ = self.0.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        Ok("раз".into())
+    }
+}
+
+#[test]
+fn my_words_spoken_while_an_answer_streams_stay_with_it_when_it_is_closed_early() {
+    for close_by_done in [true, false] {
+        let (release, held) = std::sync::mpsc::channel();
+        let r = rig(|d| d.hints = Arc::new(HeldAnswer(Mutex::new(held))));
+        r.session.start(opts(false)).unwrap();
+        let first = r.session.ask(brief(Some("первый"))).unwrap();
+        let t = now_mono_ns() / 1_000_000_000 + 1;
+        r.session.inject_stt(ev(Stream::Me, 1, t, t + 1, "мой ответ"));
+        if close_by_done {
+            r.session.qa_done().unwrap();
+        } else {
+            r.session.ask(brief(Some("второй"))).unwrap();
+        }
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        let qa = entries
+            .iter()
+            .position(|e| matches!(e, CallEntry::Qa { id, .. } if *id == first));
+        let mine = entries.iter().position(|e| {
+            matches!(e, CallEntry::MyAnswer { qa_id, text, .. } if *qa_id == first && text == "мой ответ")
+        });
+        assert!(
+            qa.is_some() && mine > qa,
+            "done {close_by_done}: {qa:?} {mine:?} {entries:?}"
+        );
+    }
+}
+
 #[test]
 fn stored_answers_carry_no_citation_markers() {
     let r = rig(|d| d.hints = Arc::new(StubHints("Ставка 5% [2]. Ещё [1][3] факт.".into())));
@@ -1070,7 +1238,7 @@ impl HintGenerator for SeenHints {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.seen.lock().unwrap().push(req.clone());
@@ -1089,7 +1257,7 @@ impl HintGenerator for SeenHints {
             }
             srcs.push(c.source_ref.clone());
         }
-        on_sources(srcs, req.pack.withheld);
+        on_sources(srcs, req.pack.withheld, req.pack.unsearched);
         on_delta("ответ");
         Ok(HintOutcome {
             answer: "ответ".into(),
@@ -1165,6 +1333,91 @@ fn ask_uses_the_retrieval_pack_and_emits_sources_before_the_first_delta() {
     assert_eq!(q2.exclude.len(), 3);
     assert!(!hints.seen.lock().unwrap()[1].first_turn);
     r.session.stop().unwrap();
+}
+
+struct BrokenSearch;
+impl Retriever for BrokenSearch {
+    fn retrieve(&self, _q: &RetrievalQuery) -> Result<Vec<ContextChunk>> {
+        Err(AppError::new(ErrorCode::Io).with_detail("the index is busy"))
+    }
+}
+
+#[test]
+fn a_failed_file_search_is_told_with_the_answer_only_where_files_were_wanted() {
+    let ask = |folder: StartOpts, template: &str| {
+        let r = rig(|d| {
+            d.retriever = Arc::new(BrokenSearch);
+            d.hints = Arc::new(SeenHints {
+                seen: Mutex::new(vec![]),
+                refuse: None,
+                cloud: true,
+            });
+        });
+        let rx = r.session.subscribe();
+        r.session.start(folder).unwrap();
+        r.session
+            .ask(AskRequest {
+                template_id: template.into(),
+                ..brief(Some("Какая ставка?"))
+            })
+            .unwrap();
+        let told = wait_llm_end(&rx)
+            .into_iter()
+            .find_map(|e| match e {
+                LlmEvent::Sources { unsearched, .. } => Some(unsearched),
+                _ => None,
+            })
+            .unwrap();
+        r.session.stop().unwrap();
+        told
+    };
+    assert!(ask(user_folder_opts(), TEMPLATE_BRIEF));
+    assert!(!ask(user_folder_opts(), TEMPLATE_RECAP));
+    assert!(!ask(opts(false), TEMPLATE_BRIEF));
+}
+
+#[test]
+fn the_file_search_gets_the_whole_question_said_in_several_lines_and_the_shown_one_stays() {
+    let spy = Arc::new(SpyRetriever::default());
+    let s2 = spy.clone();
+    let r = rig(move |d| {
+        d.retriever = Arc::new(SpyHandle(s2));
+        d.hints = Arc::new(SeenHints {
+            seen: Mutex::new(vec![]),
+            refuse: None,
+            cloud: true,
+        });
+    });
+    let rx = r.session.subscribe();
+    r.session.start(user_folder_opts()).unwrap();
+    let say = |stream, utt, start, text: &str| {
+        r.session.inject_stt(ev(stream, utt, start, start + 2, text));
+    };
+    say(Stream::System, 1, 1, "Давайте про погоду.");
+    say(Stream::System, 2, 100, "Расскажите про тариф Альфа.");
+    say(Stream::Me, 3, 103, "Да, слушаю.");
+    say(Stream::System, 4, 106, "И сколько");
+    say(Stream::System, 5, 109, "он стоит?");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(
+        spy.queries.lock().unwrap()[0].text,
+        "Расскажите про тариф Альфа. И сколько он стоит?"
+    );
+    let long = "слово ".repeat(100);
+    say(Stream::System, 6, 112, &long);
+    say(Stream::System, 7, 115, "А гарантия?");
+    r.session.ask(brief(None)).unwrap();
+    wait_llm_end(&rx);
+    assert_eq!(spy.queries.lock().unwrap()[1].text, "А гарантия?");
+    r.session.stop().unwrap();
+    assert!(r
+        .store
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CallEntry::Qa { question, .. } if question == "он стоит?")));
 }
 
 #[test]
@@ -1565,7 +1818,7 @@ impl HintGenerator for ImgHints {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32),
+        on_sources: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.seen
@@ -1575,7 +1828,7 @@ impl HintGenerator for ImgHints {
         if self.fail {
             return Err(AppError::new(ErrorCode::ImageTooLarge));
         }
-        on_sources(vec![], 0);
+        on_sources(vec![], 0, false);
         on_delta("ответ");
         Ok(HintOutcome {
             answer: "ответ".into(),
@@ -2473,7 +2726,7 @@ impl HintGenerator for Overlap {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         use std::sync::atomic::Ordering::SeqCst;
@@ -2550,7 +2803,7 @@ impl HintGenerator for Presender {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.asked
@@ -2765,7 +3018,7 @@ impl HintGenerator for EndlessAnswer {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         d("Начало ответа");
@@ -2783,7 +3036,21 @@ impl HintGenerator for EndlessAnswer {
 
 #[test]
 fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
-    let r = rig(|d| d.hints = Arc::new(EndlessAnswer));
+    let saved_at_store = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = Arc::new(MemCallStore::default());
+    let (at_store, calls) = (saved_at_store.clone(), store.clone());
+    let r = rig(move |d| {
+        d.hints = Arc::new(EndlessAnswer);
+        d.store = calls.clone();
+        d.on_stop_step = Arc::new(move |step| {
+            if step == "store" {
+                let marked = calls.entries.lock().unwrap().iter().any(|e| {
+                    matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа\n\n(ответ оборван)")
+                });
+                at_store.store(marked, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    });
     let rx = r.session.subscribe();
     r.session.start(opts(false)).unwrap();
     r.session
@@ -2796,13 +3063,10 @@ fn stop_cuts_an_answer_short_and_keeps_what_was_written() {
     let t = std::time::Instant::now();
     r.session.stop().unwrap();
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
-    assert!(r
-        .store
-        .entries
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| matches!(e, CallEntry::Qa { answer, .. } if answer == "Начало ответа")));
+    assert!(
+        saved_at_store.load(std::sync::atomic::Ordering::SeqCst),
+        "the partial answer was not in the call file when it was being written"
+    );
 }
 
 #[test]
@@ -2854,7 +3118,7 @@ impl HintGenerator for Flaky {
     fn generate_ex(
         &self,
         req: &HintRequest,
-        _s: &mut dyn FnMut(Vec<SourceRef>, u32),
+        _s: &mut dyn FnMut(Vec<SourceRef>, u32, bool),
         _d: &mut dyn FnMut(&str),
     ) -> Result<HintOutcome> {
         self.asked.lock().unwrap().push(req.delta.len());
