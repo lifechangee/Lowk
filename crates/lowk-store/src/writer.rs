@@ -799,12 +799,8 @@ impl Vault {
                 Err(e) => tracing::warn!(?e, "a call could not be recovered"),
             }
         }
-        let unfinished = self.recoverable_calls()?;
         for c in self.calls(None)? {
-            if c.ended.is_some()
-                || self.live.lock().contains(&c.id)
-                || unfinished.iter().any(|r| r.id == c.id)
-            {
+            if c.ended.is_some() || self.live.lock().contains(&c.id) {
                 continue;
             }
             let upd = self.update_call(&c.id, |d| {
