@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub const SETTINGS_FILE: &str = "settings.toml";
-const OLLAMA_URL: &str = "http://127.0.0.1:11434/v1";
 const LOCAL_ENGINE: &str = "nemotron-local";
 
 pub struct FileSettingsStore {
@@ -92,7 +91,6 @@ fn take(doc: &mut Value, at: &str, value: Value) -> bool {
 fn private_where_unread(s: &mut Settings, unread: impl Fn(&str) -> bool) {
     if unread("llm") {
         s.llm.provider = LlmProvider::Ollama;
-        s.llm.base_url = OLLAMA_URL.into();
         s.llm.model.clear();
         s.llm.summary_model.clear();
         s.llm.presend = false;
