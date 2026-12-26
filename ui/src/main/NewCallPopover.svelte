@@ -55,7 +55,7 @@
 </div>
 
 <style>
-  .np { position: absolute; z-index: 45; top: 92px; left: var(--s2); width: 320px; max-width: calc(100vw - 32px); max-height: calc(100% - 92px - var(--s2)); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
+  .np { position: absolute; z-index: 45; --top: clamp(var(--s2), 100% - 520px, 92px); top: var(--top); left: var(--s2); width: 320px; max-width: calc(100vw - 32px); max-height: calc(100% - var(--top) - var(--s2)); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--sh); }
   .choices { display: flex; flex-direction: column; gap: var(--s2); }
   .choices button { text-align: left; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--tx); cursor: pointer; font: 13px/20px var(--font); }
   .choices button.selected { border-color: var(--ac); background: var(--hv); }
@@ -65,5 +65,5 @@
   .choices, .langs { overflow: auto; padding: var(--s1); margin: calc(-1 * var(--s1)); }
   .choices { min-height: 72px; }
   .langs { min-height: 56px; }
-  .np :global(.btn.block) { justify-content: center; }
+  .np :global(.btn.block) { flex: none; justify-content: center; }
 </style>
