@@ -134,7 +134,7 @@ for (const bg of ['dark', 'light']) {
       await page.goto(`/overlay.html?still=1&expose=1&t=60&lang=ru&bare=1&bg=${bg}&mode=interactive&scenario=assist`);
       await page.waitForSelector('.ans .body');
       await page.evaluate((px) => {
-        const s = (window as unknown as W).__ovStore;
+        const s = (window as Window & { __ovStore?: OverlayStore }).__ovStore!;
         s.fontPx = px;
         s.applyLlm({ type: 'start', req_id: 'u1', qa_id: 'q-u1' });
         s.applyLlm({ type: 'sources', req_id: 'u1', sources: [], withheld: 0, unsearched: true });
