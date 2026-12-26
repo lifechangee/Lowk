@@ -55,7 +55,8 @@ pub struct AppState {
     pub pill_moving: std::sync::atomic::AtomicU8,
     pub hover_gen: std::sync::atomic::AtomicU64,
     pub template: Mutex<String>,
-    pub overlay_user_hidden: AtomicBool,
+    pub want: Mutex<crate::visibility::Want>,
+    pub main_refused: AtomicBool,
     pub engines: Arc<lowk_stt::EngineRegistry>,
     pub install: Mutex<Option<crate::engines::ActiveInstall>>,
     pub install_ended: parking_lot::Condvar,
@@ -98,6 +99,7 @@ impl AppState {
             shots,
         } = init;
         let template = settings.get().llm.default_template;
+        let want = crate::visibility::Want::new(settings.get().overlay.visibility);
         Self {
             app,
             settings,
@@ -114,7 +116,8 @@ impl AppState {
             pill_moving: std::sync::atomic::AtomicU8::new(0),
             hover_gen: std::sync::atomic::AtomicU64::new(0),
             template: Mutex::new(template),
-            overlay_user_hidden: AtomicBool::new(false),
+            want: Mutex::new(want),
+            main_refused: AtomicBool::new(false),
             engines,
             install: Mutex::new(None),
             install_ended: parking_lot::Condvar::new(),

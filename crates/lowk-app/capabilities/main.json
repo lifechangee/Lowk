@@ -118,6 +118,7 @@
     "allow-source-list-installed",
     "allow-stealth-selftest",
     "allow-stealth-status",
+    "allow-stealth-main-refused",
     "allow-stt-diagnostics",
     "allow-trash-empty",
     "allow-trash-folders",

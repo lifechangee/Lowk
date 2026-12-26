@@ -103,7 +103,6 @@ struct Core {
     pending_q: HashMap<QaId, String>,
     pending_origin: HashMap<QaId, QaOrigin>,
     folder: FolderRef,
-    sent_chunks: Vec<String>,
     cite_docs: Vec<(RefKind, Ulid)>,
     asked: bool,
     last_meta: Option<CallMeta>,
@@ -176,7 +175,6 @@ impl Core {
             pending_q: HashMap::new(),
             pending_origin: HashMap::new(),
             folder: FolderRef::Unsorted,
-            sent_chunks: vec![],
             cite_docs: vec![],
             asked: false,
             last_meta: None,
@@ -818,19 +816,7 @@ impl Session {
         let qa_id = Ulid::new();
         let req_id = Ulid::new();
         let joins = joins_conversation(&template.id);
-        let (
-            delta,
-            prev_cursor,
-            my_gen,
-            question,
-            origin,
-            my_answer,
-            folder,
-            call,
-            first_turn,
-            sent,
-            cite_docs,
-        ) = {
+        let (delta, prev_cursor, my_gen, question, origin, my_answer, folder, call, first_turn, cite_docs) = {
             let mut c = inner.core();
             match c.state.phase {
                 SessionPhase::Recording | SessionPhase::Paused => {}
@@ -904,7 +890,6 @@ impl Session {
                 c.folder.clone(),
                 c.state.call,
                 !c.asked,
-                c.sent_chunks.clone(),
                 c.cite_docs.clone(),
             )
         };
@@ -952,6 +937,13 @@ impl Session {
                     c.pending_origin.insert(qa_id, QaOrigin::Screenshot);
                 }
                 let t_retrieval = Instant::now();
+                let sent = if joins {
+                    me.deps
+                        .hints
+                        .sent_ids(&folder, folder_allows_cloud, call, !images.is_empty(), first_turn)
+                } else {
+                    vec![]
+                };
                 let pack = match &folder {
                     _ if !joins => ContextPack::default(),
                     FolderRef::User(fid) => me
@@ -965,7 +957,7 @@ impl Session {
                                 all_folders: false,
                             },
                             budget_tokens: settings.docs.retrieved_budget_tokens,
-                            exclude: sent.clone(),
+                            exclude: sent,
                             cloud_provider: cloud,
                             pinned_budget_tokens: settings.docs.pinned_budget_tokens,
                             include_folder_context: true,
@@ -986,7 +978,6 @@ impl Session {
                     delta,
                     pack,
                     first_turn,
-                    sent_chunk_ids: sent,
                     cite_docs,
                     folder: folder.clone(),
                     folder_allows_cloud,
@@ -1051,7 +1042,6 @@ impl Session {
                             if c.ask_gen == my_gen {
                                 c.transcript.mark_sent(&hint_req.delta);
                             }
-                            c.sent_chunks.extend(out.sent_chunk_ids.iter().cloned());
                             c.cite_docs = out.cite_docs.clone();
                         }
                         let images = if hint_req.cancelled.load(Ordering::SeqCst) {
@@ -1307,12 +1297,16 @@ impl Inner {
         if minutes == 0 {
             return false;
         }
+        let limit = self.deps.lost_stop_unit * minutes;
+        let due = |c: &Core| c.lost_since.is_some_and(|t| t.elapsed() >= limit);
+        if !due(&self.core()) {
+            return false;
+        }
         let guard = self.arm_stop_guard();
         let mut out = Out::default();
         {
             let mut c = self.core();
-            let limit = self.deps.lost_stop_unit * minutes;
-            if !c.lost_since.is_some_and(|t| t.elapsed() >= limit) || c.begin_stop(&mut out).is_err() {
+            if !due(&c) || c.begin_stop(&mut out).is_err() {
                 return false;
             }
         }
@@ -1965,7 +1959,7 @@ impl Inner {
 
     fn ingest_inner(&self, mut ev: SttEvent, from_engine: bool) {
         ev.text = lowk_types::text::clean_speech(&ev.text);
-        if ev.text.is_empty() {
+        if ev.text.is_empty() && ev.kind != SttKind::Final {
             return;
         }
         let mut out = Out::default();
@@ -1982,20 +1976,15 @@ impl Inner {
                     lang = ev.lang.as_deref().unwrap_or("none"), lang_src = ev.lang_src.as_deref().unwrap_or("none"),
                     chosen = %c.allowed_langs.join(","), outside = language_outside(ev.lang.as_deref(), &c.allowed_langs), "live final");
             }
-            if from_engine && !echo_guard_off() {
+            if from_engine && !echo_guard_off() && !ev.text.is_empty() {
                 c.echo.note_system(&ev);
-                match c.echo.filter_me(&ev) {
-                    Some(kept) => {
-                        if kept.text != ev.text {
-                            tracing::info!(utt = ev.utt, kind = ?ev.kind, "echo guard trimmed Me speech");
-                        }
-                        ev = kept;
-                    }
-                    None => {
-                        tracing::info!(utt = ev.utt, kind = ?ev.kind, chars = ev.text.chars().count(), "echo guard dropped Me speech");
-                        return;
-                    }
+                match c.echo.screen(ev.clone()) {
+                    Some(kept) => ev = kept,
+                    None => ev.text.clear(),
                 }
+            }
+            if ev.text.is_empty() && c.transcript.get(ev.stream, ev.utt).is_none() {
+                return;
             }
             if c.transcript.apply(&ev, &clock) == Applied::Stale {
                 return;
@@ -2007,7 +1996,7 @@ impl Inner {
             let qa = c.qa.on_stt(&ev);
             c.absorb_qa(qa, &mut out);
             corr = c.corrector.clone();
-            if ev.kind == SttKind::Final {
+            if ev.kind == SttKind::Final && !ev.text.is_empty() {
                 let cut = if from_engine && corr.is_some() {
                     c.rings
                         .as_ref()
@@ -2077,6 +2066,13 @@ impl Inner {
         {
             let mut c = self.core();
             let orig = c.pending_journal.remove(&(stream, utt));
+            let (result, reason) = match result {
+                Some(ev) if !echo_guard_off() => match c.echo.screen(ev) {
+                    Some(kept) => (Some(kept), reason),
+                    None => (None, "echo"),
+                },
+                other => (other, reason),
+            };
             let clock = c.clock;
             let applied = match (&result, clock) {
                 (Some(ev), Some(clock)) => c.transcript.apply(ev, &clock) != Applied::Stale,
@@ -2301,6 +2297,22 @@ fn default_title_at(wall_ms: i64, demo: bool, offset: ::time::UtcOffset) -> Stri
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
+
+    #[test]
+    fn no_stop_guard_is_armed_while_an_automatic_stop_is_not_due() {
+        let settings = lowk_types::fakes::MemSettingsStore::default();
+        let mut s = settings.get();
+        s.audio.stop_after_lost_min = 1;
+        let session = Session::new(SessionDeps::new(
+            Arc::new(lowk_types::fakes::InlineMainThread),
+            Arc::new(lowk_types::fakes::NoopRetriever),
+            Arc::new(lowk_types::fakes::MemSettingsStore::new(s)),
+        ));
+        session.inner.core().lost_since = Some(Instant::now());
+        session.inner.watch.lock().unwrap().step = "untouched";
+        assert!(!session.inner.auto_stop_if_due());
+        assert_eq!(session.inner.watch.lock().unwrap().step, "untouched");
+    }
 
     #[test]
     fn remembering_whole_system_removes_a_previous_app_id() {

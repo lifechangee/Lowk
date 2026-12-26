@@ -168,7 +168,6 @@ pub struct HintRequest {
     pub delta: Vec<TranscriptLine>,
     pub pack: ContextPack,
     pub first_turn: bool,
-    pub sent_chunk_ids: Vec<String>,
     pub cite_docs: Vec<(RefKind, Ulid)>,
     pub folder: FolderRef,
     pub folder_allows_cloud: bool,
@@ -183,7 +182,6 @@ pub struct HintRequest {
 #[derive(Clone, Debug, Default)]
 pub struct HintOutcome {
     pub answer: String,
-    pub sent_chunk_ids: Vec<String>,
     pub cite_docs: Vec<(RefKind, Ulid)>,
     pub truncated: bool,
     pub usage: Option<LlmUsage>,
@@ -228,6 +226,16 @@ pub trait HintGenerator: Send + Sync {
     }
     fn model(&self) -> String {
         "stub".into()
+    }
+    fn sent_ids(
+        &self,
+        _folder: &FolderRef,
+        _folder_allows_cloud: bool,
+        _call: Option<CallId>,
+        _screenshots: bool,
+        _first_turn: bool,
+    ) -> Vec<String> {
+        vec![]
     }
     fn warm(&self, _folder: &FolderRef) {}
     fn keep_warm(&self, _folder: &FolderRef) {}

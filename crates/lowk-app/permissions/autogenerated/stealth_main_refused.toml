@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stealth-main-refused"
+description = "Enables the stealth_main_refused command without any pre-configured scope."
+commands.allow = ["stealth_main_refused"]
+
+[[permission]]
+identifier = "deny-stealth-main-refused"
+description = "Denies the stealth_main_refused command without any pre-configured scope."
+commands.deny = ["stealth_main_refused"]

@@ -1,6 +1,6 @@
 use lowk_llm::{
-    estimate_text_tokens, estimate_tokens, BuildInput, BuiltTurn, ChatLedger, ImagePart, PromptBuilder,
-    SYSTEM_PROMPT,
+    estimate_text_tokens, estimate_tokens, Block, BuildInput, BuiltTurn, ChatLedger, ImagePart,
+    PromptBuilder, SYSTEM_PROMPT,
 };
 use lowk_types::test_support::fake_source;
 use lowk_types::{ChunkKind, ContextChunk, ContextPack, RefKind, Stream, TranscriptLine};
@@ -186,7 +186,7 @@ fn input<'a>(
     instruction: &'a str,
     lines: &'a [TranscriptLine],
     pack: Option<&'a ContextPack>,
-    history: &'a [String],
+    history: &'a [&'a Block],
     images: &'a [ImagePart],
     cite: &'a [(RefKind, lowk_types::Ulid)],
 ) -> BuildInput<'a> {
@@ -197,7 +197,6 @@ fn input<'a>(
         pack,
         history,
         extra_chunks: &[],
-        sent_chunk_ids: &[],
         cite_docs: cite,
         transcript: lines,
         images,
@@ -254,7 +253,7 @@ fn main() {
                 &brief,
                 &lines,
                 docs.then_some(&p),
-                l.messages(),
+                &l.blocks().collect::<Vec<_>>(),
                 &[],
                 &cite,
             ));
@@ -270,7 +269,7 @@ fn main() {
                     t.sizes.message
                 );
             }
-            l.append(t.message);
+            l.append_blocks(t.message, t.blocks);
             l.append_assistant(&words(&mut rng, 60));
         }
         let (e, r) = tok(sent_total);
@@ -290,7 +289,14 @@ fn main() {
             let lines = transcript(&mut rng, k * 5, 5);
             let imgs: &[ImagePart] = if k == 2 { &shot } else { &[] };
             let hist_bytes: usize = l.messages().iter().skip(1).map(|m| m.len()).sum();
-            let t = b.build(&input(&brief, &lines, None, l.messages(), imgs, &cite));
+            let t = b.build(&input(
+                &brief,
+                &lines,
+                None,
+                &l.blocks().collect::<Vec<_>>(),
+                imgs,
+                &cite,
+            ));
             cite = t.cite_docs.clone();
             println!(
                 "ask {}: request body bytes (all messages) = {}  (history {} B, new turn {} B){}",
@@ -304,7 +310,7 @@ fn main() {
                     ""
                 }
             );
-            l.append(t.message);
+            l.append_blocks(t.message, t.blocks);
             l.append_assistant(&words(&mut rng, 60));
         }
         println!(

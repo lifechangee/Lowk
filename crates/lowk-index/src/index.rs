@@ -24,11 +24,14 @@ pub(crate) struct Inner {
     pub(crate) embedder: RwLock<Option<SharedEmbedder>>,
     pub(crate) override_state: Mutex<Option<SemanticState>>,
     on_status: Mutex<Option<StatusFn>>,
+    pub(crate) before_read: Mutex<Option<ReadFn>>,
     paused: AtomicBool,
     wake: (Mutex<bool>, Condvar),
     pub(crate) last_error: Mutex<Option<AppError>>,
     pub(crate) tuning: [std::sync::atomic::AtomicU32; 3],
 }
+
+pub type ReadFn = Box<dyn Fn() -> Result<()> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Index {
@@ -48,6 +51,7 @@ impl Index {
                 embedder: RwLock::new(None),
                 override_state: Mutex::new(Some(SemanticState::Off)),
                 on_status: Mutex::new(None),
+                before_read: Mutex::new(None),
                 paused: AtomicBool::new(false),
                 wake: (Mutex::new(false), Condvar::new()),
                 last_error: Mutex::new(None),
@@ -58,6 +62,17 @@ impl Index {
                 ],
             }),
         })
+    }
+
+    pub fn before_read(&self, f: ReadFn) {
+        *self.inner.before_read.lock() = Some(f);
+    }
+
+    pub(crate) fn caught_up(&self) -> Result<()> {
+        match self.inner.before_read.lock().as_ref() {
+            Some(f) => f(),
+            None => Ok(()),
+        }
     }
 
     pub fn on_status(&self, f: StatusFn) {

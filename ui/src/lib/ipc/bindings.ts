@@ -56,6 +56,7 @@ export const commands = {
 	exportVault: (dest: string, includeService: boolean) => typedError<number, AppError>(__TAURI_INVOKE("export_vault", { dest, includeService })),
 	importVault: (src: string) => typedError<ImportSummary, AppError>(__TAURI_INVOKE("import_vault", { src })),
 	stealthStatus: () => __TAURI_INVOKE<StealthStatus>("stealth_status"),
+	stealthMainRefused: () => __TAURI_INVOKE<boolean>("stealth_main_refused"),
 	stealthSelftest: () => typedError<SelfTestReport, AppError>(__TAURI_INVOKE("stealth_selftest")),
 	overlaySetMode: (mode: OverlayMode) => typedError<null, AppError>(__TAURI_INVOKE("overlay_set_mode", { mode })),
 	overlayEscape: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_escape")),
@@ -999,6 +1000,7 @@ export type SearchResults = {
 
 export type SelfTestReport = {
 	overlay_hidden: boolean,
+	pixels_checked: boolean,
 	main_visible: boolean,
 	details: string,
 };

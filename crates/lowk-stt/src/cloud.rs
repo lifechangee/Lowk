@@ -78,6 +78,7 @@ pub struct Parser {
     last_partial: String,
     t_start: Option<MonoNs>,
     t_end: MonoNs,
+    covered: MonoNs,
     lang: Option<String>,
     pub finished: bool,
 }
@@ -98,6 +99,7 @@ impl Parser {
             last_partial: String::new(),
             t_start: None,
             t_end: 0,
+            covered: 0,
             lang: None,
             finished: false,
         }
@@ -109,6 +111,10 @@ impl Parser {
             self.anchors.push((self.sent_ns, captured));
         }
         self.sent_ns += samples as u64 * SAMPLE_NS;
+    }
+
+    pub fn covered(&self) -> MonoNs {
+        self.covered
     }
 
     pub fn heard(&self) -> MonoNs {
@@ -157,7 +163,7 @@ impl Parser {
 
     fn close_utt(&mut self, out: &mut Vec<SttEvent>, now: MonoNs) {
         let t = self.text.trim().to_owned();
-        if !t.is_empty() {
+        if !t.is_empty() || self.rev > 0 {
             out.push(self.mk(SttKind::Final, t, now));
             self.utt += 1;
         }
@@ -246,20 +252,22 @@ impl Parser {
                 let tr = alt["transcript"].as_str().unwrap_or("").trim();
                 let start = v["start"].as_f64().unwrap_or(0.0);
                 let dur = v["duration"].as_f64().unwrap_or(0.0);
-                self.t_end = self.t_end.max(self.end_at((start + dur) * 1000.0));
-                if !tr.is_empty() && self.t_start.is_none() {
-                    self.t_start = Some(self.start_at(start * 1000.0));
+                self.covered = self.covered.max(self.end_at((start + dur) * 1000.0));
+                let word = |w: Option<&Value>, key: &str| w.and_then(|w| w[key].as_f64());
+                let words = alt["words"].as_array();
+                let first = word(words.and_then(|w| w.first()), "start").unwrap_or(start);
+                let spoken = word(words.and_then(|w| w.last()), "end").unwrap_or(start + dur);
+                if !tr.is_empty() {
+                    self.t_end = self.t_end.max(self.end_at(spoken * 1000.0));
+                    if self.t_start.is_none() {
+                        self.t_start = Some(self.start_at(first * 1000.0));
+                    }
                 }
                 if let Some(l) = alt["languages"][0].as_str() {
                     self.lang = Some(l.to_owned());
                 }
                 self.heard_interim = 0;
                 if !tr.is_empty() {
-                    let spoken = alt["words"]
-                        .as_array()
-                        .and_then(|w| w.last())
-                        .and_then(|w| w["end"].as_f64())
-                        .unwrap_or(start + dur);
                     self.hear(self.end_at(spoken * 1000.0), v["is_final"] == true);
                 }
                 if v["is_final"] == true {
@@ -434,7 +442,7 @@ mod tests {
         let mut p = Parser::new(Vendor::Soniox, Stream::Me, 0);
         p.on_message(r#"{"tokens":[{"text":"um","is_final":false}]}"#, 1);
         p.on_message(r#"{"tokens":[]}"#, 2);
-        assert_eq!(texts(&p.flush(3)), vec![]);
+        assert_eq!(texts(&p.flush(3)), vec![(SttKind::Final, 1, 1, "")]);
 
         let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
         let interim = |t: &str| {
@@ -444,7 +452,49 @@ mod tests {
         };
         p.on_message(&interim("um"), 1);
         p.on_message(&interim(""), 2);
-        assert_eq!(texts(&p.flush(3)), vec![]);
+        assert_eq!(texts(&p.flush(3)), vec![(SttKind::Final, 1, 1, "")]);
+    }
+
+    #[test]
+    fn an_utterance_that_ends_empty_closes_its_shown_partial() {
+        let mut p = Parser::new(Vendor::Soniox, Stream::Me, 0);
+        p.on_message(r#"{"tokens":[{"text":"um","is_final":false}]}"#, 1);
+        p.on_message(r#"{"tokens":[]}"#, 2);
+        let end = p.on_message(r#"{"tokens":[{"text":"<end>","is_final":true}]}"#, 3);
+        assert_eq!(texts(&end), vec![(SttKind::Final, 1, 1, "")]);
+        assert_eq!(texts(&p.flush(4)), vec![]);
+
+        let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+        let result = |fin: bool, t: &str| {
+            format!(
+                r#"{{"type":"Results","is_final":{fin},"speech_final":{fin},"channel":{{"alternatives":[{{"transcript":"{t}"}}]}}}}"#
+            )
+        };
+        let gap = r#"{"type":"UtteranceEnd"}"#;
+        assert_eq!(texts(&p.on_message(&result(true, ""), 1)), vec![]);
+        assert_eq!(texts(&p.on_message(gap, 2)), vec![]);
+        p.on_message(&result(false, "um"), 3);
+        assert_eq!(
+            texts(&p.on_message(&result(true, ""), 4)),
+            vec![(SttKind::Final, 1, 1, "")]
+        );
+        assert_eq!(texts(&p.on_message(gap, 5)), vec![]);
+        let next = p.on_message(&result(false, "ok"), 6);
+        assert_eq!(texts(&next), vec![(SttKind::Partial, 2, 0, "ok")]);
+    }
+
+    #[test]
+    fn deepgram_times_are_those_of_the_words_not_of_the_result_window() {
+        let mut p = Parser::new(Vendor::Deepgram, Stream::Me, 0);
+        p.sent(T0, 0);
+        let a = p.on_message(
+            r#"{"type":"Results","is_final":true,"speech_final":true,"start":1.0,"duration":4.0,"channel":{"alternatives":[{"transcript":"why now","words":[{"start":3.1,"end":3.4},{"start":3.5,"end":3.9}]}]}}"#,
+            1,
+        );
+        let last = a.last().unwrap();
+        assert_eq!(last.t_start_ns, T0 + 3_100_000_000);
+        assert_eq!(last.t_audio_end_ns, T0 + 3_900_000_000);
+        assert_eq!(p.covered(), T0 + 5_000_000_000);
     }
 
     #[test]

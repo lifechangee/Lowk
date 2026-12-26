@@ -1093,3 +1093,28 @@ fn a_slow_query_embedding_does_not_hold_the_search_reader() {
     assert_eq!(other, Ok(true), "another search waited for the embedding");
     assert!(slow.join().unwrap().is_ok());
 }
+
+#[test]
+fn a_deleted_items_pieces_are_not_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let ix = Index::open(&dir.path().join("index.db")).unwrap();
+    let mut doc = item(
+        1,
+        IndexItemKind::Doc,
+        FolderRef::Unsorted,
+        "Price",
+        "The price is one.".into(),
+    );
+    ix.upsert(&doc).unwrap();
+    let hit = ix.search(&q("price")).unwrap();
+    assert!(!hit.hits.is_empty());
+    let ids: Vec<String> = hit
+        .hits
+        .iter()
+        .filter_map(|h| h.source.chunk_id.clone())
+        .collect();
+    assert_eq!(ix.current(&ids, false).unwrap().len(), ids.len().max(1));
+    doc.deleted = true;
+    ix.upsert(&doc).unwrap();
+    assert!(ix.current(&ids, false).unwrap().is_empty());
+}

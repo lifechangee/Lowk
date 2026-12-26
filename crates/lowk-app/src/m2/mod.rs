@@ -18,6 +18,7 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
@@ -99,6 +100,10 @@ pub struct Services {
     pub vault: Vault,
     pub index: Index,
     pub(crate) feed: Sender<Job>,
+    pub(crate) unindexed: Mutex<HashMap<(bool, Ulid), u64>>,
+    pub(crate) indexing: Mutex<()>,
+    pub(crate) writer_turn: AtomicU64,
+    pub(crate) gave_up_on: AtomicU64,
     pub(crate) ingest: ingest::Queue,
     pub(crate) embed: embed::EmbedState,
     pub(crate) readable_runs: Mutex<HashMap<CallId, Arc<AtomicBool>>>,
@@ -139,6 +144,10 @@ impl Services {
                 vault,
                 index,
                 feed: feed_tx,
+                unindexed: Mutex::default(),
+                indexing: Mutex::default(),
+                writer_turn: AtomicU64::default(),
+                gave_up_on: AtomicU64::default(),
                 ingest: ingest_q,
                 embed: embed::EmbedState::default(),
                 readable_runs: Mutex::new(HashMap::new()),
@@ -146,6 +155,9 @@ impl Services {
                 retx: retx::RetxState::default(),
             }
         });
+        let weak = Arc::downgrade(&svc);
+        svc.index
+            .before_read(Box::new(move || weak.upgrade().map_or(Ok(()), |s| s.settle())));
         svc.index.start_background();
         let _ = svc.feed.send(Job::Reconcile);
         svc.recover_ingest();
@@ -165,6 +177,7 @@ impl Services {
     }
 
     pub fn on_store_change(&self, c: &StoreChange) {
+        *self.unindexed.lock().entry((c.is_folder, c.id)).or_default() += 1;
         let _ = self.feed.send(if c.is_folder {
             Job::Folder(c.id)
         } else {
@@ -212,6 +225,12 @@ impl Retriever for DynRetriever {
         match self.0.read().as_ref() {
             Some(i) => i.retrieve_pack(q),
             None => Ok(ContextPack::default()),
+        }
+    }
+    fn current(&self, ids: &[String], cloud_provider: bool) -> Result<Vec<ContextChunk>> {
+        match self.0.read().as_ref() {
+            Some(i) => i.current(ids, cloud_provider),
+            None => Err(AppError::new(ErrorCode::VaultNotOpen).with_detail("no index")),
         }
     }
 }

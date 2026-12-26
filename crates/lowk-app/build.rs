@@ -45,6 +45,7 @@ const COMMANDS: &[&str] = &[
     "export_vault",
     "import_vault",
     "stealth_status",
+    "stealth_main_refused",
     "stealth_selftest",
     "overlay_set_mode",
     "overlay_escape",

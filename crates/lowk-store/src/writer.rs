@@ -774,6 +774,10 @@ impl Vault {
             .ok_or_else(|| err(ErrorCode::NotFound, "recovered call not found"))
     }
 
+    pub fn is_recording(&self, id: &Ulid) -> bool {
+        self.live.lock().contains(id)
+    }
+
     pub fn reconcile_stale_recordings(&self) -> Result<Vec<Ulid>> {
         Ok(self.reconcile_recordings()?.into_iter().map(|r| r.id).collect())
     }
