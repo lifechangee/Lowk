@@ -8,6 +8,7 @@ use crate::transcript::{latest_question, Applied, TranscriptBuf};
 use lowk_audio::{AudioEvent, CaptureConfig, CaptureHandle, FrameSink};
 use lowk_stt::ring::PcmRing;
 use lowk_stt::{CorrectionJob, CorrectionSink, Corrector, SttConfig, SttEngine};
+use lowk_types::text::closing_fence;
 use lowk_types::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,8 +23,9 @@ const MATERIALIZE_EVERY_NS: u64 = 20_000_000_000;
 pub const PIN_WINDOW_S: u32 = 60;
 
 fn cut_off(mut written: String, lang: UiLanguage) -> String {
-    if written.matches("```").count() % 2 == 1 {
-        written.push_str("\n```");
+    if let Some(fence) = closing_fence(&written) {
+        written.push('\n');
+        written.push_str(&fence);
     }
     written.push_str(match lang {
         UiLanguage::En => "\n\n(answer cut off)",

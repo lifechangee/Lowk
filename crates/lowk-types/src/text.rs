@@ -58,23 +58,43 @@ pub fn clean_speech(s: &str) -> String {
 
 pub use crate::langpolicy::{foreign_letter_count, is_foreign_letter, strip_foreign};
 
+type Fence = Option<(char, usize, usize)>;
+
+fn fence_line(open: &mut Fence, line: &str) -> bool {
+    let (depth, rest) = unquoted(line);
+    let run = fence_run(rest);
+    if let Some((mark, len, quote)) = open.filter(|&(_, _, quote)| depth >= quote) {
+        let closes =
+            depth == quote && run.is_some_and(|(m, n, tail)| m == mark && n >= len && tail.trim().is_empty());
+        *open = (!closes).then_some((mark, len, quote));
+        return true;
+    }
+    *open = fence_run(unlisted(rest))
+        .filter(|&(mark, _, info)| mark == '~' || !info.contains('`'))
+        .map(|(mark, len, _)| (mark, len, depth));
+    open.is_some()
+}
+
+pub fn closing_fence(s: &str) -> Option<String> {
+    let mut open = None;
+    let mut closer = String::new();
+    for line in s.lines() {
+        let before = open;
+        fence_line(&mut open, line);
+        if let Some((mark, len, _)) = open.filter(|_| open != before) {
+            let lead = line.chars().take_while(|&c| c != mark);
+            closer = lead.map(|c| if c == '>' { '>' } else { ' ' }).collect();
+            closer.extend(std::iter::repeat_n(mark, len));
+        }
+    }
+    open.map(|_| closer)
+}
+
 pub fn strip_citations(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut open: Option<(char, usize, usize)> = None;
+    let mut open = None;
     for line in s.split_inclusive('\n') {
-        let (depth, rest) = unquoted(line);
-        let run = fence_run(rest);
-        if let Some((mark, len, quote)) = open.filter(|&(_, _, quote)| depth >= quote) {
-            let closes = depth == quote
-                && run.is_some_and(|(m, n, tail)| m == mark && n >= len && tail.trim().is_empty());
-            open = (!closes).then_some((mark, len, quote));
-            out.push_str(line);
-            continue;
-        }
-        open = fence_run(unlisted(rest))
-            .filter(|&(mark, _, info)| mark == '~' || !info.contains('`'))
-            .map(|(mark, len, _)| (mark, len, depth));
-        if open.is_some() {
+        if fence_line(&mut open, line) {
             out.push_str(line);
         } else {
             strip_line_citations(line, &mut out);

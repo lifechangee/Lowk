@@ -650,26 +650,41 @@ fn a_question_that_got_no_answer_text_is_not_saved() {
 
 #[test]
 fn a_broken_off_answer_is_marked_in_the_language_of_the_call_and_an_open_code_block_is_closed() {
-    let r = rig(|d| {
-        let mut s = Settings::default();
-        s.ui.language = UiLanguage::En;
-        d.settings = Arc::new(MemSettingsStore::new(s));
-        d.hints = Arc::new(BrokenAnswer {
-            written: "```py\nx = 1",
-            code: ErrorCode::Network,
-        })
-    });
-    let rx = r.session.subscribe();
-    r.session.start(opts(false)).unwrap();
-    r.session.ask(brief(Some("q"))).unwrap();
-    wait_llm_end(&rx);
-    r.session.stop().unwrap();
-    let entries = r.store.entries.lock().unwrap();
-    assert!(
-        entries.iter().any(|e| matches!(e, CallEntry::Qa { answer, .. }
-            if answer == "```py\nx = 1\n```\n\n(answer cut off)")),
-        "{entries:?}"
-    );
+    for (written, closed) in [
+        ("```py\nx = 1", "```py\nx = 1\n```"),
+        ("~~~py\nx = 1", "~~~py\nx = 1\n~~~"),
+        ("````md\n```\nx\n```", "````md\n```\nx\n```\n````"),
+        (
+            "1. Step:\n   ```py\n   x = 1",
+            "1. Step:\n   ```py\n   x = 1\n   ```",
+        ),
+        ("- ```\n  x", "- ```\n  x\n  ```"),
+        ("> ~~~\n> x", "> ~~~\n> x\n> ~~~"),
+        ("Use ``` to open a block", "Use ``` to open a block"),
+    ] {
+        let r = rig(|d| {
+            let mut s = Settings::default();
+            s.ui.language = UiLanguage::En;
+            d.settings = Arc::new(MemSettingsStore::new(s));
+            d.hints = Arc::new(BrokenAnswer {
+                written,
+                code: ErrorCode::Network,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("q"))).unwrap();
+        wait_llm_end(&rx);
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        let want = format!("{closed}\n\n(answer cut off)");
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, CallEntry::Qa { answer, .. } if *answer == want)),
+            "{written:?}: {entries:?}"
+        );
+    }
 }
 
 struct OverTheLimit;
