@@ -14,7 +14,7 @@ const ipc = vi.hoisted(() => ({ handlers: new Map<string, (e: never) => void>(),
 vi.mock('../lib/ipc', async (real) => ({
   ...(await real<typeof import('../lib/ipc')>()),
   on: (name: string, cb: (e: never) => void) => (ipc.handlers.set(name, cb), Promise.resolve(() => {})),
-  commands: new Proxy({}, { get: (_, name: string) => async () => ipc.results[name] ?? { status: 'error', error: { code: 'unknown', params: {} } } }),
+  commands: new Proxy({}, { get: (_, name: string) => async () => ipc.results[name] ?? (name === 'sessionState' ? { phase: 'idle' } : { status: 'error', error: { code: 'unknown', params: {} } }) }),
 }));
 
 const emit = (name: string, payload: unknown) => ipc.handlers.get(name)!(payload as never);
@@ -64,6 +64,9 @@ describe('J1: copying never touches code', () => {
     expect(plainAnswer('```js``` done [1].\nи [2].')).toBe('```js``` done.\nи.');
     expect(plainAnswer('> ```\n> xs[0]\nИтог [2].')).toBe('> ```\n> xs[0]\nИтог.');
   });
+  it('removes every marker that starts a line', () => {
+    expect(plainAnswer('[1] [2] Начало\n[3] [1] [2] дальше')).toBe('Начало\nдальше');
+  });
   it('draws the same code it copies', () => {
     const blocks = answerBlocks('~~~\nxs[0] = `**a**`\n~~~\nИтог', () => false);
     expect(blocks.map((b) => b.kind)).toEqual(['code', 'text']);
@@ -76,6 +79,7 @@ describe('J1: copying never touches code', () => {
     expect(out).toContain(`   H:\nТак:\n${FENCED}\n`);
     expect(boldParts('`**a**` and **b**')).toEqual([{ b: false, t: '`**a**` and ' }, { b: true, t: 'b' }]);
     expect(boldParts(FENCED).filter((p) => p.b)).toEqual([]);
+    expect(reviewText('c', '## P\n- `f(**a, **b)` is **fine**', [], labels, () => '')).toContain('- `f(**a, **b)` is fine');
   });
 });
 
@@ -178,5 +182,65 @@ describe('UI follow-ups', () => {
     s.applyLlm({ type: 'start', req_id: 'b', qa_id: 'q' });
     fail(s, 'b', 'api_key_missing');
     expect(marked(s)).toBe(false);
+  });
+});
+
+describe('a new call starts clean', () => {
+  const session = (phase: string) => emit(EVENTS.sessionState, { phase, scenario: 'assist' });
+  it('drops the notice and the unsent question from before, keeps what comes after it began', () => {
+    const { store } = live();
+    emit(EVENTS.appNotice, { code: 'no_audio_source' });
+    store.draft = 'старый';
+    session('starting');
+    expect(store.notice).toBeNull();
+    expect(store.draft).toBe('');
+    emit(EVENTS.appNotice, { code: 'main_closed_unshielded' });
+    store.draft = 'новый';
+    session('recording');
+    session('paused');
+    session('recording');
+    expect(store.notice).toBe('main_closed_unshielded');
+    expect(store.draft).toBe('новый');
+  });
+  it('ticks the style the hotkeys chose in the core', () => {
+    const { store } = live();
+    session('recording');
+    emit('overlay://template', { id: 'recap' });
+    expect(store.templateId).toBe('recap');
+  });
+});
+
+describe('what stays true', () => {
+  it('a returned question does not overwrite one typed meanwhile', async () => {
+    const s = new OverlayStore();
+    s.draft = 'первый';
+    await s.submitDraft(async () => true);
+    s.draft = 'второй';
+    s.applyLlm({ type: 'start', req_id: 'a', qa_id: 'q' });
+    fail(s, 'a', 'api_key_missing');
+    expect(s.draft).toBe('второй');
+  });
+  it('a fatal speech error wins over a recoverable one, whichever came first', () => {
+    for (const order of [[false, true], [true, false]]) {
+      const s = new OverlayStore();
+      s.applySttError({ stream: 'me', recoverable: order[0]! });
+      s.applySttError({ stream: 'system', recoverable: order[1]! });
+      expect(problems(s).map((p) => p.id)).toEqual(['stt-failed']);
+    }
+  });
+  it('a cut answer claims neither that no file was cited nor that the code is done', () => {
+    const body = (truncated: boolean) => {
+      const s = new OverlayStore();
+      s.lang = 'ru';
+      s.applyLlm({ type: 'start', req_id: 'a', qa_id: 'q' });
+      s.applyLlm({ type: 'sources', req_id: 'a', sources: [{ kind: 'doc', id: 'd', folder: { kind: 'unsorted' }, title: 'D', at_s: null, page: null, heading_path: [], chunk_id: null, pinned: false, cite: 1 }], withheld: 0 });
+      s.applyLlm({ type: 'delta', req_id: 'a', text: '```\nx = 1\n```' });
+      s.applyLlm({ type: 'done', req_id: 'a', truncated, usage: null });
+      const noFiles = render(Answer, { props: { store: s } }).body.includes('ans-no-files');
+      s.codeLine = 5;
+      return { noFiles, done: render(Answer, { props: { store: s } }).body.includes(ot('overlay.code.done', 'ru')) };
+    };
+    expect(body(false)).toEqual({ noFiles: true, done: true });
+    expect(body(true)).toEqual({ noFiles: false, done: false });
   });
 });

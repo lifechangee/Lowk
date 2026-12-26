@@ -80,7 +80,7 @@ export function answerParts(text: string, known: (n: number) => boolean, streami
       prev = t[t.length - 1]!;
     };
     for (const m of part.text.matchAll(TOKEN)) {
-      if (m[1] !== undefined || m.index < last) continue;
+      if (m[1] !== undefined || m.index + m[0].length <= last) continue;
       push(m.index);
       last = m.index + m[0].length;
       const lineStart = prev === '' || prev === '\n';

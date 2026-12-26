@@ -66,6 +66,7 @@ export class TauriSource implements OverlaySource {
     add(on<QueueState>(EVENTS.queueChanged, (e) => store.setQueue(e.shots, e.thumbs)));
     const holdOff = (r: BindReport) => (store.holdDegraded = r.entries.some((e) => (e.action === 'move_hold' || e.action === 'click_hold') && e.status.state !== 'active'));
     add(on<BindReport>('binds://report', holdOff));
+    add(on<{ id: string }>('overlay://template', (e) => store.selectTemplate(e.id)));
     add(on('session://moment-marked', () => store.say(ot('overlay.moment', store.lang, { time: formatElapsed(store.elapsedMs) }))));
     add(on('session://moment-pinned', () => store.say(ot('overlay.pinned', store.lang))));
     add(on('binds://copy-answer', () => this.copyAnswer()));
@@ -117,6 +118,10 @@ export class TauriSource implements OverlaySource {
       if (store.captureVisible) store.say(ot('overlay.captureVisible.on', store.lang), true);
     }
     if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
+    if (store.phase === 'idle' && e.phase !== 'idle') {
+      store.notice = null;
+      store.draft = '';
+    }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
     store.audioLost = e.audio_lost ?? false;

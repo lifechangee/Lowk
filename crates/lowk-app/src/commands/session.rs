@@ -142,8 +142,22 @@ pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<Sess
     Ok(st.session.state())
 }
 
-fn told_in_main(window: &str, e: &AppError) -> bool {
-    window == lowk_stealth::PILL && e.code != ErrorCode::EngineNotReady
+fn refusal_opens_main(code: ErrorCode) -> bool {
+    !matches!(code, ErrorCode::EngineNotReady | ErrorCode::SessionBusy)
+}
+
+pub fn tell_refused_start(st: &AppState, code: ErrorCode) {
+    if !refusal_opens_main(code) {
+        return;
+    }
+    if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+        crate::commands::search::hold(crate::commands::search::NavRoute::Notice { code });
+    }
+    crate::windows::open_main(&st.app);
+    st.emitter.to_main(
+        lowk_types::events::APP_NOTICE,
+        serde_json::json!({ "code": code }),
+    );
 }
 
 #[tauri::command(async)]
@@ -155,12 +169,8 @@ pub fn session_start(
 ) -> Result<SessionState> {
     let langs = opts.languages.clone();
     let state = start(&st, opts).inspect_err(|e| {
-        if told_in_main(webview.label(), e) {
-            crate::windows::open_main(&st.app);
-            st.emitter.broadcast(
-                lowk_types::events::APP_NOTICE,
-                serde_json::json!({ "code": e.code }),
-            );
+        if webview.label() == lowk_stealth::PILL {
+            tell_refused_start(&st, e.code);
         }
     })?;
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
@@ -307,20 +317,11 @@ mod install_dispatch_tests {
     use super::*;
 
     #[test]
-    fn a_start_refused_from_the_pill_is_told_in_the_main_window() {
-        let refused = |code| AppError::new(code);
-        let pill = lowk_stealth::PILL;
-        assert!(told_in_main(pill, &refused(ErrorCode::NoAudioSource)));
-        assert!(told_in_main(pill, &refused(ErrorCode::PermMicrophone)));
-        assert!(!told_in_main(pill, &refused(ErrorCode::EngineNotReady)));
-        assert!(!told_in_main(
-            lowk_stealth::MAIN,
-            &refused(ErrorCode::NoAudioSource)
-        ));
-        assert!(!told_in_main(
-            lowk_stealth::OVERLAY,
-            &refused(ErrorCode::NoAudioSource)
-        ));
+    fn a_refused_start_opens_the_main_window_unless_it_already_has_its_say() {
+        assert!(refusal_opens_main(ErrorCode::NoAudioSource));
+        assert!(refusal_opens_main(ErrorCode::PermMicrophone));
+        assert!(!refusal_opens_main(ErrorCode::EngineNotReady));
+        assert!(!refusal_opens_main(ErrorCode::SessionBusy));
     }
 
     #[test]
