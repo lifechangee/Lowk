@@ -231,6 +231,30 @@ fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
 }
 
 #[test]
+fn recovery_of_an_unreadable_call_keeps_the_file_and_the_journal() {
+    let (_d, v, _f, mut w) = setup();
+    let id = w.id();
+    say(&mut w, "last words");
+    let rel = w.rel_path();
+    std::mem::forget(w);
+    let root = v.root().to_path_buf();
+    drop(v);
+    let path = root.join(rel);
+    let good = fs::read(&path).unwrap();
+    let mut mine = good.clone();
+    mine.push(0xff);
+    fs::write(&path, &mine).unwrap();
+    let v = Vault::open(&root).unwrap();
+
+    assert!(v.recover_call(&id).is_err());
+    assert_eq!(fs::read(&path).unwrap(), mine);
+    assert_eq!(v.recoverable_calls().unwrap().len(), 1);
+
+    fs::write(&path, good).unwrap();
+    v.recover_call(&id).unwrap();
+}
+
+#[test]
 fn deleting_the_shorter_of_two_copies_never_destroys_the_fuller_one() {
     let d = tempfile::tempdir().unwrap();
     let v = Vault::open(d.path()).unwrap();

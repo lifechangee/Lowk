@@ -72,6 +72,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Settings, AI provider: where a local model is chosen, a hint says that documents need a context of at least 16 thousand tokens.
 - A folder can no longer be switched to "local only" while no speech model is installed on this computer: the switch says why and links to Settings, instead of the next call refusing to start.
 - On Windows, a file that another program (such as an antivirus or a search indexer) holds open for a moment no longer makes its folder or item look changed or missing.
+- Recovering a call after a crash no longer overwrites its file when the file cannot be read; the file stays as it is and the call can be recovered later.
 
 ## [0.1.2]
 

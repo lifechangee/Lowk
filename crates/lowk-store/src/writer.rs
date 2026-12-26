@@ -751,21 +751,25 @@ impl Vault {
         m.doc.fm.duration_s = Some(duration as u64);
         m.doc.fm.ended = Some(ended);
         let path = self.place(&jid, &self.root.join(&rel), None, &new.folder, &rel)?;
-        if let Ok(cur) = fs::read_to_string(&path) {
-            let ext = call_codec::parse(&cur);
-            if ext.fm.id == jid.to_string() {
-                let mine = std::mem::take(m.doc.blocks_mut());
-                let (ended, dur, langs) = (
-                    m.doc.fm.ended.clone(),
-                    m.doc.fm.duration_s,
-                    m.doc.fm.languages.clone(),
-                );
-                m.doc = ext;
-                *m.doc.blocks_mut() = mine;
-                m.doc.fm.ended = ended;
-                m.doc.fm.duration_s = dur;
-                m.doc.fm.languages = langs;
+        match read_text_in_use(&path) {
+            Ok(cur) => {
+                let ext = call_codec::parse(&cur);
+                if ext.fm.id == jid.to_string() {
+                    let mine = std::mem::take(m.doc.blocks_mut());
+                    let (ended, dur, langs) = (
+                        m.doc.fm.ended.clone(),
+                        m.doc.fm.duration_s,
+                        m.doc.fm.languages.clone(),
+                    );
+                    m.doc = ext;
+                    *m.doc.blocks_mut() = mine;
+                    m.doc.fm.ended = ended;
+                    m.doc.fm.duration_s = dur;
+                    m.doc.fm.languages = langs;
+                }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
         write_in_place(&path, call_codec::render(&m.doc).as_bytes())?;
         fs::remove_file(&jp)?;

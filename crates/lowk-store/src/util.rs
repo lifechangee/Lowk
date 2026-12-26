@@ -54,6 +54,10 @@ pub(crate) fn read_in_use(path: &Path) -> std::io::Result<Vec<u8>> {
     retry_io(|| fs::read(path), windows_file_in_use, IN_USE_BACKOFF)
 }
 
+pub(crate) fn read_text_in_use(path: &Path) -> std::io::Result<String> {
+    String::from_utf8(read_in_use(path)?).map_err(std::io::Error::other)
+}
+
 fn retry_io<T>(
     op: impl Fn() -> std::io::Result<T>,
     retryable: impl Fn(&std::io::Error) -> bool,
