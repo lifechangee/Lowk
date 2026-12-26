@@ -734,13 +734,7 @@ fn hand_over(conn: &mut Conn, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
     }
 }
 
-fn finalize(
-    link: &Link,
-    conn: &mut Conn,
-    feed: &mut Feed,
-    sink: &Arc<dyn SttSink>,
-    stats: &StreamStats,
-) {
+fn finalize(link: &Link, conn: &mut Conn, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamStats) {
     let end = match link.vendor {
         Vendor::Soniox => Message::text(""),
         Vendor::Deepgram => Message::text(json!({"type":"CloseStream"}).to_string()),

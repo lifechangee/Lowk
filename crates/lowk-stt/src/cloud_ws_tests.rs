@@ -720,7 +720,10 @@ fn a_bare_close_in_mid_call_does_not_confirm_the_audio() {
         let _ = ws.close(None);
         while ws.read().is_ok() {}
     });
-    let mut rig = start(link(Vendor::Deepgram, url));
+    let mut rig = start(Link {
+        stop_budget: ms(6000),
+        ..link(Vendor::Deepgram, url)
+    });
     for i in 0..10 {
         rig.audio(i * 100, 1600);
     }
@@ -1071,7 +1074,9 @@ fn reconnecting(second_wait: Duration, answers: bool) -> (String, Arc<AtomicUsiz
         if i == 1 && !answers {
             return;
         }
-        let Ok(mut ws) = tungstenite::accept(c) else { return };
+        let Ok(mut ws) = tungstenite::accept(c) else {
+            return;
+        };
         while let Ok(m) = hear(&mut ws) {
             if i == 0 && matches!(m, Message::Binary(_)) {
                 return;

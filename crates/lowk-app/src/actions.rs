@@ -266,8 +266,19 @@ mod tests {
     fn keys_that_would_wait_for_the_call_are_dropped_while_it_is_being_saved() {
         use ActionId::*;
         for a in [
-            MarkMoment, PinMoment, CycleScenario, ToggleMic, Ask, AskBrief, AskComplement, AskSay,
-            AskFactcheck, AskFollowup, AskRecap, AskTemplate, Screenshot,
+            MarkMoment,
+            PinMoment,
+            CycleScenario,
+            ToggleMic,
+            Ask,
+            AskBrief,
+            AskComplement,
+            AskSay,
+            AskFactcheck,
+            AskFollowup,
+            AskRecap,
+            AskTemplate,
+            Screenshot,
         ] {
             assert!(dropped_while_saving(a, SessionPhase::Stopping), "{a:?}");
             assert!(!dropped_while_saving(a, SessionPhase::Recording), "{a:?}");

@@ -864,7 +864,10 @@ mod tests {
             ),
             ("boot.rs", "guard.on_unshielded("),
             ("probe.rs", "crate::visibility::panic_key(st)"),
-            ("visibility.rs", "st.driver.run(move||crate::area::cancel(&theirs));"),
+            (
+                "visibility.rs",
+                "st.driver.run(move||crate::area::cancel(&theirs));",
+            ),
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }

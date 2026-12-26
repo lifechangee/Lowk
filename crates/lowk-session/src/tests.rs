@@ -4374,7 +4374,10 @@ fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
     fail(Stream::Me, false);
     assert_eq!(
         marker_texts(&r)[before..],
-        ["Конец речи собеседника не распознан", "Конец вашей речи не распознан"]
+        [
+            "Конец речи собеседника не распознан",
+            "Конец вашей речи не распознан"
+        ]
     );
     r.session.stop().unwrap();
 }
