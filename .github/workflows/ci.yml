@@ -125,14 +125,13 @@ jobs:
       - run: pnpm --dir ui test
       - run: pnpm --dir ui build
       - run: pnpm --dir ui size
-      # Playwright runs in the manual e2e job below (and locally via just e2e).
       - name: licenses (frontend)
         run: pnpm --dir ui licenses list --prod --json > /dev/null
 
   e2e:
-    name: e2e on the mock backend, no pixel baselines, manual until stably green
+    name: e2e on the mock backend, no pixel baselines
     needs: changes
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
