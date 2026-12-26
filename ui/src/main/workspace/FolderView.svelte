@@ -101,7 +101,7 @@
         <div class="meta">
           <span>{tPlural('main.calls', calls.length)}</span>
           {#if meta}<span class="micsel" data-testid="folder-mic"><span class="micl">{tm('m.folderMic')}</span><Select label={tm('m.folderMic')} value={meta.mic ?? 'inherit'} options={micOptions} onchange={setMic} /></span>{/if}
-          {#if meta && !system}<label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} disabled={localModel.missing && meta.allow_cloud} aria-describedby={localModel.missing ? 'folder-local-needed' : undefined} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label><LocalModelNeeded id="folder-local-needed" />{/if}
+          {#if meta && !system}<span class="localonly" class:needs={localModel.missing}><label class="privacy" data-testid="folder-local-only"><input type="checkbox" checked={!meta.allow_cloud} disabled={localModel.missing && meta.allow_cloud} aria-describedby={localModel.missing ? 'folder-local-needed' : undefined} onchange={(e) => setLocalOnly(e.currentTarget)} /><span>{tm('m.folderLocalOnly')}</span></label><LocalModelNeeded id="folder-local-needed" /></span>{/if}
           {#if meta && !system}<span class="micsel" data-testid="folder-retx"><span class="micl">{tm('m.folderRetx')}</span><Select label={tm('m.folderRetx')} value={meta.retx ?? 'inherit'} options={retxOptions} onchange={setRetx} /></span>{/if}
         </div>
         {/key}
@@ -223,6 +223,8 @@
   .rt { display: flex; align-items: center; gap: var(--s2); }
   .more { all: unset; box-sizing: border-box; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r); color: var(--tx3); cursor: pointer; }
   .more:hover, .more:focus-visible { background: var(--sel); color: var(--tx); }
+  .localonly { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-width: 0; }
+  .needs { flex-basis: 100%; }
   .privacy { display: inline-flex; align-items: center; gap: var(--s1); color: var(--tx2); font-size: 12px; cursor: pointer; }
   .privacy input { margin: 0; accent-color: var(--ac); }
   .privacy:has(input:disabled) { opacity: 0.4; cursor: default; }

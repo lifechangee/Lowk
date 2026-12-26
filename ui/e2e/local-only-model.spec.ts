@@ -111,15 +111,40 @@ for (const [name, answer] of [['is not known yet', 'new Promise(() => {})'], ['f
   });
 }
 
-for (const [lang, colorScheme] of [['ru', 'dark'], ['en', 'light']] as const) {
-  test(`pictures of the folder settings ${lang} ${colorScheme}`, async ({ page }, info) => {
-    await page.emulateMedia({ colorScheme });
-    for (const [name, query] of [['usable', ''], ['greyed', '&localModel=none'], ['on-without-model', '&localModel=none&readable=localonly']] as const) {
+for (const [lang, theme] of [['ru', 'dark'], ['en', 'light']] as const) {
+  test(`pictures ${lang} ${theme}`, async ({ page }, info) => {
+    const open = async (query: string) => {
       await page.goto('about:blank');
-      await page.goto(`/main.html?lang=${lang}${query}#/folder/${ACME}`);
+      await page.goto(`/main.html?lang=${lang}${query}#/`);
+      await expect(page.locator('.tb')).toBeVisible();
+      if (theme === 'light') await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+    };
+    const go = (hash: string) => page.evaluate((h) => { location.hash = h; }, hash);
+    const shot = (name: string) => page.screenshot({ path: `e2e/out/local-only/${info.project.name}-${lang}-${theme}-${name}.png` });
+    for (const [name, query] of [['usable', ''], ['greyed', '&localModel=none'], ['on-without-model', '&localModel=none&readable=localonly']] as const) {
+      await open(query);
+      await go(`#/folder/${ACME}`);
       await expect(box(page)).toBeVisible();
       await expect(need(page)).toHaveCount(query ? 1 : 0);
-      await page.screenshot({ path: `e2e/out/local-only/${info.project.name}-${lang}-${colorScheme}-${name}.png` });
+      await shot(name);
     }
+    await page.setViewportSize({ width: 800, height: 520 });
+    await open('&localModel=none');
+    await go(`#/folder/${ACME}`);
+    await expect(need(page)).toBeVisible();
+    await shot('greyed-narrowest');
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await open('&localModel=none');
+    await cloudSpeech(page);
+    await go('#/settings/providers/speech');
+    const card = page.getByTestId('engine-card');
+    const download = card.getByRole('button', { name: T[lang].download });
+    await expect(download).toBeVisible();
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await shot('settings-cloud-not-installed');
+    await download.click();
+    await expect(card.getByTestId('model-chip')).toHaveAttribute('data-state', 'ready', { timeout: 8000 });
+    await card.scrollIntoViewIfNeeded();
+    await shot('settings-cloud-installed');
   });
 }
