@@ -48,38 +48,51 @@ const easing = (page: Page) => page.locator('.ov').evaluate((e) => e.getAnimatio
 const finish = (page: Page) => page.locator('.ov').evaluate((e) => e.getAnimations().forEach((a) => a.finish()));
 const slow = (page: Page) => page.addStyleTag({ content: '.ov { transition-duration: 30s !important }' });
 
+async function easesUnderCtrl(page: Page, menus: number) {
+  await expect.poll(() => easing(page)).toBe(true);
+  await expect(page.locator('.ov')).toHaveAttribute('data-mode', 'hover');
+  await expect(page.locator('.menu')).toHaveCount(menus);
+}
+
 test('the style menu under Ctrl eases the height both ways, and the next press of Ctrl ends an easing at once', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page, 'mode=hover');
   await slow(page);
   const small = await height(page);
-  await page.locator('.head .tpl').click({ modifiers: ['Control'] });
-  await expect.poll(() => easing(page)).toBe(true);
+  await page.keyboard.down('Control');
+  await page.locator('.head .tpl').click();
+  await easesUnderCtrl(page, 1);
   await finish(page);
   const tall = await height(page);
   expect(tall).toBeGreaterThan(small);
-  await page.getByRole('menuitemradio').first().click({ modifiers: ['Control'] });
-  await expect.poll(() => easing(page)).toBe(true);
+  await page.getByRole('menuitemradio').first().click();
+  await easesUnderCtrl(page, 0);
   await finish(page);
   expect(await height(page)).toBe(small);
-  await store(page, (s) => s.setMode('passive'));
+  await page.keyboard.up('Control');
   await answer(page, 'a', LONG);
   expect(await easing(page)).toBe(true);
-  await store(page, (s) => s.setMode('hover'));
+  await page.keyboard.down('Control');
+  await expect(page.locator('.ov')).toHaveAttribute('data-mode', 'hover');
   expect(await easing(page)).toBe(false);
   expect(await height(page)).toBeGreaterThan(tall);
+  await page.keyboard.up('Control');
 });
 
-test('the whole answer asked for under Ctrl eases in', async ({ page }) => {
+test('the whole answer asked for under Ctrl eases in and back', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page, 'mode=passive');
   await answer(page, 'a', LONG);
   await store(page, (s) => (s.said = 1));
   await page.waitForTimeout(300);
-  await store(page, (s) => s.setMode('hover'));
+  await page.keyboard.down('Control');
   await slow(page);
-  await page.getByTestId('ans-more').click({ modifiers: ['Control'] });
-  await expect.poll(() => easing(page)).toBe(true);
+  await page.getByTestId('ans-more').click();
+  await easesUnderCtrl(page, 0);
+  await finish(page);
+  await page.getByTestId('ans-more').click();
+  await easesUnderCtrl(page, 0);
+  await page.keyboard.up('Control');
 });
 
 test('nothing changes size while the user types, including when an answer ends', async ({ page }) => {
