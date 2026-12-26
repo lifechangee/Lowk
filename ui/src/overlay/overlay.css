@@ -87,7 +87,7 @@
 .head .sp { flex: 1 1 0; min-width: 0; margin-left: -8px; }
 .ov.interactive .head { cursor: grab; }
 .rec { display: flex; align-items: center; gap: 8px; font: 500 12px/16px var(--mono); }
-.rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--recs); animation: pulse 1.6s infinite; flex: none; }
+.rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--recs); animation: pulse 1.6s steps(16) infinite; flex: none; }
 .rec .lbl { display: inline-grid; }
 .rec .lbl::after { content: '00:00:00'; height: 0; overflow: hidden; visibility: hidden; font: 500 12px/16px var(--mono); }
 .rec.off i { animation: none; background: transparent; border: 1.5px dashed var(--tx2); }
