@@ -29,6 +29,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Settings: "Make default" for answer templates is gone, it had no effect on calls. The ask key uses the template selected now, and each call mode starts with its own.
 
 ### Fixed
+- Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
 - In a small window the new call menu no longer hides its Start button below the edge; the lists inside it scroll.
 - The key hint on the sidebar's new call button no longer sticks out of the button; a long one is shortened with “…”.
 - The home page of the main window scrolls to the end on Mac again.

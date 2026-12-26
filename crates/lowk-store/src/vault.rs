@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -129,6 +130,18 @@ pub(crate) fn user_id(folder: &FolderRef) -> Option<Ulid> {
         FolderRef::User(id) => Some(*id),
         _ => None,
     }
+}
+
+type LoadedFolder = (Ulid, Option<FolderDoc>, String, Option<std::io::Error>);
+
+fn create_new_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::File::create_new(path)?;
+    let res = f.write_all(data).and_then(|()| f.sync_all());
+    if res.is_err() {
+        drop(f);
+        let _ = fs::remove_file(path);
+    }
+    res
 }
 
 fn stand_in_id(dir_name: &str) -> Ulid {
@@ -428,21 +441,28 @@ impl VaultInner {
             .collect())
     }
 
-    fn load_or_adopt_folder(
+    fn load_or_adopt_folder(&self, dir: &Path, name: &str) -> Result<LoadedFolder> {
+        self.load_or_adopt_folder_then(dir, name, || ())
+    }
+
+    fn load_or_adopt_folder_then(
         &self,
         dir: &Path,
         name: &str,
-    ) -> Result<(Ulid, Option<FolderDoc>, String, Option<std::io::Error>)> {
+        before_write: impl FnOnce(),
+    ) -> Result<LoadedFolder> {
         let f = dir.join(FOLDER_FILE);
         let read = read_in_use(&f);
         let mut hash = hash_bytes(read.as_deref().unwrap_or_default());
         let text = read.and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
+        let mut missing = false;
         let mut doc = match text {
             Ok(t) if fm::split(&fm::normalize_eol(&t)).0.is_some() => folder_codec::parse(&t),
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
                     && !dir.join(format!(".{FOLDER_FILE}.icloud")).exists() =>
             {
+                missing = true;
                 FolderDoc::new("", name)
             }
             other => return Ok((stand_in_id(name), None, hash, other.err())),
@@ -456,7 +476,20 @@ impl VaultInner {
                     doc.title = name.to_string();
                 }
                 let card = folder_codec::render(&doc);
-                atomic_write(&f, card.as_bytes())?;
+                before_write();
+                if !missing {
+                    write_in_place(&f, card.as_bytes())?;
+                } else if let Err(e) = create_new_file(&f, card.as_bytes()) {
+                    return match e.kind() {
+                        std::io::ErrorKind::AlreadyExists if read_in_use(&f).is_ok() => {
+                            self.load_or_adopt_folder(dir, name)
+                        }
+                        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound => {
+                            Ok((stand_in_id(name), None, hash, Some(e)))
+                        }
+                        _ => Err(e.into()),
+                    };
+                }
                 hash = hash_bytes(card.as_bytes());
                 id
             }
@@ -654,8 +687,7 @@ impl VaultInner {
         let mut doc = FolderDoc::new(&id.to_string(), f.title.trim());
         doc.allow_cloud = f.allow_cloud;
         doc.set_instructions(&f.instructions);
-        fs::create_dir_all(dir.join(CALLS_SUBDIR))?;
-        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&doc).as_bytes())?;
+        self.make_folder(&dir, folder_codec::render(&doc).as_bytes())?;
         self.resync()?;
         let fid = FolderRef::User(id);
         let sc = self.scan()?;
@@ -1297,8 +1329,21 @@ impl VaultInner {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let mut card = FolderDoc::new(&Ulid::new().to_string(), &name);
         card.allow_cloud = false;
-        fs::create_dir_all(dir.join(CALLS_SUBDIR))?;
-        atomic_write(&dir.join(FOLDER_FILE), folder_codec::render(&card).as_bytes())
+        self.make_folder(dir, folder_codec::render(&card).as_bytes())
+    }
+
+    pub(crate) fn make_folder(&self, dir: &Path, card: &[u8]) -> Result<()> {
+        let stage = self.service().join("tmp").join(format!("folder-{}", Ulid::new()));
+        let res = (|| -> Result<()> {
+            fs::create_dir_all(stage.join(CALLS_SUBDIR))?;
+            atomic_write(&stage.join(FOLDER_FILE), card)?;
+            rename_dir(&stage, dir)?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = fs::remove_dir_all(&stage);
+        }
+        res
     }
 
     pub fn empty_trash(&self) -> Result<usize> {
@@ -1398,4 +1443,76 @@ impl VaultInner {
 
 pub(crate) fn wall_ms() -> i64 {
     (::time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_written_during_adoption_survives() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let dir = d.path().join("Secret");
+        fs::create_dir(&dir).unwrap();
+        let id = Ulid::new();
+        let mut real = FolderDoc::new(&id.to_string(), "Secret");
+        real.allow_cloud = false;
+        real.set_instructions("keep it here");
+        let card = folder_codec::render(&real);
+
+        let (found, doc, ..) = v
+            .load_or_adopt_folder_then(&dir, "Secret", || {
+                atomic_write(&dir.join(FOLDER_FILE), card.as_bytes()).unwrap();
+            })
+            .unwrap();
+
+        let doc = doc.unwrap();
+        assert_eq!(found, id);
+        assert!(!doc.allow_cloud);
+        assert_eq!(doc.instructions(), "keep it here");
+        assert_eq!(fs::read_to_string(dir.join(FOLDER_FILE)).unwrap(), card);
+    }
+
+    #[test]
+    fn adoption_does_not_bring_back_a_folder_that_is_gone() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let dir = d.path().join("Old name");
+        fs::create_dir(&dir).unwrap();
+
+        let (_, doc, ..) = v
+            .load_or_adopt_folder_then(&dir, "Old name", || fs::remove_dir(&dir).unwrap())
+            .unwrap();
+
+        assert!(doc.is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_scan_never_sees_a_new_folder_without_its_card() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for f in v.folders().unwrap() {
+                        assert!(!matches!(f.id, FolderRef::User(_)) || !f.allow_cloud);
+                    }
+                }
+            });
+            let made: Vec<_> = (0..20)
+                .map(|n| {
+                    v.create_folder(NewFolder {
+                        title: format!("Secret {n}"),
+                        allow_cloud: false,
+                        instructions: "keep it here".into(),
+                    })
+                })
+                .collect();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(made.iter().all(Result::is_ok));
+        });
+    }
 }

@@ -43,6 +43,10 @@ pub(crate) fn write_in_place(path: &Path, data: &[u8]) -> lowk_types::Result<()>
     Ok(())
 }
 
+pub(crate) fn rename_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_io(|| fs::rename(from, to), windows_file_in_use, IN_USE_BACKOFF * 4)
+}
+
 const IN_USE_RETRIES: u32 = 5;
 const IN_USE_BACKOFF: std::time::Duration = std::time::Duration::from_millis(10);
 

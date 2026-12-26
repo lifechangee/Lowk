@@ -200,6 +200,11 @@ impl Vault {
             files_in(&top.path(), false, &mut files)?;
             files.sort_by_key(|f| *f != top.path().join(FOLDER_FILE));
             let mut renamed = rename_clashing(&top.path(), &target, &files)?;
+            let own_card = top.path().join(FOLDER_FILE);
+            if !target.exists() && files.first() == Some(&own_card) {
+                self.make_folder(&target, &fs::read(files.remove(0))?)?;
+                rep.files_copied += 1;
+            }
             for f in files {
                 let rel = f.strip_prefix(top.path()).unwrap_or(&f).to_path_buf();
                 let is_card = rel == Path::new(FOLDER_FILE);
