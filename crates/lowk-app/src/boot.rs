@@ -108,7 +108,11 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     );
     let shots = Arc::new(crate::commands::capture::ShotQueue::new(emitter.clone()));
     deps.shots = shots.clone();
-    deps.hints = Arc::new(crate::m2::hints::LlmHints::new(m2_env.clone(), vault.clone()));
+    deps.hints = Arc::new(crate::m2::hints::LlmHints::new(
+        m2_env.clone(),
+        vault.clone(),
+        Arc::new(crate::m2::DynRetriever(index_slot.clone())),
+    ));
     deps.store = Arc::new(VaultCallStore {
         vault: vault.clone(),
         emitter: emitter.clone(),

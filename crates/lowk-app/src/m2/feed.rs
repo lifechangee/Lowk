@@ -2,11 +2,13 @@ use super::{Job, Services};
 use lowk_store::{fm, Vault};
 use lowk_types::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Weak;
 use std::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
+const INDEX_WAIT: Duration = Duration::from_millis(300);
 
 pub(crate) fn spawn(svc: Weak<Services>, rx: Receiver<Job>) {
     std::thread::Builder::new()
@@ -118,6 +120,8 @@ pub(crate) fn index_folder(vault: &Vault, f: &FolderMeta) -> IndexFolder {
 
 impl Services {
     pub(crate) fn run_jobs(&self, jobs: Vec<Job>) {
+        let _one_writer = self.indexing.lock();
+        self.writer_turn.fetch_add(1, Ordering::SeqCst);
         if jobs.iter().any(|j| matches!(j, Job::Reconcile)) {
             if let Err(e) = self.reconcile() {
                 tracing::warn!(?e, "index reconcile failed");
@@ -126,8 +130,8 @@ impl Services {
             let mut seen = HashSet::new();
             for j in jobs {
                 let r = match j {
-                    Job::Item(id) if seen.insert((false, id)) => self.index_one(&id),
-                    Job::Folder(id) if seen.insert((true, id)) => self.index_folder_one(&id),
+                    Job::Item(id) if seen.insert((false, id)) => self.index_now((false, id)),
+                    Job::Folder(id) if seen.insert((true, id)) => self.index_now((true, id)),
                     _ => continue,
                 };
                 if let Err(e) = r {
@@ -138,14 +142,69 @@ impl Services {
         self.emit_status();
     }
 
+    pub(crate) fn settle(&self) -> Result<()> {
+        use SearchIndex as _;
+        let waiting = || -> Vec<(bool, Ulid)> {
+            let items: Vec<(bool, Ulid)> = self.unindexed.lock().keys().copied().collect();
+            items
+                .into_iter()
+                .filter(|(is_folder, id)| *is_folder || !self.vault.is_recording(id))
+                .collect()
+        };
+        if waiting().is_empty() {
+            return Ok(());
+        }
+        let writer = self.writer_turn.load(Ordering::SeqCst) + 1;
+        let patience = if self.gave_up_on.load(Ordering::SeqCst) == writer {
+            Duration::ZERO
+        } else {
+            INDEX_WAIT
+        };
+        let _one_writer = self.indexing.try_lock_for(patience).ok_or_else(|| {
+            self.gave_up_on.store(writer, Ordering::SeqCst);
+            AppError::new(ErrorCode::Io).with_detail("the index is busy")
+        })?;
+        for item in waiting() {
+            if let Err(e) = self.index_now(item) {
+                if item.0 {
+                    return Err(e);
+                }
+                tracing::warn!(?e, "an item cannot be indexed; it is left out until it can");
+                self.index.remove(&item.1, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn index_now(&self, item: (bool, Ulid)) -> Result<()> {
+        let change = self.unindexed.lock().get(&item).copied();
+        let (is_folder, id) = item;
+        if is_folder {
+            self.index_folder_one(&id)?;
+        } else {
+            self.index_one(&id)?;
+        }
+        let mut unindexed = self.unindexed.lock();
+        if unindexed.get(&item).copied() == change {
+            unindexed.remove(&item);
+        }
+        Ok(())
+    }
+
     fn index_one(&self, id: &Ulid) -> Result<()> {
         use SearchIndex as _;
-        if let Ok(d) = self.vault.get_doc(id) {
-            if let Some(item) = doc_item(&self.vault, &d) {
-                self.index.upsert(&item)?;
-                self.doc_indexed(&d);
+        match self.vault.get_doc(id) {
+            Ok(d) => {
+                if let Some(item) = doc_item(&self.vault, &d) {
+                    self.index.upsert(&item)?;
+                    self.doc_indexed(&d);
+                } else if d.deleted {
+                    self.index.remove(id, false)?;
+                }
+                return Ok(());
             }
-            return Ok(());
+            Err(e) if e.code != ErrorCode::NotFound => return Err(e),
+            Err(_) => {}
         }
         match call_item(&self.vault, id) {
             Ok(item) => self.index.upsert(&item),

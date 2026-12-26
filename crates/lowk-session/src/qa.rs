@@ -139,7 +139,14 @@ impl QaTracker {
             return out;
         }
         let text = ev.text.trim();
-        if text.is_empty() || ev.t_audio_end_ns <= self.records[i].armed_at {
+        if text.is_empty() {
+            if !std::mem::take(&mut self.partial).is_empty() {
+                out.updates
+                    .push(self.update(Some(i), MyAnswerState::Listening, ev.t_audio_end_ns));
+            }
+            return out;
+        }
+        if ev.t_audio_end_ns <= self.records[i].armed_at {
             return out;
         }
         if ev.t_audio_end_ns.saturating_sub(self.started_at) >= ANSWER_LIMIT_NS {
@@ -357,6 +364,8 @@ mod tests {
         assert!(t.on_stt(&p).updates.is_empty());
         p.t_audio_end_ns += 150_000_000;
         assert_eq!(t.on_stt(&p).updates[0].partial_text, "ну да");
+        p.text = String::new();
+        assert_eq!(t.on_stt(&p).updates[0].partial_text, "");
     }
 
     #[test]

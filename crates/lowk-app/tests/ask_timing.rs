@@ -71,7 +71,11 @@ fn rig(name: &str, base_url: String) -> Rig {
         embed_worker: None,
     };
     let vault = Vault::open(&dir.join("vault")).unwrap();
-    let hints = LlmHints::new(env, Arc::new(RwLock::new(Some(vault))));
+    let hints = LlmHints::new(
+        env,
+        Arc::new(RwLock::new(Some(vault))),
+        Arc::new(lowk_types::fakes::NoopRetriever),
+    );
     Rig { dir, hints }
 }
 
@@ -94,7 +98,6 @@ fn request(call: CallId, first: bool, images: Vec<QueuedImage>) -> HintRequest {
         pack: ContextPack::default(),
         cite_docs: vec![],
         first_turn: first,
-        sent_chunk_ids: vec![],
         folder: FolderRef::Unsorted,
         folder_allows_cloud: true,
         call: Some(call),

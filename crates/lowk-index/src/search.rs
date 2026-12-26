@@ -64,7 +64,7 @@ impl Row {
     }
 }
 
-const ROW_SQL: &str =
+pub(crate) const ROW_SQL: &str =
     "SELECT c.id, c.cid, c.fid, c.ord, c.kind, c.start_s, c.page, c.heading, c.text, c.n_tokens,
     f.id, f.kind, f.folder, f.title, f.tags, f.when_ts, f.when_ms, f.pinned
     FROM chunks c JOIN files f ON f.fid=c.fid";
