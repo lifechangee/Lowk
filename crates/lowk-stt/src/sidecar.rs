@@ -424,7 +424,7 @@ fn parse_event(v: &serde_json::Value, stream: Stream, base: u64) -> Option<SttEv
         return None;
     }
     let text = lowk_types::text::clean_speech(v["text"].as_str()?);
-    if text.is_empty() {
+    if text.is_empty() && v["kind"] != "final" {
         return None;
     }
     Some(SttEvent {
@@ -1160,6 +1160,33 @@ mod tests {
         f.push(2);
         f.wait_for_worker(2);
         f.engine.stop().unwrap();
+        assert!(f.len("got") < AUDIO_FRAME_BYTES, "{} bytes", f.len("got"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_final_closes_the_line_and_its_audio_is_not_sent_again() {
+        let mut f = Fake::new(
+            "empty",
+            "echo x >> runs\necho '{\"ev\":\"ready\"}'\n\
+             if [ $(wc -c < runs) -le 2 ]; then head -c 1306 >/dev/null\n\
+             echo '{\"ev\":\"stt\",\"kind\":\"partial\",\"utt\":1,\"rev\":0,\"text\":\"эм\",\"t_start_ns\":1,\"t_audio_end_ns\":2}'\n\
+             echo '{\"ev\":\"stt\",\"kind\":\"final\",\"utt\":1,\"rev\":1,\"text\":\"\",\"t_start_ns\":1,\"t_audio_end_ns\":40000001}'\n\
+             exit 3; fi\n\
+             cat > got; true",
+            |e| e,
+        );
+        f.push(2);
+        f.wait_for_worker(2);
+        f.engine.stop().unwrap();
+        let last = f
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .last()
+            .map(|e| (e.kind, e.text.clone()));
+        assert_eq!(last, Some((SttKind::Final, String::new())));
         assert!(f.len("got") < AUDIO_FRAME_BYTES, "{} bytes", f.len("got"));
     }
 

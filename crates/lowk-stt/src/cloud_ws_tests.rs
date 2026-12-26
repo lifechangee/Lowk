@@ -414,6 +414,26 @@ fn a_peer_that_stops_reading_does_not_hang_stop() {
 }
 
 #[test]
+fn silence_the_service_has_covered_is_not_a_backlog() {
+    let (url, _) = mock(|_, mut ws| {
+        while let Ok(m) = hear(&mut ws) {
+            if matches!(m, Message::Binary(_)) {
+                let empty = json!({"type": "Results", "is_final": false, "start": 0.0, "duration": 5.0,
+                    "channel": {"alternatives": [{"transcript": ""}]}});
+                say(&mut ws, empty);
+            }
+        }
+    });
+    let mut rig = start(link(Vendor::Deepgram, url));
+    rig.audio(0, 80_000);
+    wait_until("the covered silence", || {
+        rig.stats.acked_ns.load(Ordering::Relaxed) == 6_000_000_000
+    });
+    assert!(rig.sink.texts().is_empty());
+    rig.stop(ms(3000));
+}
+
+#[test]
 fn stop_does_not_send_a_long_backlog_to_a_slow_peer_to_the_end() {
     let (url, _) = mock(|_, mut ws| {
         say(&mut ws, words("here", 0, 100));
