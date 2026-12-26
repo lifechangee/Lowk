@@ -290,10 +290,12 @@ pub fn toggle(st: &AppState) -> Result<()> {
     Ok(())
 }
 
-pub fn panic_key(st: &AppState) -> Result<()> {
+pub fn panic_key(st: &Shared) -> Result<()> {
     st.stealth()?;
     st.want.lock().panic_key();
     settle(st);
+    let theirs = st.clone();
+    st.driver.run(move || crate::area::cancel(&theirs));
     Ok(())
 }
 
@@ -862,6 +864,7 @@ mod tests {
             ),
             ("boot.rs", "guard.on_unshielded("),
             ("probe.rs", "crate::visibility::panic_key(st)"),
+            ("visibility.rs", "st.driver.run(move||crate::area::cancel(&theirs));"),
         ] {
             assert!(source(file).contains(call), "{file} no longer calls {call}");
         }
