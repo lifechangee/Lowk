@@ -836,10 +836,8 @@ impl Session {
                 let _gate = me.ask_gate.lock().unwrap_or_else(|e| e.into_inner());
                 let _end = AskEnd(me.clone(), my_gen);
                 let fail = |error: AppError| {
+                    me.rewind(my_gen, prev_cursor);
                     let mut c = me.core();
-                    if c.ask_gen == my_gen {
-                        c.llm_cursor = prev_cursor;
-                    }
                     c.pending_q.remove(&qa_id);
                     c.pending_origin.remove(&qa_id);
                     c.qa.discard(&qa_id);
@@ -950,20 +948,6 @@ impl Session {
                 if hint_req.folder_allows_cloud {
                     me.ai_result(call, answered.as_ref().map(drop));
                 }
-                let answered = match answered {
-                    Err(e)
-                        if e.code == ErrorCode::LlmCancelled
-                            && me.cancel.load(Ordering::SeqCst)
-                            && !written.is_empty() =>
-                    {
-                        Ok(crate::HintOutcome {
-                            answer: written,
-                            truncated: true,
-                            ..Default::default()
-                        })
-                    }
-                    r => r,
-                };
                 match answered {
                     Ok(out) => {
                         if joins {
@@ -996,7 +980,27 @@ impl Session {
                                 images,
                             },
                             now_mono_ns(),
-                            hint_req.cancelled.load(Ordering::SeqCst),
+                            hint_req
+                                .cancelled
+                                .load(Ordering::SeqCst)
+                                .then(|| AppError::new(ErrorCode::LlmCancelled)),
+                        )
+                    }
+                    Err(error) if !written.trim().is_empty() => {
+                        me.rewind(my_gen, prev_cursor);
+                        me.qa_finish(
+                            qa_id,
+                            req_id,
+                            QaOutcome {
+                                template: &template.id,
+                                model: &me.deps.hints.model(),
+                                answer: written,
+                                truncated: true,
+                                usage: None,
+                                images: vec![],
+                            },
+                            now_mono_ns(),
+                            Some(error),
                         )
                     }
                     Err(error) => fail(error),
@@ -1940,6 +1944,13 @@ impl Inner {
         self.flush(out);
     }
 
+    fn rewind(&self, ask_gen: u64, cursor: u64) {
+        let mut c = self.core();
+        if c.ask_gen == ask_gen {
+            c.llm_cursor = cursor;
+        }
+    }
+
     fn qa_begin(
         &self,
         qa_id: QaId,
@@ -1970,7 +1981,7 @@ impl Inner {
         req_id: ReqId,
         outcome: QaOutcome<'_>,
         armed_at: MonoNs,
-        cancelled: bool,
+        error: Option<AppError>,
     ) {
         let QaOutcome {
             template,
@@ -2008,11 +2019,8 @@ impl Inner {
             }
             c.qa.set_hint(&qa_id, answer);
         }
-        if cancelled {
-            out.events.push(AppEvent::Llm(LlmEvent::Error {
-                req_id,
-                error: AppError::new(ErrorCode::LlmCancelled),
-            }));
+        if let Some(error) = error {
+            out.events.push(AppEvent::Llm(LlmEvent::Error { req_id, error }));
         } else {
             out.events.push(AppEvent::Llm(LlmEvent::Done {
                 req_id,
@@ -2067,7 +2075,7 @@ impl Inner {
                         images: vec![],
                     },
                     t0 + item.at_ms * NS_PER_MS,
-                    false,
+                    None,
                 );
             }
         });

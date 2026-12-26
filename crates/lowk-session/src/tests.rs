@@ -584,6 +584,70 @@ fn failed_ask_emits_error_and_arms_nothing() {
     assert!(r.session.qa_records().is_empty());
 }
 
+struct BrokenAnswer {
+    written: &'static str,
+    code: ErrorCode,
+}
+impl HintGenerator for BrokenAnswer {
+    fn generate(&self, _r: &HintRequest, d: &mut dyn FnMut(&str)) -> Result<String> {
+        d(self.written);
+        Err(AppError::new(self.code))
+    }
+}
+
+#[test]
+fn an_answer_that_breaks_off_is_saved_as_far_as_it_got_and_still_reports_the_error() {
+    for code in [
+        ErrorCode::Network,
+        ErrorCode::LlmProvider,
+        ErrorCode::LlmCancelled,
+    ] {
+        let r = rig(|d| {
+            d.hints = Arc::new(BrokenAnswer {
+                written: "Начало [1] ответа",
+                code,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("Какая ставка?"))).unwrap();
+        let evs = wait_llm_end(&rx);
+        assert!(
+            matches!(evs.last(), Some(LlmEvent::Error { error, .. }) if error.code == code),
+            "{evs:?}"
+        );
+        r.session.stop().unwrap();
+        let entries = r.store.entries.lock().unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|e| matches!(e, CallEntry::Qa { question, answer, .. }
+                if question == "Какая ставка?" && answer == "Начало ответа")),
+            "{code:?}: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn a_question_that_got_no_answer_text_is_not_saved() {
+    for written in ["", " \n"] {
+        let r = rig(|d| {
+            d.hints = Arc::new(BrokenAnswer {
+                written,
+                code: ErrorCode::Network,
+            })
+        });
+        let rx = r.session.subscribe();
+        r.session.start(opts(false)).unwrap();
+        r.session.ask(brief(Some("q"))).unwrap();
+        wait_llm_end(&rx);
+        r.session.stop().unwrap();
+        assert!(r.session.qa_records().is_empty());
+        let entries = r.store.entries.lock().unwrap();
+        assert!(!entries.iter().any(|e| matches!(e, CallEntry::Qa { .. })));
+    }
+}
+
 #[test]
 fn stored_answers_carry_no_citation_markers() {
     let r = rig(|d| d.hints = Arc::new(StubHints("Ставка 5% [2]. Ещё [1][3] факт.".into())));

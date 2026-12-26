@@ -9,6 +9,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A folder renamed or moved during a call no longer leaves two copies of the call, one of them cut short.
 - Copying an answer leaves code exactly as written: brackets such as `nums[0]` and `**kwargs` are no longer removed.
 - The overlay no longer appears by itself (for example from the typing-mode hotkey outside a call), and after Stop the small pill is never shown to others.
+- An answer that breaks off (network or provider error, Cancel, a new question) is kept in the saved call as far as it was written.
 
 ## [0.1.3]
 
