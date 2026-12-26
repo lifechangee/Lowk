@@ -179,12 +179,8 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                     "binds://failed",
                     serde_json::json!({ "action": ev.action, "perm": perm }),
                 );
-            } else if ev.action == ActionId::ToggleRecord && e.code != ErrorCode::EngineNotReady {
-                crate::windows::open_main(&st.app);
-                st.emitter.broadcast(
-                    lowk_types::events::APP_NOTICE,
-                    serde_json::json!({ "code": e.code }),
-                );
+            } else if ev.action == ActionId::ToggleRecord {
+                crate::commands::session::tell_refused_start(st, e.code);
             }
         }
     }
@@ -236,6 +232,8 @@ fn cycle_template(st: &AppState, forward: bool) {
     let n = visible.len();
     let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
     *cur = visible[j].id.clone();
+    st.emitter
+        .broadcast("overlay://template", serde_json::json!({ "id": *cur }));
 }
 
 #[cfg(test)]

@@ -22,7 +22,6 @@ zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-lowk-llm.workspace = true
 
 [lints]
 workspace = true

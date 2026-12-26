@@ -140,8 +140,15 @@ export const library = new Library();
 class Prefs {
   value = $state<Settings>({});
   loaded = $state(false);
+  unsaved = $state(false);
+  reset = $state(false);
 
+  dismissReset(): void {
+    this.reset = false;
+    void api.settingsWarningDismiss().catch(() => undefined);
+  }
   async load(): Promise<void> {
+    this.reset = await api.settingsWarning().catch(() => false);
     this.value = await api.settingsGet();
     this.loaded = true;
     locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
@@ -152,11 +159,15 @@ class Prefs {
     if ((patch as Settings).ui?.language) locale.setSetting((patch as Settings).ui!.language as LangSetting);
     try {
       this.value = await api.settingsPatch(patch);
+      if (JSON.stringify(this.value) !== JSON.stringify(before)) this.unsaved = false;
       return true;
     } catch (e) {
       this.value = await api.settingsGet().catch(() => before);
       locale.setSetting((this.value.ui?.language ?? 'auto') as LangSetting);
-      ui.notify(errText(e));
+      const code = errCode(e);
+      const lost = code === 'io' || code === 'settings_invalid' || code === 'permission_denied';
+      if (lost) this.unsaved = true;
+      if (!lost || router.route.name === 'onboarding') ui.notify(errText(e));
       return false;
     }
   }
@@ -194,6 +205,9 @@ class Sources {
 }
 export const sources = new Sources();
 
+const sourceAction = (code: string | null) => (code === 'no_audio_source' ? { label: tm('m.chooseSource'), run: () => { ui.newCallOpen = true; } } : null);
+export const showNotice = (code: string) => ui.notify(tm(`error.${code}` as Key), sourceAction(code));
+
 class Session {
   phase = $state<'idle' | 'recording' | 'stopping'>('idle');
   startedAt = $state(0);
@@ -204,6 +218,7 @@ class Session {
   lines = $state<(LiveLine & { at_s: number })[]>([]);
   sttLoading = $state(false);
   audioLost = $state(false);
+  systemIssue = $state<SessionState['system_issue']>(null);
   cloudCut = $state(false);
   autoStop = $state<SessionState['auto_stop']>(null);
   aiIssue = $state<AiIssue | null>(null);
@@ -228,7 +243,7 @@ class Session {
         this.#pendingStart = { folder, target, sourceLabel, languages, scenario };
         return;
       }
-      this.#retry = { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
+      this.#retry = sourceAction(errCode(e)) ?? { label: tm('common.retry'), run: () => void this.start(folder, target, sourceLabel, languages, scenario) };
       ui.notify(errText(e), this.#retry, 12000);
       return;
     }
@@ -318,6 +333,7 @@ class Session {
   }
   #mirrorAudio(s: SessionState): void {
     this.audioLost = s.audio_lost ?? false;
+    this.systemIssue = s.system_issue ?? null;
     this.cloudCut = s.cloud_cut ?? false;
     this.autoStop = s.auto_stop ?? null;
   }
@@ -353,6 +369,7 @@ class Session {
     }
     if (this.callId !== done) return;
     this.audioLost = false;
+    this.systemIssue = null;
     this.cloudCut = false;
     await this.#close();
   }
@@ -432,7 +449,7 @@ export function attachEvents(): void {
     ui.notify(tm(`error.${code}` as Key));
   });
   void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);
-  void on<{ code: string }>(EVENTS.appNotice, (e) => ui.notify(tm(`error.${e.code}` as Key)));
+  void on<{ code: string }>(EVENTS.appNotice, (e) => showNotice(e.code));
   void on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (session.sttLoading = e.loading));
   void on<{ route?: string }>(EVENTS.sessionEnded, () => { void library.reload().catch(() => undefined).then(() => { router.go(hrefs.home); }); });
 }

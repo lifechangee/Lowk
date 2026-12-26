@@ -33,7 +33,7 @@
   <div class="nc" data-np-trigger data-tour="newcall">
     {#if session.phase !== 'idle'}
       <div class="recpill" role="status">
-        <div class="r1"><RecDot pulse /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
+        <div class="r1"><RecDot pulse={session.phase !== 'stopping'} /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
         <div class="r2">
           <Button size="sm" onclick={() => session.callId && router.go(hrefs.call(session.callId))}>{tm('common.open')}</Button>
           <Button size="sm" variant="stop" disabled={session.phase === 'stopping'} onclick={() => session.stop()}>{tm(session.phase === 'stopping' ? 'docs.instr.saving' : 'common.stop')}</Button>

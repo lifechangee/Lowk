@@ -33,6 +33,7 @@ export const overlay = {
   'overlay.answer.error': 'Could not get an answer',
   'overlay.answer.blocked': 'OpenRouter refused the request: a VPN or proxy is needed',
   'overlay.answer.noKey': 'The OpenRouter key is not set',
+  'overlay.answer.badKey': 'The provider rejected the key',
   'overlay.answer.openSettings': 'Open settings',
   'overlay.answer.localOnly': 'This folder is local only and no local model is connected',
   'overlay.answer.noVision': 'The model cannot read images. Screenshots are waiting in the queue',
@@ -87,5 +88,9 @@ export const overlay = {
   'overlay.moment': 'Moment marked · {time}',
   'overlay.pinned': 'Moment pinned',
   'overlay.needsPerm': 'Access needed: {name}',
+  'overlay.answer.cut': 'Answer cut off',
+  'overlay.sys.denied': 'No access to the call sound',
+  'overlay.sys.failed': 'The call sound is not recorded',
+  'overlay.sys.silent': 'No sound from the call yet',
   'overlay.shotFailed': 'No Screen Recording access',
 } as const;

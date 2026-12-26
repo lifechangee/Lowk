@@ -1,4 +1,5 @@
 import type {
+  KeyCheck,
   AiIssue,
   AboutInfo,
   AppError,
@@ -110,6 +111,7 @@ export type FolderDetail = { meta: FolderMeta; instructions: string };
 
 export type LibrarySnapshot = { folders: FolderMeta[]; calls: CallMeta[]; summarized: string[] };
 
+export type NavRoute = { kind: 'source'; source: SourceRef } | { kind: 'settings'; page: string } | { kind: 'notice'; code: string } | { kind: 'engine'; need: EngineNeeded };
 export type PickedFile = { name: string; path: string; size_bytes: number };
 
 export class CommandError extends Error {
@@ -184,8 +186,13 @@ export interface Backend {
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void;
   llmProviderStatus(): Promise<LlmProviderStatus>;
   llmDetectLocal(): Promise<LocalServer[]>;
-  llmKeyTest(): Promise<void>;
+  llmKeyTest(providerId: string): Promise<KeyCheck>;
   llmModels(): Promise<string[]>;
+  folderCardUnreadable(key: FolderKey): Promise<boolean>;
+  settingsWarning(): Promise<boolean>;
+  settingsWarningDismiss(): Promise<void>;
+  navTake(): Promise<NavRoute | null>;
+  onNav(cb: () => void): Promise<void>;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;
@@ -222,7 +229,7 @@ export interface Backend {
   secretStatus(provider: SecretProvider): Promise<boolean>;
   secretSet(provider: SecretProvider, value: string): Promise<void>;
   secretDelete(provider: SecretProvider): Promise<void>;
-  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }>;
+  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }>;
   pickVaultDir(): Promise<string | null>;
   revealPath(path: string): Promise<void>;
   logsReveal(): Promise<void>;

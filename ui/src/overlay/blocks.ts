@@ -1,4 +1,4 @@
-import { answerParts, type AnswerPart } from './cite';
+import { answerParts, fences, INLINE_CODE, type AnswerPart } from './cite';
 
 export interface Sentence {
   i: number;
@@ -20,7 +20,6 @@ export interface Cell {
 }
 
 const ITEM = /^(\s*)(?:([-*•])|(\d{1,2}[.)]))\s+(.*)$/;
-const FENCE = /^\s*```/;
 const ROW = /^\s*\|/;
 const RULE = /^(?=.*\|)[\s|:-]*-[\s|:-]*$/;
 const RULE_START = /^[\s|:-]*$/;
@@ -35,7 +34,7 @@ export function splitSentences(line: string): string[] {
   for (const m of line.matchAll(BREAK)) {
     const end = m.index + m[0].length;
     const s = line.slice(last, end);
-    if ((s.split('**').length - 1) % 2 || (s.split('`').length - 1) % 2) continue;
+    if (stars(s) % 2 || (s.split('`').length - 1) % 2) continue;
     out.push(s);
     last = end;
   }
@@ -54,7 +53,7 @@ function cellsOf(line: string, columns: number, outer: boolean): string[] {
   return cells;
 }
 
-const stars = (line: string) => line.replace(/`[^`\n]*`/g, '').split('**').length - 1;
+const stars = (line: string) => line.replace(INLINE_CODE, '').split('**').length - 1;
 
 function table(lines: string[], columns: number, outer: boolean, known: (n: number) => boolean): Block {
   const cells = lines.map((l) =>
@@ -80,14 +79,15 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
   let i = 0;
   let blank = false;
   const lines = text.trim().split('\n');
+  const marks = fences(lines);
   const sentences = (line: string, isLast: boolean): Sentence[] =>
     splitSentences(line).map((s) => ({ i: i++, text: s, parts: answerParts(s, known, streaming && isLast) }));
-  const ends = (l: string) => !l.trim() || FENCE.test(l) || ROW.test(l) || ITEM.test(l);
+  const ends = (l: string, k: number) => !l.trim() || marks[k] !== 'text' || ROW.test(l) || ITEM.test(l);
   const closes = (k: number): boolean => {
     for (let j = k + 1; j <= k + 50; j++) {
       const next = lines[j];
       if (next === undefined) return streaming;
-      if (ends(next)) break;
+      if (ends(next, j)) break;
       if (stars(next) % 2) return true;
     }
     return false;
@@ -107,14 +107,15 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
   for (let k = 0; k < lines.length; k++) {
     const line = lines[k]!;
     const isLast = k === lines.length - 1;
-    if (FENCE.test(line)) {
-      if (code) code = null;
-      else out.push({ kind: 'code', lines: (code = []) });
-      blank = false;
+    const fence = marks[k]!;
+    if (fence === 'code') {
+      code!.push(line.trim() ? { n: n++, text: line } : { text: line });
       continue;
     }
-    if (code) {
-      code.push(line.trim() ? { n: n++, text: line } : { text: line });
+    code = null;
+    if (fence !== 'text') {
+      if (fence === 'open') out.push({ kind: 'code', lines: (code = []) });
+      blank = false;
       continue;
     }
     if (!line.trim()) {
@@ -157,8 +158,15 @@ export function answerBlocks(text: string, known: (n: number) => boolean, stream
 }
 
 export function inlineCode(text: string): { text: string; code: boolean }[] {
-  return text
-    .split(/(`[^`\n]+`)/)
-    .filter(Boolean)
-    .map((t) => (t.length > 2 && t.startsWith('`') && t.endsWith('`') ? { text: t.slice(1, -1), code: true } : { text: t, code: false }));
+  const out: { text: string; code: boolean }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(INLINE_CODE)) {
+    const n = m[1]!.length;
+    if (m[0].length <= 2 * n) continue;
+    if (m.index > last) out.push({ text: text.slice(last, m.index), code: false });
+    out.push({ text: m[0].slice(n, -n), code: true });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), code: false });
+  return out;
 }
