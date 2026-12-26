@@ -16,10 +16,20 @@ fn vault(st: &AppState) -> Result<Vault> {
     st.vault()
 }
 
-fn update_folder(svc: Option<Arc<Services>>, v: &Vault, id: &Ulid, patch: FolderPatch) -> Result<FolderMeta> {
+fn update_folder(
+    svc: Option<Arc<Services>>,
+    v: &Vault,
+    id: &Ulid,
+    patch: FolderPatch,
+    written: impl FnOnce(),
+) -> Result<FolderMeta> {
     match svc {
-        Some(s) => s.update_folder(id, patch),
-        None => v.update_folder(id, patch),
+        Some(s) => s.update_folder_then(id, patch, written),
+        None => {
+            let meta = v.update_folder(id, patch);
+            written();
+            meta
+        }
     }
 }
 
@@ -109,7 +119,7 @@ pub(crate) fn save_folder(
     id: &Ulid,
     patch: FolderUpdate,
 ) -> Result<FolderMeta> {
-    let meta = update_folder(
+    update_folder(
         svc,
         v,
         id,
@@ -123,9 +133,8 @@ pub(crate) fn save_folder(
             retx: patch.retx,
             instructions: patch.instructions,
         },
-    );
-    session.folder_privacy_changed();
-    meta
+        || session.folder_privacy_changed(),
+    )
 }
 
 #[tauri::command(async)]
@@ -585,6 +594,6 @@ mod folder_tests {
             allow_cloud: Some(false),
             ..FolderPatch::default()
         };
-        assert!(!update_folder(None, &v, &id, patch).unwrap().allow_cloud);
+        assert!(!update_folder(None, &v, &id, patch, || {}).unwrap().allow_cloud);
     }
 }
