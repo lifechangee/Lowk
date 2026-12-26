@@ -9,6 +9,7 @@
   import { api } from '../api';
   import { tm } from '../i18n';
   import { prefs } from '../state.svelte';
+  import { hrefs, router } from '../router.svelte';
   import EngineCard from './EngineCard.svelte';
   import HwCard from './HwCard.svelte';
   import ModelRows from './ModelRows.svelte';
@@ -16,6 +17,7 @@
 
   let engines = $state<EngineDescriptor[]>([]);
   let recommended = $state('');
+  let offline = $state('');
   let hw = $state<HwInfo | null>(null);
   let found = $state<LocalServer[]>([]);
   let detecting = $state(false);
@@ -35,10 +37,24 @@
     void detect();
     void api.hwProbe().then((h) => (hw = h)).catch(() => undefined);
     engines = await api.engines();
-    recommended = (await api.engineStatus()).find((i) => i.recommended)?.descriptor.id ?? '';
+    const status = await api.engineStatus();
+    recommended = status.find((i) => i.recommended)?.descriptor.id ?? '';
+    const local = status.filter((i) => i.descriptor.kind === 'local');
+    offline = (local.find((i) => i.installed) ?? local[0])?.descriptor.id ?? '';
   });
 
+  const land = (node: HTMLElement) => {
+    if (router.hash !== hrefs.speech) return;
+    const grown = new ResizeObserver(() => node.scrollIntoView({ block: 'start' }));
+    grown.observe(node.parentElement!);
+    const inputs = ['wheel', 'pointerdown', 'keydown'];
+    const stop = () => { grown.disconnect(); inputs.forEach((e) => removeEventListener(e, stop)); };
+    inputs.forEach((e) => addEventListener(e, stop));
+    return { destroy: stop };
+  };
+
   const llm = $derived(prefs.value.llm ?? {});
+  const localMain = $derived(llm.provider === 'ollama' || llm.provider === 'lmstudio' || llm.provider === 'llama_server');
   const engineId = $derived(prefs.value.stt?.engine || recommended);
   const engine = $derived(engines.find((e) => e.id === engineId));
   const providers: LlmProvider[] = ['openrouter', 'deepseek', 'ollama', 'lmstudio', 'llama_server', 'custom'];
@@ -77,7 +93,7 @@
 </script>
 
 <h2>{tm('m.set.llm')}</h2>
-<SettingRow label={tm('m.llmProvider')} hint={llm.provider === 'ollama' || llm.provider === 'lmstudio' || llm.provider === 'llama_server' ? tm('m.localContextHint') : undefined}>
+<SettingRow label={tm('m.llmProvider')} hint={localMain ? tm('m.localContextHint') : undefined}>
   <Select label={tm('m.llmProvider')} value={llm.provider ?? 'openrouter'} options={providers.map((p) => ({ value: p, label: p === 'openrouter' ? 'OpenRouter' : p === 'deepseek' ? tm('m.deepseekDirect') : p === 'ollama' ? 'Ollama' : p === 'lmstudio' ? 'LM Studio' : p === 'llama_server' ? 'llama-server' : tm('m.customEndpoint') }))} onchange={chooseProvider} />
 </SettingRow>
 <SettingRow label={tm('m.llmModel')} hint={tm('m.llmModelHint')}>
@@ -131,7 +147,7 @@
 <SettingRow label={tm('summary.settings.localUrl')} hint={tm('summary.settings.localUrlHint')}>
   <TextInput bind:value={localUrl} mono label={tm('summary.settings.localUrl')} placeholder="http://localhost:11434/v1" onchange={() => prefs.patch({ llm: { local_base_url: (localUrl = localUrl.trim()) } })} />
 </SettingRow>
-<SettingRow label={tm('summary.settings.localModel')} hint={tm('m.localContextHint')}>
+<SettingRow label={tm('summary.settings.localModel')} hint={localMain ? undefined : tm('m.localContextHint')}>
   <TextInput bind:value={localModel} mono label={tm('summary.settings.localModel')} onchange={() => prefs.patch({ llm: { local_model: (localModel = localModel.trim()) } })} />
 </SettingRow>
 <KeyCard provider="openrouter" title={tm('settings.apiKey')} placeholder="sk-or-v1-…" />
@@ -142,7 +158,7 @@
 <h2 class="gap">{tm('m.hw.title')}</h2>
 <HwCard {hw} />
 
-<h2 class="gap">{tm('m.set.stt')}</h2>
+<h2 class="gap" use:land>{tm('m.set.stt')}</h2>
 <SettingRow label={tm('settings.stt')} hint={engine ? sizeLabel(engine) : undefined}>
   <Select label={tm('settings.stt')} value={engineId} options={engines.map((e) => ({ value: e.id, label: e.name }))} onchange={pickEngine} />
 </SettingRow>
@@ -150,6 +166,7 @@
   <EngineCard engine={engine.id} />
 {:else if engine?.kind === 'cloud'}
   <KeyCard provider="stt-cloud" title={tm('m.sttKey', { vendor: engine.name })} placeholder={tm('m.sttKeyPlaceholder')} note={tm('m.sttCloudNote')} />
+  {#if offline}<EngineCard engine={offline} forLocalOnly />{/if}
 {/if}
 
 <style>

@@ -20,7 +20,7 @@
   });
 </script>
 
-{#if localModel.missing}<span class="need" data-testid="local-model-needed"><span {id}>{tm('m.localModelNeeded')}.</span> <a href={hrefs.settings('providers')} onclick={onnavigate}>{tm('m.localModelGet')}</a></span>{/if}
+{#if localModel.missing}<span class="need" data-testid="local-model-needed"><span {id}>{tm('m.localModelNeeded')}.</span> <a href={hrefs.speech} onclick={onnavigate}>{tm('m.localModelGet')}</a></span>{/if}
 
 <style>
   .need { color: var(--tx2); font-size: 12px; line-height: 16px; min-width: 0; }

@@ -29,7 +29,7 @@
 <Modal open={ui.newFolderOpen} title={tm('main.newFolder')} width={400} closeLabel={tm('common.close')} onclose={() => (ui.newFolderOpen = false)}>
   <TextInput bind:value={name} label={tm('m.folderName')} placeholder={tm('m.folderName')} autofocus onenter={create} />
   <label class="privacy" data-testid="new-folder-local-only"><input type="checkbox" bind:checked={localOnly} disabled={localModel.missing && !localOnly} aria-describedby={localModel.missing ? 'new-folder-local-needed' : undefined} /><span><b>{tm('m.folderLocalOnly')}</b><small>{tm('m.folderLocalOnlyHint')}</small></span></label>
-  <div class="needrow"><LocalModelNeeded id="new-folder-local-needed" onnavigate={() => { ui.newFolderOpen = false; router.go(hrefs.settings('providers')); }} /></div>
+  <div class="needrow"><LocalModelNeeded id="new-folder-local-needed" onnavigate={() => { ui.newFolderOpen = false; router.go(hrefs.speech); }} /></div>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#snippet footer()}
     <Button onclick={() => (ui.newFolderOpen = false)}>{tm('common.cancel')}</Button>

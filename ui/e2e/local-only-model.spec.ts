@@ -2,9 +2,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 const ACME = '01JC8Z3K6Q9X2M4N7R5T0V0001';
 
+const cloudSpeech = (page: Page) => page.evaluate(async () => {
+  const path = '/src/main/state.svelte.ts';
+  await (await import(path)).prefs.patch({ stt: { engine: 'soniox', cloud_vendor: 'soniox' } });
+});
+const speech = (page: Page) => page.evaluate(async () => {
+  const path = '/src/main/state.svelte.ts';
+  return (await import(path)).prefs.value.stt.engine;
+});
+
 const T = {
-  en: { newFolder: 'New folder', reason: 'A speech model on this computer is needed', link: 'Choose and download it in Settings', hint: 'sound, call text and questions to the AI do not go to a cloud' },
-  ru: { newFolder: 'Новая папка', reason: 'Нужна модель распознавания на этом компьютере', link: 'Выбрать и скачать в настройках', hint: 'звук, текст созвонов и вопросы к ИИ не уходят в облако' },
+  en: { newFolder: 'New folder', speech: 'Speech recognition', card: 'for “Local only” folders', download: /Download \(/, reason: 'A speech model on this computer is needed', link: 'Choose and download it in Settings', hint: 'sound, call text and questions to the AI do not go to a cloud' },
+  ru: { newFolder: 'Новая папка', speech: 'Распознавание речи', card: 'для папок «Только локально»', download: /Скачать \(/, reason: 'Нужна модель распознавания на этом компьютере', link: 'Выбрать и скачать в настройках', hint: 'звук, текст созвонов и вопросы к ИИ не уходят в облако' },
 } as const;
 
 const row = (page: Page) => page.getByTestId('folder-local-only');
@@ -20,7 +29,10 @@ for (const lang of ['en', 'ru'] as const) {
 
   test.describe(`local only needs a local model ${lang}`, () => {
     test('with a model the switch works, even with cloud speech chosen', async ({ page }) => {
-      await page.goto(`/main.html?lang=${lang}&stt=cloud#/folder/${ACME}`);
+      await page.goto(`/main.html?lang=${lang}#/`);
+      await expect(page.locator('.tb')).toBeVisible();
+      await cloudSpeech(page);
+      await page.evaluate((f) => { location.hash = `#/folder/${f}`; }, ACME);
       await expect(box(page)).toBeEnabled();
       await expect(need(page)).toHaveCount(0);
       await expect(page.locator('.note', { hasText: t.hint })).toBeVisible();
@@ -45,8 +57,32 @@ for (const lang of ['en', 'ru'] as const) {
       await expect(create).toBeDisabled();
       await expect(create).toHaveAccessibleDescription(new RegExp(t.reason));
       await page.getByRole('dialog').getByRole('link', { name: t.link }).click();
-      await expect(page).toHaveURL(/#\/settings\/providers$/);
+      await expect(page).toHaveURL(/#\/settings\/providers\/speech$/);
       await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
+
+    test('with cloud speech the model is downloaded from the folder link and the engine stays', async ({ page }) => {
+      await page.goto(`/main.html?lang=${lang}&localModel=none#/`);
+      await expect(page.locator('.tb')).toBeVisible();
+      await cloudSpeech(page);
+      await page.evaluate((f) => { location.hash = `#/folder/${f}`; }, ACME);
+      await expect(box(page)).toBeDisabled();
+      await need(page).getByRole('link', { name: t.link }).click();
+      await expect(page.getByRole('heading', { name: t.speech })).toBeInViewport();
+      const card = page.getByTestId('engine-card');
+      await expect(card).toContainText(t.card);
+      await card.getByRole('button', { name: t.download }).click();
+      await expect(card.getByTestId('model-chip')).toHaveAttribute('data-state', 'ready', { timeout: 8000 });
+      expect(await speech(page)).toBe('soniox');
+      await page.evaluate((f) => { location.hash = `#/folder/${f}`; }, ACME);
+      await expect(box(page)).toBeEnabled();
+      await expect(need(page)).toHaveCount(0);
+    });
+
+    test('an installed model that cannot run does not count', async ({ page }) => {
+      await page.goto(`/main.html?lang=${lang}&runtime=missing#/folder/${ACME}`);
+      await expect(box(page)).toBeDisabled();
+      await expect(need(page)).toContainText(t.reason);
     });
 
     test('a local only folder without a model can be switched off, then stays off', async ({ page }) => {

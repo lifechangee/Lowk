@@ -12,13 +12,17 @@ for (const lang of ['en', 'ru'] as const) {
     await page.goto(`/main.html?lang=${lang}#/settings/providers`);
     const provider = page.getByRole('combobox', { name: t.provider });
     const hint = page.getByText(t.hint);
+    const atProvider = page.locator('.row', { has: provider }).getByText(t.hint);
     await expect(provider).toHaveValue('openrouter');
     await expect(hint).toHaveCount(1);
+    await expect(atProvider).toHaveCount(0);
     for (const local of ['ollama', 'lmstudio', 'llama_server']) {
       await provider.selectOption(local);
-      await expect(hint).toHaveCount(2);
+      await expect(atProvider).toHaveCount(1);
+      await expect(hint).toHaveCount(1);
     }
     await provider.selectOption('deepseek');
+    await expect(atProvider).toHaveCount(0);
     await expect(hint).toHaveCount(1);
   });
 }
