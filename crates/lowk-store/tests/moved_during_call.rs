@@ -232,26 +232,50 @@ fn recovery_after_a_rename_and_a_crash_overwrites_nothing() {
 
 #[test]
 fn recovery_of_an_unreadable_call_keeps_the_file_and_the_journal() {
-    let (_d, v, _f, mut w) = setup();
+    let (_d, v, f, mut w) = setup();
     let id = w.id();
     say(&mut w, "last words");
     let rel = w.rel_path();
     std::mem::forget(w);
+    let mut beside = start(&v, f);
+    let other = beside.id();
+    say(&mut beside, "other words");
+    std::mem::forget(beside);
     let root = v.root().to_path_buf();
     drop(v);
-    let path = root.join(rel);
+    let path = root.join(&rel);
     let good = fs::read(&path).unwrap();
     let mut mine = good.clone();
     mine.push(0xff);
     fs::write(&path, &mine).unwrap();
     let v = Vault::open(&root).unwrap();
 
+    let recovered = |v: &Vault| -> Vec<Ulid> {
+        v.reconcile_recordings()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect()
+    };
+    let kept =
+        |v: &Vault| -> Vec<Ulid> { v.recoverable_calls().unwrap().into_iter().map(|r| r.id).collect() };
     assert!(v.recover_call(&id).is_err());
+    assert_eq!(recovered(&v), [other]);
     assert_eq!(fs::read(&path).unwrap(), mine);
-    assert_eq!(v.recoverable_calls().unwrap().len(), 1);
+    assert_eq!(kept(&v), [id]);
 
-    fs::write(&path, good).unwrap();
-    v.recover_call(&id).unwrap();
+    fs::write(&path, &good).unwrap();
+    let journal = root.join(".lowk/state/live").join(format!("{id}.jsonl"));
+    let lines = fs::read_to_string(&journal).unwrap();
+    let astray = lines.replace(&format!("\"rel\":\"{rel}\""), "\"rel\":\"Secret\"");
+    assert_ne!(astray, lines);
+    fs::write(&journal, astray).unwrap();
+    assert!(recovered(&v).is_empty());
+    assert_eq!(fs::read(&path).unwrap(), good);
+    assert_eq!(kept(&v), [id]);
+
+    fs::write(&journal, lines).unwrap();
+    assert_eq!(recovered(&v), [id]);
 }
 
 #[test]
