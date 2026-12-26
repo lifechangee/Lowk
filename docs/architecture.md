@@ -40,7 +40,7 @@ Out-of-process engines live in `workers/`: `lowk-stt-worker` (local speech recog
  Ask: transcript since the last answer + folder instructions + retrieved chunks (+ screenshot) -> lowk-llm -> streamed answer
 ```
 
-The scenario chosen at call start (`listen`, `assist`, `run`) lives in the session and can be changed with `session_set_scenario` or the `cycle_scenario` action; a transcript marker records the change, `scenario:` is saved in the call front matter and passed to the summary as its kind hint, and it selects the answer template ("My answer" is collected only in Assist).
+The scenario chosen at call start (`listen`, `assist`, `run`) lives in the session; `scenario:` is saved in the call front matter and passed to the summary as its kind hint, and it selects the answer template ("My answer" is collected only in Assist).
 
 Rules: real-time callbacks only copy into rings (no allocation, no locks); all window-affecting native calls run on the main thread; the bus carries low-rate events only; a lagging subscriber resyncs from a session snapshot.
 
@@ -208,4 +208,4 @@ Invariants and OS limits that shape the code.
 
 - Moving the data root (`lowk-platform` `migrate.rs`) moves `models` and `engines` only; logs stay because the live log file is open and the files are tiny. The free-space check keeps 5 % head-room for file-system overhead.
 - After a speech worker restart, utterance ids continue from a new range (`UTTERANCE_IDS_PER_WORKER_RUN` apart) so ids of the new run never collide with the old one.
-- The UI dev harness (`DevStage`, `vite dev` outside Tauri) takes query parameters for deterministic screenshots: `bg=dark|light|color|live`, `t=0..90`, `lang=ru|en`, `mode=passive|interactive|moving`, `menu=1`, `view=pill`, `still=1`, and `my=before_first_ask|listening|paused|limit|closed` to drive «Мой ответ».
+- The UI dev harness (`DevStage`, `vite dev` outside Tauri) takes query parameters for deterministic screenshots: `bg=dark|light|color|live`, `t=0..90`, `lang=ru|en`, `mode=passive|interactive|moving`, `menu=1`, `view=pill` and `still=1`.

@@ -59,7 +59,8 @@ Lowk has no telemetry and no account. The only automatic network request is a da
 
 | Feature | Sent to | When |
 |---|---|---|
-| AI answer | OpenRouter or DeepSeek (your key) | When you press the answer hotkey: new transcript text since the last answer, folder instructions, pinned and relevant document chunks, optionally a screenshot |
+| AI answer | OpenRouter or DeepSeek (your key) | When you press the answer hotkey, and, with "Prepare the AI in advance" on (the default), every couple of minutes during a call: new transcript text since the last answer, folder instructions, pinned and relevant document chunks, optionally a screenshot |
+| Tidy up folder instructions | OpenRouter or DeepSeek | When you press **Tidy up** on the Instructions tab (not for local-only folders): your notes |
 | Summary, question review, meeting outcome, readable text | OpenRouter or DeepSeek | When you open or start it on a finished call |
 | Cloud transcription | Deepgram or Soniox (your key) | Only if you select a cloud engine |
 | Cloud embeddings | The embedding provider | Only if you set embeddings to cloud (default is local) |

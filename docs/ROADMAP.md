@@ -2,9 +2,9 @@
 
 ## Available now (pre-alpha)
 1. Live transcription (Me / the app you pick), kept in the call's languages
-2. Scenarios at call start: I'm listening / I need help / I'm leading a meeting, switchable during the call
+2. Scenarios at call start: I'm listening / I need help / I'm leading a meeting
 3. Context: folders, calls as `.md`, documents, hybrid search, summary; rename and move, trash with restore, crash recovery
-4. AI answers on a hotkey (OpenRouter, DeepSeek directly, Ollama, LM Studio), one scrolling message with `[n]` citations and sources, copy and cancel, "My answer" and "Complement", screenshots saved to the call
+4. AI answers on a hotkey (OpenRouter, DeepSeek directly, Ollama, LM Studio), one scrolling message with `[n]` citations and sources, copy and cancel, "Complement", reading aloud, live coding, screenshots saved to the call
 5. Per-scenario results: summary with marked moments and "What did I miss?" (listening), question review (help), meeting summary with pinned items and "Copy for chat" (meeting); readable transcript text
 6. Stealth overlay with adaptive colour, resizable, shown only during a call, optional visibility on recordings; tray / menu-bar icon
 7. Onboarding, RU/EN, a notice about recording laws, system proxy support
@@ -36,9 +36,9 @@
 
 ## Сейчас (пре-альфа)
 1. Транскрипция в реальном времени (я / система-приложение), на языках созвона
-2. Сценарии при старте созвона: «Я слушаю» / «Мне нужна помощь» / «Я веду встречу», переключаются по ходу
+2. Сценарии при старте созвона: «Я слушаю» / «Мне нужна помощь» / «Я веду встречу»
 3. Контекст: папки, созвоны в `.md`, документы, гибридный поиск, саммари; переименование и перенос, корзина с восстановлением, восстановление после сбоя
-4. Ответ нейронки по биндам (OpenRouter, DeepSeek напрямую, Ollama, LM Studio): одно прокручиваемое сообщение со ссылками `[n]` и источниками, копирование и отмена, «Мой ответ» и «Дополни», скриншоты сохраняются в созвон
+4. Ответ нейронки по биндам (OpenRouter, DeepSeek напрямую, Ollama, LM Studio): одно прокручиваемое сообщение со ссылками `[n]` и источниками, копирование и отмена, «Дополни», чтение вслух, лайвкодинг, скриншоты сохраняются в созвон
 5. Итоги по сценарию: саммари с отмеченными моментами и «Что я пропустил?» (слушаю), разбор вопросов (помощь), итоги встречи с зафиксированным и «Копировать для чата» (встреча); читаемый текст транскрипта
 6. Стелс-оверлей с адаптивным цветом, меняет размер, показывается только во время созвона, по желанию виден на записи; значок в трее / строке меню
 7. Онбординг, RU/EN, предупреждение о законности записи, поддержка системного прокси
