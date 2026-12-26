@@ -76,6 +76,10 @@ lint:
     pnpm --dir ui check
     cargo deny check
 
+# The Playwright suite as GitHub runs it: every check except the machine-specific ones (pixel baselines, `@mac-fonts`).
+e2e *args:
+    pnpm --dir ui e2e {{args}}
+
 # UI visual + layout suite (Playwright, chromium + webkit, mock IPC). Baselines are local (gitignored).
 test-ui-visual:
     pnpm --dir ui exec playwright test --update-snapshots=missing

@@ -279,6 +279,89 @@ mod tests {
         session.stop().unwrap();
     }
 
+    fn answer_matching_the_folder_list(vault: &Vault, folder: &FolderRef) -> Option<bool> {
+        let one = crate::m2::folder_cloud(vault, folder);
+        let listed = vault
+            .folders()
+            .ok()
+            .and_then(|all| all.into_iter().find(|f| f.id == *folder))
+            .map(|f| f.allow_cloud);
+        assert_eq!(one, listed);
+        one
+    }
+
+    fn new_folder(vault: &Vault, title: &str) -> FolderRef {
+        vault
+            .create_folder(NewFolder {
+                title: title.into(),
+                allow_cloud: true,
+                instructions: String::new(),
+            })
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn asking_about_one_folder_leaves_the_rest_of_the_library_unread() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = Vault::open(d.path()).unwrap();
+        let work = new_folder(&vault, "Work");
+        std::fs::create_dir(d.path().join("Neighbour")).unwrap();
+        assert_eq!(crate::m2::folder_cloud(&vault, &work), Some(true));
+        assert!(!d.path().join("Neighbour").join("_folder.md").exists());
+    }
+
+    #[test]
+    fn one_folder_answers_like_the_folder_list_after_outside_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = Vault::open(d.path()).unwrap();
+        let work = new_folder(&vault, "Work");
+        let card = d.path().join("Work").join("_folder.md");
+        let open = std::fs::read_to_string(&card).unwrap();
+        let local_only = open.replace("allow_cloud: true", "allow_cloud: false");
+        assert_ne!(open, local_only);
+        let ask = || answer_matching_the_folder_list(&vault, &work);
+
+        assert_eq!(ask(), Some(true));
+        std::fs::write(&card, &local_only).unwrap();
+        assert_eq!(ask(), Some(false));
+        std::fs::write(&card, "\u{0}not a card").unwrap();
+        assert_eq!(ask(), None);
+        std::fs::write(&card, &open).unwrap();
+        assert_eq!(ask(), Some(true));
+
+        std::fs::rename(d.path().join("Work"), d.path().join("Moved")).unwrap();
+        assert_eq!(ask(), Some(true));
+        std::fs::create_dir(d.path().join("Work")).unwrap();
+        std::fs::write(&card, "---\nallow_cloud: false\n---\n").unwrap();
+        assert_eq!(ask(), Some(true));
+
+        std::fs::create_dir(d.path().join("Copy")).unwrap();
+        std::fs::write(d.path().join("Copy").join("_folder.md"), &local_only).unwrap();
+        vault.rescan().unwrap();
+        assert_eq!(ask(), Some(false));
+
+        std::fs::remove_dir_all(d.path().join("Copy")).unwrap();
+        std::fs::remove_dir_all(d.path().join("Moved")).unwrap();
+        assert_eq!(ask(), None);
+    }
+
+    #[test]
+    fn a_folder_with_a_broken_card_answers_like_the_folder_list() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("Broken")).unwrap();
+        std::fs::write(d.path().join("Broken").join("_folder.md"), "not a card").unwrap();
+        let vault = Vault::open(d.path()).unwrap();
+        let broken = vault
+            .folders()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.path == "Broken")
+            .unwrap()
+            .id;
+        assert_eq!(answer_matching_the_folder_list(&vault, &broken), Some(false));
+    }
+
     #[test]
     fn audio_that_cannot_be_saved_raises_one_notice() {
         let d = tempfile::tempdir().unwrap();

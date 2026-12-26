@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 import { measureContrast } from './lib/contrast';
+import { rects } from './lib/rects';
 
 test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US', timezoneId: 'UTC' });
 
@@ -365,7 +366,8 @@ test('audio-lost line is amber like the badge and stays while a notice shows abo
   await expect(line).toBeVisible();
   const amber = await line.evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(amber).toBe('rgba(245, 165, 36, 0.2)');
-  expect((await page.getByTestId('note').boundingBox())!.y).toBeLessThan((await page.getByTestId('audio-lost').boundingBox())!.y);
+  const [note, lost] = await rects(page, '[data-testid=note]', '[data-testid=audio-lost]');
+  expect(note!.y).toBeLessThan(lost!.y);
 });
 
 test('hints scale with the text size; the long hold-degraded warning stays whole inside the window', async ({ page }) => {
@@ -624,9 +626,8 @@ test('two problems are shown one under the other, both whole', async ({ page }) 
   });
   await expect(page.getByTestId('audio-lost')).toContainText('Звук звонка пропал');
   await expect(page.getByTestId('stt-failed')).toContainText('Расшифровка остановилась');
-  const a = (await page.getByTestId('audio-lost').boundingBox())!;
-  const b = (await page.getByTestId('stt-failed').boundingBox())!;
-  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  const [a, b] = await rects(page, '[data-testid=audio-lost]', '[data-testid=stt-failed]');
+  expect(b!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
   expect(await page.locator('.foot .toast').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 0.5 || e.scrollHeight > e.clientHeight + 0.5).length)).toBe(0);
   await expect(page.locator('.foot')).toBeInViewport({ ratio: 1 });
 });
