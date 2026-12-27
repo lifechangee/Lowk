@@ -6,7 +6,7 @@ import Answer from './Answer.svelte';
 import { answerBlocks, inlineCode } from './blocks';
 import { plainAnswer } from './cite';
 import { ot } from './i18n';
-import { problems } from './problem';
+import { answerProblem, problems } from './problem';
 import { OverlayStore } from './store.svelte';
 import { TauriSource } from './tauri';
 
@@ -125,6 +125,14 @@ describe('J8: a typed question is kept until the core takes it', () => {
     answer(s, 'c', 'ответ');
     fail(s, 'c', 'network');
     expect(s.draft).toBe('');
+  });
+});
+
+describe('the health notice from the core', () => {
+  it('carries the service name to the money line', () => {
+    const { store } = live();
+    emit(EVENTS.aiHealth, { issue: 'credit', service: 'OpenRouter' });
+    expect(answerProblem(store)!.text).toBe(ot('overlay.noCredit', 'ru', { a: 'OpenRouter' }));
   });
 });
 

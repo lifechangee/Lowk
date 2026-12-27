@@ -79,6 +79,12 @@ export function problems(store: OverlayStore): Problem[] {
     else if (!aiOutOfCredit(store)) out.push({ id: 'stt-failed', text: noCredit(lang, service), settings: 'providers' });
   }
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });
+  const speech = out.findIndex((p) => p.id === 'stt-failed');
+  const ai = store.hasAnswered ? answer : store.streaming ? null : answerProblem(store);
+  if (speech >= 0 && ai?.settings === 'providers') {
+    const [{ id, text }] = out.splice(speech, 1) as [Problem];
+    out.splice(answer ? out.indexOf(answer) : speech, 0, { id, text });
+  }
   if (store.sttDropped && !store.cloudCut) out.push({ id: 'stt-dropped', text: ot('overlay.sttDropped', lang) });
   if (store.notice) out.push({ id: 'app-notice', text: et(`error.${store.notice}` as Parameters<typeof et>[0], lang) });
   if (store.followOff) out.push({ id: 'follow-off', text: ot('overlay.followOff', lang), settings: 'permissions' });

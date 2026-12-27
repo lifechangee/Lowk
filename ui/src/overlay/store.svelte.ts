@@ -157,6 +157,8 @@ export class OverlayStore {
   askSeq = $state(0);
 
   applySttError({ stream, ...failure }: SttFailure & { stream: SubLine['stream'] }): void {
+    const before = this.sttErrors[stream];
+    if (failure.code === 'stt_cloud_late' && before && sttRefused(before)) return;
     this.sttErrors[stream] = failure;
   }
 

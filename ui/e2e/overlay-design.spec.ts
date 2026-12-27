@@ -1,6 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { OverlayStore } from '../src/overlay/store.svelte';
 import { ot } from '../src/overlay/i18n';
 import type { SourceRef } from '../src/lib/ipc/bindings';
@@ -975,9 +973,37 @@ for (const bg of ['dark', 'light'] as const) {
         await expect(page.getByTestId('open-settings')).toHaveCount(1);
         await expect(page.getByTestId('ans-retry')).toHaveCount(0);
         await expect(page.getByTestId('stt-not-started')).toHaveCount(r.silent ? 1 : 0);
-        const dir = process.env.NO_CREDIT_SCREENSHOT_DIR ?? info.outputPath('screenshots');
-        await mkdir(dir, { recursive: true });
-        await page.screenshot({ path: join(dir, `no-credit-${info.project.name}-${r.id}-${lang}-${bg}.png`) });
+        await page.screenshot({ path: info.outputPath(`no-credit-${info.project.name}-${r.id}-${lang}-${bg}.png`) });
+      });
+    }
+  }
+}
+
+for (const bg of ['dark', 'light'] as const) {
+  for (const lang of LANGS) {
+    for (const fresh of [false, true]) {
+      const id = fresh ? 'key-ai-first' : 'key-ai';
+      test(`two refusals: ${id} has one settings button, with the AI line (${bg}, ${lang})`, async ({ page }, info) => {
+        await page.setViewportSize({ width: 560, height: 384 });
+        await page.goto(`/overlay.html?scenario=assist&still=1&expose=1&t=60&bare=1&bg=${bg}&lang=${lang}`);
+        await page.waitForSelector('.ov');
+        await page.evaluate((fresh) => {
+          const s = Reflect.get(window, '__ovStore') as OverlayStore;
+          if (fresh) s.reset();
+          s.applySttError({ stream: 'system', recoverable: false, code: 'api_key_rejected', service: 'Soniox' });
+          s.applyLlm({ type: 'start', req_id: 'n', qa_id: 'q-n' as never });
+          s.applyLlm({ type: 'error', req_id: 'n', error: { code: 'no_credit', params: { service: 'OpenRouter' }, detail: null } as never });
+        }, fresh);
+        const key = page.getByTestId('stt-failed');
+        const ai = page.getByTestId(fresh ? 'ans-problem' : 'answer');
+        await expect(key).toContainText(ot('overlay.sttKey', lang, { a: 'Soniox' }));
+        await expect(ai).toContainText(ot('overlay.noCredit', lang, { a: 'OpenRouter' }));
+        await expect(page.getByTestId('open-settings')).toHaveCount(1);
+        await expect(page.locator(fresh ? '.ans' : '[data-testid=answer]').getByTestId('open-settings')).toHaveCount(1);
+        const top = (await key.boundingBox())!.y;
+        const other = (await ai.boundingBox())!.y;
+        expect(fresh ? top - other : other - top).toBeGreaterThan(0);
+        await page.screenshot({ path: info.outputPath(`no-credit-${info.project.name}-${id}-${lang}-${bg}.png`) });
       });
     }
   }

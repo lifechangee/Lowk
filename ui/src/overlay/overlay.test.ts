@@ -842,6 +842,44 @@ describe('no money on the service', () => {
     expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
   });
 
+  for (const [name, fail, stt] of [
+    ['a rejected speech key and AI money', (s: OverlayStore) => aiFails(s, 'OpenRouter'), 'api_key_rejected'],
+    ['speech money and a rejected AI key', (s: OverlayStore) => aiFails(s, undefined, 'api_key_rejected'), 'no_credit'],
+  ] as const) {
+    it(`${name}: the speech line stands above and only the AI one has the button`, () => {
+      const s = make('ru');
+      answered(s);
+      refuse(s, stt, 'Soniox');
+      fail(s);
+      expect(problems(s).map((p) => [p.id, p.settings])).toEqual([['stt-failed', undefined], ['answer', 'providers']]);
+      expect(buttons(s)).toBe(1);
+      const first = make('ru');
+      refuse(first, stt, 'Soniox');
+      fail(first);
+      expect(problems(first).map((p) => [p.id, p.settings])).toEqual([['stt-failed', undefined]]);
+      expect(answerProblem(first)!.settings).toBe('providers');
+      expect(buttons(first)).toBe(1);
+    });
+  }
+
+  it('keeps the speech button when the AI line does not open the providers page', () => {
+    const s = make('ru');
+    answered(s);
+    refuse(s, 'api_key_rejected', 'Soniox');
+    aiFails(s, undefined, 'network');
+    expect(problems(s).map((p) => [p.id, p.settings])).toEqual([['answer', undefined], ['stt-failed', 'providers']]);
+  });
+
+  for (const code of ['no_credit', 'api_key_rejected'] as const) {
+    it(`a later lost tail does not overwrite ${code} on the same stream`, () => {
+      const s = make('ru');
+      s.applySttError({ stream: 'me', recoverable: false, code, service: 'Soniox' });
+      const before = problems(s);
+      s.applySttError({ stream: 'me', recoverable: false, code: 'stt_cloud_late', service: 'Soniox' });
+      expect(problems(s)).toEqual(before);
+    });
+  }
+
   it('a new answer clears the AI part, a new call clears both', () => {
     const s = make('ru');
     refuse(s, 'no_credit', 'Soniox');

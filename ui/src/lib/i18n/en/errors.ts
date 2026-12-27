@@ -33,7 +33,7 @@ export const errors = {
   'error.llm_cancelled': 'Stopped',
   'error.api_key_missing': 'The selected cloud provider key is not set. Add it in Settings',
   'error.api_key_rejected': 'The provider rejected the API key. Check it in Settings',
-  'error.no_credit': 'No credit left at the provider',
+  'error.no_credit': 'The model provider returned an error. Check the key and the model in Settings',
   'error.no_vision': 'The selected model cannot read images',
   'error.stealth_unavailable': 'Window hiding is not available on this system',
   'error.main_closed_unshielded': 'The main window could not be hidden from screen sharing, so it was closed',
