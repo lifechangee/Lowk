@@ -8,6 +8,7 @@ import { plainAnswer } from './cite';
 import { ot } from './i18n';
 import { answerProblem, problems } from './problem';
 import { OverlayStore } from './store.svelte';
+import Subtitle from './Subtitle.svelte';
 import { TauriSource } from './tauri';
 
 const ipc = vi.hoisted(() => ({ handlers: new Map<string, (e: never) => void>(), results: {} as Record<string, unknown> }));
@@ -133,6 +134,53 @@ describe('the health notice from the core', () => {
     const { store } = live();
     emit(EVENTS.aiHealth, { issue: 'credit', service: 'OpenRouter' });
     expect(answerProblem(store)!.text).toBe(ot('overlay.noCredit', 'ru', { a: 'OpenRouter' }));
+  });
+});
+
+describe('events that arrive before the call is recording', () => {
+  const session = (phase: string) => emit(EVENTS.sessionState, { phase, scenario: 'assist' });
+  const refuse = (code: string) => {
+    for (const stream of ['system', 'me']) emit(EVENTS.sttError, { stream, recoverable: false, code, service: 'Soniox' });
+  };
+  const shown = (s: OverlayStore) => problems(s).map((p) => p.text);
+  const notStarted = (s: OverlayStore) => render(Subtitle, { props: { store: s } }).body.includes(ot('overlay.sttNotStarted', 'ru'));
+
+  for (const [code, key] of [['no_credit', 'overlay.noCredit'], ['api_key_rejected', 'overlay.badKey']] as const) {
+    it(`keeps ${code} when recording starts, and the next call starts clean`, () => {
+      const { store } = live();
+      session('starting');
+      refuse(code);
+      session('recording');
+      expect(shown(store)).toEqual([ot(key, 'ru', { a: 'Soniox' })]);
+      expect(notStarted(store)).toBe(true);
+      session('idle');
+      session('starting');
+      session('recording');
+      expect(shown(store)).toEqual([]);
+      expect(notStarted(store)).toBe(false);
+    });
+  }
+
+  it('keeps the first lines', () => {
+    const { store } = live();
+    session('starting');
+    emit(EVENTS.sttSegment, { stream: 'system', utt: 1, rev: 0, kind: 'final', text: 'первая' });
+    session('recording');
+    expect(store.lines.map((l) => l.text)).toEqual(['первая']);
+  });
+
+  it('a resume keeps the refusal, the answer and the clock', () => {
+    const { store } = live();
+    session('starting');
+    session('recording');
+    refuse('no_credit');
+    answer(store, 'a', 'ответ');
+    store.elapsedMs = 5000;
+    session('paused');
+    session('recording');
+    expect(shown(store)).toEqual([ot('overlay.noCredit', 'ru', { a: 'Soniox' })]);
+    expect(store.answer).toBe('ответ');
+    expect(store.elapsedMs).toBe(5000);
   });
 });
 

@@ -108,19 +108,20 @@ export class TauriSource implements OverlaySource {
 
   #session(e: SessionState): void {
     const store = this.#store!;
-    if (e.phase === 'recording' && store.phase !== 'recording') {
+    const newCall = store.phase === 'idle' && e.phase !== 'idle';
+    if (newCall || (store.phase === 'starting' && e.phase === 'recording')) {
       this.#t0 = Date.now();
       store.elapsedMs = 0;
-      if (store.phase !== 'paused') store.scenario = null;
+    }
+    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
+    if (newCall) {
+      store.scenario = null;
       store.reset();
       this.#action(commands.queueClear());
       store.micIssue = null;
-      if (store.captureVisible) store.say(ot('overlay.captureVisible.on', store.lang), true);
-    }
-    if (e.phase === 'idle') { store.sttLoading = false; store.sttBehind = 0; store.sttDropped = false; store.notice = null; store.aiIssue = null; }
-    if (store.phase === 'idle' && e.phase !== 'idle') {
       store.notice = null;
       store.draft = '';
+      if (store.captureVisible) store.say(ot('overlay.captureVisible.on', store.lang), true);
     }
     store.setScenario(e.scenario ?? null);
     store.phase = e.phase;
