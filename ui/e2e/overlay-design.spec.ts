@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { OverlayStore } from '../src/overlay/store.svelte';
+import { ot } from '../src/overlay/i18n';
 import type { SourceRef } from '../src/lib/ipc/bindings';
 import { measureContrast } from './lib/contrast';
 import { rects } from './lib/rects';
@@ -920,4 +923,62 @@ for (const key of ['ArrowDown', 'PageUp', 'Tab']) {
     await resize(page, 16);
     expect((await scrolled(page)).left).toBeGreaterThan(100);
   });
+}
+
+interface Refusal {
+  id: string;
+  fresh?: boolean;
+  silent?: boolean;
+  stt?: 'no_credit' | 'api_key_rejected';
+  ai?: string | null;
+  text: (lang: 'ru' | 'en') => string;
+}
+
+const one = (a: string) => (lang: 'ru' | 'en') => ot('overlay.noCredit', lang, { a });
+const two = (lang: 'ru' | 'en') => ot('overlay.noCredit.both', lang, { a: 'Soniox', b: 'OpenRouter' });
+const REFUSALS: Refusal[] = [
+  { id: 'stt', stt: 'no_credit', text: one('Soniox') },
+  { id: 'stt-start', fresh: true, silent: true, stt: 'no_credit', text: one('Soniox') },
+  { id: 'ai-first', fresh: true, ai: 'OpenRouter', text: one('OpenRouter') },
+  { id: 'ai', ai: 'OpenRouter', text: one('OpenRouter') },
+  { id: 'both', stt: 'no_credit', ai: 'OpenRouter', text: two },
+  { id: 'both-first', fresh: true, stt: 'no_credit', ai: 'OpenRouter', text: two },
+  { id: 'nameless', ai: null, text: (lang) => ot('overlay.noCredit.unnamed', lang) },
+  { id: 'key', stt: 'api_key_rejected', text: (lang) => ot('overlay.sttKey', lang, { a: 'Soniox' }) },
+];
+
+for (const bg of ['dark', 'light'] as const) {
+  for (const lang of LANGS) {
+    for (const r of REFUSALS) {
+      test(`no credit: ${r.id} is one line with one button at 560 (${bg}, ${lang})`, async ({ page }, info) => {
+        await page.setViewportSize({ width: 560, height: 384 });
+        await page.goto(`/overlay.html?scenario=assist&still=1&expose=1&t=60&bare=1&bg=${bg}&lang=${lang}`);
+        await page.waitForSelector('.ov');
+        await page.evaluate(({ fresh, silent, stt, ai }) => {
+          const s = Reflect.get(window, '__ovStore') as OverlayStore;
+          if (fresh) s.reset();
+          if (fresh && !silent) s.applyStt({ stream: 'system', utt: 1, rev: 0, kind: 'final', text: 'EBITDA margin?', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+          if (stt) s.applySttError({ stream: 'system', recoverable: false, code: stt, service: 'Soniox' });
+          if (ai !== undefined) {
+            s.applyLlm({ type: 'start', req_id: 'n', qa_id: 'q-n' as never });
+            s.applyLlm({ type: 'error', req_id: 'n', error: { code: 'no_credit', params: ai ? { service: ai } : {}, detail: null } as never });
+          }
+        }, { fresh: r.fresh, silent: r.silent, stt: r.stt, ai: r.ai });
+        const line = page.getByText(r.text(lang), { exact: true });
+        await expect(line).toHaveCount(1);
+        await expect(line).toBeInViewport({ ratio: 1 });
+        expect(await line.evaluate((e) => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return { rows: new Set([...range.getClientRects()].map((x) => Math.round(x.y))).size, cut: e.scrollWidth > e.clientWidth + 0.5 && e.clientWidth > 0 };
+        })).toEqual({ rows: 1, cut: false });
+        await expect(page.getByTestId('open-settings')).toHaveCount(1);
+        await expect(page.getByTestId('ans-retry')).toHaveCount(0);
+        await expect(page.getByTestId('stt-not-started')).toHaveCount(r.silent ? 1 : 0);
+        const dir = process.env.NO_CREDIT_SCREENSHOT_DIR ?? info.outputPath('screenshots');
+        await mkdir(dir, { recursive: true });
+        await page.screenshot({ path: join(dir, `no-credit-${info.project.name}-${r.id}-${lang}-${bg}.png`) });
+      });
+    }
+  }
 }

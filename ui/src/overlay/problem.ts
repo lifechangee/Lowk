@@ -1,6 +1,7 @@
 import type { AiIssue, SystemIssue } from '../lib/ipc/bindings';
 import { et, ot, type OKey } from './i18n';
-import type { OverlayStore } from './store.svelte';
+import { sttRefused, type OverlayStore } from './store.svelte';
+import type { Lang } from '../lib/i18n';
 
 export type SettingsPage = 'providers' | 'network' | 'permissions';
 export interface Problem {
@@ -22,10 +23,34 @@ const REFUSED: Record<string, [OKey, SettingsPage?]> = {
 const SYSTEM: Record<SystemIssue, OKey> = { no_permission: 'overlay.sys.denied', failed: 'overlay.sys.failed', silent: 'overlay.sys.silent' };
 const ISSUE_IN_SETTINGS: AiIssue[] = ['key', 'credit', 'unavailable'];
 
+export function sttRefusal(store: OverlayStore) {
+  return !store.cloudCut && store.sttError && sttRefused(store.sttError) ? store.sttError : null;
+}
+
+function aiOutOfCredit(store: OverlayStore): { service: string | null } | null {
+  const code = store.answerError ? store.errorCode : null;
+  if (code === 'no_credit') return { service: store.errorService };
+  const overridden = code === 'network' || code === 'my_answer_empty' || (code !== null && code in REFUSED);
+  return store.aiIssue === 'credit' && !overridden ? { service: store.aiService } : null;
+}
+
+function noCredit(lang: Lang, ...services: (string | null)[]): string {
+  const [a, b] = services.filter((s) => s !== null);
+  if (a && b) return ot('overlay.noCredit.both', lang, { a, b });
+  if (!a) return ot('overlay.noCredit.unnamed', lang);
+  return ot(services.length > 1 ? 'overlay.noCredit.andProvider' : 'overlay.noCredit', lang, { a });
+}
+
 export function answerProblem(store: OverlayStore): Problem | null {
   const lang = store.lang;
   const code = store.answerError ? store.errorCode : null;
   const id = 'answer';
+  const ai = aiOutOfCredit(store);
+  if (ai) {
+    const stt = sttRefusal(store);
+    const text = stt?.code === 'no_credit' ? noCredit(lang, stt.service ?? null, ai.service) : noCredit(lang, ai.service);
+    return { id, text, settings: 'providers' };
+  }
   if (code === 'my_answer_empty') return { id, text: et('error.my_answer_empty', lang) };
   const refused = code ? REFUSED[code] : undefined;
   if (refused) return { id, text: ot(refused[0], lang), settings: refused[1] };
@@ -47,7 +72,12 @@ export function problems(store: OverlayStore): Problem[] {
   if (answer) out.push(answer);
   if (store.systemIssue && !store.audioLost) out.push({ id: 'system-sound', text: ot(SYSTEM[store.systemIssue], lang), ...(store.systemIssue === 'no_permission' ? { settings: 'permissions' as const } : {}) });
   if (store.cloudCut) out.push({ id: 'cloud-cut', text: ot('overlay.cloudCut', lang) });
-  else if (store.sttError && !store.sttError.recoverable) out.push({ id: 'stt-failed', text: ot('overlay.sttFailed', lang), settings: 'providers' });
+  else if (store.sttError && !store.sttError.recoverable) {
+    const refusal = sttRefusal(store);
+    const service = refusal?.service ?? null;
+    if (refusal?.code !== 'no_credit') out.push({ id: 'stt-failed', text: refusal ? ot('overlay.sttKey', lang, { a: service ?? '' }) : ot('overlay.sttFailed', lang), settings: 'providers' });
+    else if (!aiOutOfCredit(store)) out.push({ id: 'stt-failed', text: noCredit(lang, service), settings: 'providers' });
+  }
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });
   if (store.sttDropped && !store.cloudCut) out.push({ id: 'stt-dropped', text: ot('overlay.sttDropped', lang) });
   if (store.notice) out.push({ id: 'app-notice', text: et(`error.${store.notice}` as Parameters<typeof et>[0], lang) });

@@ -29,6 +29,16 @@ export interface Note {
 
 export const LIVE_CODE = 'livecode';
 
+export interface SttFailure {
+  recoverable: boolean;
+  code?: string | null;
+  service?: string | null;
+}
+
+export function sttRefused(e: SttFailure): boolean {
+  return !e.recoverable && (e.code === 'no_credit' || e.code === 'api_key_rejected');
+}
+
 export const DEFAULT_TEMPLATES: Template[] = [
   { id: 'brief', names: { ru: 'Кратко ответить', en: 'Brief answer' }, instruction: '' },
   { id: LIVE_CODE, names: { ru: 'Лайвкодинг', en: 'Live coding' }, instruction: '' },
@@ -82,14 +92,15 @@ export class OverlayStore {
 
   lines = $state<SubLine[]>([]);
   sub = $derived<SubLine | null>(this.lines.length ? this.lines[this.lines.length - 1]! : null);
-  sttErrors = $state<Partial<Record<SubLine['stream'], { recoverable: boolean }>>>({});
-  sttError = $derived(Object.values(this.sttErrors).find((e) => !e.recoverable) ?? Object.values(this.sttErrors)[0] ?? null);
+  sttErrors = $state<Partial<Record<SubLine['stream'], SttFailure>>>({});
+  sttError = $derived(Object.values(this.sttErrors).find(sttRefused) ?? Object.values(this.sttErrors).find((e) => !e.recoverable) ?? Object.values(this.sttErrors)[0] ?? null);
   systemIssue = $state<SystemIssue | null>(null);
   sttLoading = $state(false);
   audioLost = $state(false);
   cloudCut = $state(false);
   stopAfterLostMin = $state(60);
   aiIssue = $state<AiIssue | null>(null);
+  aiService = $state<string | null>(null);
   sttBehind = $state(0);
   sttDropped = $state(false);
   notice = $state<string | null>(null);
@@ -99,6 +110,7 @@ export class OverlayStore {
   copied = $state(false);
   answerError = $state(false);
   errorCode = $state<string | null>(null);
+  errorService = $state<string | null>(null);
   cut = $state(false);
   draft = $state('');
   sources = $state<SourceRef[]>([]);
@@ -144,8 +156,8 @@ export class OverlayStore {
   slowSeconds = $state(0);
   askSeq = $state(0);
 
-  applySttError(e: { stream: SubLine['stream']; recoverable: boolean }): void {
-    this.sttErrors[e.stream] = { recoverable: e.recoverable };
+  applySttError({ stream, ...failure }: SttFailure & { stream: SubLine['stream'] }): void {
+    this.sttErrors[stream] = failure;
   }
 
   applySttRecovered(stream: SubLine['stream']): void {
@@ -230,6 +242,8 @@ export class OverlayStore {
       this.answerError = false;
       this.errorCode = null;
       this.aiIssue = null;
+      this.aiService = null;
+      this.errorService = null;
       this.fresh = false;
       this.streaming = true;
       this.#template = '';
@@ -277,6 +291,7 @@ export class OverlayStore {
       }
       this.answerError = true;
       this.errorCode = e.error.code;
+      this.errorService = e.error.params?.service ?? null;
       if (!this.fresh && this.#unanswered) {
         this.draft ||= this.#unanswered;
         this.#unanswered = '';
@@ -370,6 +385,8 @@ export class OverlayStore {
     this.cut = false;
     this.#unanswered = '';
     this.aiIssue = null;
+    this.aiService = null;
+    this.errorService = null;
     this.answer = '';
     this.streaming = false;
     this.fresh = false;

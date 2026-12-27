@@ -422,7 +422,7 @@ describe('bottom line', () => {
     s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
     s.applyLlm({ type: 'delta', req_id: 'r', text: 'x' });
     s.aiIssue = 'credit';
-    expect(problems(s).map((p) => p.text)).toEqual(['Звук звонка пропал', et('ai.down.credit', 'ru')]);
+    expect(problems(s).map((p) => p.text)).toEqual(['Звук звонка пропал', ot('overlay.noCredit.unnamed', 'ru')]);
   });
   it('keeps saying why the transcript stopped when the folder became local only', () => {
     const s = new OverlayStore();
@@ -722,5 +722,135 @@ describe('typed code cannot be followed (B3)', () => {
     s.applyLlm({ type: 'start', req_id: 'r2', qa_id: 'q2' });
     s.applyLlm({ type: 'delta', req_id: 'r2', text: 'b', seq: 0 });
     expect(problems(s)).toEqual([]);
+  });
+});
+
+describe('no money on the service', () => {
+  const refuse = (s: OverlayStore, code: 'no_credit' | 'api_key_rejected', service: string) => {
+    for (const stream of ['system', 'me'] as const) s.applySttError({ stream, recoverable: false, code, service });
+  };
+  const aiFails = (s: OverlayStore, service?: string, code = 'no_credit') => {
+    s.applyLlm({ type: 'start', req_id: 'n', qa_id: 'q' });
+    s.applyLlm({ type: 'error', req_id: 'n', error: { code: code as never, params: service ? { service } : {}, detail: null } });
+  };
+  const answered = (s: OverlayStore) => {
+    s.applyLlm({ type: 'start', req_id: 'a', qa_id: 'q' });
+    s.applyLlm({ type: 'delta', req_id: 'a', text: 'x' });
+    s.applyLlm({ type: 'done', req_id: 'a', truncated: false, usage: null });
+  };
+  const make = (lang: 'ru' | 'en') => {
+    const s = new OverlayStore();
+    s.lang = lang;
+    s.phase = 'recording';
+    return s;
+  };
+  const source = {} as OverlaySource;
+  const buttons = (s: OverlayStore) => (render(Answer, { props: { store: s } }).body + render(Hints, { props: { store: s, source } }).body).split('data-testid="open-settings"').length - 1;
+
+  it('uses the approved Russian words', () => {
+    const s = make('ru');
+    refuse(s, 'no_credit', 'Soniox');
+    aiFails(s, 'OpenRouter');
+    expect(answerProblem(s)!.text).toBe('Кончились деньги на Soniox и OpenRouter');
+    expect(ot('overlay.sttKey', 'ru', { a: 'Soniox' })).toBe('Ключ Soniox не подходит');
+    expect(ot('overlay.sttNotStarted', 'ru')).toBe('Расшифровка не началась');
+    expect(ot('overlay.noCredit.unnamed', 'ru')).toBe('Кончились деньги у провайдера');
+  });
+
+  for (const lang of ['ru', 'en'] as const) {
+    const one = (a: string) => ot('overlay.noCredit', lang, { a });
+    const both = ot('overlay.noCredit.both', lang, { a: 'Soniox', b: 'OpenRouter' });
+
+    it(`speech money is a bottom line, and the subtitles say the transcript did not start (${lang})`, () => {
+      const s = make(lang);
+      refuse(s, 'no_credit', 'Soniox');
+      expect(problems(s)).toEqual([{ id: 'stt-failed', text: one('Soniox'), settings: 'providers' }]);
+      expect(render(Subtitle, { props: { store: s } }).body).toContain(ot('overlay.sttNotStarted', lang));
+      expect(buttons(s)).toBe(1);
+      s.applyStt({ stream: 'me', utt: 1, rev: 0, kind: 'final', text: 'x', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+      expect(render(Subtitle, { props: { store: s } }).body).not.toContain(ot('overlay.sttNotStarted', lang));
+    });
+
+    it(`AI money with no answer yet stands in the answer's place with settings, not retry (${lang})`, () => {
+      const s = make(lang);
+      aiFails(s, 'OpenRouter');
+      expect(answerProblem(s)).toEqual({ id: 'answer', text: one('OpenRouter'), settings: 'providers' });
+      expect(problems(s)).toEqual([]);
+      expect(render(Answer, { props: { store: s } }).body).toContain(one('OpenRouter'));
+      expect(buttons(s)).toBe(1);
+    });
+
+    it(`AI money under an old answer is a bottom line (${lang})`, () => {
+      const s = make(lang);
+      answered(s);
+      aiFails(s, 'DeepSeek');
+      expect(problems(s)).toEqual([{ id: 'answer', text: one('DeepSeek'), settings: 'providers' }]);
+      expect(buttons(s)).toBe(1);
+    });
+
+    it(`both under an old answer are one bottom line (${lang})`, () => {
+      const s = make(lang);
+      answered(s);
+      refuse(s, 'no_credit', 'Soniox');
+      aiFails(s, 'OpenRouter');
+      expect(problems(s)).toEqual([{ id: 'answer', text: both, settings: 'providers' }]);
+      expect(buttons(s)).toBe(1);
+    });
+
+    it(`both with no answer yet are one line in the answer's place (${lang})`, () => {
+      const s = make(lang);
+      refuse(s, 'no_credit', 'Soniox');
+      aiFails(s, 'OpenRouter');
+      expect(answerProblem(s)!.text).toBe(both);
+      expect(problems(s)).toEqual([]);
+      expect(buttons(s)).toBe(1);
+    });
+
+    it(`an AI service without a name is the provider (${lang})`, () => {
+      const s = make(lang);
+      aiFails(s);
+      expect(answerProblem(s)!.text).toBe(ot('overlay.noCredit.unnamed', lang));
+      refuse(s, 'no_credit', 'Soniox');
+      expect(answerProblem(s)!.text).toBe(ot('overlay.noCredit.andProvider', lang, { a: 'Soniox' }));
+    });
+
+    it(`a rejected speech key has its own line (${lang})`, () => {
+      const s = make(lang);
+      refuse(s, 'api_key_rejected', 'Soniox');
+      expect(problems(s)).toEqual([{ id: 'stt-failed', text: ot('overlay.sttKey', lang, { a: 'Soniox' }), settings: 'providers' }]);
+      expect(render(Subtitle, { props: { store: s } }).body).toContain(ot('overlay.sttNotStarted', lang));
+    });
+  }
+
+  it('takes the health notice with its service, and offline on the AI keeps the speech money line', () => {
+    const s = make('ru');
+    s.aiIssue = 'credit';
+    s.aiService = 'OpenRouter';
+    expect(answerProblem(s)!.text).toBe(ot('overlay.noCredit', 'ru', { a: 'OpenRouter' }));
+    refuse(s, 'no_credit', 'Soniox');
+    aiFails(s, undefined, 'network');
+    expect(answerProblem(s)!.text).toBe(ot('overlay.answer.offlineFirst', 'ru'));
+    expect(problems(s).map((p) => p.text)).toEqual([ot('overlay.noCredit', 'ru', { a: 'Soniox' })]);
+  });
+
+  it('keeps the speech money line when the other stream only lost its tail, and the cut wins over both', () => {
+    const s = make('ru');
+    s.applySttError({ stream: 'me', recoverable: false, code: 'stt_cloud_late', service: 'Soniox' });
+    s.applySttError({ stream: 'system', recoverable: false, code: 'no_credit', service: 'Soniox' });
+    expect(problems(s)[0]!.text).toBe(ot('overlay.noCredit', 'ru', { a: 'Soniox' }));
+    s.cloudCut = true;
+    expect(problems(s).map((p) => p.id)).toEqual(['cloud-cut']);
+  });
+
+  it('a new answer clears the AI part, a new call clears both', () => {
+    const s = make('ru');
+    refuse(s, 'no_credit', 'Soniox');
+    aiFails(s, 'OpenRouter');
+    answered(s);
+    expect(problems(s).map((p) => p.text)).toEqual([ot('overlay.noCredit', 'ru', { a: 'Soniox' })]);
+    aiFails(s, 'OpenRouter');
+    s.reset();
+    expect(problems(s)).toEqual([]);
+    expect(answerProblem(s)).toBeNull();
   });
 });

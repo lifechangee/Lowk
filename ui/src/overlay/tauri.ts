@@ -52,7 +52,7 @@ export class TauriSource implements OverlaySource {
     add(on<{ loading: boolean }>(EVENTS.sttLoading, (e) => (store.sttLoading = e.loading)));
     add(on<{ seconds: number; dropped: boolean }>(EVENTS.sttBehind, (e) => { store.sttBehind = e.seconds; store.sttDropped = e.dropped; }));
     add(on<{ code: string }>(EVENTS.appNotice, (e) => (store.notice = e.code)));
-    add(on<{ issue: AiIssue | null }>(EVENTS.aiHealth, (e) => (store.aiIssue = e.issue)));
+    add(on<{ issue: AiIssue | null; service: string | null }>(EVENTS.aiHealth, (e) => { store.aiIssue = e.issue; store.aiService = e.service; }));
     add(on<SttError>(EVENTS.sttError, (e) => store.applySttError(e)));
     add(on<{ stream: SttError['stream'] }>(EVENTS.sttRecovered, (e) => store.applySttRecovered(e.stream)));
     for (const n of ['start', 'sources', 'meta', 'delta', 'done', 'error'] as const) {

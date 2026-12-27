@@ -3,6 +3,7 @@
   import { ot } from './i18n';
   import { shortKey } from './keys';
   import { follow } from './follow';
+  import { sttRefusal } from './problem';
 
   let { store }: { store: OverlayStore } = $props();
   const lang = $derived(store.lang);
@@ -21,6 +22,8 @@
         </div>
       {/each}
     </div>
+  {:else if sttRefusal(store)}
+    <span class="wait" data-blk data-gt data-testid="stt-not-started">{ot('overlay.sttNotStarted', lang)}</span>
   {:else if store.sttLoading}
     <span class="wait" role="status" data-testid="stt-loading" data-blk data-gt>{ot('overlay.sttLoading', lang)}</span>
   {:else if !store.sttError}
