@@ -175,7 +175,7 @@ export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | "pin
 
 export type AecMode = "auto" | "on" | "off";
 
-export type AiIssue = "offline" | "key" | "credit" | "unavailable" | "busy" | "unknown";
+export type AiIssue = "offline" | "key" | "no_key" | "credit" | "unavailable" | "busy" | "unknown";
 
 export type AppError = {
 	code: ErrorCode,

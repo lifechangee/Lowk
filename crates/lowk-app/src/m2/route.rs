@@ -98,7 +98,7 @@ fn pick(s: &LlmSettings, local_only: bool, key: Option<String>, purpose: &Purpos
     if matches!(kind, ProviderKind::OpenRouter | ProviderKind::Deepseek)
         && key.as_deref().is_none_or(|k| k.trim().is_empty())
     {
-        return Err(AppError::new(ErrorCode::ApiKeyMissing));
+        return Err(kind.named(AppError::new(ErrorCode::ApiKeyMissing)));
     }
     let mut cfg = base(s, key.filter(|_| !is_local_program(s)), purpose);
     if is_local_program(s) {
@@ -436,6 +436,20 @@ mod tests {
             resolve(&s, true, None, &Purpose::Summary).unwrap_err().code,
             ErrorCode::LocalOnlyBlocked
         );
+    }
+
+    #[test]
+    fn a_missing_key_names_the_chosen_provider() {
+        for (provider, name) in [
+            (LlmProvider::Openrouter, "OpenRouter"),
+            (LlmProvider::Deepseek, "DeepSeek"),
+        ] {
+            let mut s = cloud();
+            s.provider = provider;
+            let e = resolve(&s, false, None, &Purpose::Ask { session_id: None }).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ApiKeyMissing);
+            assert_eq!(e.params.get("service").map(String::as_str), Some(name));
+        }
     }
 
     #[test]

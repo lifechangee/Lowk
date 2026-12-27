@@ -51,7 +51,7 @@ const mkHelpers = () => {
   };
   const err = (s: OverlayStore, code: string) => {
     s.applyLlm({ type: 'start', req_id: 'g', qa_id: 'q-g' as never });
-    s.applyLlm({ type: 'error', req_id: 'g', error: { code, params: {}, detail: code === 'generic' ? 'HTTP 500' : null } as never });
+    s.applyLlm({ type: 'error', req_id: 'g', error: { code, params: code === 'api_key_missing' ? { service: 'OpenRouter' } : {}, detail: code === 'generic' ? 'HTTP 500' : null } as never });
   };
   return { say, ask, err };
 };

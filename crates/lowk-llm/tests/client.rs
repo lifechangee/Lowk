@@ -253,6 +253,29 @@ fn an_empty_account_and_a_spent_key_limit_are_no_credit_and_name_the_service() {
 }
 
 #[test]
+fn a_missing_or_rejected_key_names_the_service() {
+    for (kind, name) in [
+        (ProviderKind::OpenRouter, Some("OpenRouter")),
+        (ProviderKind::Deepseek, Some("DeepSeek")),
+        (ProviderKind::Custom, None),
+    ] {
+        let s = MockServer::scripted(vec![Reply::json(401, r#"{"error":{"message":"bad key"}}"#)]);
+        let mut c = cfg(&s);
+        c.kind = kind;
+        c.fallback_model = None;
+        let (r, _) = run(&OpenAiClient::new(c.clone()), &ledger());
+        let e = r.unwrap_err();
+        assert_eq!((e.code, service(&e)), (ErrorCode::ApiKeyRejected, name));
+        if name.is_some() {
+            c.api_key = None;
+            let (r, _) = run(&OpenAiClient::new(c), &ledger());
+            let e = r.unwrap_err();
+            assert_eq!((e.code, service(&e)), (ErrorCode::ApiKeyMissing, name));
+        }
+    }
+}
+
+#[test]
 fn a_spent_key_limit_does_not_try_the_fallback_model_on_the_same_key() {
     let s = MockServer::scripted(vec![Reply::json(
         403,

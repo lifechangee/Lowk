@@ -1,6 +1,6 @@
 use crate::local::LocalTarget;
 use lowk_types::LocalServerKind;
-use lowk_types::{LlmProvider, LlmSettings};
+use lowk_types::{AppError, LlmProvider, LlmSettings};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -19,6 +19,16 @@ pub enum ProviderKind {
     LmStudio,
     LlamaServer,
     Custom,
+}
+
+impl ProviderKind {
+    pub fn named(self, err: AppError) -> AppError {
+        match self {
+            Self::OpenRouter => err.with_param("service", "OpenRouter"),
+            Self::Deepseek => err.with_param("service", "DeepSeek"),
+            _ => err,
+        }
+    }
 }
 
 impl From<LlmProvider> for ProviderKind {

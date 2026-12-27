@@ -942,7 +942,7 @@ const REFUSALS: Refusal[] = [
   { id: 'both', stt: 'no_credit', ai: 'OpenRouter', text: two },
   { id: 'both-first', fresh: true, stt: 'no_credit', ai: 'OpenRouter', text: two },
   { id: 'nameless', ai: null, text: (lang) => ot('overlay.noCredit.unnamed', lang) },
-  { id: 'key', stt: 'api_key_rejected', text: (lang) => ot('overlay.sttKey', lang, { a: 'Soniox' }) },
+  { id: 'key', stt: 'api_key_rejected', text: (lang) => ot('overlay.badKey', lang, { a: 'Soniox' }) },
 ];
 
 for (const bg of ['dark', 'light'] as const) {
@@ -981,23 +981,22 @@ for (const bg of ['dark', 'light'] as const) {
 
 for (const bg of ['dark', 'light'] as const) {
   for (const lang of LANGS) {
-    for (const fresh of [false, true]) {
-      const id = fresh ? 'key-ai-first' : 'key-ai';
+    for (const [id, fresh, code] of [['key-ai', false, 'no_credit'], ['key-ai-first', true, 'no_credit'], ['keys', false, 'api_key_rejected'], ['keys-first', true, 'api_key_rejected']] as const) {
       test(`two refusals: ${id} has one settings button, with the AI line (${bg}, ${lang})`, async ({ page }, info) => {
         await page.setViewportSize({ width: 560, height: 384 });
         await page.goto(`/overlay.html?scenario=assist&still=1&expose=1&t=60&bare=1&bg=${bg}&lang=${lang}`);
         await page.waitForSelector('.ov');
-        await page.evaluate((fresh) => {
+        await page.evaluate(({ fresh, code }) => {
           const s = Reflect.get(window, '__ovStore') as OverlayStore;
           if (fresh) s.reset();
           s.applySttError({ stream: 'system', recoverable: false, code: 'api_key_rejected', service: 'Soniox' });
           s.applyLlm({ type: 'start', req_id: 'n', qa_id: 'q-n' as never });
-          s.applyLlm({ type: 'error', req_id: 'n', error: { code: 'no_credit', params: { service: 'OpenRouter' }, detail: null } as never });
-        }, fresh);
+          s.applyLlm({ type: 'error', req_id: 'n', error: { code, params: { service: 'OpenRouter' }, detail: null } as never });
+        }, { fresh, code });
         const key = page.getByTestId('stt-failed');
         const ai = page.getByTestId(fresh ? 'ans-problem' : 'answer');
-        await expect(key).toContainText(ot('overlay.sttKey', lang, { a: 'Soniox' }));
-        await expect(ai).toContainText(ot('overlay.noCredit', lang, { a: 'OpenRouter' }));
+        await expect(key).toContainText(ot('overlay.badKey', lang, { a: 'Soniox' }));
+        await expect(ai).toContainText(ot(code === 'no_credit' ? 'overlay.noCredit' : 'overlay.badKey', lang, { a: 'OpenRouter' }));
         await expect(page.getByTestId('open-settings')).toHaveCount(1);
         await expect(page.locator(fresh ? '.ans' : '[data-testid=answer]').getByTestId('open-settings')).toHaveCount(1);
         const top = (await key.boundingBox())!.y;

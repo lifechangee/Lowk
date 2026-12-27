@@ -278,7 +278,7 @@ impl OpenAiClient {
         trace: &mut Trace,
     ) -> Result<StreamOutcome> {
         if self.cfg.needs_key() && self.cfg.api_key.is_none() {
-            return Err(AppError::new(ErrorCode::ApiKeyMissing));
+            return Err(self.cfg.kind.named(AppError::new(ErrorCode::ApiKeyMissing)));
         }
         if self.cfg.model.trim().is_empty() && (self.cfg.needs_key() || self.cfg.kind == ProviderKind::Ollama)
         {
@@ -477,13 +477,8 @@ impl OpenAiClient {
         let mut err = AppError::new(code)
             .with_param("status", status)
             .with_detail(detail);
-        let service = match self.cfg.kind {
-            ProviderKind::OpenRouter => Some("OpenRouter"),
-            ProviderKind::Deepseek => Some("DeepSeek"),
-            _ => None,
-        };
-        if let Some(name) = service.filter(|_| code == ErrorCode::NoCredit) {
-            err = err.with_param("service", name);
+        if matches!(code, ErrorCode::NoCredit | ErrorCode::ApiKeyRejected) {
+            err = self.cfg.kind.named(err);
         }
         let transient = matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 529);
         Fail {

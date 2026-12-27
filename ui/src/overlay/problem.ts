@@ -21,7 +21,7 @@ const REFUSED: Record<string, [OKey, SettingsPage?]> = {
   no_vision: ['overlay.answer.noVision', 'providers'],
 };
 const SYSTEM: Record<SystemIssue, OKey> = { no_permission: 'overlay.sys.denied', failed: 'overlay.sys.failed', silent: 'overlay.sys.silent' };
-const ISSUE_IN_SETTINGS: AiIssue[] = ['key', 'credit', 'unavailable'];
+const ISSUE_IN_SETTINGS: AiIssue[] = ['credit', 'unavailable'];
 
 export function sttRefusal(store: OverlayStore) {
   return !store.cloudCut && store.sttError && sttRefused(store.sttError) ? store.sttError : null;
@@ -41,6 +41,11 @@ function noCredit(lang: Lang, ...services: (string | null)[]): string {
   return ot(services.length > 1 ? 'overlay.noCredit.andProvider' : 'overlay.noCredit', lang, { a });
 }
 
+function keyText(lang: Lang, missing: boolean, service: string | null): string {
+  if (missing) return service ? ot('overlay.answer.noKey', lang, { a: service }) : et('error.api_key_missing', lang);
+  return service ? ot('overlay.badKey', lang, { a: service }) : ot('overlay.answer.badKey', lang);
+}
+
 export function answerProblem(store: OverlayStore): Problem | null {
   const lang = store.lang;
   const code = store.answerError ? store.errorCode : null;
@@ -53,9 +58,13 @@ export function answerProblem(store: OverlayStore): Problem | null {
   }
   if (code === 'my_answer_empty') return { id, text: et('error.my_answer_empty', lang) };
   const refused = code ? REFUSED[code] : undefined;
-  if (refused) return { id, text: ot(refused[0], lang), settings: refused[1] };
+  if (refused) {
+    const text = code === 'api_key_missing' || code === 'api_key_rejected' ? keyText(lang, code === 'api_key_missing', store.errorService) : ot(refused[0], lang);
+    return { id, text, settings: refused[1] };
+  }
   const offline = ot(store.hasAnswered ? 'overlay.answer.offline' : 'overlay.answer.offlineFirst', lang);
   if (store.aiIssue === 'offline' || code === 'network') return { id, text: offline, retry: true };
+  if (store.aiIssue === 'key' || store.aiIssue === 'no_key') return { id, text: keyText(lang, store.aiIssue === 'no_key', store.aiService), settings: 'providers' };
   if (store.aiIssue) return { id, text: et(`ai.down.${store.aiIssue}`, lang), ...(ISSUE_IN_SETTINGS.includes(store.aiIssue) ? { settings: 'providers' as const } : { retry: true }) };
   return code ? { id, text: ot('overlay.answer.error', lang), retry: true } : null;
 }
@@ -75,7 +84,7 @@ export function problems(store: OverlayStore): Problem[] {
   else if (store.sttError && !store.sttError.recoverable) {
     const refusal = sttRefusal(store);
     const service = refusal?.service ?? null;
-    if (refusal?.code !== 'no_credit') out.push({ id: 'stt-failed', text: refusal ? ot('overlay.sttKey', lang, { a: service ?? '' }) : ot('overlay.sttFailed', lang), settings: 'providers' });
+    if (refusal?.code !== 'no_credit') out.push({ id: 'stt-failed', text: refusal ? ot('overlay.badKey', lang, { a: service ?? '' }) : ot('overlay.sttFailed', lang), settings: 'providers' });
     else if (!aiOutOfCredit(store)) out.push({ id: 'stt-failed', text: noCredit(lang, service), settings: 'providers' });
   }
   else if (store.sttError) out.push({ id: 'stt-restarting', text: ot('overlay.sttRestarting', lang) });

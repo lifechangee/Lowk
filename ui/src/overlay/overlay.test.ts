@@ -395,7 +395,7 @@ describe('a problem never removes an answer', () => {
     const s = new OverlayStore();
     s.phase = 'recording';
     s.applyLlm({ type: 'start', req_id: 'r', qa_id: 'q' });
-    failed(s, 'r', 'api_key_missing');
+    s.applyLlm({ type: 'error', req_id: 'r', error: { code: 'api_key_missing', params: { service: 'OpenRouter' }, detail: null } });
     expect(problems(s)).toEqual([]);
     expect(answerProblem(s)).toMatchObject({ text: 'Не задан ключ OpenRouter', settings: 'providers' });
     const { body } = render(Answer, { props: { store: s } });
@@ -752,7 +752,7 @@ describe('no money on the service', () => {
     refuse(s, 'no_credit', 'Soniox');
     aiFails(s, 'OpenRouter');
     expect(answerProblem(s)!.text).toBe('Кончились деньги на Soniox и OpenRouter');
-    expect(ot('overlay.sttKey', 'ru', { a: 'Soniox' })).toBe('Ключ Soniox не подходит');
+    expect(ot('overlay.badKey', 'ru', { a: 'Soniox' })).toBe('Ключ Soniox не подходит');
     expect(ot('overlay.sttNotStarted', 'ru')).toBe('Расшифровка не началась');
     expect(ot('overlay.noCredit.unnamed', 'ru')).toBe('Кончились деньги у провайдера');
   });
@@ -817,7 +817,7 @@ describe('no money on the service', () => {
     it(`a rejected speech key has its own line (${lang})`, () => {
       const s = make(lang);
       refuse(s, 'api_key_rejected', 'Soniox');
-      expect(problems(s)).toEqual([{ id: 'stt-failed', text: ot('overlay.sttKey', lang, { a: 'Soniox' }), settings: 'providers' }]);
+      expect(problems(s)).toEqual([{ id: 'stt-failed', text: ot('overlay.badKey', lang, { a: 'Soniox' }), settings: 'providers' }]);
       expect(render(Subtitle, { props: { store: s } }).body).toContain(ot('overlay.sttNotStarted', lang));
     });
   }
@@ -879,6 +879,49 @@ describe('no money on the service', () => {
       expect(problems(s)).toEqual(before);
     });
   }
+
+  for (const lang of ['ru', 'en'] as const) {
+    for (const [code, issue, named, nameless] of [
+      ['api_key_rejected', 'key', ot('overlay.badKey', lang, { a: 'DeepSeek' }), ot('overlay.answer.badKey', lang)],
+      ['api_key_missing', 'no_key', ot('overlay.answer.noKey', lang, { a: 'DeepSeek' }), et('error.api_key_missing', lang)],
+    ] as const) {
+      it(`${code} names the AI service, from a question and from the health notice (${lang})`, () => {
+        for (const [service, text] of [['DeepSeek', named], [undefined, nameless]] as const) {
+          const asked = make(lang);
+          aiFails(asked, service, code);
+          expect(answerProblem(asked)).toEqual({ id: 'answer', text, settings: 'providers' });
+          const health = make(lang);
+          health.aiIssue = issue;
+          health.aiService = service ?? null;
+          expect(answerProblem(health)).toEqual({ id: 'answer', text, settings: 'providers' });
+          expect(buttons(health)).toBe(1);
+        }
+      });
+    }
+
+    it(`both keys rejected: speech above, AI below with the one button (${lang})`, () => {
+      const lines = [ot('overlay.badKey', lang, { a: 'Soniox' }), ot('overlay.badKey', lang, { a: 'OpenRouter' })];
+      const s = make(lang);
+      answered(s);
+      refuse(s, 'api_key_rejected', 'Soniox');
+      aiFails(s, 'OpenRouter', 'api_key_rejected');
+      expect(problems(s).map((p) => [p.text, p.settings])).toEqual([[lines[0], undefined], [lines[1], 'providers']]);
+      expect(buttons(s)).toBe(1);
+      const first = make(lang);
+      refuse(first, 'api_key_rejected', 'Soniox');
+      aiFails(first, 'OpenRouter', 'api_key_rejected');
+      expect(problems(first).map((p) => [p.text, p.settings])).toEqual([[lines[0], undefined]]);
+      expect(answerProblem(first)!.text).toBe(lines[1]);
+      expect(buttons(first)).toBe(1);
+    });
+  }
+
+  it('does not carry a name over from an earlier failure', () => {
+    const s = make('ru');
+    aiFails(s, 'OpenRouter');
+    aiFails(s, undefined, 'api_key_rejected');
+    expect(answerProblem(s)!.text).toBe(ot('overlay.answer.badKey', 'ru'));
+  });
 
   it('a new answer clears the AI part, a new call clears both', () => {
     const s = make('ru');

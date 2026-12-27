@@ -66,6 +66,7 @@ export const errors = {
   'error.archive_invalid': 'The archive is damaged or is not a Lowk archive',
   'ai.down.offline': 'AI is not answering: no connection to the server, check the internet',
   'ai.down.key': 'AI is not answering: the key is wrong or missing',
+  'ai.down.no_key': 'AI is not answering: the key is wrong or missing',
   'ai.down.credit': 'AI is not answering: no credit left at the provider',
   'ai.down.unavailable': 'AI is not answering: the model or provider is unavailable',
   'ai.down.busy': 'AI is not answering: too many requests',
