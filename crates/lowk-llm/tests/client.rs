@@ -209,6 +209,91 @@ fn forbidden_naming_the_credentials_stays_a_key_error() {
     assert_eq!(r.unwrap_err().code, ErrorCode::ApiKeyRejected);
 }
 
+fn service(e: &AppError) -> Option<&str> {
+    e.params.get("service").map(String::as_str)
+}
+
+#[test]
+fn an_empty_account_and_a_spent_key_limit_are_no_credit_and_name_the_service() {
+    for (status, message, kind, name) in [
+        (
+            402,
+            "Insufficient credits",
+            ProviderKind::OpenRouter,
+            Some("OpenRouter"),
+        ),
+        (
+            403,
+            "Key limit exceeded (total limit)",
+            ProviderKind::OpenRouter,
+            Some("OpenRouter"),
+        ),
+        (
+            402,
+            "Insufficient Balance",
+            ProviderKind::Deepseek,
+            Some("DeepSeek"),
+        ),
+        (402, "pay up", ProviderKind::Custom, None),
+    ] {
+        let body = format!(r#"{{"error":{{"message":"{message}"}}}}"#);
+        let s = MockServer::scripted(vec![Reply::json(status, body)]);
+        let mut c = cfg(&s);
+        c.kind = kind;
+        c.fallback_model = None;
+        let (r, _) = run(&OpenAiClient::new(c), &ledger());
+        let e = r.unwrap_err();
+        assert_eq!(
+            (e.code, service(&e)),
+            (ErrorCode::NoCredit, name),
+            "{status} {message}"
+        );
+        assert_eq!(s.chat_requests().len(), 1);
+    }
+}
+
+#[test]
+fn a_spent_key_limit_does_not_try_the_fallback_model_on_the_same_key() {
+    let s = MockServer::scripted(vec![Reply::json(
+        403,
+        r#"{"error":{"message":"Key limit exceeded"}}"#,
+    )]);
+    let mut c = cfg(&s);
+    c.fallback_model = Some(FALLBACK_MODEL.into());
+    let (r, _) = run(&OpenAiClient::new(c), &ledger());
+    assert_eq!(r.unwrap_err().code, ErrorCode::NoCredit);
+    assert_eq!(s.chat_requests().len(), 1);
+}
+
+#[test]
+fn no_credit_from_the_fallback_model_is_reported_with_the_service() {
+    let s = MockServer::scripted(vec![
+        Reply::json(404, r#"{"error":{"message":"no such model"}}"#),
+        Reply::json(402, r#"{"error":{"message":"Insufficient credits"}}"#),
+    ]);
+    let mut c = cfg(&s);
+    c.fallback_model = Some(FALLBACK_MODEL.into());
+    let (r, _) = run(&OpenAiClient::new(c), &ledger());
+    let e = r.unwrap_err();
+    assert_eq!((e.code, service(&e)), (ErrorCode::NoCredit, Some("OpenRouter")));
+    assert_eq!(s.chat_requests().len(), 2);
+}
+
+#[test]
+fn a_402_inside_an_open_stream_is_no_credit_and_is_not_retried() {
+    let s = MockServer::scripted(vec![Reply::Sse {
+        pieces: vec!["data: {\"error\":{\"code\":402,\"message\":\"Insufficient credits\"}}\n\n".into()],
+        piece_delay: Duration::ZERO,
+        hang_after: false,
+    }]);
+    let mut c = cfg(&s);
+    c.fallback_model = None;
+    let (r, _) = run(&OpenAiClient::new(c), &ledger());
+    let e = r.unwrap_err();
+    assert_eq!((e.code, service(&e)), (ErrorCode::NoCredit, Some("OpenRouter")));
+    assert_eq!(s.chat_requests().len(), 1);
+}
+
 #[test]
 fn retries_5xx_and_429_before_first_token() {
     let s = MockServer::scripted(vec![

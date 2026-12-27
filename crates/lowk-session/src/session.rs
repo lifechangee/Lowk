@@ -1470,7 +1470,10 @@ impl Inner {
             c.state.demo = false;
             c.state.cloud_cut = false;
             if std::mem::take(&mut c.ai).shown.is_some() {
-                out.events.push(AppEvent::AiHealth(None));
+                out.events.push(AppEvent::AiHealth {
+                    issue: None,
+                    service: None,
+                });
             }
             if auto {
                 c.state.auto_stop = Some(if res.is_ok() {

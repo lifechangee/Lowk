@@ -67,6 +67,8 @@ pub enum ErrorCode {
     ApiKeyMissing,
     #[error("api key rejected")]
     ApiKeyRejected,
+    #[error("no credit left at the service")]
+    NoCredit,
     #[error("model has no vision support")]
     NoVision,
     #[error("stealth could not be verified")]

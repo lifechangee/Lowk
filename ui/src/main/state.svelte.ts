@@ -443,7 +443,7 @@ export function attachEvents(): void {
   void on<{ recoverable: boolean; code?: string | null }>(EVENTS.sttError, (e) => {
     if (e.recoverable) return;
     session.sttLoading = false;
-    const code = e.code ?? 'stt_engine';
+    const code = e.code === 'no_credit' || e.code === 'api_key_rejected' ? 'stt_engine' : (e.code ?? 'stt_engine');
     ui.notify(tm(`error.${code}` as Key));
   });
   void api.dataDirInfo().then((d) => { if (d.missing) ui.notify(tm('m.dataDirMissing', { path: d.missing })); }).catch(() => undefined);

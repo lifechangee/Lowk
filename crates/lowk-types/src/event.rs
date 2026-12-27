@@ -11,7 +11,10 @@ pub enum AppEvent {
     Overlay(OverlayEvent),
     Stealth(StealthStatus),
     Bind(BindEvent),
-    Perm { kind: PermKind, state: PermState },
+    Perm {
+        kind: PermKind,
+        state: PermState,
+    },
     Queue(QueueState),
     Store(StoreChange),
     Level(AudioLevel),
@@ -26,7 +29,10 @@ pub enum AppEvent {
     Index(IndexStatus),
     Summary(SummaryEvent),
     Retx(RetxEvent),
-    AiHealth(Option<AiIssue>),
+    AiHealth {
+        issue: Option<AiIssue>,
+        service: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -47,7 +53,7 @@ impl AiIssue {
             (ErrorCode::Network, _) => Self::Offline,
             (ErrorCode::ApiKeyMissing | ErrorCode::ApiKeyRejected, _) => Self::Key,
             (ErrorCode::ProviderBlocked, _) => Self::Unavailable,
-            (ErrorCode::LlmProvider, Some(402)) => Self::Credit,
+            (ErrorCode::NoCredit, _) => Self::Credit,
             (ErrorCode::LlmProvider, Some(429)) => Self::Busy,
             (ErrorCode::LlmProvider, Some(400 | 404 | 500..)) => Self::Unavailable,
             (ErrorCode::LlmProvider | ErrorCode::LlmBadResponse, _) => Self::Unknown,
@@ -87,7 +93,7 @@ impl AppEvent {
             AppEvent::Index(_) => INDEX_STATUS,
             AppEvent::Summary(_) => SUMMARY_EVENT,
             AppEvent::Retx(_) => RETX_EVENT,
-            AppEvent::AiHealth(_) => AI_HEALTH,
+            AppEvent::AiHealth { .. } => AI_HEALTH,
         }
     }
 }

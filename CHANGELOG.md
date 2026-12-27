@@ -11,6 +11,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Reading aloud: the sentences you have said dim, the next one is marked, and a long answer shrinks to the part you are reading.
 - Live coding: a new answer style with a few sentences to say and the solution in steps. The overlay marks the next line while you type the code in your editor. Typed keys are compared only on your computer, only while such an answer is on screen, and are never saved or sent. Any keyboard layout works.
 - The overlay says that the microphone was not found or is not allowed, and the call goes on with the call's sound.
+- When a cloud service has no money left, the overlay says so from the first refusal and names the service, for the transcript and for the AI answers. A rejected transcript key has its own line.
 - Tables in answers: up to four columns are shown as a table, wider ones as short paragraphs.
 - When a second display is unplugged, the overlay moves to the same corner of the remaining one and returns when the display is back.
 - "Visible to all" in the overlay header while others can see it; hold Ctrl (⌃ on Mac) and click it to hide the overlay from them. It turns off by itself after every call.

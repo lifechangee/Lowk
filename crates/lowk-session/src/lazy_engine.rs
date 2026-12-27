@@ -54,6 +54,7 @@ impl SttEngine for LazyEngine {
                         message: format!("cannot start the speech engine: {e}"),
                         recoverable: false,
                         code: Some(ErrorCode::SttEngine),
+                        service: None,
                     });
                     self.state = State::Failed;
                     return Err(e);

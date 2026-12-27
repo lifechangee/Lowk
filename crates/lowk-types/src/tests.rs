@@ -341,6 +341,7 @@ fn main_thread_run_sync_and_fakes() {
         message: "m".into(),
         recoverable: true,
         code: None,
+        service: None,
     });
     assert_eq!(sink.errors.lock().unwrap().len(), 1);
 }
@@ -676,7 +677,7 @@ fn ai_issue_covers_provider_failures_and_ignores_what_is_not_one() {
     assert_eq!(of(AppError::new(ErrorCode::Network)), Some(AiIssue::Offline));
     assert_eq!(of(AppError::new(ErrorCode::ApiKeyMissing)), Some(AiIssue::Key));
     assert_eq!(of(AppError::new(ErrorCode::ApiKeyRejected)), Some(AiIssue::Key));
-    assert_eq!(of(http(402)), Some(AiIssue::Credit));
+    assert_eq!(of(AppError::new(ErrorCode::NoCredit)), Some(AiIssue::Credit));
     assert_eq!(of(http(404)), Some(AiIssue::Unavailable));
     assert_eq!(of(http(503)), Some(AiIssue::Unavailable));
     assert_eq!(of(http(429)), Some(AiIssue::Busy));

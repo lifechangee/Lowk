@@ -385,6 +385,7 @@ impl SttEngine for SidecarEngine {
                     message: "stt worker stopped before the end of the audio".into(),
                     recoverable: false,
                     code: Some(ErrorCode::SttBacklog),
+                    service: None,
                 });
             }
         }
@@ -470,6 +471,7 @@ fn supervise(
                     message: format!("cannot start stt worker: {e}"),
                     recoverable: false,
                     code: None,
+                    service: None,
                 });
                 return;
             }
@@ -525,6 +527,7 @@ fn supervise(
                             message: v["message"].as_str().unwrap_or("worker error").to_owned(),
                             recoverable: true,
                             code: None,
+                            service: None,
                         }),
                         _ => {}
                     }
@@ -630,6 +633,7 @@ fn supervise(
             },
             recoverable,
             code: cause,
+            service: None,
         });
         if !recoverable {
             sh.stats.note_acked(u64::MAX);

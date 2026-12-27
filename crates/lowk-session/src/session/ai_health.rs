@@ -8,7 +8,7 @@ const FAILURES_BEFORE_NOTICE: u32 = 2;
 pub(super) struct AiHealth {
     failures: u32,
     retry_at: Option<Instant>,
-    pub(super) shown: Option<AiIssue>,
+    pub(super) shown: Option<(AiIssue, Option<String>)>,
 }
 
 impl AiHealth {
@@ -26,28 +26,31 @@ impl Inner {
                 None => return,
             },
         };
+        let service = result.err().and_then(|e| e.params.get("service").cloned());
         let early_send_on = self.deps.settings.get().llm.presend;
         let changed = {
             let mut c = self.core();
             if c.state.call != call {
                 return;
             }
-            let before = c.ai.shown;
+            let before = c.ai.shown.clone();
             match issue {
                 None => c.ai = AiHealth::default(),
                 Some(issue) => {
                     c.ai.failures += 1;
                     let pause = self.deps.presend_every * (1 << (c.ai.failures - 1).min(10));
                     c.ai.retry_at = Some(Instant::now() + pause.min(self.deps.presend_max_wait));
-                    if early_send_on && c.ai.failures >= FAILURES_BEFORE_NOTICE {
-                        c.ai.shown = Some(issue);
+                    if early_send_on && (issue == AiIssue::Credit || c.ai.failures >= FAILURES_BEFORE_NOTICE)
+                    {
+                        c.ai.shown = Some((issue, service));
                     }
                 }
             }
-            (before != c.ai.shown).then_some(c.ai.shown)
+            (before != c.ai.shown).then(|| c.ai.shown.clone())
         };
         if let Some(shown) = changed {
-            self.bus.emit(AppEvent::AiHealth(shown));
+            let (issue, service) = shown.map_or((None, None), |(issue, service)| (Some(issue), service));
+            self.bus.emit(AppEvent::AiHealth { issue, service });
         }
     }
 }

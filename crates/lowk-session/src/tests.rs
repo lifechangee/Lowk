@@ -3107,12 +3107,16 @@ fn stop_does_not_wait_for_an_early_send() {
 struct Flaky {
     down: std::sync::atomic::AtomicBool,
     local_only: bool,
+    broke: bool,
     sends: Mutex<Vec<(std::time::Instant, usize)>>,
     asked: Mutex<Vec<usize>>,
 }
 impl Flaky {
     fn result(&self) -> Result<()> {
         if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.broke {
+                return Err(AppError::new(ErrorCode::NoCredit).with_param("service", "OpenRouter"));
+            }
             return Err(AppError::new(ErrorCode::LlmProvider).with_param("status", 404));
         }
         Ok(())
@@ -3173,7 +3177,7 @@ fn flaky_rig(h: Arc<Flaky>, every_ms: u64, presend: bool) -> Rig {
 fn health(rx: &std::sync::mpsc::Receiver<AppEvent>) -> Vec<Option<AiIssue>> {
     rx.try_iter()
         .filter_map(|e| match e {
-            AppEvent::AiHealth(h) => Some(h),
+            AppEvent::AiHealth { issue, .. } => Some(issue),
             _ => None,
         })
         .collect()
@@ -3224,6 +3228,34 @@ fn an_ask_is_not_delayed_by_the_pause_and_carries_the_failed_lines() {
     wait_for("three failed sends", || h.sent() == 3);
     ask_and_wait(&r, &h);
     assert_eq!(*h.asked.lock().unwrap(), vec![2]);
+    r.session.stop().unwrap();
+}
+
+#[test]
+fn no_credit_is_shown_at_the_first_failure_and_names_the_service() {
+    let h = Arc::new(Flaky {
+        down: true.into(),
+        broke: true,
+        ..Flaky::default()
+    });
+    let r = flaky_rig(h.clone(), 3_600_000, true);
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    ask_and_wait(&r, &h);
+    let shown: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            AppEvent::AiHealth { issue, service } => Some((issue, service)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![(Some(AiIssue::Credit), Some("OpenRouter".to_string()))]
+    );
+    h.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    ask_and_wait(&r, &h);
+    assert_eq!(health(&rx), vec![None]);
     r.session.stop().unwrap();
 }
 
@@ -3838,6 +3870,7 @@ impl lowk_stt::SttEngine for Cut {
                 message: "cut".into(),
                 recoverable: false,
                 code: Some(ErrorCode::SttBacklog),
+                service: None,
             });
         }
         self.0.stop()
@@ -4363,6 +4396,7 @@ fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
                     message: "gone".into(),
                     recoverable,
                     code: None,
+                    service: None,
                 });
             }
         }

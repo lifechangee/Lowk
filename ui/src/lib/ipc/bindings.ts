@@ -188,12 +188,18 @@ export type AppEvent = AppEvent_Serialize | AppEvent_Deserialize;
 export type AppEvent_Deserialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Deserialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_recovered"; data: Stream } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: AiIssue | null };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_recovered"; data: Stream } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: {
+	issue: AiIssue | null,
+	service: string | null,
+} };
 
 export type AppEvent_Serialize = { type: "stt"; data: SttEvent } | { type: "session"; data: SessionState } | { type: "llm"; data: LlmEvent } | { type: "overlay"; data: OverlayEvent } | { type: "stealth"; data: StealthStatus } | { type: "bind"; data: BindEvent_Serialize } | { type: "perm"; data: {
 	kind: PermKind,
 	state: PermState,
-} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_recovered"; data: Stream } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: AiIssue | null };
+} } | { type: "queue"; data: QueueState } | { type: "store"; data: StoreChange } | { type: "level"; data: AudioLevel } | { type: "my_answer"; data: QaUpdate } | { type: "stt_error"; data: SttError } | { type: "stt_recovered"; data: Stream } | { type: "stt_loading"; data: boolean } | { type: "engine_progress"; data: EngineProgress } | { type: "stt_behind"; data: SttBehind } | { type: "notice"; data: ErrorCode } | { type: "ingest"; data: IngestProgress } | { type: "index"; data: IndexStatus } | { type: "summary"; data: SummaryEvent } | { type: "retx"; data: RetxEvent } | { type: "ai_health"; data: {
+	issue: AiIssue | null,
+	service: string | null,
+} };
 
 export type AskRequest = {
 	template_id: string,
@@ -494,7 +500,7 @@ export type EngineProgress = {
 	message: string | null,
 };
 
-export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "stt_cloud_late" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "api_key_rejected" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing" | "call_folder_gone";
+export type ErrorCode = "unknown" | "invalid_argument" | "not_found" | "already_exists" | "unsupported" | "not_implemented" | "io" | "permission_denied" | "perm_microphone" | "perm_system_audio" | "perm_screen_recording" | "perm_input_monitoring" | "perm_accessibility" | "vault_not_open" | "vault_invalid" | "format_invalid" | "settings_invalid" | "secret_store" | "audio_device" | "no_audio_source" | "audio_target_lost" | "stt_engine" | "stt_backlog" | "stt_cloud_late" | "engine_not_ready" | "download_failed" | "network" | "llm_provider" | "llm_cancelled" | "api_key_missing" | "api_key_rejected" | "no_credit" | "no_vision" | "stealth_unavailable" | "session_busy" | "session_idle" | "my_answer_empty" | "bind_conflict" | "ingest_failed" | "index" | "doc_unsupported" | "doc_encrypted" | "doc_duplicate" | "doc_too_large" | "doc_empty" | "ocr_failed" | "ingest_cancelled" | "embedder_missing" | "embed_failed" | "llm_bad_response" | "llm_cut_off" | "llm_model_missing" | "archive_invalid" | "local_only_blocked" | "image_local_only" | "image_too_large" | "provider_blocked" | "cpu_unsupported" | "engine_load_timeout" | "local_speech_needed" | "trash_files_missing" | "call_folder_gone";
 
 export type FacetCount = {
 	folder: FolderRef,
@@ -1183,6 +1189,7 @@ export type SttError = {
 	message: string,
 	recoverable: boolean,
 	code?: ErrorCode | null,
+	service?: string | null,
 };
 
 export type SttEvent = {

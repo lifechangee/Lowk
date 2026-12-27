@@ -42,6 +42,8 @@ pub struct SttError {
     pub recoverable: bool,
     #[serde(default)]
     pub code: Option<crate::ErrorCode>,
+    #[serde(default)]
+    pub service: Option<String>,
 }
 
 pub trait SttSink: Send + Sync {

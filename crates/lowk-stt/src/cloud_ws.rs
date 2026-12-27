@@ -213,6 +213,7 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 struct Failure {
     message: String,
     fatal: bool,
+    code: Option<ErrorCode>,
 }
 
 impl<E: ToString> From<E> for Failure {
@@ -220,6 +221,7 @@ impl<E: ToString> From<E> for Failure {
         Self {
             message: e.to_string(),
             fatal: false,
+            code: None,
         }
     }
 }
@@ -228,15 +230,23 @@ fn refused(code: u64) -> bool {
     (400..=403).contains(&code)
 }
 
+fn refusal_code(status: u64) -> Option<ErrorCode> {
+    match status {
+        401 => Some(ErrorCode::ApiKeyRejected),
+        402 => Some(ErrorCode::NoCredit),
+        _ => None,
+    }
+}
+
 fn handshake_failure<R: tungstenite::handshake::HandshakeRole>(e: tungstenite::HandshakeError<R>) -> Failure {
-    let fatal = matches!(
-        &e,
-        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))
-            if refused(r.status().as_u16().into())
-    );
+    let status = match &e {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => u64::from(r.status().as_u16()),
+        _ => 0,
+    };
     Failure {
         message: e.to_string(),
-        fatal,
+        fatal: refused(status),
+        code: refusal_code(status),
     }
 }
 
@@ -423,6 +433,7 @@ fn pump(
                             v["error_message"].as_str().unwrap_or("")
                         ),
                         fatal: v["error_code"].as_u64().is_some_and(refused),
+                        code: v["error_code"].as_u64().and_then(refusal_code),
                     });
                     return false;
                 }
@@ -447,6 +458,7 @@ fn pump(
                 *failure = frame.filter(|f| f.code != CloseCode::Normal).map(|f| Failure {
                     message: format!("closed {} {}", f.code, f.reason),
                     fatal: f.code == CloseCode::Policy,
+                    code: None,
                 });
                 return false;
             }
@@ -782,6 +794,7 @@ fn run(link: Link, sink: Arc<dyn SttSink>, rx: Receiver<Out>, stats: Arc<StreamS
             message: format!("{}: stopped before the end of the audio", link.vendor.id()),
             recoverable: false,
             code: Some(ErrorCode::SttCloudLate),
+            service: Some(link.vendor.name().into()),
         });
     }
 }
@@ -840,7 +853,8 @@ fn talk(link: &Link, feed: &mut Feed, sink: &Arc<dyn SttSink>, stats: &StreamSta
                 stream,
                 message: format!("{}: {reason}", vendor.id()),
                 recoverable: !failure.fatal,
-                code: None,
+                code: failure.code,
+                service: Some(vendor.name().into()),
             });
         }
         if failure.fatal {

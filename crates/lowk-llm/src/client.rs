@@ -98,9 +98,12 @@ enum Msg {
 pub(crate) fn status_error_code(status: u16, message: &str) -> ErrorCode {
     match status {
         401 => ErrorCode::ApiKeyRejected,
+        402 => ErrorCode::NoCredit,
         403 => {
             let m = message.to_ascii_lowercase();
-            if ["api key", "credential", "unauthorized", "invalid key", "no auth"]
+            if m.contains("key limit exceeded") {
+                ErrorCode::NoCredit
+            } else if ["api key", "credential", "unauthorized", "invalid key", "no auth"]
                 .iter()
                 .any(|w| m.contains(w))
             {
@@ -471,9 +474,17 @@ impl OpenAiClient {
             .unwrap_or_else(|| body.to_string());
         let detail = self.scrub(&format!("HTTP {status}: {msg}"));
         let code = status_error_code(status, &msg);
-        let err = AppError::new(code)
+        let mut err = AppError::new(code)
             .with_param("status", status)
             .with_detail(detail);
+        let service = match self.cfg.kind {
+            ProviderKind::OpenRouter => Some("OpenRouter"),
+            ProviderKind::Deepseek => Some("DeepSeek"),
+            _ => None,
+        };
+        if let Some(name) = service.filter(|_| code == ErrorCode::NoCredit) {
+            err = err.with_param("service", name);
+        }
         let transient = matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 529);
         Fail {
             err,

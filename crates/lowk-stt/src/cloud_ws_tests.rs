@@ -265,6 +265,42 @@ fn a_key_refused_at_the_handshake_is_fatal() {
     assert!(rig.stop(ms(1000)));
 }
 
+fn why(rig: &Rig) -> Vec<(Option<ErrorCode>, Option<String>)> {
+    let errors = rig.sink.errors.lock().unwrap();
+    errors.iter().map(|e| (e.code, e.service.clone())).collect()
+}
+
+#[test]
+fn a_refusal_names_the_service_and_says_key_or_money() {
+    for (status, code) in [
+        (401, Some(ErrorCode::ApiKeyRejected)),
+        (402, Some(ErrorCode::NoCredit)),
+        (403, None),
+    ] {
+        let (url, _) = mock(move |_, mut ws| {
+            let _ = ws.read();
+            fail(ws, status, "refused");
+        });
+        let mut rig = start(link(Vendor::Soniox, url));
+        wait_until("the error", || !why(&rig).is_empty());
+        assert!(rig.stop(ms(1000)));
+        assert_eq!(why(&rig), vec![(code, Some("Soniox".to_string()))], "{status}");
+
+        let (url, _) = listen(move |_, mut c| {
+            let _ = c.read(&mut [0u8; 4096]);
+            let _ = write!(c, "HTTP/1.1 {status} Refused\r\nContent-Length: 0\r\n\r\n");
+        });
+        let mut rig = start(link(Vendor::Deepgram, url));
+        wait_until("the error", || !why(&rig).is_empty());
+        assert!(rig.stop(ms(1000)));
+        assert_eq!(
+            why(&rig),
+            vec![(code, Some("Deepgram".to_string()))],
+            "handshake {status}"
+        );
+    }
+}
+
 fn wait_until(what: &str, ready: impl Fn() -> bool) {
     let t0 = Instant::now();
     while !ready() {

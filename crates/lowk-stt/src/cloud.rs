@@ -28,6 +28,12 @@ impl Vendor {
             Vendor::Deepgram => DEEPGRAM_ID,
         }
     }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Vendor::Soniox => "Soniox",
+            Vendor::Deepgram => "Deepgram",
+        }
+    }
     fn env(self) -> &'static str {
         match self {
             Vendor::Soniox => "SONIOX_API_KEY",
