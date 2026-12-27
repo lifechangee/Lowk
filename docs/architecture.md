@@ -63,9 +63,9 @@ Rules: real-time callbacks only copy into rings (no allocation, no locks); all w
 
 ## Security and privacy model
 
-- No telemetry and no account. The only automatic network request is a daily update check (switchable off).
+- No telemetry and no account. Without a click, Lowk contacts only GitHub (daily update check, switchable off) and the services the user set up: the AI provider probe and connection warm-up (no call data), pre-send during calls (on by default), and, when enabled, re-transcription after recording and background cloud embedding.
 - API keys live in the OS keychain only: never in settings files, the vault, logs or the WebView, and never returned to JavaScript.
-- Cloud features (answers, summaries, readable text, cloud transcription, cloud embeddings) send data only when used. Folders marked local-only never reach a cloud model.
+- Cloud features (answers, summaries, readable text, cloud transcription, cloud embeddings) send data when you use them or have them switched on. Folders marked local-only never reach a cloud model.
 - Stealth is fail-closed: apply the exclusion flags, read them back, and only then show the overlay; on a mismatch the overlay hides. It reduces visibility in many screen-share paths but is not a guarantee; see the user guide.
 - One owner of what is on screen (`lowk-app/visibility.rs`): everything else only changes the `Want` (call phase, setting, hand hide, panic), and one reconcile on the main thread shows and hides the overlay and the pill.
 - Demo and fake data exist only behind the `qa` cargo feature, which cannot compile in release builds (a `compile_error!` plus a CI guard).

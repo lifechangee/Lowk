@@ -51,7 +51,7 @@ Not implemented yet (see the [roadmap](docs/ROADMAP.md)): speaker diarization, s
 
 ## Privacy
 
-Lowk has no telemetry and no account. The only automatic network request is a daily update check against GitHub, which can be switched off.
+Lowk has no telemetry and no account. On its own it contacts only GitHub, for a daily update check that you can switch off, and the services you set up yourself. To an AI service it also sends test requests and connection warm-ups that carry nothing from your calls or documents: at launch, after you save a key or change the model, and during a call. The table lists every case where your data leaves the computer.
 
 **Stays on your computer by default:** audio, transcripts, call and document files (plain Markdown in `~/Documents/Lowk`, or a folder or Obsidian vault you choose), the search index, and local speech models. Audio is not saved unless you turn that on.
 
@@ -59,11 +59,11 @@ Lowk has no telemetry and no account. The only automatic network request is a da
 
 | Feature | Sent to | When |
 |---|---|---|
-| AI answer | OpenRouter or DeepSeek (your key) | When you press the answer hotkey, and, with "Prepare the AI in advance" on (the default), every couple of minutes during a call: new transcript text since the last answer, folder instructions, pinned and relevant document chunks, optionally a screenshot |
-| Tidy up folder instructions | OpenRouter or DeepSeek | When you press **Tidy up** on the Instructions tab (not for local-only folders): your notes |
-| Summary, question review, meeting outcome, readable text | OpenRouter or DeepSeek | When you open or start it on a finished call |
-| Cloud transcription | Deepgram or Soniox (your key) | Only if you select a cloud engine |
-| Cloud embeddings | The embedding provider | Only if you set embeddings to cloud (default is local) |
+| AI answer | The AI service you chose: OpenRouter or DeepSeek (your key), or your own server address | When you press the answer hotkey: the new transcript text, folder instructions, pinned and relevant document chunks, optionally a screenshot. With "Prepare the AI in advance" on (the default), also every couple of minutes during a call: the new transcript text, together with what this call has already sent |
+| Tidy up folder instructions | The same AI service | When you press **Tidy up** on the Instructions tab (not for local-only folders): your notes |
+| Summary, question review, meeting outcome, readable text | The same AI service | When you start it on a finished call |
+| Cloud transcription | Deepgram or Soniox (your key) | Live sound, only if you select a cloud engine. The saved audio of a finished call goes to Deepgram only with **Re-transcribe with Deepgram** on (off by default): when you start re-transcription, or by itself if re-transcription after recording is set |
+| Cloud embeddings | The embedding provider | Only if you set embeddings to cloud (default is local): the text of documents and calls, in the background, and your search and answer queries. Local-only folders are not sent |
 | Model downloads | Model hosts | When you install local speech or search models |
 | Update check | GitHub | Daily, can be disabled |
 

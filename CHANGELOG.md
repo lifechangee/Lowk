@@ -19,7 +19,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - Lowk now says when the other side is not being recorded, and when settings cannot be saved or read.
 
 ### Changed
-- Privacy: the exported diagnostics file contains only listed settings, and no app, device, document or folder names or proxy addresses.
+- Privacy: the exported diagnostics file contains settings only from a fixed safe list, and no names of your apps, audio devices, documents or folders, and no proxy address.
 - Privacy: when some settings cannot be read, Lowk falls back to private values for them, for example the AI on this computer and the microphone off.
 - A problem no longer removes the answer you are reading: the old answer stays until the first word of the new one, and the problem gets its own line with one button.
 - While the overlay is hidden by hand, only the hotkeys for showing it, recording and marking a moment work; the rest are free for other apps.
@@ -78,7 +78,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The panic key now also cancels the screen area selection, instead of bringing it back at the next press.
 - Cloud speech: silence and recognition that has stopped for good are no longer shown as a delay of the transcript.
 - Cloud speech: Stop waits up to 15 seconds for the last words while audio is still on its way, and the saved call says so when the end was still lost.
-- Cloud speech keeps reconnecting after the network drops until you press Stop, and sends unconfirmed sound again; before, it gave up after a few tries. After a long break some sound can still be missing.
+- Cloud speech keeps reconnecting after the network drops until you press Stop (unless the service refuses your key or payment), and sends unconfirmed sound again; before, it gave up after a few tries. After a long break some sound can still be missing.
 - Quitting from the tray or with Cmd+Q saves an unsaved document edit first; if it cannot be saved, Lowk stays open and says so. If the window no longer responds at all, the next Quit leaves. Closing the main window keeps the edit.
 - On Mac, quitting with Cmd+Q or from the app menu during a call now saves the call before closing.
 - Escape in the "Other…" app list opened from the new-call menu closes only the list; the menu keeps your choices.

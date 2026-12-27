@@ -60,7 +60,7 @@ Behind a VPN or proxy: Settings, Network lets Lowk use the system proxy or a man
 
 ## Scenarios
 
-**New call** first asks what you are doing: **I’m listening** (lecture, webinar), **I need help** (interview, exam: you are asked questions) or **I’m leading a meeting** (standup, 1:1: you own the outcome). A call started with a hotkey or the pill takes the scenario of the previous call (“I need help” the first time): its answers and its result after the call follow that scenario. The chosen scenario is saved in the call file and decides the answer template and the post-call result.
+**New call** first asks what you are doing: **I’m listening** (lecture, webinar), **I need help** (interview, exam: you are asked questions) or **I’m leading a meeting** (standup, 1:1: you own the outcome). A call started with a hotkey or the pill takes the scenario of the previous call (“I need help” the first time): its answers follow that scenario. The chosen scenario is saved in the call file and decides the answer template and the post-call result.
 
 | Scenario | During the call | After the call |
 |---|---|---|
