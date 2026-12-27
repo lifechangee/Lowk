@@ -245,7 +245,7 @@ fn summary_errors_surface_as_error_codes() {
     let e = CloudLlm::new(cfg(&s))
         .summarize(&input("hello there"), &mut |_| {}, &|| true)
         .unwrap_err();
-    assert_eq!(e.code, ErrorCode::LlmProvider);
+    assert_eq!(e.code, ErrorCode::NoCredit);
 
     let svc = CloudLlm::new(cfg(&MockServer::scripted(vec![Reply::answer(&["x"])])));
     let mut i = input("");
