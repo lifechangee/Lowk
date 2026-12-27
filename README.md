@@ -59,7 +59,7 @@ Lowk has no telemetry and no account. On its own it contacts only GitHub, for a 
 
 | Feature | Sent to | When |
 |---|---|---|
-| AI answer | The AI service you chose: OpenRouter or DeepSeek (your key), or your own server address | When you press the answer hotkey: the new transcript text, folder instructions, pinned and relevant document chunks, optionally a screenshot. With "Prepare the AI in advance" on (the default), also every couple of minutes during a call: the new transcript text, together with what this call has already sent |
+| AI answer | The AI service you chose: OpenRouter or DeepSeek (your key), or your own server address | When you press the answer hotkey or send a typed question: this call's conversation so far and the new transcript text, your question, folder instructions, pinned and relevant excerpts from documents and earlier calls in the folder, optionally a screenshot. With "Prepare the AI in advance" on (the default), also every couple of minutes during a call: the new transcript text, together with what this call has already sent |
 | Tidy up folder instructions | The same AI service | When you press **Tidy up** on the Instructions tab (not for local-only folders): your notes |
 | Summary, question review, meeting outcome, readable text | The same AI service | When you start it on a finished call |
 | Cloud transcription | Deepgram or Soniox (your key) | Live sound, only if you select a cloud engine. The saved audio of a finished call goes to Deepgram only with **Re-transcribe with Deepgram** on (off by default): when you start re-transcription, or by itself if re-transcription after recording is set |
