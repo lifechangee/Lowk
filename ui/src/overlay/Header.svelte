@@ -120,7 +120,7 @@
       <span class="shots-wrap">{#each store.thumbs as t, i (i)}{#if t.startsWith('data:')}<img class="thumb" src={t} alt="" />{:else}<i class="thumb t{i % 3}"></i>{/if}{/each}</span>
       <span class="lbl">{ot('overlay.shots', lang, { n: store.shots })}</span>
       <button class="clr" type="button" title={ot('overlay.shots.clear', lang)} aria-label={ot('overlay.shots.clear', lang)} onclick={() => source.clearQueue?.()}>
-        <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
+        <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
       </button>
     </span>
   {/if}

@@ -743,6 +743,31 @@ for (const [bg, menu, said, mark, red] of [
   });
 }
 
+test('sketch details: style arrow, hover fill, clear cross, retry key sign and the reading mark', async ({ page }) => {
+  await open(page, 'mode=interactive&scenario=assist', 14);
+  const text = 'Первое предложение. Второе предложение. Третье.';
+  await answer(page, text);
+  await page.evaluate(() => {
+    const s = Reflect.get(window, '__ovStore') as OverlayStore;
+    s.setQueue(1, []);
+    s.aiIssue = 'offline';
+    s.said = 0;
+  });
+  const css = (sel: string, prop: string) => page.locator(sel).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
+  expect(await css('.head .tpl .caret-d', 'opacity')).toBe('0.8');
+  expect(await css('.head .clr svg', 'stroke-width')).toBe('1.5px');
+  expect(await css('.foot .tb kbd', 'border-left-width')).toBe('0px');
+  expect(await css('.foot .tb kbd', 'margin-left')).toBe('3px');
+  for (const [sel, lights] of [['.head .stop', true], ['.head .tpl', false], ['.foot .tb', false]] as const) {
+    await page.mouse.move(0, 0);
+    const rest = await css(sel, 'background-color');
+    await page.locator(sel).first().hover();
+    expect((await css(sel, 'background-color')) !== rest, sel).toBe(lights);
+  }
+  expect(await page.locator('.ans .s.cur').textContent()).toBe('Второе предложение.');
+  expect(await page.locator('.ans .bt .p').textContent()).toBe(text);
+});
+
 test('the status text takes its line height from the answer', async ({ page }) => {
   await open(page, 'scenario=assist', 18);
   await answer(page, SHORT, { cancel: true });

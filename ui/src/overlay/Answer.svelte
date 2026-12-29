@@ -141,7 +141,7 @@
 {#snippet ticking(note: string)}{@const at = note.lastIndexOf(', ')}{note.slice(0, at)}<span aria-hidden="true">{note.slice(at)}</span>{/snippet}
 
 {#snippet said(list: Sentence[], end: boolean)}
-  {#each list as s, k (s.i)}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{@render pieces(s.parts)}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{/each}
+  {#each list as s, k (s.i)}{@const last = s.parts.at(-1)}{@const tail = last && last.cite === undefined ? last.text.slice(last.text.trimEnd().length) : ''}<span class="s" class:said={s.i <= store.said} class:cur={store.said >= 0 && s.i === store.said + 1}>{@render pieces(tail ? [...s.parts.slice(0, -1), { ...last!, text: last!.text.trimEnd() }] : s.parts)}{#if end && k === list.length - 1}<span class="caret"></span>{/if}</span>{tail}{/each}
 {/snippet}
 
 <div class="ans" data-blk>

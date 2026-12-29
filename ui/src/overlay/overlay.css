@@ -108,7 +108,7 @@
 .stop.mic:disabled { opacity: 0.4; }
 .ov:is(.hover, .interactive) :is(.stop, .tpl, .cvis.eye, .tb, .srcs .chip):not(:disabled) { border-color: var(--intc); cursor: pointer; }
 .ov:is(.hover, .interactive) :is(.cite, .clr) { color: var(--intc); cursor: pointer; }
-:is(.stop, .tpl, .tb):hover { background: var(--hov); }
+.stop:hover { background: var(--hov); }
 
 .ev { display: inline-flex; align-items: center; gap: 8px; }
 .cvis.eye { background: var(--soft); }
@@ -133,6 +133,7 @@ img.thumb { object-fit: cover; display: block; background: none; border: 0; outl
 .tpl-wrap { position: relative; width: clamp(144px, 100% - 416px, 152px); }
 .tpl { width: 100%; justify-content: space-between; }
 .tpl .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tpl .caret-d { opacity: 0.8; }
 .pill .cdot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #f5a524; right: 10px; top: 50%; transform: translateY(-50%); }
 .pill.v .cdot { right: auto; left: 50%; top: auto; bottom: 8px; transform: translateX(-50%); }
 .menu {
@@ -231,6 +232,7 @@ img.thumb { object-fit: cover; display: block; background: none; border: 0; outl
 .hints.keys.two { height: auto; }
 .hints.keys > span { display: inline-flex; gap: 4px; align-items: center; flex: none; }
 .hints kbd { border: 1px solid transparent; font-size: max(10px, calc(var(--hint-fs) - 1px)); line-height: calc(var(--hint-fs) + 5px); }
+.hints .tb kbd { border: 0; margin-left: 3px; }
 .toast { min-width: 0; font: 500 12px/16px var(--font); padding: 4px 0; color: var(--tx); text-shadow: none; }
 .toast.amber { padding: 4px 8px; border-radius: 6px; background: var(--soft); }
 .foot:has(.toast.amber) .toast:not(.amber) { padding-left: 8px; }
