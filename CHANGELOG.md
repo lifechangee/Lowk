@@ -91,6 +91,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - A key the AI provider rejects is no longer reported as a key that is not set.
 - A summary cut off by the model's length limit is no longer saved as if it were complete.
 - An update no longer restarts Lowk while a summary, a re-transcription, an import or a data move is running.
+- After an update from an old settings file, new default hotkeys could appear only on the second start.
 
 ## [0.1.2]
 

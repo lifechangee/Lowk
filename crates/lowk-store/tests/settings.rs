@@ -284,6 +284,33 @@ fn s2_open_migrates_swapped_screenshot_binds_on_disk() {
 }
 
 #[test]
+fn an_old_visibility_value_does_not_delay_the_new_default_keys() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.toml");
+    let age = || {
+        let text = fs::read_to_string(&p).unwrap();
+        let mut t: toml::Table = toml::from_str(&text).unwrap();
+        t["overlay"]
+            .as_table_mut()
+            .unwrap()
+            .insert("visibility".into(), "always".into());
+        t["binds"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|b| b["action"].as_str() != Some("mark_moment"));
+        fs::write(&p, toml::to_string(&t).unwrap()).unwrap();
+    };
+    let has_mark = |s: &FileSettingsStore| s.get().binds.iter().any(|b| b.action == ActionId::MarkMoment);
+    drop(FileSettingsStore::open(d.path()).unwrap());
+    age();
+    let s = FileSettingsStore::open(d.path()).unwrap();
+    assert!(has_mark(&s), "on open");
+    age();
+    s.reload().unwrap();
+    assert!(has_mark(&s), "on reload");
+}
+
+#[test]
 fn old_settings_file_loads_with_gradient_off_and_mic_on() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("settings.toml");

@@ -205,7 +205,7 @@ impl FileSettingsStore {
         }
         let recovered_field = warning.is_some();
         let mut settings = settings;
-        let migrated = visibility_migrated || (!fresh && settings.migrate_binds(Os::current()));
+        let migrated = (!fresh && settings.migrate_binds(Os::current())) || visibility_migrated;
         let migrated = (!fresh && settings.migrate_templates()) || migrated;
         let migrated = (!fresh && migrate_hold_delay(&mut settings)) || migrated;
         let migrated = (!fresh && migrate_model_names(&mut settings)) || migrated;
@@ -299,7 +299,7 @@ impl FileSettingsStore {
             writable = back_up(&self.path).is_ok();
         }
         *self.unknown.lock() = writable.then(|| unknown_in(&raw, &s)).transpose()?;
-        let migrated = visibility_migrated || s.migrate_binds(Os::current());
+        let migrated = s.migrate_binds(Os::current()) || visibility_migrated;
         let migrated = migrate_hold_delay(&mut s) || migrated;
         let migrated = migrate_model_names(&mut s) || migrated;
         let old_schema = s.schema_version < SETTINGS_SCHEMA_VERSION;
