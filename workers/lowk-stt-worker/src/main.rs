@@ -368,7 +368,11 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
     'outer: loop {
         let c = match next_ev(&rx, &mut ch, &mut pending) {
             Ev::Chunk(c) => c,
-            Ev::Flush => continue,
+            Ev::Flush => {
+                preroll.clear();
+                vad_s.stream_reset();
+                continue;
+            }
             Ev::Stop => break,
         };
         let tv = std::time::Instant::now();
@@ -471,7 +475,10 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
                         break;
                     }
                 }
-                Ev::Flush => break,
+                Ev::Flush => {
+                    vad_s.stream_reset();
+                    break;
+                }
                 Ev::Stop => {
                     stop_all = true;
                     break;

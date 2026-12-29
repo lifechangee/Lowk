@@ -4399,6 +4399,30 @@ fn the_pause_key_pauses_and_resumes_a_call_and_does_nothing_without_one() {
 }
 
 #[test]
+fn a_resumed_call_does_not_count_the_pause_against_the_answer_time() {
+    let r = rig(|d| d.hints = Arc::new(StubHints("Да.".into())));
+    let rx = r.session.subscribe();
+    r.session.start(opts(false)).unwrap();
+    let qa_id = r.session.ask(brief(None)).unwrap();
+    while !matches!(
+        rx.recv_timeout(Duration::from_secs(5)).expect("llm done"),
+        AppEvent::Llm(LlmEvent::Done { .. })
+    ) {}
+    r.session.pause().unwrap();
+    let paused = now_mono_ns();
+    while now_mono_ns() == paused {}
+    let pause_at_least = now_mono_ns() - paused;
+    r.session.resume().unwrap();
+    let mut late = ev(Stream::Me, 1, 0, 0, "после паузы");
+    late.t_audio_end_ns = r.session.qa_records()[0].armed_at + 180_000_000_000 + pause_at_least - 1;
+    late.t_start_ns = late.t_audio_end_ns - 1_000_000_000;
+    late.t_emit_ns = late.t_audio_end_ns;
+    r.session.inject_stt(late);
+    assert_eq!(r.session.my_answer(&qa_id).as_deref(), Some("после паузы"));
+    r.session.stop().unwrap();
+}
+
+#[test]
 fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
     let (r, sinks) = probe_rig();
     r.session.start(opts(false)).unwrap();

@@ -51,8 +51,9 @@ pub struct StreamStats {
 
 impl StreamStats {
     pub fn note_pushed(&self, end_ns: MonoNs) {
+        let caught_up = u64::from(self.backlog_ms()) * 1_000_000 <= AUDIO_GAP_NS;
         let before = self.pushed_ns.swap(end_ns, Ordering::Relaxed);
-        if before != 0 && end_ns.saturating_sub(before) > AUDIO_GAP_NS {
+        if caught_up && before != 0 && end_ns.saturating_sub(before) > AUDIO_GAP_NS {
             self.resumed_ns.store(end_ns, Ordering::Relaxed);
         }
     }
@@ -112,6 +113,18 @@ mod tests {
         assert_eq!(s.backlog_ms(), 0);
         s.note_pushed(601_500_000_000);
         assert_eq!(s.backlog_ms(), 500);
+    }
+
+    #[test]
+    fn a_gap_does_not_hide_a_real_backlog() {
+        let s = StreamStats::default();
+        s.note_pushed(1_000_000_000);
+        s.note_acked(1_000_000_000);
+        for t in 2..=10u64 {
+            s.note_pushed(t * 1_000_000_000);
+        }
+        s.note_pushed(20_000_000_000);
+        assert_eq!(s.backlog_ms(), 19_000);
     }
 
     #[test]
