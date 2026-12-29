@@ -4384,6 +4384,21 @@ fn pause_closes_the_open_sentence_of_both_streams() {
 }
 
 #[test]
+fn the_pause_key_pauses_and_resumes_a_call_and_does_nothing_without_one() {
+    let r = rig(|_| {});
+    r.session.toggle_pause().unwrap();
+    assert_eq!(r.session.phase(), SessionPhase::Idle);
+    r.session.start(opts(false)).unwrap();
+    r.session.toggle_pause().unwrap();
+    assert_eq!(r.session.phase(), SessionPhase::Paused);
+    r.session.toggle_pause().unwrap();
+    assert_eq!(r.session.phase(), SessionPhase::Recording);
+    r.session.stop().unwrap();
+    r.session.toggle_pause().unwrap();
+    assert_eq!(r.session.phase(), SessionPhase::Idle);
+}
+
+#[test]
 fn recognition_that_ends_for_good_is_marked_in_the_call_once_per_stream() {
     let (r, sinks) = probe_rig();
     r.session.start(opts(false)).unwrap();

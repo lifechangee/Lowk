@@ -18,6 +18,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 - The folder's Instructions tab turns rough notes, typed or dictated in any order, into clear instructions for the AI with one button, which replaces "Insert example". Your original text can be restored.
 - When saving a call hangs after Stop, a small window (hidden from screen sharing) says so, offers to restart Lowk and saves an unsaved document edit first. After the restart it says whether the call was recovered. The tray icon gets a dot, and the main window shows the same line with a Restart button.
 - Lowk now says when the other side is not being recorded, and when settings cannot be saved or read.
+- Pause and resume a recording with a hotkey. It has no default key: assign "Pause" in Settings, Hotkeys.
 
 ### Changed
 - Privacy: the exported diagnostics file contains settings only from a fixed safe list, and no names of your apps, audio devices, documents or folders, and no proxy address.

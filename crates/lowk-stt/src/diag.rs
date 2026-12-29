@@ -36,19 +36,25 @@ pub fn percentiles(v: &mut [u32]) -> Percentiles {
     }
 }
 
+const AUDIO_GAP_NS: u64 = 2_000_000_000;
+
 #[derive(Default)]
 pub struct StreamStats {
     pub emit_lag: Window,
     pub final_lag: Window,
     pub pushed_ns: AtomicU64,
     pub acked_ns: AtomicU64,
+    pub resumed_ns: AtomicU64,
     pub restarts: AtomicU32,
     pub dropped_frames: AtomicU64,
 }
 
 impl StreamStats {
     pub fn note_pushed(&self, end_ns: MonoNs) {
-        self.pushed_ns.store(end_ns, Ordering::Relaxed);
+        let before = self.pushed_ns.swap(end_ns, Ordering::Relaxed);
+        if before != 0 && end_ns.saturating_sub(before) > AUDIO_GAP_NS {
+            self.resumed_ns.store(end_ns, Ordering::Relaxed);
+        }
     }
     pub fn note_acked(&self, end_ns: MonoNs) {
         self.acked_ns.fetch_max(end_ns, Ordering::Relaxed);
@@ -63,7 +69,10 @@ impl StreamStats {
     }
     pub fn backlog_ms(&self) -> u32 {
         let p = self.pushed_ns.load(Ordering::Relaxed);
-        let a = self.acked_ns.load(Ordering::Relaxed);
+        let a = self
+            .acked_ns
+            .load(Ordering::Relaxed)
+            .max(self.resumed_ns.load(Ordering::Relaxed));
         (p.saturating_sub(a) / 1_000_000).min(u32::MAX as u64) as u32
     }
     pub fn diag(&self, stream: Stream) -> StreamDiag {
@@ -92,6 +101,17 @@ mod tests {
         let p = percentiles(&mut v);
         assert_eq!((p.p50_ms, p.p95_ms, p.max_ms, p.samples), (50, 95, 100, 100));
         assert_eq!(percentiles(&mut []).samples, 0);
+    }
+
+    #[test]
+    fn a_gap_in_the_audio_is_not_a_backlog() {
+        let s = StreamStats::default();
+        s.note_pushed(1_000_000_000);
+        s.note_acked(1_000_000_000);
+        s.note_pushed(601_000_000_000);
+        assert_eq!(s.backlog_ms(), 0);
+        s.note_pushed(601_500_000_000);
+        assert_eq!(s.backlog_ms(), 500);
     }
 
     #[test]

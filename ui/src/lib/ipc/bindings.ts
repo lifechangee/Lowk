@@ -171,7 +171,7 @@ export type AboutInfo = {
 	source_url: string,
 };
 
-export type ActionId = "toggle_record" | "cycle_scenario" | "mark_moment" | "pin_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | "copy_answer" | "clear_shots" | "toggle_mic" | "toggle_capture_visible" | "click_hold" | "ask_brief" | "ask_complement" | "ask_say" | "ask_factcheck" | "ask_followup" | "ask_recap" | "ask_template";
+export type ActionId = "toggle_record" | "toggle_pause" | "cycle_scenario" | "mark_moment" | "pin_moment" | "ask" | "screenshot" | "screenshot_area" | "toggle_interactive" | "toggle_overlay" | "move_hold" | "panic_hide" | "toggle_main" | "next_template" | "prev_template" | "cancel_answer" | "copy_answer" | "clear_shots" | "toggle_mic" | "toggle_capture_visible" | "click_hold" | "ask_brief" | "ask_complement" | "ask_say" | "ask_factcheck" | "ask_followup" | "ask_recap" | "ask_template";
 
 export type AecMode = "auto" | "on" | "off";
 

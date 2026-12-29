@@ -24,6 +24,17 @@ describe('Session.hydrate', () => {
   });
 });
 
+describe('paused recording', () => {
+  it('is marked as paused until it resumes', async () => {
+    const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
+    session.sync({ ...running, phase: 'paused' });
+    expect([session.phase, session.paused]).toEqual(['recording', true]);
+    session.sync(running);
+    expect(session.paused).toBe(false);
+    session.sync({ ...running, phase: 'idle', call: null });
+  });
+});
+
 describe('forgotten recording', () => {
   it('mirrors the lost app while recording and keeps the auto-stop message until the next call', async () => {
     const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });

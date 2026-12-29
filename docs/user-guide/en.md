@@ -94,7 +94,7 @@ Defaults on macOS (Windows: Ctrl instead of ⌘, Alt instead of ⌥). All are ch
 | Show or hide the overlay | ⌘\ |
 | Start or stop recording | ⌘⇧R |
 | Mark a moment | ⌘⇧B |
-| Copy answer, cancel answer, pin moment, overlay visibility for capture, mic on/off and others | unbound, assign them in Settings |
+| Copy answer, cancel answer, pin moment, overlay visibility for capture, pause, mic on/off and others | unbound, assign them in Settings |
 | **Hold ⌥**: move the overlay | hold |
 | **Hold ⌃**: mouse becomes active over the overlay | hold |
 

@@ -126,6 +126,7 @@ struct Core {
     stt_loading: bool,
     mic_target: Option<Target>,
     lost_since: Option<Instant>,
+    paused_at: Option<MonoNs>,
     lost_lines: Arc<AtomicBool>,
     cut_off: Vec<Stream>,
 }
@@ -201,6 +202,7 @@ impl Core {
             stt_loading: false,
             mic_target: None,
             lost_since: None,
+            paused_at: None,
             lost_lines: Arc::default(),
             cut_off: Vec::new(),
         }
@@ -815,6 +817,14 @@ impl Session {
     }
     pub fn resume(&self) -> Result<()> {
         self.inner.pause_resume(false)
+    }
+
+    pub fn toggle_pause(&self) -> Result<()> {
+        match self.phase() {
+            SessionPhase::Recording => self.pause(),
+            SessionPhase::Paused => self.resume(),
+            _ => Ok(()),
+        }
     }
 
     pub fn stop(&self) -> Result<()> {
@@ -1593,6 +1603,12 @@ impl Inner {
                 _ => return Err(AppError::new(ErrorCode::SessionBusy)),
             }
             self.paused.store(pause, Ordering::SeqCst);
+            let now = now_mono_ns();
+            if pause {
+                c.paused_at = Some(now);
+            } else if let Some(at) = c.paused_at.take() {
+                c.qa.skip(now.saturating_sub(at), now);
+            }
             c.set_phase(to, &mut out);
             c.engines.clone().filter(|_| pause)
         };

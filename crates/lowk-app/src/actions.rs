@@ -31,6 +31,7 @@ fn dropped_while_saving(action: ActionId, phase: SessionPhase) -> bool {
                 | PinMoment
                 | CycleScenario
                 | ToggleMic
+                | TogglePause
                 | Ask
                 | AskBrief
                 | AskComplement
@@ -105,6 +106,7 @@ pub(crate) fn dispatch(st: &Arc<AppState>, ev: BindEvent) {
                 }
             }
             ActionId::ToggleRecord => crate::commands::session::toggle_record(st)?,
+            ActionId::TogglePause => st.session.toggle_pause()?,
             ActionId::CycleScenario => {
                 let next = st
                     .session
@@ -270,6 +272,7 @@ mod tests {
             PinMoment,
             CycleScenario,
             ToggleMic,
+            TogglePause,
             Ask,
             AskBrief,
             AskComplement,

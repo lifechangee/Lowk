@@ -36,7 +36,7 @@
         {#if session.stuck}
           <div class="hline"><i class="sdot"></i><p class="stuck">{tm('m.stuckLine')}</p></div>
         {:else}
-          <div class="r1"><RecDot pulse={session.phase !== 'stopping'} /><span class="t">{clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
+          <div class="r1"><RecDot pulse={session.phase !== 'stopping' && !session.paused} /><span class="t">{session.paused ? tm('m.paused') : clock(session.elapsed)}</span><span class="m lbl">{session.sourceLabel}</span></div>
         {/if}
         <div class="r2">
           <Button size="sm" onclick={() => session.callId && router.go(hrefs.call(session.callId))}>{tm('common.open')}</Button>

@@ -203,6 +203,10 @@ impl QaTracker {
         out
     }
 
+    pub fn skip(&mut self, paused_ns: u64, now: MonoNs) {
+        self.started_at = self.started_at.saturating_add(paused_ns).min(now);
+    }
+
     pub fn set_mic(&mut self, on: bool, at: MonoNs) -> QaOutput {
         self.mic_on = on;
         let Some(i) = self.open else {
@@ -329,6 +333,15 @@ mod tests {
         assert_eq!(o.updates[0].state, MyAnswerState::Limit);
         assert_eq!(o.updates[0].text, "раз");
         assert_eq!(t.open_qa(), Some(qa(1)));
+    }
+
+    #[test]
+    fn a_pause_does_not_use_up_the_answer_time() {
+        let mut t = QaTracker::default();
+        t.arm(qa(1), "q".into(), "h".into(), 10 * S);
+        t.skip(600 * S, 620 * S);
+        let o = t.on_stt(&fin(Stream::Me, 621, 622, "после паузы"));
+        assert_eq!(o.updates[0].text, "после паузы");
     }
 
     #[test]

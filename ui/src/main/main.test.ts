@@ -198,6 +198,15 @@ describe('«Зафиксировать» (Run) bind', () => {
   });
 });
 
+describe('pause hotkey', () => {
+  it('is assignable in the editor, named in both languages and unbound by default', () => {
+    expect(ACTIONS_PRIMARY).toContain('toggle_pause');
+    for (const os of ['macos', 'windows'] as const) expect(defaultBinds(os).some((x) => x.action === 'toggle_pause')).toBe(false);
+    expect(ru['m.act.toggle_pause']).toBe('Пауза');
+    expect(en['m.act.toggle_pause']).toBe('Pause');
+  });
+});
+
 describe('microphone toggle and adaptive scrim', () => {
   it('the mic bind is assignable in the editor but unbound by default', () => {
     expect(ACTIONS_PRIMARY).toContain('toggle_mic');
