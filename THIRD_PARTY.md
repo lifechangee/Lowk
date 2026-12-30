@@ -718,9 +718,9 @@ Models are not part of the app: they are downloaded on demand from the source be
 | xkeysym | 0.2.1 | MIT OR Apache-2.0 OR Zlib | <https://github.com/notgull/xkeysym> |
 | yoke | 0.8.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | yoke-derive | 0.8.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
-| zbus | 5.19.1 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus | 5.19.2 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus-secret-service-keyring-store | 1.0.1 | MIT OR Apache-2.0 | <https://github.com/open-source-cooperative/zbus-secret-service-keyring-store.git> |
-| zbus_macros | 5.19.1 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus_macros | 5.19.2 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_names | 4.3.5 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zcheapstr | 1.4.0 | MIT | <https://github.com/z-galaxy/zcheapstr/> |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | <https://github.com/google/zerocopy> |
@@ -738,9 +738,9 @@ Models are not part of the app: they are downloaded on demand from the source be
 | zopfli | 0.8.4 | Apache-2.0 | <https://github.com/zopfli-rs/zopfli> |
 | zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
-| zvariant | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant | 5.15.2 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zvariant_derive | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zvariant_utils | 4.2.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant_utils | 4.2.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 
 ## Rust crates in the speech worker only (10)
 
