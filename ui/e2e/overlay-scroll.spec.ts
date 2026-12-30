@@ -219,6 +219,7 @@ const STEPS = [[0,0,41,13,0,91],[370,0,41,14,0,99],[687,0,41,15,0,101],[1282,0,4
 
 async function behind(page: Page) {
   await page.setViewportSize({ width: 560, height: 384 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(url('&scenario=assist'));
   await page.waitForSelector('.ov');
   return page.evaluate(
