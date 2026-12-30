@@ -32,7 +32,7 @@ A change is green only when both hold:
 
 ## UI and overlay changes
 
-Unit tests do not catch visual and overlay bugs. Follow [docs/testing.md](docs/testing.md): record baselines before you start (`just test-ui-visual-update`), run `just qa` before and after, look at the gallery (`docs/qa/report.html`) next to the mockups, and attach it or the changed screenshots to the PR. New UI states must be registered in `ui/e2e/lib/states.ts`. Never loosen a lint rule to make something pass.
+Unit tests do not catch visual and overlay bugs. Follow [docs/testing.md](docs/testing.md): record baselines before you start (`just test-ui-visual-update`), run `just qa` before and after, look at the gallery (`docs/qa/report.html`), and attach it or the changed screenshots to the PR. New UI states must be registered in `ui/e2e/lib/states.ts`. Never loosen a lint rule to make something pass.
 
 ## Release gate
 

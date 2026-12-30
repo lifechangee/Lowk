@@ -28,6 +28,9 @@ ui/e2e/out/
 docs/qa/
 ui/e2e/baselines/
 
+# local speech recordings and reference texts
+/fixtures/stt/
+
 # staged STT worker sidecar (tools/build-worker.sh)
 /crates/lowk-app/binaries/
 

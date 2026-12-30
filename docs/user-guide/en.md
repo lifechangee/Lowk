@@ -17,6 +17,7 @@ Lowk is early software (0.1.x). This guide covers macOS and Windows. Key names a
 9. [Local-only folders](#local-only-folders)
 10. [Stealth limits](#stealth-limits)
 11. [Recording consent: your responsibility](#consent)
+12. [If something does not work](#troubleshooting)
 
 ## Install
 
@@ -54,7 +55,7 @@ If macOS keeps asking again, remove Lowk from the list in System Settings and ad
 ## First call
 
 1. Launch Lowk and finish the first setup. Choose your call languages and the folder for your notes.
-2. Install the local speech models when Lowk offers it. There is a progress bar, cancel and resume. Without them Lowk cannot transcribe locally and says so.
+2. Install the local speech models when Lowk offers it. There is a progress bar, cancel and resume. Without them Lowk cannot transcribe locally and says so. A graphics card is used automatically if it is suitable. You can use cloud recognition (Soniox or Deepgram) instead: choose it in Settings, Providers, **Speech recognition** and paste your key; the audio then goes to that service.
 3. For AI answers, open Settings, Providers and paste your OpenRouter or DeepSeek key (or connect Ollama or LM Studio). Without a provider the answer hotkey shows a notice instead of an answer.
 4. Click **New call**, choose a scenario (see [Scenarios](#scenarios)), a folder and the audio source, and start. A new call records the whole system sound unless you choose an app. Choosing the call app keeps a YouTube tab out of the transcript. In a lecture (**I’m listening**) the microphone starts off unless its folder says otherwise. The overlay shows live subtitles marked **You** and **Call**; the transcript on the call page marks them **Me** and **System**. ⌘⇧R also starts and stops a recording, without this window.
 5. When a question comes up, press ⌘↵. The text so far (including the unfinished sentence) is sent at once and the answer streams into the overlay. ⌘⇧↵ asks the model to add to what you already said.
@@ -162,6 +163,12 @@ The overlay is excluded from screen capture using OS window flags, and is not li
 ## Consent
 
 Recording or transcribing a call, and using an AI assistant during interviews or exams, may be regulated or forbidden by law, by your employer, a school or the meeting's rules. In many places all participants must consent. **You are responsible for knowing and following these rules.** The authors provide Lowk as is, without warranty, under AGPL-3.0-or-later, and are not liable for how you use it.
+
+## Troubleshooting
+
+**Logs.** Open Settings, Storage, **Log file**, **Open logs folder** and attach `lowk.log` (and `lowk.prev.log`, if present) to your [bug report](https://github.com/lifechangee/Lowk/issues). API keys are not written to the log. If Lowk does not start, open the folder yourself: `%LOCALAPPDATA%\Lowk\logs` on Windows (press Win+R and paste it), `~/Library/Application Support/Lowk/logs` on macOS.
+
+**Is the graphics card used?** When local speech recognition runs on the processor instead, subtitles may lag. The log says which one is used: `STT worker runs on the GPU` or `runs on the CPU`. On a CPU you can switch to cloud recognition (see [First call](#first-call)).
 
 ## Uninstall
 

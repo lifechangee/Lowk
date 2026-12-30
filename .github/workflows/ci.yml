@@ -32,7 +32,6 @@ jobs:
             ui:
               - 'ui/**'
               - 'crates/lowk-stealth/tests/fixtures/**'
-              - 'docs/design/lowk-mockups-v3.html'
               - '.github/workflows/ci.yml'
             os:
               - 'crates/lowk-audio/**'

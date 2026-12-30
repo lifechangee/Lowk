@@ -100,7 +100,7 @@ async function openTour(page: Page, step: number) {
   for (let i = 0; i < step; i++) await page.locator('[data-testid=tour-card] .foot button.primary').click();
 }
 
-async function analyse(page: Page, o: { project: string; group: string; id: string; title: string; lang: Lang; size: string; root: string; ignore: string[]; grid: string[]; gridSize?: string[]; gridPad?: string[]; mockup: 'ov' | 'mn' | 'ob'; mask?: string[]; baseline: boolean }) {
+async function analyse(page: Page, o: { project: string; group: string; id: string; title: string; lang: Lang; size: string; root: string; ignore: string[]; grid: string[]; gridSize?: string[]; gridPad?: string[]; mask?: string[]; baseline: boolean }) {
   const key = `${o.group}/${o.id}`;
   const sp = shotPath(o.project, `${o.group}-${o.id}-${o.lang}-${o.size}`);
   await page.screenshot({ path: sp.abs });
@@ -113,7 +113,6 @@ async function analyse(page: Page, o: { project: string; group: string; id: stri
     title: o.title,
     lang: o.lang,
     size: o.size,
-    mockup: o.mockup,
     shot: sp.rel,
     issues: issues.map((i) => ({ ...i, fid: classify(i.rule, i.sel, key, i.msg) })),
     contrast: contrast.map((c) => ({ ...c, fid: classify('contrast', c.sel, key) })),
@@ -141,7 +140,7 @@ for (const lang of LANGS) {
           await settle(page);
           await analyse(page, {
             project: info.project.name, group: 'main', id: st.id, title: st.title, lang, size: size.id,
-            root: 'body', ignore: MAIN_IGNORE, grid: MAIN_GRID, gridSize: MAIN_GRID_SIZE, gridPad: MAIN_GRID_PAD, mockup: st.mockup, baseline: size.id === 'L' && !['recording', 'summary-stream', 'tour-try-ask', 'tour-try-hold'].includes(st.act ?? ''),
+            root: 'body', ignore: MAIN_IGNORE, grid: MAIN_GRID, gridSize: MAIN_GRID_SIZE, gridPad: MAIN_GRID_PAD, baseline: size.id === 'L' && !['recording', 'summary-stream', 'tour-try-ask', 'tour-try-hold'].includes(st.act ?? ''),
           });
         });
       }
@@ -171,7 +170,7 @@ for (const lang of LANGS) {
               for (const id of st.shows ?? []) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
               await analyse(page, {
                 project: info.project.name, group: 'overlay', id: `${st.id}-${bg}-t${t}`, title: `${st.title} / ${bg} / opacity ${t}`, lang, size: size.id,
-                root: '.frame', ignore: OVERLAY_IGNORE, grid: [], gridPad: ['.ov', '.head', '.foot', '.ans', '.sub'], mockup: 'ov', mask: ['.rec .lbl'], baseline: size.id === 'L',
+                root: '.frame', ignore: OVERLAY_IGNORE, grid: [], gridPad: ['.ov', '.head', '.foot', '.ans', '.sub'], mask: ['.rec .lbl'], baseline: size.id === 'L',
               });
             });
           }

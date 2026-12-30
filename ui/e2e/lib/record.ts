@@ -11,7 +11,6 @@ export interface Record_ {
   title: string;
   lang?: string;
   size?: string;
-  mockup?: 'ov' | 'mn' | 'ob';
   shot: string;
   issues: (Issue & { fid?: string })[];
   contrast: { sel: string; text: string; ratio: number; need: number; fid?: string }[];
