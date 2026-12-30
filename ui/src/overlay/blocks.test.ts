@@ -7,6 +7,9 @@ describe('sentences', () => {
   it('keeps the source number with its sentence and decimals whole', () => {
     expect(splitSentences('Маржа 23,4%. [1] CAC упал до 77 тыс. ₽ за квартал. Итог: рост 2.1 п.п. за год.')).toEqual(['Маржа 23,4%. [1] ', 'CAC упал до 77 тыс. ₽ за квартал. ', 'Итог: рост 2.1 п.п. за год.']);
   });
+  it('keeps the [transcript] mark with its sentence', () => {
+    expect(splitSentences('Да. [Transcript] Нет [transcript]. Ещё')).toEqual(['Да. [Transcript] ', 'Нет [transcript]. ', 'Ещё']);
+  });
   it('never cuts inside bold or inline code', () => {
     expect(splitSentences('**Раз. Два.** Три')).toEqual(['**Раз. Два.** ', 'Три']);
     expect(splitSentences('Возьмите `a. B` здесь')).toHaveLength(1);

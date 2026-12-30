@@ -42,6 +42,15 @@ describe('citation markers', () => {
     expect(shape('Ответ [1]', known(1), true)).toEqual(['Ответ', '[1]']);
     expect(shape('Ответ [123', known(1), true).join('')).toBe('Ответ [123');
   });
+  it('removes the [transcript] mark in any case, but not in code or other brackets', () => {
+    expect(shape('Да [transcript]. И [Transcript] тут [TRANSCRIPT]', known(1))).toEqual(['Да', '. И', ' тут']);
+    expect(plainAnswer('[transcript] Начало `a[transcript]`\n```\nb[transcript]\n```')).toBe('Начало `a[transcript]`\n```\nb[transcript]\n```');
+    expect(plainAnswer('[transcripts] и [script]')).toBe('[transcripts] и [script]');
+  });
+  it('hides a half-received [transcript] while streaming only while it can still be the mark', () => {
+    for (const tail of ['[t', ' [transcr', ' [Transcript']) expect(shape(`Ответ${tail}`, known(), true).join('')).toBe('Ответ');
+    for (const tail of [' [te', ' [transcripts']) expect(shape(`Ответ${tail}`, known(), true).join('')).toBe(`Ответ${tail}`);
+  });
   it('copies plain text without markers, bold marks or double spaces', () => {
     expect(plainAnswer('Ставка **5%** [2]. А ещё [1] [3] важно [9].')).toBe('Ставка 5%. А ещё важно.');
     expect(plainAnswer('Строка [1]\n[2] другая')).toBe('Строка\nдругая');

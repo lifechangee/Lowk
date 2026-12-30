@@ -38,6 +38,7 @@ All notable changes to Lowk are documented here. The format follows [Keep a Chan
 
 ### Fixed
 - Subtitles no longer stop following the newest words during a long call.
+- The word `[transcript]` no longer appears in AI answers or in copied text.
 - Privacy: a folder that was just created or imported could, in rare cases, lose its "local only" setting and instructions, or fail with "created folder not found".
 - Privacy: a call in a "local only" folder no longer sends live sound to a cloud speech engine. It uses the local model, or does not start when none is installed. Without that model a folder cannot be switched to local only, and Lowk says why. Switching the folder to local only during a cloud call asks first, then stops sound going to the cloud; the transcript of that call stops there.
 - Privacy: a summary, readable text or cloud re-transcription that is already running sends nothing more, retries included, once the folder turns local only, the call is moved into such a folder or to the trash, or the folder card cannot be read. The earlier text stays.

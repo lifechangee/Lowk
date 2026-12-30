@@ -26,7 +26,7 @@ const RULE_START = /^[\s|:-]*$/;
 const PARTIAL = /^\s*(?:[-*•]|\d{1,2}[.)]?|#{1,4}|`{1,2}|\*{1,2})\s*$/;
 const NUMBER = /^[−+–~≈-]?\s?[$€£₽]?\d[\d\s.,]*(?:\s?(?:%|п\.\s?п\.|pp|[$€£₽]|млрд|млн|тыс\.?|bn|[kmb]))*$/i;
 const NONE = /^[−–—-]?$/;
-const BREAK = /[.!?…]["»”)*]*(?:[ \t]*\[\d{1,2}\])*[ \t]+(?=["«“(*`]*[\p{Lu}\d])/gu;
+const BREAK = /[.!?…]["»”)*]*(?:[ \t]*\[(?:\d{1,2}|[Tt][Rr][Aa][Nn][Ss][Cc][Rr][Ii][Pp][Tt])\])*[ \t]+(?=["«“(*`]*[\p{Lu}\d])/gu;
 
 export function splitSentences(line: string): string[] {
   const out: string[] = [];

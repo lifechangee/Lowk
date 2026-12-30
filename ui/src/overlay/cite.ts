@@ -5,7 +5,7 @@ export interface AnswerPart {
 }
 
 export const INLINE_CODE = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
-const TOKEN = /((?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`))|[ \t]*\[(\d{1,2})\]/g;
+const TOKEN = /((?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`))|[ \t]*\[(?:(\d{1,2})|transcript)\]/gi;
 const PUNCT = /^[.,;:!?)»…]/;
 const BLANKS = /^[ \t]*/;
 
@@ -62,13 +62,13 @@ function runs(text: string): { code: boolean; text: string }[] {
 
 export function boldSegments(text: string): { text: string; bold: boolean }[] {
   return runs(text).flatMap((r, i) => {
-    const parts = r.code ? [{ text: r.text, bold: false }] : splitBold(r.text);
+    const parts = r.code ? [{ text: r.text, bold: false }] : answerParts(r.text, () => false);
     return i ? [{ text: '\n', bold: false }, ...parts] : parts;
   });
 }
 
 export function answerParts(text: string, known: (n: number) => boolean, streaming = false): AnswerPart[] {
-  const src = streaming ? text.replace(/[ \t]*\[\d{0,2}$/, '') : text;
+  const src = streaming ? text.replace(/[ \t]*\[(\d{0,2}|[a-z]+)$/i, (tail, inner: string) => (/^\d*$/.test(inner) || 'transcript'.startsWith(inner.toLowerCase()) ? '' : tail)) : text;
   const out: AnswerPart[] = [];
   let prev = '';
   for (const part of splitBold(src)) {
