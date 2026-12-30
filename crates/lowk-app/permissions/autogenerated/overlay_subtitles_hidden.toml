@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-subtitles-hidden"
+description = "Enables the overlay_subtitles_hidden command without any pre-configured scope."
+commands.allow = ["overlay_subtitles_hidden"]
+
+[[permission]]
+identifier = "deny-overlay-subtitles-hidden"
+description = "Denies the overlay_subtitles_hidden command without any pre-configured scope."
+commands.deny = ["overlay_subtitles_hidden"]

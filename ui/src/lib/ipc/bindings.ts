@@ -71,6 +71,7 @@ export const commands = {
 	overlayCaptureVisible: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("overlay_capture_visible", { on })),
 	overlayCodeAt: (line: number) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_at", { line })),
 	overlayCodeFollow: (lines: string[]) => typedError<null, AppError>(__TAURI_INVOKE("overlay_code_follow", { lines })),
+	overlaySubtitlesHidden: (ms: number) => typedError<null, AppError>(__TAURI_INVOKE("overlay_subtitles_hidden", { ms })),
 	overlayFit: (height: number | null, above: number | null) => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_fit", { height, above })),
 	overlayLayout: () => typedError<OverlayLayout, AppError>(__TAURI_INVOKE("overlay_layout")),
 	overlayResizeReset: () => typedError<null, AppError>(__TAURI_INVOKE("overlay_resize_reset")),

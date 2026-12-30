@@ -15,7 +15,7 @@
   {#if store.phase === 'idle'}
     <span class="wait" data-blk data-gt>{ot('overlay.start', lang, { key: shortKey(store.keys.record) })}</span>
   {:else if store.lines.length}
-    <div class="hist" use:follow={{ idleMs: 4000 }} data-testid="sub-hist">
+    <div class="hist" use:follow={{ idleMs: 4000, onBack: (ms) => store.onSubtitlesBack(ms) }} data-testid="sub-hist">
       {#each store.lines as l (l.stream + ':' + l.utt)}
         <div class="txt ln" data-utt={l.utt}>
           {#if named}<span class="spk {l.stream === 'me' ? 'me' : 'sys'}">{ot(l.stream === 'me' ? 'overlay.me' : 'overlay.system', lang)}</span>{/if}<span data-blk data-gt>{l.text}{#if l.partial}<span class="caret"></span>{/if}</span>

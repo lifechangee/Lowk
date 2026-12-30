@@ -125,6 +125,7 @@ export class OverlayStore {
   codeLine = $state<number | null>(null);
   followOff = $state(false);
   onCode: (lines: string[]) => void = () => {};
+  onSubtitlesBack: (awayMs: number) => void = () => {};
 
   shots = $state(0);
   thumbs = $state<string[]>([]);

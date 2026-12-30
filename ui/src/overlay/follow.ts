@@ -5,9 +5,11 @@ export interface FollowOpts {
   done?: boolean;
   epoch?: number;
   onState?: (s: { overflow: boolean; atEnd: boolean; cutTop: boolean }) => void;
+  onBack?: (awayMs: number) => void;
 }
 
 const SLACK = 4;
+const LATE_MS = 1500;
 
 export function follow(node: HTMLElement, initial: FollowOpts) {
   let opts = initial;
@@ -22,6 +24,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   let lastSettleHeight = -1;
   let wasDone = !!opts.done;
   let epoch = opts.epoch;
+  let awaySince: number | undefined;
 
   const textEnd = () => {
     const text = opts.endSelector ? node.querySelector<HTMLElement>(opts.endSelector) : null;
@@ -49,6 +52,12 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   const dist = () => node.scrollHeight - node.clientHeight - node.scrollTop;
   const report = () => {
     const s = { overflow: node.scrollHeight - node.clientHeight > SLACK, atEnd: dist() <= SLACK, cutTop: node.scrollTop > SLACK };
+    if (!s.atEnd) awaySince ??= performance.now();
+    else if (awaySince !== undefined) {
+      const away = Math.round(performance.now() - awaySince);
+      awaySince = undefined;
+      if (away >= LATE_MS) opts.onBack?.(away);
+    }
     const key = `${s.overflow}${s.atEnd}${s.cutTop}`;
     if (key === last) return;
     last = key;

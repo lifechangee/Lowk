@@ -60,6 +60,7 @@ const COMMANDS: &[&str] = &[
     "overlay_capture_visible",
     "overlay_code_at",
     "overlay_code_follow",
+    "overlay_subtitles_hidden",
     "overlay_resize_start",
     "overlay_resize_to",
     "overlay_resize_end",

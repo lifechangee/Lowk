@@ -42,6 +42,7 @@ export class TauriSource implements OverlaySource {
     store.pillWindow = location.hash === '#pill';
     if (!store.pillWindow) {
       store.onCode = (lines) => this.#action(commands.overlayCodeFollow(lines));
+      store.onSubtitlesBack = (ms) => void commands.overlaySubtitlesHidden(ms).catch(() => {});
     }
     const add = (p: Promise<UnlistenFn>) =>
       void p.then((u) => {

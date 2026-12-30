@@ -249,6 +249,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("stt push failed", ""),
     ("stt worker did not stop in time: killing it", "stream"),
     ("stt worker failed", "stream cause exit_code"),
+    ("subtitle delay", "stream updates p50_ms max_ms gap_ms"),
+    ("subtitles out of view", "ms"),
     ("system sound", "issue"),
     ("system-audio probe: tap failed", ""),
     ("tap rebuilt", "reason"),

@@ -1,5 +1,5 @@
-use lowk_types::{now_mono_ns, MonoNs, Percentiles, Stream, StreamDiag, SttEvent, SttKind};
-use std::collections::VecDeque;
+use lowk_types::{now_mono_ns, MonoNs, Percentiles, Stream, StreamDiag, SttEvent, SttKind, UttId};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -38,8 +38,44 @@ pub fn percentiles(v: &mut [u32]) -> Percentiles {
 
 const AUDIO_GAP_NS: u64 = 2_000_000_000;
 
+const DELAY_WINDOW_NS: u64 = 60_000_000_000;
+
+#[derive(Default)]
+struct Delay {
+    since_ns: MonoNs,
+    lags: Vec<u32>,
+    open: HashMap<UttId, MonoNs>,
+    gap_ns: u64,
+}
+
+impl Delay {
+    fn note(&mut self, ev: &SttEvent, lag: u32) -> Option<(Percentiles, u64)> {
+        let now = ev.t_emit_ns;
+        let full = !self.lags.is_empty() && now.saturating_sub(self.since_ns) >= DELAY_WINDOW_NS;
+        let done = full.then(|| {
+            let line = (percentiles(&mut self.lags), self.gap_ns / 1_000_000);
+            self.lags.clear();
+            self.gap_ns = 0;
+            line
+        });
+        if self.lags.is_empty() {
+            self.since_ns = now;
+        }
+        self.lags.push(lag);
+        let before = match ev.kind {
+            SttKind::Partial => self.open.insert(ev.utt, now),
+            SttKind::Final => self.open.remove(&ev.utt),
+        };
+        if let Some(before) = before {
+            self.gap_ns = self.gap_ns.max(now.saturating_sub(before));
+        }
+        done
+    }
+}
+
 #[derive(Default)]
 pub struct StreamStats {
+    delay: Mutex<Delay>,
     pub emit_lag: Window,
     pub final_lag: Window,
     pub pushed_ns: AtomicU64,
@@ -66,6 +102,17 @@ impl StreamStats {
         match ev.kind {
             SttKind::Partial => self.emit_lag.record(lag),
             SttKind::Final => self.final_lag.record(lag),
+        }
+        let done = self.delay.lock().unwrap().note(ev, lag);
+        if let Some((p, gap_ms)) = done {
+            tracing::info!(
+                stream = ?ev.stream,
+                updates = p.samples,
+                p50_ms = p.p50_ms,
+                max_ms = p.max_ms,
+                gap_ms,
+                "subtitle delay"
+            );
         }
     }
     pub fn backlog_ms(&self) -> u32 {
@@ -102,6 +149,40 @@ mod tests {
         let p = percentiles(&mut v);
         assert_eq!((p.p50_ms, p.p95_ms, p.max_ms, p.samples), (50, 95, 100, 100));
         assert_eq!(percentiles(&mut []).samples, 0);
+    }
+
+    fn update(utt: u64, kind: SttKind, at_s: u64) -> SttEvent {
+        SttEvent {
+            stream: Stream::Me,
+            utt,
+            rev: 0,
+            kind,
+            text: String::new(),
+            lang: None,
+            lang_src: None,
+            t_start_ns: 0,
+            t_audio_end_ns: 0,
+            t_emit_ns: at_s * 1_000_000_000,
+        }
+    }
+
+    #[test]
+    fn subtitle_delay_reports_once_a_window_with_gaps_inside_a_phrase_only() {
+        let mut d = Delay::default();
+        for (utt, kind, at_s, lag) in [
+            (1, SttKind::Partial, 1, 100),
+            (1, SttKind::Partial, 4, 300),
+            (1, SttKind::Final, 5, 200),
+            (2, SttKind::Partial, 40, 100),
+            (2, SttKind::Partial, 41, 100),
+        ] {
+            assert!(d.note(&update(utt, kind, at_s), lag).is_none());
+        }
+        let (p, gap_ms) = d.note(&update(2, SttKind::Partial, 61), 900).unwrap();
+        assert_eq!((p.samples, p.p50_ms, p.max_ms, gap_ms), (5, 100, 300, 3000));
+        assert!(d.note(&update(2, SttKind::Final, 62), 100).is_none());
+        let (p, gap_ms) = d.note(&update(3, SttKind::Partial, 200), 100).unwrap();
+        assert_eq!((p.samples, p.max_ms, gap_ms), (2, 900, 20_000));
     }
 
     #[test]

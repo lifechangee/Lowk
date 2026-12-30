@@ -55,6 +55,21 @@ describe('answer text follow', () => {
     action.destroy();
   });
 
+  it('reports the end being out of view only when it lasted 1500 ms or more', () => {
+    let now = 0;
+    vi.stubGlobal('performance', { now: () => now });
+    const { node, action, opts } = scroller();
+    const onBack = vi.fn();
+    action.update({ ...opts, fromTop: false, onBack });
+    for (const away of [1499, 1500]) {
+      node.scrollTo(0);
+      now += away;
+      node.scrollTo(300);
+    }
+    expect(onBack.mock.calls).toEqual([[1500]]);
+    action.destroy();
+  });
+
   it('preserves the first line while the reader is scrolled up, including on completion/resize', () => {
     const { node, action, mutate, resize } = scroller();
     node.scrollTo(0);
