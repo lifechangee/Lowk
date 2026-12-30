@@ -19,6 +19,7 @@ function scroller(fromTop = false) {
     footerHeight = 0;
     pad = 0;
     clientHeight = 100;
+    children: { isConnected: boolean; getBoundingClientRect(): { top: number; bottom: number } }[] = [];
     style = { setProperty: (name: string, v: string) => { if (name === '--snap-pad') this.pad = parseFloat(v); } };
     top = 0;
     get scrollHeight() { return Math.max(this.clientHeight, this.textHeight + this.footerHeight + (this.footerHeight ? this.pad : 0)); }
@@ -68,6 +69,36 @@ describe('answer text follow', () => {
     }
     expect(onBack.mock.calls).toEqual([[1500]]);
     action.destroy();
+  });
+
+  it('keeps the line a reader scrolled to when older lines leave, without restarting the pause', () => {
+    vi.useFakeTimers();
+    const { node, action, mutate, opts } = scroller();
+    const line = () => {
+      const el = {
+        isConnected: true,
+        getBoundingClientRect: () => {
+          const top = 20 + node.children.indexOf(el) * 25 - node.scrollTop;
+          return { top, bottom: top + 25 };
+        },
+      };
+      return el;
+    };
+    node.children = Array.from({ length: 16 }, line);
+    action.update({ ...opts, fromTop: false, idleMs: 4000 });
+    node.scrollTo(100);
+    const read = node.children[4]!;
+    vi.advanceTimersByTime(3000);
+    node.children.shift()!.isConnected = false;
+    node.children.push(line());
+    mutate();
+    node.dispatchEvent(new Event('scroll'));
+    expect(node.scrollTop).toBe(75);
+    expect(read.getBoundingClientRect().top).toBe(20);
+    vi.advanceTimersByTime(1000);
+    expect(node.scrollTop).toBe(300);
+    action.destroy();
+    vi.useRealTimers();
   });
 
   it('preserves the first line while the reader is scrolled up, including on completion/resize', () => {

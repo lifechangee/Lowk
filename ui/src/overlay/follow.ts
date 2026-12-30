@@ -25,6 +25,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   let wasDone = !!opts.done;
   let epoch = opts.epoch;
   let awaySince: number | undefined;
+  let held: { el: Element; at: number } | undefined;
 
   const textEnd = () => {
     const text = opts.endSelector ? node.querySelector<HTMLElement>(opts.endSelector) : null;
@@ -48,6 +49,19 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
     pinned = false;
     settled = !!node.querySelector('.message-footer');
     report();
+  };
+  const contentTop = (el: Element) => el.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop;
+  const hold = () => {
+    const top = node.getBoundingClientRect().top;
+    const el = pinned || opts.fromTop ? undefined : Array.from(node.children).find((c) => c.getBoundingClientRect().bottom > top);
+    held = el && { el, at: contentTop(el) };
+  };
+  const keep = () => {
+    if (pinned || !held?.el.isConnected) return;
+    const shift = contentTop(held.el) - held.at;
+    if (!shift) return;
+    node.scrollTop += shift;
+    lastSet = node.scrollTop;
   };
   const dist = () => node.scrollHeight - node.clientHeight - node.scrollTop;
   const report = () => {
@@ -94,6 +108,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
       clearTimeout(timer);
       if (Number.isFinite(opts.idleMs)) timer = setTimeout(resume, opts.idleMs);
     }
+    hold();
     report();
   };
   const onChange = () => {
@@ -108,6 +123,8 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
       } else report();
       return;
     }
+    keep();
+    hold();
     if (pinned && changed) toEnd(end);
     else report();
   };

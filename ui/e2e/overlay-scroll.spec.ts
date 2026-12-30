@@ -251,3 +251,23 @@ test('O6 past the 60 line cap both streams grow and the end stays in view', asyn
   const pages = [page, await context.newPage(), await context.newPage(), await context.newPage()];
   expect(await Promise.all(pages.map(behind))).toEqual([[], [], [], []]);
 });
+
+test('O6 past the 60 line cap a history scrolled by hand stays on its line and following still resumes', async ({ page }) => {
+  await page.goto(url('&mode=hover'));
+  await page.waitForSelector('.sub .hist');
+  await replay(page, 0, 70);
+  const hist = page.locator('.sub .hist');
+  const fromEnd = () => hist.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+  await wheel(page, '.sub .hist', -300);
+  const line = await hist.evaluateHandle((e) => [...e.children].find((c) => c.getBoundingClientRect().bottom > e.getBoundingClientRect().top)!);
+  const y = () => line.evaluate((e) => (e.isConnected ? e.getBoundingClientRect().top : NaN));
+  const before = await y();
+  await replay(page, 70, 73);
+  expect(Math.abs((await y()) - before)).toBeLessThanOrEqual(2);
+  for (let i = 73; i < 83; i++) {
+    await replay(page, i, i + 1);
+    await page.waitForTimeout(500);
+    if (i === 76) expect(await fromEnd()).toBeGreaterThan(4);
+  }
+  expect(await fromEnd()).toBeLessThanOrEqual(4);
+});
