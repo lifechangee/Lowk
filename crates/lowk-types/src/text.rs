@@ -174,7 +174,9 @@ fn marker_len(s: &str) -> Option<usize> {
     if b.first() != Some(&b'[') {
         return None;
     }
-    if b.get(..12).is_some_and(|m| m.eq_ignore_ascii_case(b"[transcript]")) {
+    if b.get(..12)
+        .is_some_and(|m| m.eq_ignore_ascii_case(b"[transcript]"))
+    {
         return Some(12);
     }
     let digits = b[1..].iter().take_while(|c| c.is_ascii_digit()).count();

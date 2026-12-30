@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { OverlayStore } from '../src/overlay/store.svelte';
 
 test.use({ viewport: { width: 600, height: 384 }, locale: 'en-US', timezoneId: 'UTC' });
 
@@ -224,7 +225,7 @@ async function behind(page: Page) {
   await page.waitForSelector('.ov');
   return page.evaluate(
     async ([old, steps]) => {
-      const s = (window as unknown as { __ovStore: { micOn: boolean; lines: unknown[]; reset(): void; applyStt(e: unknown): void } }).__ovStore;
+      const s = Reflect.get(window, '__ovStore') as OverlayStore;
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const text = 'план на квартал и отчёт по бюджету '.repeat(12);
       const put = (me: number, utt: number, rev: number, fin: number, len: number) =>
