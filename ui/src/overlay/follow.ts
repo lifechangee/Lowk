@@ -98,6 +98,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   };
   const onScroll = () => {
     if (opts.done && node.scrollTop !== lastSet) touched = true;
+    if (node.scrollTop !== lastSet) lastSet = -1;
     if (!(opts.fromTop && node.scrollTop <= SLACK) && textEnd() - node.clientHeight - node.scrollTop <= SLACK) {
       pinned = true;
       clearTimeout(timer);

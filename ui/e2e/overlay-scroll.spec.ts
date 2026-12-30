@@ -273,3 +273,35 @@ test('O6 past the 60 line cap a history scrolled by hand stays on its line and f
   }
   expect(await fromEnd()).toBeLessThanOrEqual(4);
 });
+
+test('O6 a history scrolled one step down and back to where Lowk had put it counts as scrolled by hand', async ({ page }) => {
+  await page.goto(url('&mode=hover'));
+  await page.waitForSelector('.sub .hist');
+  await replay(page, 0, 70);
+  const hist = page.locator('.sub .hist');
+  const top = () => hist.evaluate((e) => e.scrollTop);
+  const fromEnd = () => hist.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop);
+  await wheel(page, '.sub .hist', -300);
+  const scrolled = await top();
+  await replay(page, 70, 71);
+  await page.waitForTimeout(300);
+  const put = await top();
+  expect(put).not.toBe(scrolled);
+
+  await wheel(page, '.sub .hist', 40);
+  expect(await top()).toBeGreaterThan(put);
+  expect(await fromEnd()).toBeGreaterThan(4);
+  await page.waitForTimeout(2500);
+  await wheel(page, '.sub .hist', -40);
+  expect(await top()).toBe(put);
+
+  const line = await hist.evaluateHandle((e) => [...e.children].find((c) => c.getBoundingClientRect().bottom > e.getBoundingClientRect().top)!);
+  const y = () => line.evaluate((e) => (e.isConnected ? e.getBoundingClientRect().top : NaN));
+  const before = await y();
+  await replay(page, 71, 72);
+  expect.soft(Math.abs((await y()) - before)).toBeLessThanOrEqual(2);
+  await page.waitForTimeout(1800);
+  expect(await fromEnd()).toBeGreaterThan(4);
+  expect(Math.abs((await y()) - before)).toBeLessThanOrEqual(2);
+  await expect.poll(fromEnd, { timeout: 5000 }).toBeLessThanOrEqual(4);
+});

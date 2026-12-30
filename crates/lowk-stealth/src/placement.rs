@@ -73,7 +73,7 @@ enum Gesture {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Placement {
     home: Home,
     frame: Rect,
@@ -86,6 +86,7 @@ pub struct Placement {
     stale: bool,
     holding: Option<(f64, f64)>,
     revision: u32,
+    seen: Option<Vec<Rect>>,
 }
 
 impl Placement {
@@ -102,6 +103,7 @@ impl Placement {
             stale: false,
             holding: None,
             revision: 0,
+            seen: None,
         };
         let step = p.apply(Intent::Place { home, own, scale }, displays);
         (p, step)
@@ -109,6 +111,9 @@ impl Placement {
 
     pub fn apply(&mut self, intent: Intent, displays: &[Rect]) -> Step {
         self.revision += 1;
+        if self.seen.as_deref() != Some(displays) {
+            self.seen = None;
+        }
         match intent {
             Intent::Place { home, own, scale } => {
                 (self.home, self.own, self.scale) = (home, own, scale);
@@ -211,6 +216,16 @@ impl Placement {
         }
     }
 
+    pub fn unchanged(&self, displays: &[Rect], window: Rect) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        let at = self.frame;
+        self.seen.as_deref() == Some(displays)
+            && near(window.x, at.x)
+            && near(window.y, at.y)
+            && near(window.w, at.w)
+            && near(window.h, at.h)
+    }
+
     pub fn layout(&self, displays: &[Rect]) -> OverlayLayout {
         let k = self.scale;
         let display = self.home.display(displays);
@@ -282,6 +297,7 @@ impl Placement {
 
     fn refit(&mut self, displays: &[Rect]) -> Step {
         self.stale = false;
+        self.seen = Some(displays.to_vec());
         let mut frame = self.panel();
         let display = self.home.display(displays);
         if let Some(d) = display.filter(|d| within(self.home.rect, *d)) {
@@ -851,5 +867,58 @@ mod tests {
         let save = p.apply(Intent::ResizeEnd, &[screen]).save.unwrap();
         assert_eq!(save.size, Some((700.0, 484.0)));
         assert_eq!(p.layout(&[screen]).own, Some(484.0));
+    }
+
+    fn notify(p: &mut Placement, displays: &[Rect], window: Rect) -> Step {
+        if p.unchanged(displays, window) {
+            return Step::default();
+        }
+        p.apply(Intent::Displays, displays)
+    }
+
+    #[test]
+    fn a_repeated_display_notification_does_nothing_unless_the_window_or_the_screens_moved() {
+        let mut p = at(r(420.0, 480.0, 600.0, 384.0), None, SCREEN);
+        p.apply(
+            Intent::Fit {
+                height: 384.0,
+                above: 100.0,
+            },
+            &[SCREEN],
+        );
+        let shown = p.frame;
+        assert!(notify(&mut p, &[SCREEN], shown).native.is_some());
+        p.apply(
+            Intent::Fit {
+                height: 384.0,
+                above: 100.0,
+            },
+            &[SCREEN],
+        );
+        let shown = p.frame;
+        for _ in 0..3 {
+            assert_eq!(notify(&mut p, &[SCREEN], shown), Step::default());
+        }
+        assert_eq!(p.above, 100.0);
+
+        let pushed = Rect { y: 0.0, ..shown };
+        let back = notify(&mut p, &[SCREEN], pushed).native;
+        assert!(
+            matches!(back, Some(Native::Frame { panel, .. }) if panel == p.panel()),
+            "{back:?}"
+        );
+
+        let shown = p.frame;
+        let docked = r(0.0, 0.0, 1440.0, 700.0);
+        assert!(notify(&mut p, &[docked], shown).native.is_some());
+        assert!(inside(&p, docked), "{:?}", p.panel());
+    }
+
+    #[test]
+    fn screens_that_changed_and_returned_between_notifications_are_applied_again() {
+        let mut p = at(r(420.0, 48.0, 600.0, 384.0), None, SCREEN);
+        p.apply(Intent::Displays, &[SCREEN]);
+        p.apply(fit(384.0), &[r(0.0, 0.0, 1440.0, 700.0)]);
+        assert!(!p.unchanged(&[SCREEN], p.frame));
     }
 }

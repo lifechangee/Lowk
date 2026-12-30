@@ -162,8 +162,9 @@ fn geometry(st: &AppState, intent: Intent) -> Result<OverlayLayout> {
 
 fn layout_of(st: &AppState) -> Result<OverlayLayout> {
     let displays = st.stealth()?.overlay.display_frames();
-    let placement = *st.placement.lock();
-    placement
+    st.placement
+        .lock()
+        .as_ref()
         .map(|p| p.layout(&displays))
         .ok_or_else(|| AppError::new(ErrorCode::Unknown).with_detail("overlay not placed yet"))
 }
@@ -355,6 +356,14 @@ impl AppState {
     }
 
     fn refit_overlay(self: &Arc<Self>) {
+        if let Ok(stealth) = self.stealth() {
+            let displays = stealth.overlay.display_frames();
+            let window = stealth.overlay.frame();
+            let placement = self.placement.lock();
+            if placement.as_ref().is_some_and(|p| p.unchanged(&displays, window)) {
+                return;
+            }
+        }
         tracing::info!("displays changed, overlay placed again");
         let _ = geometry(self, Intent::Displays);
         crate::visibility::settle(self);
