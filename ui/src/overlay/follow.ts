@@ -25,7 +25,7 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   let wasDone = !!opts.done;
   let epoch = opts.epoch;
   let awaySince: number | undefined;
-  let held: { el: Element; at: number } | undefined;
+  let held: { el: Element; at: number; from: number } | undefined;
 
   const textEnd = () => {
     const text = opts.endSelector ? node.querySelector<HTMLElement>(opts.endSelector) : null;
@@ -54,13 +54,13 @@ export function follow(node: HTMLElement, initial: FollowOpts) {
   const hold = () => {
     const top = node.getBoundingClientRect().top;
     const el = pinned || opts.fromTop ? undefined : Array.from(node.children).find((c) => c.getBoundingClientRect().bottom > top);
-    held = el && { el, at: contentTop(el) };
+    held = el && { el, at: contentTop(el), from: node.scrollTop };
   };
   const keep = () => {
     if (pinned || !held?.el.isConnected) return;
     const shift = contentTop(held.el) - held.at;
     if (!shift) return;
-    node.scrollTop += shift;
+    node.scrollTop = held.from + shift;
     lastSet = node.scrollTop;
   };
   const dist = () => node.scrollHeight - node.clientHeight - node.scrollTop;

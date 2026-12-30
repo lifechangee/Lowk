@@ -23,7 +23,7 @@ function scroller(fromTop = false) {
     style = { setProperty: (name: string, v: string) => { if (name === '--snap-pad') this.pad = parseFloat(v); } };
     top = 0;
     get scrollHeight() { return Math.max(this.clientHeight, this.textHeight + this.footerHeight + (this.footerHeight ? this.pad : 0)); }
-    get scrollTop() { return this.top; }
+    get scrollTop() { return (this.top = Math.min(this.top, this.scrollHeight - this.clientHeight)); }
     set scrollTop(value: number) { this.top = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); }
     setAttribute() {}
     getBoundingClientRect() { return { top: 20 }; }
@@ -99,6 +99,34 @@ describe('answer text follow', () => {
     expect(node.scrollTop).toBe(300);
     action.destroy();
     vi.useRealTimers();
+  });
+
+  it('does not subtract twice when the browser has already clamped near the end', () => {
+    const { node, action, mutate, opts } = scroller();
+    const line = (height: number) => {
+      const el = {
+        height,
+        isConnected: true,
+        getBoundingClientRect: () => {
+          const top = 20 + node.children.slice(0, node.children.indexOf(el)).reduce((sum, c) => sum + (c as typeof el).height, 0) - node.scrollTop;
+          return { top, bottom: top + height };
+        },
+      };
+      return el;
+    };
+    node.children = [line(100), ...Array.from({ length: 48 }, () => line(20))];
+    node.clientHeight = 40;
+    node.textHeight = 1060;
+    action.update({ ...opts, fromTop: false });
+    node.scrollTo(1000);
+    const read = node.children[46]!;
+    node.children.shift()!.isConnected = false;
+    node.children.push(line(20));
+    node.textHeight = 980;
+    mutate();
+    expect(node.scrollTop).toBe(900);
+    expect(read.getBoundingClientRect().top).toBe(20);
+    action.destroy();
   });
 
   it('preserves the first line while the reader is scrolled up, including on completion/resize', () => {
