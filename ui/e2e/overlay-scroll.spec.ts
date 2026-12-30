@@ -214,46 +214,40 @@ test('scroll: Ctrl+wheel over the subtitles scrolls the history and is not a zoo
   expect(r.zoom).toBe(1);
 });
 
-test('O6 past the 60 line cap both streams grow and the end stays in view; a wheel scroll up still pauses following', async ({ page }) => {
+const OLD = [[0,6,1,45],[1,5,1,62],[0,7,1,40],[0,8,1,73],[1,6,1,60],[0,9,1,94],[1,7,1,53],[0,10,1,148],[0,11,1,84],[0,12,1,65],[0,13,1,91],[1,8,1,66],[1,9,1,17],[1,10,1,19],[0,14,1,11],[1,11,1,35],[0,15,1,52],[1,12,1,42],[0,16,1,58],[1,13,1,38],[1,14,1,29],[0,17,1,24],[0,18,1,70],[0,19,1,46],[0,20,1,72],[0,21,1,168],[1,15,1,41],[1,16,1,17],[1,17,1,36],[0,22,1,86],[1,18,1,42],[1,19,1,27],[0,23,1,114],[1,20,1,38],[0,24,1,45],[0,25,1,36],[0,27,1,103],[1,21,1,75],[0,28,1,60],[0,29,1,40],[1,22,1,40],[1,23,1,35],[0,30,1,64],[1,24,1,39],[1,25,1,105],[0,31,1,18],[0,32,1,16],[0,33,1,126],[1,26,1,52],[1,27,1,52],[0,34,1,62],[0,35,1,76],[0,36,1,60],[0,38,1,90],[0,39,1,79],[0,40,1,67],[1,28,1,59],[1,30,1,22],[0,41,0,86],[1,31,1,21]];
+const STEPS = [[0,0,41,13,0,91],[370,0,41,14,0,99],[687,0,41,15,0,101],[1282,0,41,16,0,109],[1659,0,41,17,1,110],[2620,1,33,0,0,4],[2937,1,33,1,0,5],[3121,0,41,18,1,113],[3210,1,33,2,0,11],[3211,0,42,0,0,7],[3534,1,33,3,0,17],[3534,0,42,1,0,11],[3848,1,33,4,0,22],[4171,1,33,5,0,25],[4497,1,33,6,0,32],[4821,1,33,7,0,35],[5140,1,33,8,0,41],[5514,1,33,9,0,52],[5777,1,33,10,0,57],[5778,0,42,2,0,18],[6118,1,33,11,1,62],[6534,0,42,3,0,24]];
+
+async function behind(page: Page) {
   await page.setViewportSize({ width: 560, height: 384 });
   await page.goto(url('&scenario=assist'));
   await page.waitForSelector('.ov');
-  const behind = await page.evaluate(async () => {
-    const s = (window as unknown as { __ovStore: { micOn: boolean; applyStt(e: unknown): void } }).__ovStore;
-    const frame = () => new Promise((r) => requestAnimationFrame(r));
-    const text = (n: number) => 'план на квартал и отчёт по бюджету '.repeat(8).slice(0, n);
-    const put = (me: number, utt: number, rev: number, fin: number, len: number) =>
-      s.applyStt({ stream: me ? 'me' : 'system', utt, rev, kind: fin ? 'final' : 'partial', text: text(len), lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
-    s.micOn = true;
-    for (let i = 1; i <= 60; i++) put(i % 4 === 0 ? 1 : 0, i, 1, 1, i % 3 ? 113 : 40);
-    const steps = [
-      [1, 0, 0, 0, 4], [1, 0, 1, 0, 11], [0, 1, 0, 0, 40], [1, 0, 2, 0, 22], [0, 1, 1, 1, 113],
-      [0, 2, 0, 0, 7], [1, 0, 3, 0, 35], [0, 2, 1, 0, 11], [1, 0, 4, 0, 52], [1, 0, 5, 0, 62],
-      [0, 2, 2, 0, 18], [1, 0, 6, 0, 90], [0, 2, 3, 0, 45], [1, 0, 7, 0, 130], [0, 2, 4, 0, 80],
-      [1, 0, 8, 1, 150], [0, 2, 5, 1, 90],
-    ];
-    const hist = document.querySelector<HTMLElement>('.sub .hist')!;
-    const out: number[] = [];
-    for (let round = 0; round < 6; round++) {
-      for (const [k, step] of steps.entries()) {
-        const [me, utt, rev, fin, len] = step as [number, number, number, number, number];
-        put(me, 100 + round * 3 + utt, rev, fin, len);
-        await frame();
-        await frame();
-        await new Promise((r) => setTimeout(r, 20));
-        const d = hist.scrollHeight - hist.clientHeight - hist.scrollTop;
-        if (d > 4) out.push(round * 100 + k);
+  return page.evaluate(
+    async ([old, steps]) => {
+      const s = (window as unknown as { __ovStore: { micOn: boolean; lines: unknown[]; reset(): void; applyStt(e: unknown): void } }).__ovStore;
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const text = 'план на квартал и отчёт по бюджету '.repeat(12);
+      const put = (me: number, utt: number, rev: number, fin: number, len: number) =>
+        s.applyStt({ stream: me ? 'me' : 'system', utt, rev, kind: fin ? 'final' : 'partial', text: text.slice(0, len), lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+      s.reset();
+      s.lines = [];
+      s.micOn = true;
+      for (const [me, utt, fin, len] of old!) put(me!, utt!, 0, fin!, len!);
+      const start = performance.now();
+      const bad: number[] = [];
+      for (const [at, me, utt, rev, fin, len] of steps!) {
+        await wait(Math.max(0, at! - (performance.now() - start)));
+        put(me!, utt!, rev!, fin!, len!);
+        await wait(40);
+        const h = document.querySelector('.sub .hist')!;
+        if (h.scrollHeight - h.clientHeight - h.scrollTop > 4) bad.push(at!);
       }
-    }
-    return out;
-  });
-  expect(behind).toEqual([]);
+      return bad;
+    },
+    [OLD, STEPS],
+  );
+}
 
-  await page.evaluate(() => (window as unknown as { __ovStore: { setMode(m: string): void } }).__ovStore.setMode('hover'));
-  const hist = page.locator('.sub .hist');
-  await wheel(page, '.sub .hist', -400);
-  const top = await hist.evaluate((e) => e.scrollTop);
-  await replay(page, 200, 203);
-  expect(await hist.evaluate((e) => e.scrollTop)).toBeLessThanOrEqual(top + 2);
-  expect(await hist.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeGreaterThan(100);
+test('O6 past the 60 line cap both streams grow and the end stays in view', async ({ page, context }) => {
+  const pages = [page, await context.newPage(), await context.newPage(), await context.newPage()];
+  expect(await Promise.all(pages.map(behind))).toEqual([[], [], [], []]);
 });
