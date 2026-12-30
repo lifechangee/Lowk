@@ -1,98 +1,78 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/design/logo/final/lowk-lockup-dark.svg"><img src="docs/design/logo/final/lowk-lockup-light.svg" alt="Lowk" width="300"></picture></p>
 
-<p align="center"><b>A quiet meeting copilot: live transcription, a private notes vault, and AI answers on a hotkey.</b></p>
+<p align="center">Lowk is a desktop app for calls: it writes down what is said and answers your questions with AI when you press a key.</p>
 
-<p align="center"><a href="README.ru.md">Русская версия</a> · <a href="docs/user-guide/en.md">User guide</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="SECURITY.md">Security</a></p>
+<p align="center"><a href="https://github.com/lifechangee/Lowk/releases/latest">Download</a> · <a href="docs/user-guide/en.md">User guide</a> · <a href="README.ru.md">Русская версия</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
-## What Lowk is
+<p align="center"><a href="https://github.com/lifechangee/Lowk/releases/latest"><img src="https://img.shields.io/github/v/release/lifechangee/Lowk" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="Licence: AGPL-3.0-or-later"></a> <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey" alt="Platforms: macOS and Windows"></p>
 
-Lowk is an open-source (AGPL-3.0-or-later) desktop copilot for calls and interviews, for macOS and Windows.
+<p align="center"><img src="docs/images/en-overlay.png" alt="The Lowk overlay during a call: a question about why the margin dropped, and a short AI answer with two numbered sources from the user's files" width="90%"></p>
 
-- **Live transcription** of your microphone ("Me") and of the call app you pick ("System"), local by default (Nemotron streaming, with a Whisper pass that corrects finished phrases). Cloud engines (Deepgram, Soniox) are optional.
-- **Scenarios.** Every call starts as *I'm listening*, *I need help* or *I'm running the meeting*; the scenario decides which tools and which post-call result you get.
-- **Stealth overlay** with subtitles and answers, excluded from screen sharing where the OS allows it (a setting can make it visible on recordings). It is resizable, exists only during a call, and has a tray / menu-bar icon outside calls.
-- **AI answers on a hotkey**, not automatically: one scrolling message with numbered `[n]` citations that match the source chips, copy and cancel while it streams, "Complement" for what you already said, a mark that follows you while you read aloud, and a live coding style that follows the code you type. Cloud: DeepSeek through OpenRouter or DeepSeek directly (bring your own key). Local: Ollama or LM Studio.
-- **A Markdown vault** (Obsidian-compatible): folders, calls as `.md` files, documents, hybrid search, post-call result that fits the scenario (summary, question review, meeting outcome), readable transcript text, marked moments, screenshots saved to the call, rename and move, trash with restore.
-- English and Russian interface, no telemetry.
+Lowk is for people who take part in lectures, interviews and work meetings. During a call, a small window on top of your screen (the overlay) shows subtitles for you and for the other side. When you need help, you press a key and the answer appears in the same window.
 
-<p align="center"><img src="docs/images/en-home.png" alt="Library home" width="49%"> <img src="docs/images/en-folder-docs.png" alt="Folder documents tab" width="49%"></p>
-<p align="center"><img src="docs/images/en-call-transcript.png" alt="Call page" width="49%"> <img src="docs/images/en-search.png" alt="Search" width="49%"></p>
-<p align="center"><sub>Main window. Captured from the UI running on a mock backend with sample data (the repo's visual test suite), not from real recordings.</sub></p>
+## How it works
+
+1. Start a call and say what you are doing: listening, answering questions or leading a meeting.
+2. Lowk writes down your microphone and the sound of the call.
+3. Press ⌘↵ (Ctrl+Enter on Windows) to get an answer to what was just said.
+4. Press Stop. The call is saved, and you can ask for a summary of it.
+
+## Features
+
+- Speech is recognised on your computer by default. Cloud recognition (Deepgram, Soniox) is optional.
+- Answers can use your own documents and earlier calls, and show which ones they used.
+- The overlay is hidden from screen sharing where the system allows it.
+- While you read an answer aloud, Lowk marks where you are. In live coding it marks the next line.
+- After a call you can get a summary, a review of the questions or the meeting outcome, depending on the call type.
+- Calls and documents are plain Markdown files that also open in Obsidian.
+- The interface is in English and Russian. There is no account and no telemetry.
+
+<p align="center"><img src="docs/images/en-home.png" alt="Main window: recent calls and folders" width="49%"> <img src="docs/images/en-call-transcript.png" alt="Main window: the transcript of a call" width="49%"></p>
 
 ## Install
 
-Download the latest build from [Releases](https://github.com/lifechangee/Lowk/releases).
+macOS 14.4 or newer on Apple Silicon, or Windows 11 (x64).
 
-**Requirements:** macOS 14.4 or newer on Apple Silicon, or Windows 11 (x64). Windows 10 works with whole-system audio only (no per-app capture). About 3 GB of free disk space for the local speech models, which are downloaded on first run.
+For AI answers you need your own OpenRouter or DeepSeek key, or a local model in Ollama or LM Studio. Speech and search models take up to about 1.7 GB of disk space.
 
-**macOS**
-1. Open `Lowk-<version>.dmg` and drag Lowk to Applications.
-2. Lowk is not notarized, so the first launch is blocked. Click *Done* on the dialog, open **System Settings > Privacy & Security**, scroll down to the message about Lowk and click **Open Anyway**.
-3. If that button does not appear, run `xattr -dr com.apple.quarantine /Applications/Lowk.app` in Terminal and open the app again.
+### macOS
 
-**Windows**
-1. Run `Lowk-<version>-setup.exe` (NSIS installer).
-2. SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**. The installer is not code-signed yet.
+1. Download `Lowk-<version>-macos-arm64.dmg` from [Releases](https://github.com/lifechangee/Lowk/releases/latest) and drag Lowk to Applications.
+2. Apple has not checked Lowk, so the first launch is blocked. Click *Done*, open **System Settings > Privacy & Security**, scroll to the message about Lowk and click **Open Anyway**.
+3. If there is no such button, run `xattr -dr com.apple.quarantine /Applications/Lowk.app` in Terminal and open Lowk again.
 
-**First run.** A short setup walks through the interface language, a notice about recording laws (you confirm it once), the audio source, system permissions (macOS: microphone, system audio, screen recording, input monitoring, accessibility, with live status and buttons that open the right System Settings pane), the speech engine and model download, optional API keys (OpenRouter for answers, Deepgram or Soniox for cloud transcription; both can be skipped), the notes folder and hotkeys. Every step can be revisited later in Settings, and an interrupted setup resumes where it stopped. More in the [user guide](docs/user-guide/en.md).
+### Windows
 
-## Status: pre-alpha
-
-| Area | State |
-|---|---|
-| macOS (Apple Silicon, macOS 14.4+) | Primary target. Live transcription, overlay, hotkeys, vault and AI hints work and have been tested by hand on a MacBook Air M4. Rough edges are expected. |
-| Windows 10/11 | Release builds exist but are **experimental**: see [docs/release.md](docs/release.md). Tested on Windows 11. |
-| Documents, search, summary, Ask with context | Implemented. Documents (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, images with OCR), hybrid search, summary, folder instructions, pinned documents, and AI answers that use folder context with source chips under the answer. Known limits: the embedding-model comparison and timing on Windows are unfinished. |
-| Builds | Unsigned or self-signed, not notarized; test builds come from GitHub Actions ([docs/release.md](docs/release.md)) or build from source. Updates: the app checks GitHub once a day and can be switched off in Settings. |
-
-**Known limitations:** unsigned installers (see above); Windows 10 captures whole-system audio only; the overlay hides from common screen-share paths but this is not guaranteed; no speaker diarization; vault files are not encrypted.
-
-Not implemented yet (see the [roadmap](docs/ROADMAP.md)): speaker diarization, slide capture, virtual camera, vault encryption, sync, process disguise.
+1. Download `Lowk_<version>_x64-setup.exe` from [Releases](https://github.com/lifechangee/Lowk/releases/latest) and run it.
+2. The installer is not code-signed, so Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 ## Privacy
 
-Lowk has no telemetry and no account. On its own it contacts only GitHub, for a daily update check that you can switch off, and the services you set up yourself. To an AI service it also sends test requests and connection warm-ups that carry nothing from your calls or documents: at launch, after you save a key or change the model, and during a call. The table lists every case where your data leaves the computer.
+Audio, transcripts and documents stay on your computer unless you use a cloud feature. Text or sound then goes to the service you chose, with your key. If you add a cloud AI key, the transcript also goes to that service every couple of minutes during a call, before you ask. You can turn this off. Lowk checks GitHub once a day for a new version, and you can turn that off. The full list of what is sent and when is in [docs/privacy.md](docs/privacy.md).
 
-**Stays on your computer by default:** audio, transcripts, call and document files (plain Markdown in `~/Documents/Lowk`, or a folder or Obsidian vault you choose), the search index, and local speech models. Audio is not saved unless you turn that on.
+## Limitations
 
-**Leaves your computer only when you use a cloud feature:**
+- Lowk is early software (0.1.x).
+- Invisibility to screen sharing is not guaranteed, so test it with your own meeting app. See [stealth limits](docs/user-guide/en.md#stealth-limits).
+- You are responsible for getting consent to record and for following the rules of your country, employer or school.
+- Lowk does not tell the other speakers apart.
+- Your notes are not encrypted.
+- On Windows 10 Lowk records the whole system sound, not a single app.
 
-| Feature | Sent to | When |
-|---|---|---|
-| AI answer | The AI service you chose: OpenRouter or DeepSeek (your key), or your own server address | When you press the answer hotkey or send a typed question: this call's conversation so far and the new transcript text, your question, folder instructions, pinned and relevant excerpts from documents and earlier calls in the folder, optionally a screenshot. With "Prepare the AI in advance" on (the default), also every couple of minutes during a call: the new transcript text, together with what this call has already sent |
-| Tidy up folder instructions | The same AI service | When you press **Tidy up** on the Instructions tab (not for local-only folders): your notes |
-| Summary, question review, meeting outcome, readable text | The same AI service | When you start it on a finished call |
-| Cloud transcription | Deepgram or Soniox (your key) | Live sound, only if you select a cloud engine. The saved audio of a finished call goes to Deepgram only with **Re-transcribe with Deepgram** on (off by default): when you start re-transcription, or by itself if re-transcription after recording is set |
-| Cloud embeddings | The embedding provider | Only if you set embeddings to cloud (default is local): the text of documents and calls, in the background, and your search and answer queries. Local-only folders are not sent |
-| Model downloads | Model hosts | When you install local speech or search models |
-| Update check | GitHub | Daily, can be disabled |
+## Build from source
 
-Folders marked **local only** never use any cloud model (answers, summaries, embeddings); they use a local LLM if you connected one, otherwise those buttons are disabled. API keys are stored in the OS keychain. Vault encryption is planned, not implemented: files are plain Markdown.
-
-## Responsible use
-
-Recording or transcribing a conversation may require the consent of other participants, depending on where you and they are. Following those laws and your employer's or school's rules is your responsibility. The stealth overlay hides Lowk from many screen-share paths but is not a guarantee. See the [user guide](docs/user-guide/en.md#stealth-limits).
-
-## Build
-
-Requirements: Rust (version pinned in `rust-toolchain.toml`), Node 22 and pnpm 10, [`just`](https://github.com/casey/just), the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`), `cargo-deny`. macOS: Xcode command line tools and CMake (for the speech worker). Windows: MSVC build tools and WebView2.
+You need Rust, Node 22, pnpm 10, `just`, the Tauri CLI and [a few other tools](CONTRIBUTING.md#dev-setup).
 
 ```sh
-just setup      # frontend dependencies
-just dev        # Tauri + Vite with hot reload
-just build      # bundled Lowk.app (macOS), includes the speech worker
-just bindings   # regenerate ui/src/lib/ipc/bindings.ts from Rust types
-just ci         # fmt, clippy, dependency rules, licenses, tests, UI checks, first-load size budget, cross-target lint
+just setup   # install frontend dependencies
+just dev     # run with hot reload
+just build   # build Lowk.app (macOS)
 ```
 
-Build output: on macOS the Cargo target directory is `target.noindex` and `target` is a symlink to it (created by `tools/mark-no-index.sh`), so Spotlight never indexes built apps; the bundle is at `target/release/bundle/macos/Lowk.app`. To clean, empty `target.noindex`; do not delete the `target` symlink. After a Playwright update run `pnpm --dir ui exec playwright install chromium webkit`.
+## Contributing
 
-Layout: `crates/` (Rust crates, `lowk-types` at the bottom), `ui/` (Svelte 5 + Vite), `workers/` (speech worker), `tools/`, `docs/`. Architecture: [docs/architecture.md](docs/architecture.md); testing: [docs/testing.md](docs/testing.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [roadmap](docs/ROADMAP.md) and, for security problems, [SECURITY.md](SECURITY.md).
 
-## Roadmap
+## License
 
-Available now: scenarios, live transcription and overlay, AI answers with citations, live coding, marked moments and screenshots, documents, search, post-call results, library management. Next: a post-call result screen after Stop, faster answers, a Windows build from current main. Later: diarization, slide capture, virtual camera, encryption, sync, per-app audio capture on Windows 10. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
-
-## License and contributing
-
-AGPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions need a DCO sign-off (`git commit -s`); see [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+AGPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

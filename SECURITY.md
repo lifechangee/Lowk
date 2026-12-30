@@ -1,6 +1,6 @@
 # Security policy
 
-Lowk is pre-alpha software. Only the latest commit on `main` is supported.
+Lowk is early software (0.1.x). Only the latest release is supported.
 
 ## Reporting a vulnerability
 
@@ -16,4 +16,4 @@ Known and documented limits are not vulnerabilities: vault files are unencrypted
 
 ## What Lowk stores and sends
 
-API keys are kept in the OS keychain. There is no telemetry. For which data goes to cloud providers and when, see the Privacy section of the [README](README.md).
+API keys are kept in the OS keychain. There is no telemetry. For which data goes to cloud providers and when, see [docs/privacy.md](docs/privacy.md).

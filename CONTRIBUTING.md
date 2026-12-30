@@ -1,22 +1,27 @@
 # Contributing to Lowk
 
-Thanks for helping. Lowk is pre-alpha; the codebase moves fast, so open an issue before a large change.
+Thanks for helping. Lowk is early software (0.1.x); the codebase moves fast, so open an issue before a large change.
 
 Read first: [docs/architecture.md](docs/architecture.md) and [docs/testing.md](docs/testing.md). Code, comments and docs are in English; README and the user guide also have Russian versions, keep both in sync.
 
 ## Dev setup
 
-Requirements: Rust (pinned in `rust-toolchain.toml`), Node 22, pnpm 10, [`just`](https://github.com/casey/just), `cargo install tauri-cli --version "^2" --locked`, `cargo-deny`. macOS: Xcode command line tools, CMake. Windows: MSVC build tools, WebView2. For cross-target lint run once: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`.
+Requirements: Rust (pinned in `rust-toolchain.toml`), Node 22, pnpm 10, [`just`](https://github.com/casey/just), `cargo install tauri-cli --version "^2" --locked`, `cargo-deny`. macOS: Xcode command line tools, CMake, [`uv`](https://github.com/astral-sh/uv) (`just build` uses it). Windows: MSVC build tools, WebView2. For cross-target lint run once: `rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-msvc`.
 
 ```sh
 just setup      # frontend dependencies (after a Playwright update also: pnpm --dir ui exec playwright install chromium webkit)
 just dev        # app with hot reload
+just build      # bundled Lowk.app (macOS) with the speech and search workers
 just lint       # fmt check, clippy -D warnings, dependency rules, ui check, cargo-deny
 just ci         # lint + cross-target lint + tests + UI checks and size budgets (includes just ci-cross)
 just bindings   # after changing Rust types used over IPC
 ```
 
 Build output goes to `target.noindex` (with `target` a symlink to it on macOS, see [docs/testing.md](docs/testing.md#build-output)); clean it by emptying `target.noindex`, never by deleting the symlink. Never commit generated or machine-specific files: Playwright pixel baselines are local and gitignored, and temp files, models and virtualenvs you create must be removed when done.
+
+On macOS `just build` adds echo cancellation, which needs `meson` and `ninja`; it installs them with `uv` if they are missing. The bundle is at `target/release/bundle/macos/Lowk.app`. To keep macOS permissions between builds, sign with your own certificate ([docs/setup/macos-signing.md](docs/setup/macos-signing.md), in Russian).
+
+Layout: `crates/` (Rust crates, `lowk-types` at the bottom), `ui/` (Svelte 5 + Vite), `workers/` (speech and search workers), `tools/`, `docs/`.
 
 ## What "green" means
 
@@ -47,7 +52,7 @@ Changes must not add new code comments or lint/type suppressions (`just hygiene`
 
 ## Architecture rules
 
-`crates/lowk-types` and `deny.toml`, `Cargo.toml`, `.github/` are architect-gated: propose additive changes in an issue or PR description instead of editing them casually. Crate dependency direction is enforced by `cargo xtask check-deps` (part of `just lint`). Keep claims in docs accurate: if it is not implemented, say "planned".
+Changes to `crates/lowk-types`, `deny.toml`, `Cargo.toml` and `.github/` need agreement first: propose them in an issue or PR description. Crate dependency direction is enforced by `cargo xtask check-deps` (part of `just lint`). Keep claims in docs accurate: if it is not implemented, say "planned".
 
 ## Pull requests
 
