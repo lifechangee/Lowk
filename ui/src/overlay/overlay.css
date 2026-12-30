@@ -159,7 +159,7 @@ img.thumb { object-fit: cover; display: block; background: none; border: 0; outl
 .sub { --line: calc(var(--ov-fs, 14px) + 6px); padding: 8px 16px; height: calc(2 * var(--line) + 16px); flex: none; border-bottom: 1px solid var(--ln); overflow: hidden; display: flex; align-items: center; }
 .ov[data-scenario='listen'] .sub { height: calc(3 * var(--line) + 16px); }
 .ov.idle .sub { border-bottom-color: transparent; }
-.sub .hist { max-height: 100%; width: 100%; min-width: 0; overflow: hidden; overscroll-behavior: contain; }
+.sub .hist { max-height: 100%; width: 100%; min-width: 0; overflow: hidden; overscroll-behavior: contain; overflow-anchor: none; }
 .sub .ln { overflow-wrap: anywhere; min-width: 0; font-size: calc(var(--ov-fs, 14px) - 1px); line-height: var(--line); }
 .sub.named .ln { display: grid; grid-template-columns: 56px 1fr; color: var(--tx2); }
 .sub .ln > [data-gt] { display: block; }

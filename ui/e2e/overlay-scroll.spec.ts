@@ -213,3 +213,47 @@ test('scroll: Ctrl+wheel over the subtitles scrolls the history and is not a zoo
   expect(r.scrollTop).toBeLessThan(before);
   expect(r.zoom).toBe(1);
 });
+
+test('O6 past the 60 line cap both streams grow and the end stays in view; a wheel scroll up still pauses following', async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 384 });
+  await page.goto(url('&scenario=assist'));
+  await page.waitForSelector('.ov');
+  const behind = await page.evaluate(async () => {
+    const s = (window as unknown as { __ovStore: { micOn: boolean; applyStt(e: unknown): void } }).__ovStore;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const text = (n: number) => 'план на квартал и отчёт по бюджету '.repeat(8).slice(0, n);
+    const put = (me: number, utt: number, rev: number, fin: number, len: number) =>
+      s.applyStt({ stream: me ? 'me' : 'system', utt, rev, kind: fin ? 'final' : 'partial', text: text(len), lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
+    s.micOn = true;
+    for (let i = 1; i <= 60; i++) put(i % 4 === 0 ? 1 : 0, i, 1, 1, i % 3 ? 113 : 40);
+    const steps = [
+      [1, 0, 0, 0, 4], [1, 0, 1, 0, 11], [0, 1, 0, 0, 40], [1, 0, 2, 0, 22], [0, 1, 1, 1, 113],
+      [0, 2, 0, 0, 7], [1, 0, 3, 0, 35], [0, 2, 1, 0, 11], [1, 0, 4, 0, 52], [1, 0, 5, 0, 62],
+      [0, 2, 2, 0, 18], [1, 0, 6, 0, 90], [0, 2, 3, 0, 45], [1, 0, 7, 0, 130], [0, 2, 4, 0, 80],
+      [1, 0, 8, 1, 150], [0, 2, 5, 1, 90],
+    ];
+    const hist = document.querySelector<HTMLElement>('.sub .hist')!;
+    const out: number[] = [];
+    for (let round = 0; round < 6; round++) {
+      for (const [k, step] of steps.entries()) {
+        const [me, utt, rev, fin, len] = step as [number, number, number, number, number];
+        put(me, 100 + round * 3 + utt, rev, fin, len);
+        await frame();
+        await frame();
+        await new Promise((r) => setTimeout(r, 20));
+        const d = hist.scrollHeight - hist.clientHeight - hist.scrollTop;
+        if (d > 4) out.push(round * 100 + k);
+      }
+    }
+    return out;
+  });
+  expect(behind).toEqual([]);
+
+  await page.evaluate(() => (window as unknown as { __ovStore: { setMode(m: string): void } }).__ovStore.setMode('hover'));
+  const hist = page.locator('.sub .hist');
+  await wheel(page, '.sub .hist', -400);
+  const top = await hist.evaluate((e) => e.scrollTop);
+  await replay(page, 200, 203);
+  expect(await hist.evaluate((e) => e.scrollTop)).toBeLessThanOrEqual(top + 2);
+  expect(await hist.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeGreaterThan(100);
+});
