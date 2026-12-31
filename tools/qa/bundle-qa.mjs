@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { qaMarkersIn } from './qa-channel.mjs';
+import { exitCode, notCheckedList, permissionVerdicts, workerVersionOk } from './verdict.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const target = join(root, 'target');
@@ -72,9 +74,13 @@ if (sig === 'adhoc') rec('INFO', 'signing identity: ad-hoc', 'set LOWK_SIGN_IDEN
 else rec('INFO', `signing identity: ${sig}`);
 const worker = join(APP, 'Contents/MacOS/lowk-stt-worker');
 check(existsSync(worker) && run('/usr/bin/codesign', ['--verify', worker]).status === 0, 'STT worker is inside the bundle and signed');
+const bundleVersion = plist('CFBundleShortVersionString').stdout.trim();
+const workerVersion = run(worker, ['--version'], { timeout: 30000 }).stdout ?? '';
+check(workerVersionOk(workerVersion, bundleVersion), `STT worker is the bundle's version (${bundleVersion})`, workerVersion.trim() || 'no answer');
 const exe = join(APP, 'Contents/MacOS/lowk');
 const bin = readFileSync(exe);
-check(!bin.includes('X-Lowk-Qa-Token'), 'no QA control channel in the shipped binary');
+const qaFound = qaMarkersIn(bin);
+check(qaFound.length === 0, 'no QA control channel in the shipped binary', qaFound.join(', '));
 check(bin.includes('EchoCanceller3') || bin.includes('echo_canceller3'), 'S4: WebRTC AEC3 is linked into the bundle');
 
 const embedWorker = join(APP, 'Contents/MacOS/lowk-embed-worker');
@@ -112,7 +118,7 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
   const models = process.env.LOWK_MODELS ?? join(homedir(), 'Library/Application Support/Lowk/models');
   const benchAudio = [process.env.LOWK_BENCH_AUDIO, join(root, 'fixtures/stt')].filter(Boolean).find((d) => existsSync(join(d, '02_them_q.m4a')));
   if (!existsSync(join(models, 'nemotron-local')) || !benchAudio) {
-    grant('audio self-check (60 s mic+system+AEC from files)', `no engine models in ${models} or no fixtures/stt recordings (reference texts only are tracked) (set LOWK_BENCH_AUDIO)`);
+    grant('audio self-check (60 s mic+system+AEC from files)', `no engine models in ${models} or no recordings in fixtures/stt (put your own there or set LOWK_BENCH_AUDIO)`);
   } else {
     const sh = mkdtempSync(join(tmpdir(), 'lowk-audio-selfcheck-'));
     const r = spawnSync(exe, ['--selfcheck-audio', '--me', join(benchAudio, '01_me_q.m4a'), '--system', join(benchAudio, '02_them_q.m4a'), '--models', models, '--seconds', '60', '--hot', '--require-aec'], { encoding: 'utf8', timeout: 900000, env: { ...process.env, HOME: sh, LOWK_DATA_DIR: join(sh, 'data'), LOWK_STT_WORKER: worker } });
@@ -128,7 +134,7 @@ check(existsSync(embedWorker) && run('/usr/bin/codesign', ['--verify', embedWork
   }
 }
 
-if (has('--no-run')) { summary(); restore(); process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0); }
+if (has('--no-run')) { summary(); restore(); process.exit(status()); }
 
 const work = mkdtempSync(join(tmpdir(), 'lowk-bundle-qa-'));
 const home = join(work, 'home');
@@ -156,10 +162,11 @@ const eng = /startup: engine.*/.exec(log)?.[0] ?? '';
 check(/demo_allowed=false/.test(eng), 'user-facing build cannot run the demo (demo_allowed=false)', eng.replace(/\x1b\[[0-9;]*m/g, '').slice(-160));
 check(/engine_ready=false/.test(eng), 'clean profile: no engine ready -> Record must show the download prompt, never fake data');
 
-const permLine = /startup: permissions.*perms="?([^\n]*)/.exec(log)?.[1] ?? '';
-for (const m of permLine.matchAll(/(\w+)=(\w+)/g)) {
-  const [, kind, state] = m;
-  if (state === 'Granted') pass(`permission ${kind} granted to the bundle`);
+const perms = permissionVerdicts(log);
+check(!!perms, 'the bundle logs its permission states at startup', perms ? '' : 'no "startup: permissions" line with all five states');
+for (const { kind, state, verdict } of perms ?? []) {
+  if (verdict === 'PASS') pass(`permission ${kind} granted to the bundle`);
+  else if (verdict === 'INFO') rec('INFO', `permission ${kind} is ${state}`, 'cannot be known at startup');
   else grant(`permission ${kind} is ${state}`, 'grant it to Lowk in System Settings > Privacy & Security, then relaunch');
 }
 
@@ -174,12 +181,15 @@ if (holdBad.length) grant('hold / modifier-only binds (move, click-through) need
 else if (applied) pass('hold / modifier-only binds are active');
 
 const logNow = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '');
+const AREA_CHECK = 'area picker: the first open after launch covers its display exactly';
 const key = has('--silent')
   ? { status: 1, stderr: '--silent: no key presses' }
   : run('osascript', ['-e', 'tell application "System Events" to key code 15 using {command down, shift down}']);
 if (has('--silent')) {
   rec('SKIP', 'real key presses (⌘⇧R / ⌘⇧S / ⌘⇧A)', '--silent: run without it when the keyboard may be used');
+  rec('SKIP', AREA_CHECK, '--silent: opening the picker needs a real ⌘⇧A');
 } else if (key.status !== 0) {
+  grant(AREA_CHECK, 'opening the picker needs a real ⌘⇧A (Accessibility for this terminal)');
   grant('real key press into the bundle (⌘⇧R, Record)', `this terminal/host app has no Accessibility, so it cannot synthesize keys: ${key.stderr.trim().slice(0, 100)}`);
 } else {
   await sleep(2500);
@@ -204,6 +214,16 @@ if (has('--silent')) {
     check(s.length === 1 && s[0] === 'Screenshot', 'S2: real ⌘⇧S fires exactly Screenshot (all monitors)', `fired: ${s.join(',') || 'nothing'}`);
     const a = await press(0);
     check(a.length === 1 && a[0] === 'ScreenshotArea', 'S2: real ⌘⇧A fires exactly ScreenshotArea', `fired: ${a.join(',') || 'nothing'}`);
+    const placed = /area window placed dx=(-?\d+) dy=(-?\d+) dw=(-?\d+) dh=(-?\d+)/.exec(logNow());
+    if (!/screen_recording=Granted/.test(logNow())) {
+      grant(AREA_CHECK, 'the picker does not open without Screen Recording');
+    } else {
+      check(!!placed && placed.slice(1).every((v) => Math.abs(Number(v)) <= 1), AREA_CHECK, placed ? placed[0] : 'the picker did not open');
+    }
+    if (placed) {
+      run('osascript', ['-e', 'tell application "System Events" to key code 53']);
+      await sleep(500);
+    }
 
     const kbd = join(work, 'kbd');
     const built = run('swiftc', ['-O', '-o', kbd, join(root, 'tools/qa/kbd.swift')]);
@@ -250,6 +270,7 @@ if (has('--silent')) {
 
 {
   const pids = run('pgrep', ['-f', EXE_RE]).stdout.trim().split('\n').filter(Boolean);
+  check(pids.length > 0, 'the bundle is still running when the SIGTERM check starts');
   if (pids.length) {
     run('kill', ['-TERM', pids[0]]);
     await sleep(3500);
@@ -263,11 +284,17 @@ run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices
 rmSync(work, { recursive: true, force: true });
 summary();
 restore();
-process.exit(results.some((r) => r.verdict === 'FAIL') ? 1 : 0);
+process.exit(status());
+
+function status() {
+  const oks = results.filter((r) => r.verdict !== 'INFO').map((r) => (r.verdict === 'PASS' ? true : r.verdict === 'FAIL' ? false : null));
+  return exitCode(oks);
+}
 
 function summary() {
   const n = (v) => results.filter((r) => r.verdict === v).length;
-  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant (not counted as passes)`);
-  const g = results.filter((r) => r.verdict === 'NEEDS-GRANT');
-  if (g.length) console.log('needs grant:\n' + g.map((r) => `  - ${r.name}`).join('\n'));
+  console.log(`\nbundle QA: ${n('PASS')} pass, ${n('FAIL')} fail, ${n('NEEDS-GRANT')} need a grant, ${n('SKIP')} skipped`);
+  const unchecked = results.filter((r) => r.verdict === 'NEEDS-GRANT' || r.verdict === 'SKIP');
+  const list = notCheckedList(unchecked.map((r) => r.name), results.length);
+  if (list) console.log(list);
 }

@@ -46,6 +46,8 @@ pub use traits::*;
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
+pub type SendGate = std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
 pub fn register_types(types: &mut specta::Types) {
     types.register_mut::<AppEvent>();
     types.register_mut::<Settings>();
@@ -121,6 +123,7 @@ pub fn register_types(types: &mut specta::Types) {
 pub mod events {
     pub const STT_SEGMENT: &str = "stt://segment";
     pub const STT_ERROR: &str = "stt://error";
+    pub const STT_RECOVERED: &str = "stt://recovered";
     pub const STT_LOADING: &str = "stt://loading";
     pub const STT_BEHIND: &str = "stt://behind";
     pub const APP_NOTICE: &str = "app://notice";
@@ -142,6 +145,7 @@ pub mod events {
     pub const RETX_EVENT: &str = "retx://event";
     pub const OVERLAY_MODE: &str = "overlay://mode";
     pub const OVERLAY_TONE: &str = "overlay://tone";
+    pub const OVERLAY_CODE_LINE: &str = "overlay://code-line";
     pub const STEALTH_CAPTURE: &str = "stealth://capture";
     pub const STEALTH_STATUS: &str = "stealth://status";
     pub const QUEUE_CHANGED: &str = "queue://changed";

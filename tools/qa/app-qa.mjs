@@ -235,6 +235,8 @@ try {
 
   await cmd('overlay-show');
   await sleep(400);
+  const { cursor } = await hs();
+  await cmd(`overlay-move ${cursor[0] - 300} ${cursor[1] - 60}`);
   const h0 = await hs();
   const stateLog = [];
   const holds = (async () => {

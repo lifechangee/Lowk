@@ -17,6 +17,7 @@ pub trait RetxEngines: Send + Sync {
         backend: RetxBackend,
         langs: &[String],
         vocab: &[String],
+        gate: SendGate,
     ) -> Result<Box<dyn Transcriber + Send>>;
 }
 
@@ -28,6 +29,7 @@ impl RetxEngines for SystemRetxEngines {
         backend: RetxBackend,
         langs: &[String],
         vocab: &[String],
+        gate: SendGate,
     ) -> Result<Box<dyn Transcriber + Send>> {
         match backend {
             RetxBackend::Cloud => {
@@ -35,7 +37,7 @@ impl RetxEngines for SystemRetxEngines {
                     .ok()
                     .filter(|k| !k.trim().is_empty())
                     .ok_or_else(|| AppError::new(ErrorCode::ApiKeyMissing).with_detail("deepgram"))?;
-                Ok(Box::new(DeepgramBatch::new(key, langs)))
+                Ok(Box::new(DeepgramBatch::new(key, langs).with_gate(gate)))
             }
             RetxBackend::Local => {
                 let store =
@@ -80,6 +82,12 @@ pub(crate) struct RetxState {
     job: Mutex<Option<Job>>,
     recording: AtomicBool,
     engines: Mutex<Option<Arc<dyn RetxEngines>>>,
+}
+
+impl RetxState {
+    pub(super) fn running(&self) -> bool {
+        self.job.lock().is_some()
+    }
 }
 
 struct Pcm(WavReader);
@@ -142,8 +150,14 @@ impl Services {
             folder_allows_cloud(&self.vault, &call.meta.folder),
             automatic,
         )?;
+        if backend == RetxBackend::Cloud && s.stt.cloud_vendor != lowk_stt::cloud::DEEPGRAM_ID {
+            return Err(AppError::new(ErrorCode::ApiKeyMissing).with_detail("deepgram"));
+        }
         let langs = call.meta.languages.clone();
-        let tr = self.retx_engines().make(backend, &langs, &s.stt.vocab_hints)?;
+        let gate = super::call_cloud_gate(&self.vault, id);
+        let tr = self
+            .retx_engines()
+            .make(backend, &langs, &s.stt.vocab_hints, gate)?;
         let job = Job {
             call: id,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -263,6 +277,7 @@ impl Services {
                 }
             }
             Ok(None) => RetxEvent::Cancelled { call: id },
+            Err(e) if e.code == ErrorCode::LlmCancelled => RetxEvent::Cancelled { call: id },
             Err(error) => RetxEvent::Error { call: id, error },
         };
         self.env.emit(AppEvent::Retx(ev));
@@ -335,11 +350,14 @@ impl Services {
                 })
                 .collect(),
         };
-        if changed == 0 {
-            let rev = lowk_store::retx::transcript_rev(&self.vault.read_call_doc(&id)?);
-            return Ok(Some((rev, 0)));
+        let doc = self.vault.read_call_doc(&id)?;
+        if cancelled() {
+            return Ok(None);
         }
-        let started = self.vault.read_call_doc(&id)?.fm.started;
+        if changed == 0 {
+            return Ok(Some((lowk_store::retx::transcript_rev(&doc), 0)));
+        }
+        let started = doc.fm.started;
         let rev = self
             .vault
             .apply_retranscript(&id, &res, &lowk_store::now_in_offset_of(&started))?;
@@ -350,23 +368,23 @@ impl Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::m2::fake_cloud::{self, Change};
     use crate::m2::{Env, StaticKey};
     use lowk_store::{FileSettingsStore, Vault};
     use lowk_types::test_support::CollectEventSink;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::Barrier;
 
     struct FakeEngines {
         text: &'static str,
         made: AtomicUsize,
-        delay: Duration,
     }
-    struct FakeTr(&'static str, Duration);
+    struct FakeTr(&'static str);
     impl Transcriber for FakeTr {
         fn name(&self) -> String {
             "fake-whisper".into()
         }
         fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
-            std::thread::sleep(self.1);
             Ok(self.0.into())
         }
     }
@@ -376,10 +394,11 @@ mod tests {
             backend: RetxBackend,
             _l: &[String],
             _v: &[String],
+            _g: SendGate,
         ) -> Result<Box<dyn Transcriber + Send>> {
             assert_eq!(backend, RetxBackend::Local, "no test here may reach the cloud");
             self.made.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(FakeTr(self.text, self.delay)))
+            Ok(Box::new(FakeTr(self.text)))
         }
     }
 
@@ -387,17 +406,12 @@ mod tests {
         svc: Arc<Services>,
         sink: Arc<CollectEventSink>,
         settings: Arc<FileSettingsStore>,
-        dir: std::path::PathBuf,
-    }
-    impl Drop for Rig {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
+        _dir: tempfile::TempDir,
     }
 
-    fn rig(name: &str) -> Rig {
-        let dir = std::env::temp_dir().join(format!("lowk-retx-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn rig() -> Rig {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let settings = Arc::new(FileSettingsStore::open(&dir.join("data")).unwrap());
         let sink = Arc::new(CollectEventSink::default());
@@ -413,7 +427,7 @@ mod tests {
             svc: Services::start(env, vault).unwrap(),
             sink,
             settings,
-            dir,
+            _dir: tmp,
         }
     }
 
@@ -494,19 +508,18 @@ mod tests {
             .collect()
     }
 
-    fn engines(delay_ms: u64) -> Arc<FakeEngines> {
+    fn engines() -> Arc<FakeEngines> {
         Arc::new(FakeEngines {
             text: "Новый текст лекции.",
             made: AtomicUsize::new(0),
-            delay: Duration::from_millis(delay_ms),
         })
     }
 
     #[test]
     fn a_pass_writes_a_new_revision_keeps_the_live_one_and_reindexes() {
-        let r = rig("write");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         let st = r.svc.retx_status(&id).unwrap();
         assert!(st.has_audio && !st.running && st.rev == 1 && st.revisions.is_empty());
         r.svc.retx_start(id, false).unwrap();
@@ -564,20 +577,47 @@ mod tests {
         assert!(live.contains("живой текст") && !live.contains("Новый текст"));
     }
 
+    struct Gated(Arc<Barrier>);
+    impl Transcriber for Gated {
+        fn name(&self) -> String {
+            "fake-whisper".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            self.0.wait();
+            self.0.wait();
+            Ok("replaced".into())
+        }
+    }
+    impl RetxEngines for Gated {
+        fn make(
+            &self,
+            _b: RetxBackend,
+            _l: &[String],
+            _v: &[String],
+            _g: SendGate,
+        ) -> Result<Box<dyn Transcriber + Send>> {
+            Ok(Box::new(Gated(self.0.clone())))
+        }
+    }
+
     #[test]
     fn cancel_leaves_the_call_untouched() {
-        let r = rig("cancel");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
-        r.svc.retx_set_engines(engines(300));
+        let gate = Arc::new(Barrier::new(2));
+        r.svc.retx_set_engines(Arc::new(Gated(gate.clone())));
         let before = r.svc.vault.read_call(&id).unwrap().md;
         r.svc.retx_start(id, false).unwrap();
+        gate.wait();
         assert!(r.svc.retx_status(&id).unwrap().running);
+        assert!(r.svc.busy(), "a running re-transcription counts as busy");
         assert_eq!(
             r.svc.retx_start(id, false).unwrap_err().code,
             ErrorCode::SessionBusy,
             "one pass at a time"
         );
         r.svc.retx_cancel(&id);
+        gate.wait();
         wait_for(&r, |e| {
             retx_events(e)
                 .iter()
@@ -590,10 +630,10 @@ mod tests {
 
     #[test]
     fn a_recording_pauses_the_pass_and_the_end_of_it_resumes() {
-        let r = rig("pause");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, true);
         r.svc.retx_set_recording(true);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         r.svc.retx_start(id, false).unwrap();
         wait_for(&r, |e| {
             retx_events(e)
@@ -617,18 +657,49 @@ mod tests {
             .any(|x| matches!(x, RetxEvent::Resumed { .. })));
     }
 
+    struct CancelAfterRun(Arc<AtomicBool>);
+    impl Transcriber for CancelAfterRun {
+        fn name(&self) -> String {
+            self.0.store(true, Ordering::SeqCst);
+            "fake-whisper".into()
+        }
+        fn transcribe(&mut self, _pcm: &[f32], _lang: Option<&str>) -> Result<String> {
+            Ok("replaced".into())
+        }
+    }
+
+    #[test]
+    fn a_cancel_after_the_last_chunk_still_writes_nothing() {
+        let r = rig();
+        let id = call_with_audio(&r, FolderRef::Unsorted, true);
+        let before = r.svc.vault.read_call(&id).unwrap().md;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = Job {
+            call: id,
+            cancel: cancel.clone(),
+            progress: Arc::new(Mutex::new((false, 0, 0))),
+        };
+        let audio = r.svc.vault.call_audio(&id);
+        let out = r
+            .svc
+            .retx_run(&job, &audio, &mut CancelAfterRun(cancel), &[])
+            .unwrap();
+        assert_eq!(out, None);
+        assert_eq!(r.svc.vault.read_call(&id).unwrap().md, before);
+    }
+
     #[test]
     fn no_saved_audio_means_no_action() {
-        let r = rig("noaudio");
+        let r = rig();
         let id = call_with_audio(&r, FolderRef::Unsorted, false);
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         assert!(!r.svc.retx_status(&id).unwrap().has_audio);
         assert_eq!(r.svc.retx_start(id, false).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]
     fn cloud_option_never_reaches_a_local_only_folder() {
-        let r = rig("localonly");
+        let r = rig();
         let f = r
             .svc
             .vault
@@ -641,10 +712,10 @@ mod tests {
         let id = call_with_audio(&r, f.id.clone(), true);
         r.settings
             .patch(SettingsPatch(
-                serde_json::json!({ "stt": { "retranscribe_cloud": true } }),
+                serde_json::json!({ "stt": { "retranscribe_cloud": true, "cloud_vendor": "deepgram" } }),
             ))
             .unwrap();
-        let fake = engines(0);
+        let fake = engines();
         r.svc.retx_set_engines(fake.clone());
         let e = r.svc.retx_start(id, false).unwrap_err();
         assert_eq!(e.code, ErrorCode::LocalOnlyBlocked);
@@ -668,6 +739,7 @@ mod tests {
                 b: RetxBackend,
                 _: &[String],
                 _: &[String],
+                _: SendGate,
             ) -> Result<Box<dyn Transcriber + Send>> {
                 self.0.store(b == RetxBackend::Cloud, Ordering::SeqCst);
                 Err(AppError::new(ErrorCode::ApiKeyMissing))
@@ -684,7 +756,7 @@ mod tests {
 
     #[test]
     fn automatic_pass_follows_the_setting_and_the_folder_preset() {
-        let r = rig("auto");
+        let r = rig();
         let on = r
             .svc
             .vault
@@ -707,7 +779,7 @@ mod tests {
                 },
             )
             .unwrap();
-        r.svc.retx_set_engines(engines(0));
+        r.svc.retx_set_engines(engines());
         let plain = call_with_audio(&r, FolderRef::Unsorted, true);
         r.svc.retx_after_recording(plain);
         std::thread::sleep(Duration::from_millis(500));
@@ -730,5 +802,109 @@ mod tests {
                 .iter()
                 .any(|x| matches!(x, RetxEvent::Done { call, .. } if *call == plain))
         });
+    }
+
+    struct CloudAt(String);
+    impl RetxEngines for CloudAt {
+        fn make(
+            &self,
+            backend: RetxBackend,
+            langs: &[String],
+            _v: &[String],
+            gate: SendGate,
+        ) -> Result<Box<dyn Transcriber + Send>> {
+            assert_eq!(backend, RetxBackend::Cloud);
+            Ok(Box::new(
+                DeepgramBatch::with_endpoint("k".into(), langs, self.0.clone()).with_gate(gate),
+            ))
+        }
+    }
+
+    fn three_piece_call(r: &Rig, folder: FolderRef) -> CallId {
+        let id = call_with_audio(r, folder, false);
+        let k = r.svc.vault.audio_keeper(&id, 0).unwrap();
+        for i in 0..900u64 {
+            k.write(&Frame16k {
+                stream: Stream::System,
+                t_mono_ns: 1_000_000_000 + i * 20_000_000,
+                pcm: vec![if (i / 150) % 2 == 0 { 0.2 } else { 0.0 }; 320],
+            });
+        }
+        assert!(k.finish());
+        id
+    }
+
+    fn cloud_pass(status: u16, change: Option<Change>) -> (usize, RetxEvent, bool) {
+        let r = rig();
+        r.settings
+            .patch(SettingsPatch(serde_json::json!({
+                "stt": { "retranscribe_cloud": true, "cloud_vendor": "deepgram" }
+            })))
+            .unwrap();
+        let folder = fake_cloud::folder(&r.svc.vault, "Work", true);
+        let id = three_piece_call(&r, folder.clone());
+        let vault = r.svc.vault.clone();
+        let reply = r#"{"results":{"channels":[{"alternatives":[{"transcript":"cloud words"}]}]}}"#;
+        let (url, hits) = fake_cloud::serve(status, reply, move || {
+            if let Some(change) = change {
+                fake_cloud::apply(&vault, change, id, &folder);
+            }
+        });
+        r.svc.retx_set_engines(Arc::new(CloudAt(url)));
+        r.svc.retx_start(id, false).unwrap();
+        let last = |e: &[AppEvent]| {
+            retx_events(e).into_iter().find(|x| {
+                matches!(
+                    x,
+                    RetxEvent::Done { .. } | RetxEvent::Cancelled { .. } | RetxEvent::Error { .. }
+                )
+            })
+        };
+        let evs = wait_for(&r, |e| last(e).is_some());
+        let saved = !r.svc.vault.revisions(&id).is_empty();
+        (hits.load(Ordering::SeqCst), last(&evs).unwrap(), saved)
+    }
+
+    #[test]
+    fn a_cloud_pass_sends_every_piece_while_the_folder_allows_it() {
+        let (hits, end, saved) = cloud_pass(200, None);
+        assert!(matches!(end, RetxEvent::Done { .. }), "{end:?}");
+        assert_eq!((hits, saved), (3, true));
+    }
+
+    #[test]
+    fn a_cloud_pass_stops_sending_once_the_call_may_not_go_to_the_cloud() {
+        for status in [200, 500] {
+            for change in fake_cloud::CHANGES {
+                let (hits, end, saved) = cloud_pass(status, Some(change));
+                assert_eq!((hits, saved), (1, false), "{change:?} {status} {end:?}");
+                match change {
+                    Change::Trashed => assert!(matches!(end, RetxEvent::Cancelled { .. }), "{end:?}"),
+                    _ => assert!(
+                        matches!(&end, RetxEvent::Error { error, .. } if error.code == ErrorCode::LocalOnlyBlocked),
+                        "{change:?} {end:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_entered_for_soniox_is_never_taken_for_deepgram() {
+        let r = rig();
+        r.settings
+            .patch(SettingsPatch(serde_json::json!({
+                "stt": { "retranscribe_cloud": true, "cloud_vendor": "soniox" }
+            })))
+            .unwrap();
+        let id = call_with_audio(&r, FolderRef::Unsorted, true);
+        r.svc
+            .retx_set_engines(Arc::new(CloudAt("http://127.0.0.1:1".into())));
+        let e = r.svc.retx_start(id, false).unwrap_err();
+        assert_eq!(
+            (e.code, e.detail.as_deref()),
+            (ErrorCode::ApiKeyMissing, Some("deepgram"))
+        );
+        assert!(!r.svc.retx_status(&id).unwrap().running);
     }
 }

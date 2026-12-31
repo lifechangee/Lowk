@@ -56,6 +56,7 @@ export const hrefs = {
   doc: (id: string, page: number | null = null) => withQuery(`#/doc/${encodeURIComponent(id)}`, { p: page }),
   search: (p: Partial<SearchParams> = {}) => withQuery('#/search', { ...NO_SEARCH, ...p }),
   settings: (page: SettingsPage = 'general') => `#/settings/${page}`,
+  speech: '#/settings/providers/speech',
   onboarding: (step = 0) => `#/onboarding/${step}`,
 };
 

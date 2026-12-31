@@ -71,7 +71,11 @@ fn rig(name: &str, base_url: String) -> Rig {
         embed_worker: None,
     };
     let vault = Vault::open(&dir.join("vault")).unwrap();
-    let hints = LlmHints::new(env, Arc::new(RwLock::new(Some(vault))));
+    let hints = LlmHints::new(
+        env,
+        Arc::new(RwLock::new(Some(vault))),
+        Arc::new(lowk_types::fakes::NoopRetriever),
+    );
     Rig { dir, hints }
 }
 
@@ -89,11 +93,11 @@ fn request(call: CallId, first: bool, images: Vec<QueuedImage>) -> HintRequest {
             offset_s: 65,
             text: "секретная реплика собеседника".into(),
             is_final: true,
+            correction: false,
         }],
         pack: ContextPack::default(),
         cite_docs: vec![],
         first_turn: first,
-        sent_chunk_ids: vec![],
         folder: FolderRef::Unsorted,
         folder_allows_cloud: true,
         call: Some(call),
@@ -195,7 +199,7 @@ fn one_ask_line_for_a_streamed_answer_with_the_ours_vs_network_split() {
     let r = rig("ok", srv.base_url());
     let req = request(Ulid::new(), true, vec![]);
     std::thread::sleep(Duration::from_millis(30));
-    let (res, all) = captured(|| r.hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {}));
+    let (res, all) = captured(|| r.hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {}));
     assert!(res.is_ok());
     let lines = ask_lines(&all);
     assert_eq!(lines.len(), 1, "exactly one ask line per answer: {all:#?}");
@@ -250,8 +254,9 @@ fn ask_line_for_cancel_and_for_error() {
     let req = request(Ulid::new(), true, vec![]);
     let flag = req.cancelled.clone();
     let (res, all) = captured(|| {
-        r.hints
-            .generate_ex(&req, &mut |_, _| {}, &mut |_| flag.store(true, Ordering::SeqCst))
+        r.hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {
+            flag.store(true, Ordering::SeqCst)
+        })
     });
     assert_eq!(res.unwrap_err().code, ErrorCode::LlmCancelled);
     let lines = ask_lines(&all);
@@ -267,7 +272,7 @@ fn ask_line_for_cancel_and_for_error() {
     let srv = MockServer::start(|_, _| Reply::json(400, r#"{"error":{"message":"nope"}}"#));
     let r = rig("error", srv.base_url());
     let req = request(Ulid::new(), true, vec![]);
-    let (res, all) = captured(|| r.hints.generate_ex(&req, &mut |_, _| {}, &mut |_| {}));
+    let (res, all) = captured(|| r.hints.generate_ex(&req, &mut |_, _, _| {}, &mut |_| {}));
     assert!(res.is_err());
     let lines = ask_lines(&all);
     assert_eq!(lines.len(), 1, "{all:#?}");
@@ -287,11 +292,15 @@ fn a_screenshot_is_not_uploaded_again_by_later_asks() {
     let r = rig("history-image", srv.base_url());
     let call = Ulid::new();
     r.hints
-        .generate_ex(&request(call, true, vec![shot(1)]), &mut |_, _| {}, &mut |_| {})
+        .generate_ex(
+            &request(call, true, vec![shot(1)]),
+            &mut |_, _, _| {},
+            &mut |_| {},
+        )
         .unwrap();
     let (res, all) = captured(|| {
         r.hints
-            .generate_ex(&request(call, false, vec![]), &mut |_, _| {}, &mut |_| {})
+            .generate_ex(&request(call, false, vec![]), &mut |_, _, _| {}, &mut |_| {})
     });
     res.unwrap();
     let bodies = srv.chat_requests();

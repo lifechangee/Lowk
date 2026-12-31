@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK: usize = 1 << 20;
-pub const MOVED_SUBDIRS: [&str; 2] = ["models", "engines"];
 
 #[derive(Debug)]
 pub enum MigrateError {
@@ -48,6 +47,10 @@ pub fn dir_size(p: &Path) -> u64 {
         .sum()
 }
 
+pub fn movable_size(root: &Path) -> u64 {
+    crate::dirs::movable(root).iter().map(|p| dir_size(p)).sum()
+}
+
 pub fn free_bytes(p: &Path) -> u64 {
     let mut probe = p.to_path_buf();
     while !probe.exists() {
@@ -66,16 +69,39 @@ pub fn free_bytes(p: &Path) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-fn files_below(root: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    for e in fs::read_dir(root)? {
-        let p = e?.path();
-        if p.is_dir() {
-            files_below(&p, out)?;
-        } else {
-            out.push(p);
+pub(crate) fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+pub(crate) fn remove_link(p: &Path) -> io::Result<()> {
+    fs::remove_file(p).or_else(|_| fs::remove_dir(p))
+}
+
+#[derive(Default)]
+struct Source {
+    files: Vec<(PathBuf, bool)>,
+    links: Vec<PathBuf>,
+}
+
+impl Source {
+    fn collect(&mut self, p: &Path, linked: bool) -> io::Result<()> {
+        if !p.exists() {
+            return Ok(());
         }
+        let link = is_link(p);
+        if link && !linked {
+            self.links.push(p.to_path_buf());
+        }
+        let linked = linked || link;
+        if p.is_dir() {
+            for e in fs::read_dir(p)? {
+                self.collect(&e?.path(), linked)?;
+            }
+        } else {
+            self.files.push((p.to_path_buf(), !linked));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
@@ -141,53 +167,65 @@ pub struct Moved {
 pub fn move_root(
     from: &Path,
     to: &Path,
-    subdirs: &[&str],
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Moved, MigrateError> {
-    let total: u64 = subdirs.iter().map(|s| dir_size(&from.join(s))).sum();
+    let total = movable_size(from);
     let free = free_bytes(to);
     let need = total + total / 20;
     if free < need {
         return Err(MigrateError::NoSpace { need, free });
     }
     fs::create_dir_all(to)?;
+    let entries = crate::dirs::movable(from);
+    let under_link = |e: &Path| e.parent().is_some_and(is_link);
+    let mut source = Source::default();
+    for e in &entries {
+        source.collect(e, under_link(e))?;
+    }
+    let target = |p: &Path| to.join(p.strip_prefix(from).unwrap_or(p));
     let mut done = 0u64;
-    let mut copied: Vec<PathBuf> = vec![];
-    for s in subdirs {
-        let src_dir = from.join(s);
-        if !src_dir.is_dir() {
+    for (f, _) in &source.files {
+        let dst = target(f);
+        if dst.is_file() && same_content(f, &dst).unwrap_or(false) {
+            done += fs::metadata(f)?.len();
+            progress(done, total);
             continue;
         }
-        let mut files = vec![];
-        files_below(&src_dir, &mut files)?;
-        for f in files {
-            let rel = f.strip_prefix(&src_dir).unwrap_or(&f);
-            let dst = to.join(s).join(rel);
-            let skip = dst.is_file() && same_content(&f, &dst).unwrap_or(false);
-            if skip {
-                done += fs::metadata(&f)?.len();
-                progress(done, total);
-                continue;
-            }
-            copy_file(&f, &dst, cancel, &mut |n| {
-                done += n;
-                progress(done, total);
-            })?;
-        }
-        copied.push(src_dir);
+        copy_file(f, &dst, cancel, &mut |n| {
+            done += n;
+            progress(done, total);
+        })?;
     }
-    let mut leftovers = vec![];
-    for d in copied {
-        if fs::remove_dir_all(&d).is_err() {
-            leftovers.push(d);
+    let elsewhere = |p: &Path| fs::canonicalize(p).ok() != fs::canonicalize(target(p)).ok();
+    for (f, _) in source.files.iter().filter(|(f, own)| *own && elsewhere(f)) {
+        let _ = fs::remove_file(f);
+    }
+    for l in source.links.iter().filter(|l| elsewhere(l)) {
+        let _ = remove_link(l);
+    }
+    for e in entries.iter().filter(|e| !under_link(e)) {
+        remove_empty_dirs(e);
+        if let Some(parent) = e.parent() {
+            let _ = fs::remove_dir(parent);
         }
     }
     progress(total, total);
     Ok(Moved {
         bytes: total,
-        leftovers,
+        leftovers: entries.into_iter().filter(|e| e.exists()).collect(),
     })
+}
+
+fn remove_empty_dirs(dir: &Path) {
+    if is_link(dir) {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        remove_empty_dirs(&e.path());
+    }
+    let _ = fs::remove_dir(dir);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -207,21 +245,22 @@ pub fn first_run(
         let r = crate::dirs::read_pointer(app_data).unwrap_or_else(|| default_root.to_path_buf());
         return (FirstRun::Configured, r);
     }
-    let legacy_bytes: u64 = MOVED_SUBDIRS.iter().map(|s| dir_size(&app_data.join(s))).sum();
+    let legacy_bytes = movable_size(app_data);
     if default_root == app_data || legacy_bytes == 0 {
         let _ = crate::dirs::write_pointer(app_data, default_root);
         return (FirstRun::Fresh, default_root.to_path_buf());
     }
     let cancel = AtomicBool::new(false);
-    match move_root(app_data, default_root, &MOVED_SUBDIRS, &cancel, progress) {
+    match move_root(app_data, default_root, &cancel, progress) {
         Ok(_) => {
             let _ = crate::dirs::write_pointer(app_data, default_root);
             (FirstRun::Migrated, default_root.to_path_buf())
         }
         Err(e) => {
             tracing::warn!(
-                "data migration skipped, models stay in {}: {e}",
-                app_data.display()
+                models_dir = %app_data.display(),
+                %e,
+                "data migration skipped, models stay in place"
             );
             let _ = crate::dirs::write_pointer(app_data, app_data);
             (FirstRun::KeptInPlace, app_data.to_path_buf())
@@ -242,8 +281,11 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let old = t.path().join("old");
         let new = t.path().join("new");
-        put(&old.join("models/whisper/ggml.bin"), &vec![7u8; 3 * CHUNK + 5]);
-        put(&old.join("models/embed/m.gguf"), b"embedder");
+        put(
+            &old.join("models/whisper-turbo-local/ggml.bin"),
+            &vec![7u8; 3 * CHUNK + 5],
+        );
+        put(&old.join("models/embedder/m.gguf"), b"embedder");
         put(&old.join("engines/lowk-stt-worker.exe"), b"exe");
         put(&old.join("logs/lowk.log"), b"log");
         (t, old, new)
@@ -253,20 +295,15 @@ mod tests {
     fn move_copies_verifies_and_deletes_old() {
         let (_t, old, new) = fixture();
         let mut last = (0, 0);
-        let m = move_root(
-            &old,
-            &new,
-            &MOVED_SUBDIRS,
-            &AtomicBool::new(false),
-            &mut |d, t| last = (d, t),
-        )
-        .unwrap();
+        let m = move_root(&old, &new, &AtomicBool::new(false), &mut |d, t| last = (d, t)).unwrap();
         assert_eq!(last.0, last.1);
         assert_eq!(m.bytes, (3 * CHUNK + 5 + 8 + 3) as u64);
         assert!(m.leftovers.is_empty());
-        assert_eq!(fs::read(new.join("models/embed/m.gguf")).unwrap(), b"embedder");
+        assert_eq!(fs::read(new.join("models/embedder/m.gguf")).unwrap(), b"embedder");
         assert_eq!(
-            fs::metadata(new.join("models/whisper/ggml.bin")).unwrap().len(),
+            fs::metadata(new.join("models/whisper-turbo-local/ggml.bin"))
+                .unwrap()
+                .len(),
             (3 * CHUNK + 5) as u64
         );
         assert!(!old.join("models").exists() && !old.join("engines").exists());
@@ -276,25 +313,18 @@ mod tests {
     #[test]
     fn cancel_keeps_the_old_files() {
         let (_t, old, new) = fixture();
-        let r = move_root(&old, &new, &MOVED_SUBDIRS, &AtomicBool::new(true), &mut |_, _| {});
+        let r = move_root(&old, &new, &AtomicBool::new(true), &mut |_, _| {});
         assert!(matches!(r, Err(MigrateError::Cancelled)));
-        assert!(old.join("models/whisper/ggml.bin").exists());
-        assert!(!new.join("models/whisper/ggml.bin").exists());
+        assert!(old.join("models/whisper-turbo-local/ggml.bin").exists());
+        assert!(!new.join("models/whisper-turbo-local/ggml.bin").exists());
     }
 
     #[test]
     fn resumes_over_a_partial_copy() {
         let (_t, old, new) = fixture();
-        put(&new.join("models/embed/m.gguf"), b"embedder");
-        move_root(
-            &old,
-            &new,
-            &MOVED_SUBDIRS,
-            &AtomicBool::new(false),
-            &mut |_, _| {},
-        )
-        .unwrap();
-        assert!(new.join("models/whisper/ggml.bin").exists());
+        put(&new.join("models/embedder/m.gguf"), b"embedder");
+        move_root(&old, &new, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert!(new.join("models/whisper-turbo-local/ggml.bin").exists());
     }
 
     #[test]
@@ -303,7 +333,7 @@ mod tests {
         let (r, root) = first_run(&old, &new, &mut |_, _| {});
         assert_eq!(r, FirstRun::Migrated);
         assert_eq!(root, new);
-        assert!(new.join("models/embed/m.gguf").exists());
+        assert!(new.join("models/embedder/m.gguf").exists());
         assert_eq!(crate::dirs::read_pointer(&old), Some(new.clone()));
         assert_eq!(first_run(&old, &new, &mut |_, _| {}).0, FirstRun::Configured);
     }
@@ -340,8 +370,91 @@ mod tests {
         let (r, root) = first_run(&old, &blocker.join("data"), &mut |_, _| {});
         assert_eq!(r, FirstRun::KeptInPlace);
         assert_eq!(root, old);
-        assert!(old.join("models/embed/m.gguf").exists());
+        assert!(old.join("models/embedder/m.gguf").exists());
         assert_eq!(crate::dirs::read_pointer(&old), Some(old.clone()));
+    }
+
+    #[test]
+    fn moving_takes_only_what_lowk_made() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("old"), t.path().join("new"));
+        put(&old.join("models/embedder/m.gguf"), b"ours");
+        put(&old.join("engines/lowk-stt-worker"), b"ours");
+        put(&old.join("models/mine/car.obj"), b"theirs");
+        put(&old.join("engines/v8.txt"), b"theirs");
+        let (r, _) = first_run(&old, &new, &mut |_, _| {});
+        assert_eq!(r, FirstRun::Migrated);
+        for theirs in ["models/mine/car.obj", "engines/v8.txt"] {
+            assert!(old.join(theirs).exists(), "{theirs} left its place");
+            assert!(!new.join(theirs).exists(), "{theirs} was copied");
+        }
+        for ours in ["models/embedder/m.gguf", "engines/lowk-stt-worker"] {
+            assert!(new.join(ours).exists() && !old.join(ours).exists(), "{ours}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn link(target: &Path, at: &Path) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_never_deletes_through_a_link() {
+        for linked in ["models/embedder", "models/embedder/nested", "models"] {
+            let t = tempfile::tempdir().unwrap();
+            let (old, new, outside) = (t.path().join("old"), t.path().join("new"), t.path().join("disk"));
+            let inside = if linked == "models" {
+                "embedder/m.gguf"
+            } else {
+                "m.gguf"
+            };
+            put(&outside.join(inside), b"the only copy");
+            if linked != "models/embedder" {
+                put(&old.join("models/embedder/own.gguf"), b"own");
+            }
+            if linked == "models" {
+                fs::rename(old.join("models"), t.path().join("aside")).unwrap();
+                put(&outside.join("embedder/own.gguf"), b"own");
+                put(&outside.join("mine.txt"), b"mine");
+            }
+            link(&outside, &old.join(linked));
+            move_root(&old, &new, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+            assert_eq!(
+                fs::read(outside.join(inside)).unwrap(),
+                b"the only copy",
+                "{linked}"
+            );
+            assert_eq!(
+                fs::read(new.join(linked).join(inside)).unwrap(),
+                b"the only copy",
+                "{linked}"
+            );
+            assert!(
+                !fs::symlink_metadata(new.join(linked)).unwrap().is_symlink(),
+                "{linked}"
+            );
+            assert_eq!(
+                fs::symlink_metadata(old.join(linked)).is_ok(),
+                linked == "models",
+                "{linked}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_into_a_link_back_to_the_source_keeps_the_files() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("old"), t.path().join("new"));
+        put(&old.join("models/embedder/m.gguf"), b"the only copy");
+        link(&old, &new);
+        move_root(&old, &new, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert_eq!(
+            fs::read(old.join("models/embedder/m.gguf")).unwrap(),
+            b"the only copy"
+        );
     }
 
     #[test]

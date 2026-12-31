@@ -9,9 +9,10 @@
   import { tm } from '../i18n';
   import type { MKey } from '../i18n';
   import { prefs } from '../state.svelte';
+  import { density } from '../../overlay/tone';
 
   const o = $derived(prefs.value.overlay ?? {});
-  const opacity = $derived(o.opacity ?? 60);
+  const opacity = $derived(o.opacity ?? 25);
   const vis = $derived(o.visibility ?? 'recording_only');
   const modes: OverlayVisibility[] = ['recording_only', 'manual', 'pill'];
   const edges: PillEdge[] = ['right', 'left', 'top', 'bottom'];
@@ -33,7 +34,7 @@
 </SettingRow>
 
 <div class="prev" aria-hidden="true">
-  <div class="ov" style:--k={(100 - opacity) / 100 + 0.1} style:--pfs="{ovPx}px">
+  <div class="ov" style:--d={density(opacity)} style:--pfs="{ovPx}px">
     <div class="sub"><i class="d"></i>{tm('m.previewSub')}</div>
     <div class="ans">{tm('m.previewAnswer')}</div>
   </div>
@@ -65,7 +66,7 @@
   .gap { margin-top: var(--s8); }
   .lead { color: var(--tx2); margin: 0 0 var(--s3); font-size: 13px; }
   .prev { margin: var(--s3) 0; border-radius: var(--r-lg); border: 1px solid var(--line); padding: var(--s6); background: repeating-conic-gradient(#2a2c33 0 25%, #1f2026 0 50%) 0 0 / 16px 16px; }
-  .ov { --k: 0.5; border-radius: var(--r-lg); padding: var(--s3) var(--s4); background: rgb(9 9 10 / calc(var(--k) * 0.9)); border: 1px solid rgb(255 255 255 / calc(var(--k) * 0.2)); color: #ececee; max-width: 420px; margin: 0 auto; }
+  .ov { border-radius: var(--r-lg); padding: var(--s3) var(--s4); background: rgb(12 12 15 / var(--d)); border: 1px solid rgb(255 255 255 / 0.17); color: #ececee; max-width: 420px; margin: 0 auto; }
   .sub { font-size: calc(var(--pfs, 14px) + 1px); line-height: 20px; opacity: 0.66; display: flex; gap: var(--s2); align-items: center; }
   .d { width: 6px; height: 6px; border-radius: 50%; background: var(--rec); flex: none; }
   .ans { margin-top: var(--s2); font-size: var(--pfs, 14px); line-height: calc(var(--pfs, 14px) + 7px); }

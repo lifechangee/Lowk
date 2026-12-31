@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-nav-take"
+description = "Enables the nav_take command without any pre-configured scope."
+commands.allow = ["nav_take"]
+
+[[permission]]
+identifier = "deny-nav-take"
+description = "Denies the nav_take command without any pre-configured scope."
+commands.deny = ["nav_take"]

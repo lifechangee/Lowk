@@ -72,6 +72,7 @@ fn replaced(chunks: &[RetxChunk], stream: Stream, at_s: u32) -> bool {
 pub fn merge_transcript(old: &[Block], chunks: &[RetxChunk]) -> Vec<Block> {
     let mut v: Vec<(u32, u8, usize, Block)> = vec![];
     let mut last_t = 0u32;
+    let mut turn_at = None;
     for (i, b) in old.iter().enumerate() {
         let (t, rank) = match b {
             Block::Turn { at_s, speaker, .. } => {
@@ -80,12 +81,14 @@ pub fn merge_transcript(old: &[Block], chunks: &[RetxChunk]) -> Vec<Block> {
                     Speaker::System => Some(Stream::System),
                     Speaker::Other(_) => None,
                 };
+                turn_at = Some(*at_s);
                 if st.is_some_and(|s| replaced(chunks, s, *at_s)) {
                     last_t = *at_s;
                     continue;
                 }
                 (*at_s, 1)
             }
+            Block::Marker { at_s, .. } if turn_at == Some(*at_s) => (*at_s, 2),
             Block::Marker { at_s, .. } | Block::Pin { at_s, .. } => (*at_s, 0),
             Block::Qa(q) => (q.at_s, 2),
             Block::Image(m) => (m.at_s, 2),
@@ -382,6 +385,34 @@ mod tests {
             })
             .collect();
         assert_eq!(s, ["1:А. Б.", "20:marker", "30:c", "31:me"]);
+    }
+
+    #[test]
+    fn a_mark_written_after_its_line_stays_below_it() {
+        let turn = |at_s, text: &str| Block::Turn {
+            at_s,
+            speaker: Speaker::System,
+            text: text.into(),
+        };
+        let mark = |at_s| Block::Marker {
+            at_s,
+            text: "m".into(),
+        };
+        let old = vec![mark(0), turn(0, "a"), turn(40, "b"), mark(40)];
+        let heard = |start_ms, text: &str| RetxChunk {
+            stream: Stream::System,
+            start_ms,
+            end_ms: start_ms + 2_000,
+            text: Some(text.into()),
+        };
+        let got: Vec<String> = merge_transcript(&old, &[heard(0, "A."), heard(40_000, "B.")])
+            .iter()
+            .map(|b| match b {
+                Block::Turn { text, .. } => text.clone(),
+                _ => "mark".into(),
+            })
+            .collect();
+        assert_eq!(got, ["mark", "A.", "B.", "mark"]);
     }
 
     #[test]

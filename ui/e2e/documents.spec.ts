@@ -98,9 +98,32 @@ test.describe('documents', () => {
 
   test('instructions autosave and show the token counter', async ({ page }) => {
     await page.goto(`/main.html?lang=en#/folder/${EMPTY}/instructions`);
-    await page.getByRole('button', { name: 'Insert example' }).click();
+    await page.getByRole('textbox', { name: 'Instructions for the AI' }).fill('Be formal.');
     await expect(page.getByTestId('instr-counter')).toContainText('/ ~500');
     await expect(page.getByText('Saved').first()).toBeVisible();
+  });
+
+  test('rough notes are tidied up in place and can be restored', async ({ page }) => {
+    await page.goto(`/main.html?lang=en#/folder/${EMPTY}/instructions`);
+    const box = page.getByRole('textbox', { name: 'Instructions for the AI' });
+    await expect(page.getByRole('button', { name: 'Tidy up' })).toBeDisabled();
+    await box.fill('well uh keep it short');
+    await page.getByRole('button', { name: 'Tidy up' }).click();
+    await expect(box).toHaveValue('- well uh keep it short');
+    await expect(page.getByText('Saved').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Restore my text' }).click();
+    await expect(box).toHaveValue('well uh keep it short');
+    await expect(page.getByRole('button', { name: 'Restore my text' })).toHaveCount(0);
+  });
+
+  test('a failed tidy-up keeps the notes and says why', async ({ page }) => {
+    await page.goto(`/main.html?lang=en&tidy=error#/folder/${EMPTY}/instructions`);
+    const box = page.getByRole('textbox', { name: 'Instructions for the AI' });
+    await box.fill('my notes');
+    await page.getByRole('button', { name: 'Tidy up' }).click();
+    await expect(page.locator('.st.bad')).not.toBeEmpty();
+    await expect(box).toHaveValue('my notes');
+    await expect(page.getByRole('button', { name: 'Tidy up' })).toBeEnabled();
   });
 });
 

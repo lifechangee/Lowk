@@ -1,4 +1,5 @@
 use crate::emitter::UiEmitter;
+use crate::stuck::AfterStuck;
 use lowk_input::InputManager;
 use lowk_session::Session;
 use lowk_stealth::{SamplerSlot, Stealth};
@@ -11,6 +12,8 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::AppHandle;
+
+const SERVICES_RETRY: Duration = Duration::from_secs(5);
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -38,12 +41,6 @@ impl Driver {
 
 pub type Shared = Arc<AppState>;
 
-#[derive(Clone, Copy, Debug)]
-pub struct ResizeStart {
-    pub size: (f64, f64),
-    pub origin: (f64, f64),
-}
-
 pub struct AppState {
     pub app: AppHandle,
     pub settings: Arc<FileSettingsStore>,
@@ -55,14 +52,13 @@ pub struct AppState {
     pub stealth: OnceLock<Arc<Stealth>>,
     pub tone: SamplerSlot,
     pub binds_report: Mutex<BindReport>,
-    pub applied_binds: Mutex<Vec<BindSpec>>,
-    pub drag_origin: Mutex<Option<(f64, f64)>>,
-    pub resize_origin: Mutex<Option<ResizeStart>>,
-    pub pill_drag_origin: Mutex<Option<(f64, f64)>>,
+    pub code: Mutex<crate::follow_code::Typing>,
+    pub placement: Mutex<Option<lowk_stealth::placement::Placement>>,
     pub pill_moving: std::sync::atomic::AtomicU8,
     pub hover_gen: std::sync::atomic::AtomicU64,
     pub template: Mutex<String>,
-    pub overlay_user_hidden: AtomicBool,
+    pub want: Mutex<crate::visibility::Want>,
+    pub main_refused: AtomicBool,
     pub engines: Arc<lowk_stt::EngineRegistry>,
     pub install: Mutex<Option<crate::engines::ActiveInstall>>,
     pub install_ended: parking_lot::Condvar,
@@ -70,9 +66,12 @@ pub struct AppState {
     pub env: crate::m2::Env,
     pub m2: RwLock<Option<Arc<crate::m2::Services>>>,
     pub index_slot: Arc<RwLock<Option<lowk_index::Index>>>,
+    startup: crate::m2::Startup,
     watcher_stop: Mutex<Option<Arc<AtomicBool>>>,
     open_vault_lock: Mutex<()>,
     recovered: Mutex<Vec<RecoveredCall>>,
+    after_stuck: Mutex<Option<AfterStuck>>,
+    stuck_outcome: Mutex<Option<StuckOutcome>>,
 }
 
 pub struct AppStateInit {
@@ -102,7 +101,8 @@ impl AppState {
             index_slot,
             shots,
         } = init;
-        let template = settings.get().llm.default_template;
+        let template = start_template(&settings.get());
+        let want = crate::visibility::Want::new(settings.get().overlay.visibility);
         Self {
             app,
             settings,
@@ -114,14 +114,13 @@ impl AppState {
             stealth: OnceLock::new(),
             tone: SamplerSlot::default(),
             binds_report: Mutex::new(BindReport::default()),
-            applied_binds: Mutex::new(vec![]),
-            drag_origin: Mutex::new(None),
-            resize_origin: Mutex::new(None),
-            pill_drag_origin: Mutex::new(None),
+            code: Mutex::default(),
+            placement: Mutex::new(None),
             pill_moving: std::sync::atomic::AtomicU8::new(0),
             hover_gen: std::sync::atomic::AtomicU64::new(0),
             template: Mutex::new(template),
-            overlay_user_hidden: AtomicBool::new(false),
+            want: Mutex::new(want),
+            main_refused: AtomicBool::new(false),
             engines,
             install: Mutex::new(None),
             install_ended: parking_lot::Condvar::new(),
@@ -129,9 +128,12 @@ impl AppState {
             env,
             m2: RwLock::new(None),
             index_slot,
+            startup: crate::m2::Startup::new(SERVICES_RETRY),
             watcher_stop: Mutex::new(None),
             open_vault_lock: Mutex::new(()),
             recovered: Mutex::new(vec![]),
+            after_stuck: Mutex::new(crate::stuck::received()),
+            stuck_outcome: Mutex::new(None),
         }
     }
 
@@ -152,14 +154,16 @@ impl AppState {
         if std::env::var_os("LOWK_NO_WARMUP").is_some() {
             return;
         }
-        let session = self.session.clone();
-        let idx = self.m2.read().as_ref().map(|s| s.index.clone());
+        let me = tauri::Manager::state::<Shared>(&self.app).inner().clone();
         let _ = std::thread::Builder::new()
             .name("lowk-ask-warm".into())
             .spawn(move || {
-                session.warm_hints(&folder.unwrap_or(FolderRef::Unsorted));
-                if let Some(ix) = idx {
-                    ix.warm_query_embedder();
+                me.session.warm_hints(&folder.unwrap_or(FolderRef::Unsorted));
+                if me.vault.read().is_none() {
+                    return;
+                }
+                if let Ok(svc) = me.svc() {
+                    svc.index.warm_query_embedder();
                 }
             });
     }
@@ -169,14 +173,37 @@ impl AppState {
             return Ok(s);
         }
         self.open_vault(None)?;
-        self.m2
-            .read()
-            .clone()
-            .ok_or_else(|| AppError::new(ErrorCode::VaultNotOpen))
+        let _open_guard = self.open_vault_lock.lock();
+        self.start_services(&self.vault()?)
+    }
+
+    fn start_services(&self, vault: &Vault) -> Result<Arc<crate::m2::Services>> {
+        self.startup.start(&self.m2, &self.index_slot, &self.env, vault)
     }
 
     pub fn recovered_take(&self) -> Vec<RecoveredCall> {
         std::mem::take(&mut *self.recovered.lock())
+    }
+
+    pub fn restarted_after_stuck(&self) -> bool {
+        self.after_stuck.lock().is_some()
+    }
+
+    pub fn stuck_outcome_take(&self) -> Option<StuckOutcome> {
+        let waiting = self.after_stuck.lock().is_some();
+        if waiting {
+            if let Err(e) = self.open_vault(None) {
+                tracing::warn!(?e, "no library to recover the call from");
+            }
+            if self.after_stuck.lock().take().is_some() {
+                *self.stuck_outcome.lock() = Some(StuckOutcome::Failed {
+                    file: resolve_vault_path(&self.settings.get().vault.path)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        self.stuck_outcome.lock().take()
     }
 
     pub fn emit(&self, ev: AppEvent) {
@@ -185,9 +212,9 @@ impl AppState {
     }
 
     pub fn open_vault(&self, path: Option<String>) -> Result<VaultInfo> {
+        let _open_guard = self.open_vault_lock.lock();
         let want = path.unwrap_or_else(|| self.settings.get().vault.path);
         let dir = resolve_vault_path(&want)?;
-        let _open_guard = self.open_vault_lock.lock();
         let current_path = self.vault.read().as_ref().map(|vault| vault.root().to_path_buf());
         if let Some(current_path) = current_path.as_ref().filter(|p| p.as_path() == dir) {
             if want != self.settings.get().vault.path {
@@ -201,13 +228,16 @@ impl AppState {
         }
         let vault = Vault::open(&dir)?;
         if self.session.state().phase == SessionPhase::Idle {
-            match vault.reconcile_recordings() {
-                Ok(done) if !done.is_empty() => {
-                    tracing::info!(calls = done.len(), "finished calls left recording");
-                    queue_recovered(&mut self.recovered.lock(), done);
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(?e, "stale recordings could not be reconciled"),
+            let mut done = vault.reconcile_recordings().unwrap_or_else(|e| {
+                tracing::warn!(?e, "stale recordings could not be reconciled");
+                vec![]
+            });
+            if let Some(after) = self.after_stuck.lock().take() {
+                *self.stuck_outcome.lock() = Some(crate::stuck::outcome(&vault, after, &mut done));
+            }
+            if !done.is_empty() {
+                tracing::info!(calls = done.len(), "finished calls left recording");
+                queue_recovered(&mut self.recovered.lock(), done);
             }
         }
         let info = VaultInfo {
@@ -218,18 +248,10 @@ impl AppState {
         }
         self.start_watcher(&vault);
         *self.vault.write() = Some(vault.clone());
-        match crate::m2::Services::start(self.env.clone(), vault) {
-            Ok(svc) => {
-                *self.index_slot.write() = Some(svc.index.clone());
-                svc.spawn_provider_probe();
-                *self.m2.write() = Some(svc);
-            }
-            Err(e) => {
-                tracing::error!(?e, "index services could not start");
-                *self.index_slot.write() = None;
-                *self.m2.write() = None;
-            }
-        }
+        *self.index_slot.write() = None;
+        *self.m2.write() = None;
+        self.startup.forget();
+        let _ = self.start_services(&vault);
         if want != self.settings.get().vault.path {
             let _ = self
                 .settings
@@ -296,9 +318,23 @@ pub fn resolve_vault_path(p: &str) -> Result<PathBuf> {
     }
 }
 
+fn start_template(s: &Settings) -> String {
+    let scenario = s.audio.last_scenario.unwrap_or(Scenario::Assist);
+    scenario.template().into()
+}
+
 #[cfg(test)]
 mod recovered_tests {
     use super::*;
+
+    #[test]
+    fn a_saved_default_template_does_not_replace_the_one_of_the_mode() {
+        let mut s = Settings::default();
+        s.llm.default_template = "complement".into();
+        assert_eq!(start_template(&s), "brief");
+        s.audio.last_scenario = Some(Scenario::Listen);
+        assert_eq!(start_template(&s), "explain");
+    }
 
     fn rc(n: u8, secs: u64) -> RecoveredCall {
         RecoveredCall {

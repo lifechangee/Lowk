@@ -296,10 +296,6 @@ pub fn resolve_app_or_identity(spec: &str, id: Option<&Identity>) -> Result<Grou
     }
 }
 
-pub fn refresh_group(key: &str) -> Option<Group> {
-    groups().ok()?.into_iter().find(|g| g.key == key)
-}
-
 pub fn own_tree_objs() -> Vec<u32> {
     let me = std::process::id() as i32;
     let host = responsible_pid(me);

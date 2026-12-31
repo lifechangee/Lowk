@@ -17,6 +17,7 @@ fn run(cfg: &LlmConfig, n: usize, label: &str) {
                 Ulid::new()
             ),
             is_final: true,
+            correction: false,
         };
         let t = b.build(&BuildInput {
             instruction: "Кратко ответь на вопрос.",

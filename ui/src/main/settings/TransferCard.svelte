@@ -56,6 +56,7 @@
             <li>{tm('transfer.sum.skipped', { n: result.summary.skipped })}</li>
             <li>{tm('transfer.sum.ids', { n: result.summary.ids_reassigned })}</li>
             <li>{tm('transfer.sum.merged', { n: result.summary.folders_merged })}</li>
+            {#if result.summary.folders_made_local}<li>{tm('transfer.sum.local', { n: result.summary.folders_made_local })}</li>{/if}
           </ul>
         {/if}
       </div>

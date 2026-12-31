@@ -117,6 +117,7 @@ pub(crate) mod fake {
     pub struct FakeRegistrar {
         pub registered: Arc<Mutex<Vec<(ActionId, Mods, String)>>>,
         pub refuse: Arc<Mutex<Vec<ActionId>>>,
+        pub log: Arc<Mutex<Vec<ActionId>>>,
     }
     impl ComboRegistrar for FakeRegistrar {
         fn register(
@@ -130,6 +131,7 @@ pub(crate) mod fake {
                 return Err("taken".into());
             }
             self.registered.lock().unwrap().push((a, m, k.0.clone()));
+            self.log.lock().unwrap().push(a);
             Ok(())
         }
         fn unregister_all(&mut self) {

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const CALL = '01JC8Z3K6Q9X2M4N7R5T0V0101';
-const SHOTS = '/private/tmp/claude-501/s/025459540078/scratchpad/p5-shots';
+const SHOTS = 'e2e/out/p5-shots';
 const T = {
   ru: { tab: 'Разбор вопросов', origins: ['собеседник', 'напечатано', 'скриншот'], more: 'ещё', none: 'не записан', points: 'Главное', summary: 'Саммари', aiq: 'Вопросы к AI' },
   en: { tab: 'Question review', origins: ['other side', 'typed', 'screenshot'], more: 'more', none: 'not recorded', points: 'Main points', summary: 'Summary', aiq: 'AI questions' },

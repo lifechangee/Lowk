@@ -1,8 +1,8 @@
 <script lang="ts">
   import { blocks, type Inline } from './md';
 
-  let { md, cursor = false }: { md: string; cursor?: boolean } = $props();
-  const parsed = $derived(blocks(md));
+  let { md, cursor = false, comments = false }: { md: string; cursor?: boolean; comments?: boolean } = $props();
+  const parsed = $derived(blocks(md, comments));
 </script>
 
 {#snippet txt(parts: Inline[])}{#each parts as p, i (i)}{#if p.b}<b>{p.t}</b>{:else if p.code}<code>{p.t}</code>{:else}{p.t}{/if}{/each}{/snippet}
@@ -34,7 +34,7 @@
   ul, ol { margin: 0 0 var(--s3); padding-left: var(--s5); }
   li { margin: var(--s1) 0; }
   blockquote { margin: 0 0 var(--s3); padding-left: var(--s3); border-left: 2px solid var(--line-strong); color: var(--tx2); }
-  pre { margin: 0 0 var(--s3); padding: var(--s3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); font: 12px/20px var(--mono); overflow: auto; white-space: pre-wrap; }
+  pre { margin: 0 0 var(--s3); padding: var(--s3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); font: 12px/20px var(--mono); overflow: auto; }
   code { font: 12px var(--mono); background: var(--hv); border-radius: var(--s1); padding: 0 var(--s1); }
   .tw { overflow: auto; margin: 0 0 var(--s3); }
   table { border-collapse: collapse; font-size: 13px; min-width: 100%; }

@@ -21,18 +21,28 @@ impl PhaseWatcher {
         Self(st, parking_lot::Mutex::new((SessionPhase::Idle, None)))
     }
 }
+fn track(
+    seen: &mut (SessionPhase, Option<CallId>),
+    phase: SessionPhase,
+    call: Option<CallId>,
+) -> (SessionPhase, Option<CallId>) {
+    let prev = seen.0;
+    seen.0 = phase;
+    if call.is_some() {
+        seen.1 = call;
+    }
+    let ended = if phase == SessionPhase::Idle {
+        seen.1.take()
+    } else {
+        None
+    };
+    (prev, ended)
+}
+
 impl EventSink for PhaseWatcher {
     fn emit(&self, ev: AppEvent) {
         let AppEvent::Session(s) = ev else { return };
-        let (prev, call) = {
-            let mut g = self.1.lock();
-            let prev = g.0;
-            g.0 = s.phase;
-            if s.call.is_some() {
-                g.1 = s.call;
-            }
-            (prev, g.1)
-        };
+        let (prev, call) = track(&mut self.1.lock(), s.phase, s.call);
         if let Some(st) = self.0.upgrade() {
             let st2 = st.clone();
             if let Some(svc) = st.m2.read().clone() {
@@ -53,12 +63,28 @@ impl EventSink for PhaseWatcher {
                         "call stop: UI driver picked up Stopping"
                     );
                 }
-                visibility::apply(&st2, s.phase);
+                visibility::phase(&st2, s.phase);
                 crate::indicator::recompute(&st2.app, s.phase, st2.engine_ready());
+                crate::stuck_ui::session(&st2);
                 if ended {
-                    visibility::session_ended(&st2, s.auto_stop.is_none());
+                    visibility::follow_code(&st2, &[]);
+                    visibility::session_ended(&st2);
                 }
             });
+        }
+    }
+}
+
+struct StealthWatcher(Weak<AppState>, Arc<UiEmitter>);
+impl EventSink for StealthWatcher {
+    fn emit(&self, ev: AppEvent) {
+        let changes_screen = matches!(
+            ev,
+            AppEvent::Overlay(OverlayEvent::Mode(_)) | AppEvent::Stealth(_)
+        );
+        self.1.emit(ev);
+        if let Some(st) = self.0.upgrade().filter(|_| changes_screen) {
+            visibility::sync_follow(&st);
         }
     }
 }
@@ -69,7 +95,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
 
     let settings = Arc::new(FileSettingsStore::open(&data_dir()?)?);
     if let Some(w) = settings.load_warning() {
-        tracing::warn!("settings.toml was unreadable and reset: {w}");
+        tracing::warn!(warning = %w, "settings.toml was not loaded as written");
     }
     let emitter = UiEmitter::new(handle.clone());
     let vault = Arc::new(RwLock::new(None));
@@ -93,7 +119,15 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     );
     let shots = Arc::new(crate::commands::capture::ShotQueue::new(emitter.clone()));
     deps.shots = shots.clone();
-    deps.hints = Arc::new(crate::m2::hints::LlmHints::new(m2_env.clone(), vault.clone()));
+    #[cfg(feature = "qa")]
+    {
+        deps.on_stop_step = Arc::new(crate::qa::stop_step);
+    }
+    deps.hints = Arc::new(crate::m2::hints::LlmHints::new(
+        m2_env.clone(),
+        vault.clone(),
+        Arc::new(crate::m2::DynRetriever(index_slot.clone())),
+    ));
     deps.store = Arc::new(VaultCallStore {
         vault: vault.clone(),
         emitter: emitter.clone(),
@@ -160,6 +194,7 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         }));
     }
     app.manage(state.clone());
+    let after_stuck = state.restarted_after_stuck();
     {
         let weak = Arc::downgrade(&state);
         emitter.set_store_tap(Box::new(move |c| {
@@ -175,12 +210,14 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     let overlay = windows::build_overlay(&handle)?;
     let pill = windows::build_pill(&handle)?;
     let area = windows::build_area(&handle)?;
+    let stuck = windows::build_stuck(&handle)?;
     let s = settings.get();
     let raws = RawWindows {
         overlay: Some(windows::raw_window(&overlay)?),
         main: None,
         pill: Some(windows::raw_window(&pill)?),
         area: Some(windows::raw_window(&area)?),
+        stuck: Some(windows::raw_window(&stuck)?),
     };
     let tone_emitter = emitter.clone();
     match create_stealth(
@@ -188,13 +225,13 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
         main_thread.clone(),
         StealthConfig {
             hide_main: s.stealth.hide_main,
-            overlay_capture_visible: s.stealth.overlay_capture_visible,
+            overlay_capture_visible: false,
             verify_interval_ms: s.stealth.verify_interval_ms,
         },
         Box::new(move |t| tone_emitter.emit(AppEvent::Overlay(OverlayEvent::Tone(t)))),
     ) {
         Ok(stealth) => {
-            stealth.set_event_sink(emitter.clone());
+            stealth.set_event_sink(Arc::new(StealthWatcher(Arc::downgrade(&state), emitter.clone())));
             stealth.set_tone_mode(s.overlay.effective_tone_mode());
             if let Some(g) = capture::screen_grab() {
                 stealth.overlay.set_selftest_capture(g);
@@ -203,12 +240,19 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
             stealth.capture.set_listener(Arc::new(move |v| {
                 em.broadcast(lowk_types::events::STEALTH_CAPTURE, serde_json::json!(v));
             }));
+            let weak = Arc::downgrade(&state);
+            stealth.guard.on_unshielded(Arc::new(move || {
+                if let Some(st) = weak.upgrade() {
+                    windows::enforce_visible_main(&st);
+                }
+            }));
             let stealth = Arc::new(stealth);
             state.tone.set_enabled(s.overlay.sampler_wanted(), || {
                 stealth.spawn_tone_sampler(capture::sampler())
             });
             let _ = state.stealth.set(stealth);
             state.place_overlay();
+            state.follow_displays();
         }
         Err(e) => {
             tracing::error!(%e, "stealth unavailable; overlay stays hidden");
@@ -244,18 +288,25 @@ pub fn setup(app: &mut App) -> std::result::Result<(), BoxErr> {
     }
 
     let st2 = state.clone();
-    state
-        .driver
-        .run(move || visibility::apply(&st2, SessionPhase::Idle));
-    windows::open_main(&handle);
+    state.driver.run(move || visibility::settle(&st2));
+    if after_stuck && s.onboarding.done {
+        #[cfg(target_os = "macos")]
+        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    } else {
+        windows::open_main(&handle);
+    }
+    if after_stuck {
+        let st2 = state.clone();
+        std::thread::spawn(move || {
+            if let Some(outcome) = st2.stuck_outcome_take() {
+                crate::stuck_ui::outcome(&st2, outcome);
+            }
+        });
+    }
     Ok(())
 }
 
 fn log_startup_facts(st: &AppState) {
-    let perms: Vec<String> = lowk_platform::perm::ALL
-        .iter()
-        .map(|k| format!("{k:?}={:?}", lowk_platform::perm::status(*k)))
-        .collect();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         demo_allowed = crate::commands::session::demo_allowed(),
@@ -264,7 +315,15 @@ fn log_startup_facts(st: &AppState) {
         worker = ?lowk_stt::local::find_worker(),
         "startup: engine"
     );
-    tracing::info!(perms = %perms.join(" "), "startup: permissions");
+    use lowk_platform::perm::status;
+    tracing::info!(
+        microphone = ?status(PermKind::Microphone),
+        system_audio = ?status(PermKind::SystemAudio),
+        screen_recording = ?status(PermKind::ScreenRecording),
+        input_monitoring = ?status(PermKind::InputMonitoring),
+        accessibility = ?status(PermKind::Accessibility),
+        "startup: permissions"
+    );
 }
 
 pub fn apply_binds(st: &AppState) {
@@ -274,15 +333,23 @@ pub fn apply_binds(st: &AppState) {
     input.set_hold_delay(std::time::Duration::from_millis(
         settings.hold_delay_ms.min(3000) as u64
     ));
-    let r = input.set_binds(&binds);
+    let released = visibility::released(st);
+    let r = input.set_live_binds(&binds, |a| released.is_none_or(|r| r.keeps(a)));
     drop(input);
     match r {
+        Ok(rep) if rep == *st.binds_report.lock() => {}
         Ok(rep) => {
             for e in &rep.entries {
-                match &e.status {
-                    BindStatus::Active => tracing::debug!(action = ?e.action, "bind active"),
-                    other => tracing::warn!(action = ?e.action, status = ?other, "bind not fully active"),
-                }
+                let kind = match e.status {
+                    BindStatus::Active => {
+                        tracing::debug!(action = ?e.action, "bind active");
+                        continue;
+                    }
+                    BindStatus::Degraded(_) => "degraded",
+                    BindStatus::Conflict(_) => "conflict",
+                    BindStatus::Failed(_) => "failed",
+                };
+                tracing::warn!(action = ?e.action, kind, detail = ?e.status, "bind not fully active");
             }
             tracing::info!(
                 total = rep.entries.len(),
@@ -296,7 +363,6 @@ pub fn apply_binds(st: &AppState) {
             st.emitter
                 .broadcast("binds://report", serde_json::to_value(&rep).unwrap_or_default());
             *st.binds_report.lock() = rep;
-            *st.applied_binds.lock() = binds;
         }
         Err(e) => tracing::error!(%e, "binds not applied"),
     }
@@ -344,13 +410,21 @@ fn spawn_settings_watcher(st: Shared) {
 }
 
 fn llm_migration(l: &LlmSettings) -> Option<serde_json::Value> {
-    let superseded = |m: &str| SUPERSEDED_LLM_MODELS.contains(&m);
+    let local_program = matches!(
+        l.provider,
+        LlmProvider::Ollama | LlmProvider::Lmstudio | LlmProvider::LlamaServer
+    );
     let mut patch = serde_json::Map::new();
-    if superseded(&l.model) {
-        patch.insert("model".into(), DEFAULT_LLM_MODEL.into());
-    }
-    if superseded(&l.summary_model) {
-        patch.insert("summary_model".into(), DEFAULT_LLM_MODEL_PINNED.into());
+    for (key, name, current) in [
+        ("model", &l.model, DEFAULT_LLM_MODEL),
+        ("summary_model", &l.summary_model, DEFAULT_LLM_MODEL_PINNED),
+    ] {
+        let superseded = SUPERSEDED_LLM_MODELS.contains(&name.as_str());
+        if local_program && (superseded || name == current) {
+            patch.insert(key.into(), "".into());
+        } else if superseded {
+            patch.insert(key.into(), current.into());
+        }
     }
     if l.pinned_provider.is_some() {
         if !patch.is_empty() {
@@ -367,6 +441,12 @@ fn migrate_settings(settings: &lowk_store::FileSettingsStore) {
     if let Some(p) = llm_migration(&settings.get().llm) {
         tracing::info!("migrating the llm models to the current defaults");
         let _ = settings.patch(SettingsPatch(p));
+    }
+    if settings.get().stealth.overlay_capture_visible {
+        tracing::info!("overlay visibility to others ended with the last run");
+        let _ = settings.patch(SettingsPatch(
+            serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
+        ));
     }
 }
 
@@ -386,10 +466,20 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             if let Err(e) = stealth.set_hide_main(new.stealth.hide_main) {
                 tracing::warn!(%e, "hide_main not applied");
             }
+            crate::commands::stealth::on_main(st, |st| {
+                windows::enforce_main(st);
+            });
         }
-        let cur = || st.settings.get().stealth.overlay_capture_visible;
+        let cur = || {
+            st.settings.get().stealth.overlay_capture_visible && visibility::live(st.session.state().phase)
+        };
         if let Some(Err(e)) = stealth.capture.reconcile(&cur, "settings") {
             tracing::warn!(%e, "overlay capture visibility not applied; saving it as hidden");
+            let _ = st.settings.patch(SettingsPatch(
+                serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
+            ));
+        }
+        if new.stealth.overlay_capture_visible && !visibility::live(st.session.state().phase) {
             let _ = st.settings.patch(SettingsPatch(
                 serde_json::json!({ "stealth": { "overlay_capture_visible": false } }),
             ));
@@ -413,19 +503,17 @@ fn on_settings(st: &Shared, old: &Settings, new: &Settings) {
             ));
         }
     }
-    if new.binds != *st.applied_binds.lock() || old.hold_delay_ms != new.hold_delay_ms {
+    if old.binds != new.binds || old.hold_delay_ms != new.hold_delay_ms {
         apply_binds(st);
     }
     crate::indicator::refresh(st);
     if old.overlay.pill_edge != new.overlay.pill_edge && !new.overlay.pill_positions.is_empty() {
         let _ = st.settings.patch(SettingsPatch(
-            serde_json::json!({ "overlay": { "pill_positions": {} } }),
+            serde_json::json!({ "overlay": { "pill_positions": null } }),
         ));
     }
     if old.overlay.visibility != new.overlay.visibility || old.overlay.pill_edge != new.overlay.pill_edge {
-        let st2 = st.clone();
-        let phase = st.session.state().phase;
-        st.driver.run(move || visibility::apply(&st2, phase));
+        visibility::setting(st, new.overlay.visibility);
     }
 }
 
@@ -475,7 +563,108 @@ mod migration_tests {
     }
 
     #[test]
+    fn a_shipped_cloud_name_saved_for_a_local_program_in_0_1_2_is_cleared() {
+        use crate::m2::route::{resolve, Purpose};
+        for (provider, local_model, name, sent) in [
+            ("ollama", "qwen3", DEFAULT_LLM_MODEL, "qwen3"),
+            ("lmstudio", "qwen3", LEGACY_LLM_MODEL, "qwen3"),
+            ("llama_server", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "", DEFAULT_LLM_MODEL, ""),
+            ("ollama", "qwen3", "llama3:8b", "llama3:8b"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!(
+                "schema_version = 3\n\n[llm]\nprovider = \"{provider}\"\n\
+                 base_url = \"https://openrouter.ai/api/v1\"\nmodel = \"{name}\"\n\
+                 summary_model = \"{name}\"\nlocal_base_url = \"\"\nlocal_model = \"{local_model}\"\n"
+            );
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+            migrate_settings(&store);
+            let llm = store.get().llm;
+            for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                let route = resolve(&llm, false, None, &purpose).unwrap();
+                assert_eq!(route.cfg.model, sent, "{provider} {name}");
+                if sent.is_empty() && provider == "ollama" {
+                    let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                    assert_eq!(refused.code, ErrorCode::LlmModelMissing);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_llm_section_never_leaves_a_cloud_name_or_address_behind() {
+        use crate::m2::route::{resolve, Purpose};
+        for damage in ["provider = \"mlx\"", "model = 5"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!("schema_version = 3\n\n[llm]\n{damage}\nlocal_model = \"qwen3\"\n");
+            std::fs::write(dir.path().join("settings.toml"), file).unwrap();
+            for start in ["first", "second", "with a picked model"] {
+                let store = lowk_store::FileSettingsStore::open(dir.path()).unwrap();
+                migrate_settings(&store);
+                let picked = if start == "with a picked model" {
+                    let pick = serde_json::json!({ "llm": { "local_model": "gemma3" } });
+                    store.patch(SettingsPatch(pick)).unwrap();
+                    "gemma3"
+                } else {
+                    ""
+                };
+                for llm in [store.get().llm, store.reload().unwrap().llm] {
+                    for purpose in [Purpose::Ask { session_id: None }, Purpose::Summary] {
+                        let route = resolve(&llm, false, None, &purpose).unwrap();
+                        let at = format!("{damage}, {start} start: {}", route.cfg.model);
+                        assert_eq!(route.cfg.base_url, "http://127.0.0.1:11434/v1", "{at}");
+                        assert!(!route.cloud, "{at}");
+                        assert_eq!(route.cfg.model, picked, "{at}");
+                        if picked.is_empty() {
+                            let refused = lowk_llm::CloudLlm::new(route.cfg).test_key().unwrap_err();
+                            assert_eq!(refused.code, ErrorCode::LlmModelMissing, "{at}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_file_that_cannot_be_rewritten_still_names_no_cloud_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.toml"), "[llm]\nmodel = 5\n").unwrap();
+        let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let store = lowk_store::FileSettingsStore::open(dir.path());
+        mode(0o700);
+        let store = store.unwrap();
+        mode(0o500);
+        migrate_settings(&store);
+        mode(0o700);
+        let llm = store.get().llm;
+        assert_eq!((llm.model.as_str(), llm.summary_model.as_str()), ("", ""));
+    }
+
+    #[test]
     fn current_defaults_without_a_pin_need_no_migration() {
         assert!(llm_migration(&Settings::default().llm).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_start_does_not_bring_the_previous_call_back() {
+        let mut seen = (SessionPhase::Idle, None);
+        let mut step = |phase, call| track(&mut seen, phase, call);
+        let id = Some(CallId::from_parts(1, 1));
+        step(SessionPhase::Starting, None);
+        step(SessionPhase::Recording, id);
+        step(SessionPhase::Stopping, id);
+        assert_eq!(step(SessionPhase::Idle, None), (SessionPhase::Stopping, id));
+        step(SessionPhase::Starting, None);
+        assert_eq!(step(SessionPhase::Idle, None), (SessionPhase::Starting, None));
     }
 }

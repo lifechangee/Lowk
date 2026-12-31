@@ -1,6 +1,9 @@
 use lowk_types::{SessionClock, Stream, SttEvent, SttKind, TranscriptLine, UttId};
 use std::collections::HashMap;
 
+const SEARCH_SPAN_S: u32 = 30;
+const SEARCH_CHARS: usize = 300;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Inserted(u64),
@@ -13,6 +16,31 @@ struct Entry {
     line: TranscriptLine,
     rev: u32,
     t_start_ns: u64,
+    sent: Option<String>,
+}
+
+impl Entry {
+    fn changed_since_sent(&self) -> bool {
+        self.sent
+            .as_deref()
+            .is_some_and(|s| !words(s).eq(words(&self.line.text)))
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+}
+
+pub fn latest_question<'a>(
+    lines: impl DoubleEndedIterator<Item = &'a TranscriptLine> + Clone,
+) -> Option<&'a TranscriptLine> {
+    lines
+        .clone()
+        .rev()
+        .find(|l| l.stream == Stream::System)
+        .or_else(|| lines.last())
 }
 
 #[derive(Default)]
@@ -52,9 +80,11 @@ impl TranscriptBuf {
                 offset_s: (clock.offset_ns(ev.t_start_ns) / 1_000_000_000) as u32,
                 text: ev.text.clone(),
                 is_final,
+                correction: false,
             },
             rev: ev.rev,
             t_start_ns: ev.t_start_ns,
+            sent: None,
         });
         Applied::Inserted(seq)
     }
@@ -72,19 +102,64 @@ impl TranscriptBuf {
     }
 
     pub fn snapshot_for_ask(&self, from_seq: u64) -> Vec<TranscriptLine> {
-        self.since(from_seq)
-            .into_iter()
+        self.entries
+            .iter()
+            .filter(|e| e.line.seq >= from_seq || e.changed_since_sent())
+            .map(|e| TranscriptLine {
+                correction: e.changed_since_sent(),
+                ..e.line.clone()
+            })
             .filter(|l| !l.text.trim().is_empty())
             .collect()
+    }
+
+    pub fn question(&self, new_from: u64, fixed: &[u64]) -> Option<&TranscriptLine> {
+        let spoken = self.entries.iter().filter(|e| !e.line.text.trim().is_empty());
+        let new = spoken.clone().filter(|e| e.line.seq >= new_from).map(|e| &e.line);
+        latest_question(new).or_else(|| {
+            latest_question(
+                spoken
+                    .filter(|e| e.changed_since_sent() || fixed.contains(&e.line.seq))
+                    .map(|e| &e.line),
+            )
+        })
+    }
+
+    pub fn search_text(&self, question: &TranscriptLine) -> String {
+        let mut parts = vec![question.text.trim()];
+        let mut chars = parts[0].chars().count();
+        let before = self
+            .entries
+            .iter()
+            .rev()
+            .map(|e| &e.line)
+            .filter(|l| l.seq < question.seq && l.stream == question.stream && !l.text.trim().is_empty());
+        for l in before {
+            chars += 1 + l.text.trim().chars().count();
+            if question.offset_s.saturating_sub(l.offset_s) > SEARCH_SPAN_S || chars > SEARCH_CHARS {
+                break;
+            }
+            parts.push(l.text.trim());
+        }
+        parts.reverse();
+        parts.join(" ")
+    }
+
+    pub fn mark_sent(&mut self, lines: &[TranscriptLine]) {
+        for l in lines {
+            if let Some(e) = self.entries.iter_mut().find(|e| e.line.seq == l.seq) {
+                e.sent = Some(l.text.clone());
+            }
+        }
     }
 
     pub fn final_prefix(&self, from_seq: u64) -> (Vec<TranscriptLine>, u64) {
         let open = self.since(from_seq);
         let upto = open.iter().find(|l| !l.is_final).map_or(self.next_seq, |l| l.seq);
-        let lines = open
+        let lines = self
+            .snapshot_for_ask(from_seq)
             .into_iter()
-            .take_while(|l| l.seq < upto)
-            .filter(|l| !l.text.trim().is_empty())
+            .filter(|l| l.is_final && l.seq < upto)
             .collect();
         (lines, upto)
     }
@@ -262,6 +337,30 @@ mod tests {
             &c,
         );
         assert_eq!(t.get(Stream::System, 1).unwrap().text, "Расскажи про проект!");
+    }
+
+    #[test]
+    fn a_line_corrected_after_it_was_sent_is_sent_again_once() {
+        let mut t = TranscriptBuf::default();
+        let c = clock();
+        let texts = |l: Vec<TranscriptLine>| l.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        t.apply(&ev(Stream::Me, 1, 0, SttKind::Final, "Привет."), &c);
+        t.apply(
+            &ev(Stream::System, 2, 0, SttKind::Partial, "что такое сиджем"),
+            &c,
+        );
+        t.mark_sent(&t.snapshot_for_ask(0));
+        let next = t.next_seq();
+        t.apply(&ev(Stream::Me, 1, 1, SttKind::Final, "привет!"), &c);
+        assert!(t.snapshot_for_ask(next).is_empty());
+        t.apply(&ev(Stream::System, 2, 1, SttKind::Partial, "что такое CJM и"), &c);
+        assert!(t.final_prefix(next).0.is_empty());
+        t.apply(&ev(Stream::System, 2, 2, SttKind::Final, "Что такое CJM?"), &c);
+        assert_eq!(texts(t.final_prefix(next).0), ["Что такое CJM?"]);
+        let again = t.snapshot_for_ask(next);
+        t.mark_sent(&again);
+        assert_eq!(texts(again), ["Что такое CJM?"]);
+        assert!(t.snapshot_for_ask(next).is_empty());
     }
 
     #[test]

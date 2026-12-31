@@ -25,6 +25,7 @@
   --livebg: rgba(70, 211, 122, 0.14);
   --move: #ffc24a;
   --movebg: rgba(255, 194, 74, 0.14);
+  --amber: #e59a1c;
 
   --warn: #c4c4ca;
   --warnbg: rgba(255, 255, 255, 0.04);
@@ -94,6 +95,7 @@
   --livebg: rgba(31, 157, 85, 0.12);
   --move: #b7791f;
   --movebg: rgba(183, 121, 31, 0.12);
+  --amber: #b26a00;
 
   --warn: #4a4a52;
   --warnbg: rgba(0, 0, 0, 0.03);
@@ -161,7 +163,9 @@ body {
   overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased;
 }
-body.overlay { background: transparent; user-select: none; }
+body.overlay { background: transparent; user-select: none; -webkit-font-smoothing: auto; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--amber); }

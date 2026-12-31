@@ -3,7 +3,7 @@
   import { locale } from '../../lib/i18n/locale.svelte';
   import { ACTIONS_EXTRA, ACTIONS_PRIMARY, HIDDEN_TEMPLATES, orphanTemplateBinds, templateSlot, type Slot } from '../binds';
   import { tm, type MKey } from '../i18n';
-  import { bindSlot, defaultId } from '../templates';
+  import { bindSlot } from '../templates';
   import { prefs } from '../state.svelte';
   import BindEditor from './BindEditor.svelte';
   import Select from '../../lib/components/Select.svelte';
@@ -23,12 +23,11 @@
   const rows = $derived.by(() => {
     const out: { slot: Slot; label: string }[] = [];
     const ids = new Set<string>();
-    const def = defaultId(templates, prefs.value.llm?.default_template);
     for (const t of templates) {
       if (HIDDEN_TEMPLATES.has(t.id) || ids.has(t.id)) continue;
       ids.add(t.id);
-      const slot = bindSlot(t.id, def);
-      if (slot.action === 'ask_brief' || slot.action === 'ask_complement') continue;
+      const slot = bindSlot(t.id);
+      if (slot.action === 'ask_complement') continue;
       const name = locale.lang === 'ru' ? t.names.ru : t.names.en;
       out.push({ slot, label: slot.action === 'ask_template' ? tm('m.act.askTemplate', { name }) : tm(`m.act.${slot.action}` as MKey) });
     }

@@ -5,7 +5,7 @@
   import { api } from '../api';
   import { tm } from '../i18n';
   import { hrefs, router } from '../router.svelte';
-  import { library, ui } from '../state.svelte';
+  import { library, ui, session } from '../state.svelte';
 
   const key = $derived(ui.deleteFolderKey);
   const folder = $derived(key ? library.folder(key) : undefined);
@@ -46,7 +46,7 @@
 <Modal open={key !== null && !!folder} title={tm('m.folderDelete.title')} width={440} closeLabel={tm('common.close')} onclose={close}>
   <div data-testid="folder-delete-confirm">
     {#if recording}
-      <p class="warn" role="alert" data-testid="folder-delete-recording">{tm('m.folderDelete.recording')}</p>
+      <p class="warn" role="alert" data-testid="folder-delete-recording">{tm(session.stuck ? 'm.stuckLine' : 'm.folderDelete.recording')}</p>
     {:else}
       <p class="body" data-testid="folder-delete-body">{body}</p>
       <p class="note">{tm('m.folderDelete.note')}</p>

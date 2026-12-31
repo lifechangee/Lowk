@@ -8,4 +8,3 @@ const variant = (): Variant => api.platform();
 export const keyStoredText = (): string => tm(`m.keyStored.${variant()}` as MKey);
 export const keyStorageHint = (): string => tm(`m.keyStorage.${variant()}` as MKey);
 export const revealText = (): string => tm(`m.reveal.${variant()}` as MKey);
-export const defaultAskNote = (): string => tm(variant() === 'macos' ? 'm.tpl.defaultNote.macos' : 'm.tpl.defaultNote.win');

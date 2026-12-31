@@ -159,6 +159,14 @@ fn to_russian_letters(s: &str) -> String {
         .collect()
 }
 
+fn final_event(utt: u64, rev: u32, text: &str, t_start: u64, t_end: u64) -> Option<Value> {
+    if text.is_empty() && rev == 0 {
+        return None;
+    }
+    Some(json!({"ev":"stt","kind":"final","utt":utt,"rev":rev,"text":text,
+                "t_start_ns":t_start,"t_audio_end_ns":t_end}))
+}
+
 fn emit(v: Value) {
     let mut o = std::io::stdout().lock();
     let _ = writeln!(o, "{v}");
@@ -360,7 +368,11 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
     'outer: loop {
         let c = match next_ev(&rx, &mut ch, &mut pending) {
             Ev::Chunk(c) => c,
-            Ev::Flush => continue,
+            Ev::Flush => {
+                preroll.clear();
+                vad_s.stream_reset();
+                continue;
+            }
             Ev::Stop => break,
         };
         let tv = std::time::Instant::now();
@@ -463,7 +475,10 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
                         break;
                     }
                 }
-                Ev::Flush => break,
+                Ev::Flush => {
+                    vad_s.stream_reset();
+                    break;
+                }
                 Ev::Stop => {
                     stop_all = true;
                     break;
@@ -544,9 +559,7 @@ fn run_stream(a: &[String]) -> Result<(), BoxErr> {
             }
             t = strip_foreign(&t, &allowed);
         }
-        if !t.is_empty() {
-            let mut event = json!({"ev":"stt","kind":"final","utt":utt,"rev":rev,"text":t,
-                        "t_start_ns":t_start,"t_audio_end_ns":t_end});
+        if let Some(mut event) = final_event(utt, rev, &t, t_start, t_end) {
             if let Some((lang, source)) = detected {
                 event["lang"] = json!(lang);
                 event["lang_src"] = json!(source);
@@ -741,6 +754,13 @@ mod tests {
             ("hello world".into(), Some("en".into()))
         );
         assert_eq!(parse_locale_tags("hello <unk>"), ("hello <unk>".into(), None));
+    }
+
+    #[test]
+    fn an_empty_final_is_sent_only_after_a_partial() {
+        assert!(final_event(1, 0, "", 0, 1).is_none());
+        assert_eq!(final_event(1, 2, "", 0, 1).unwrap()["text"], "");
+        assert_eq!(final_event(1, 0, "да", 0, 1).unwrap()["kind"], "final");
     }
 
     #[test]

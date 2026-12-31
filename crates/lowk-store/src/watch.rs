@@ -52,7 +52,7 @@ impl Vault {
                         }
                     }
                     Ok(_) => {}
-                    Err(e) => tracing::warn!("vault rescan failed: {e}"),
+                    Err(e) => tracing::warn!(%e, "vault rescan failed"),
                 }
             })
             .map_err(|e| err(ErrorCode::Io, e.to_string()))?;

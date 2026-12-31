@@ -5,10 +5,12 @@
   import { locale } from '../lib/i18n/locale.svelte';
   import { api, folderKey } from './api';
   import { tm } from './i18n';
-  import { recoveryNotice } from './recovery';
+  import { recoveryNotice, stuckNotice } from './recovery';
   import { hrefs, router } from './router.svelte';
   import EngineNeededDialog from './EngineNeededDialog.svelte';
+  import LocalOnlyDialog from './LocalOnlyDialog.svelte';
   import MoveMenu from './MoveMenu.svelte';
+  import { followNav } from './nav';
   import { dnd } from './dnd.svelte';
   import NewFolderDialog from './shell/NewFolderDialog.svelte';
   import DeleteFolderDialog from './shell/DeleteFolderDialog.svelte';
@@ -28,17 +30,18 @@
   let paletteSeen = $state(false);
   $effect(() => { if (ui.paletteOpen) paletteSeen = true; });
 
+  function tellStuck() {
+    void api.stuckOutcomeTake().then((o) => {
+      if (!o) return;
+      const n = stuckNotice(o);
+      const action = 'href' in n ? { label: tm('m.recovered.open'), run: () => router.go(n.href) } : { label: tm('m.stuckShowFile'), run: () => void api.revealPath(n.file) };
+      ui.notify(n.text, n.lasting ? { ...action, dismissLabel: tm('common.close') } : action, n.lasting ? 0 : 20000);
+    }).catch(() => undefined);
+  }
+
   onMount(() => {
     attachEvents();
-    if (!api.isMock) {
-      void import('@tauri-apps/api/event').then(({ listen }) => {
-        void listen<{ kind: string; id: string; page: number | null; at_s: number | null }>('nav://source', (e) => {
-          const s = e.payload;
-          router.go(s.kind === 'doc' ? hrefs.doc(s.id, s.page) : s.kind === 'instructions' ? hrefs.folder(s.id, 'instructions') : hrefs.call(s.id, s.at_s));
-        });
-        void listen<{ page: string }>('nav://settings', (e) => router.go(hrefs.settings((e.payload.page as never) ?? 'providers')));
-      });
-    }
+    const listening = api.onNav(() => void followNav());
     void (async () => {
       locale.init(await api.localeGet().catch(() => 'en'));
       await Promise.all([prefs.load(), library.reload()]);
@@ -47,14 +50,17 @@
         const n = recoveryNotice(list);
         if (n) ui.notify(n.text, { label: tm('m.recovered.open'), run: () => router.go(n.href) }, 20000);
       }).catch(() => undefined);
+      tellStuck();
       void callLangs.load();
       void index.refresh();
       if (!prefs.value.onboarding?.done && router.route.name !== 'onboarding') router.go(hrefs.onboarding(prefs.value.onboarding?.step ?? 0));
       ready = true;
+      void listening.then(followNav);
     })();
+    const stopStuck = api.onStuckOutcome(tellStuck);
     const stopUpdates = updates.start();
     const stopIndex = api.onIndexStatus((s) => { index.status = s; });
-    return () => { stopUpdates(); stopIndex(); };
+    return () => { stopStuck(); stopUpdates(); stopIndex(); };
   });
 
   const zoom = $derived(Math.min(1.6, Math.max(0.8, (prefs.value.ui?.font_px ?? 14) / 14)));
@@ -103,9 +109,18 @@
 
 <svelte:window {onmouseup} {onkeydown} />
 
+{#snippet resetBar(canOpen: boolean)}
+  {#if prefs.reset}
+    <div class="lostbar" role="alert" data-testid="settings-reset"><span>{tm('m.settingsReset')}</span>{#if canOpen}<button type="button" onclick={() => router.go(hrefs.settings('general'))}>{tm('m.openSettings')}</button>{/if}<button type="button" onclick={() => prefs.dismissReset()}>{tm('common.close')}</button></div>
+  {/if}
+{/snippet}
+
 {#if ready}
   {#if route.name === 'onboarding'}
-    <Lazy load={views.onboarding} step={route.step} />
+    <div class="ob">
+      {@render resetBar(false)}
+      <Lazy load={views.onboarding} step={route.step} />
+    </div>
   {:else}
     <div class="app">
       <Sidebar {folder} />
@@ -118,6 +133,10 @@
             {/each}
           </nav>
         </header>
+        {#if prefs.unsaved}
+          <div class="lostbar" role="alert" data-testid="settings-unsaved">{tm('m.settingsUnsaved')}</div>
+        {/if}
+        {@render resetBar(true)}
         {#if session.phase === 'recording' && session.sttLoading}
           <div class="loadbar lbl" role="status" data-testid="stt-loading"><i class="spin"></i>{tm('main.sttLoading')}</div>
         {/if}
@@ -126,6 +145,12 @@
           <div class="lostbar" role="alert" data-testid="audio-lost">{tm('m.audioLost')}{#if n > 0}{' '}{tm('m.audioLostAutoStop', { n })}{/if}</div>
         {:else if session.phase === 'idle' && session.autoStop}
           <div class="lostbar" role="status" data-testid="auto-stopped"><span>{tm(session.autoStop === 'saved' ? 'm.autoStopped' : 'm.autoStopFailed')}</span><button type="button" onclick={() => (session.autoStop = null)}>{tm('common.close')}</button></div>
+        {/if}
+        {#if session.phase === 'recording' && session.systemIssue}
+          <div class="lostbar" role="alert" data-testid="system-issue"><span>{tm(`m.systemIssue.${session.systemIssue}`)}</span>{#if session.systemIssue !== 'failed'}<button type="button" onclick={() => router.go(hrefs.settings('permissions'))}>{tm('m.openPermissions')}</button>{/if}</div>
+        {/if}
+        {#if session.phase !== 'idle' && session.cloudCut}
+          <div class="lostbar" role="alert" data-testid="cloud-cut">{tm('m.cloudCut')}</div>
         {/if}
         {#if session.phase === 'recording' && session.aiIssue}
           <div class="lostbar" role="alert" data-testid="ai-down">{tm(`ai.down.${session.aiIssue}`)}</div>
@@ -148,6 +173,7 @@
   {/if}
   {#if paletteSeen}<Lazy load={views.palette} silent />{/if}
   <EngineNeededDialog />
+  <LocalOnlyDialog />
   <MoveMenu />
   <NewFolderDialog />
   <DeleteFolderDialog />
@@ -157,10 +183,14 @@
   {#if dnd.call}
     <div class="ghost pop" style:left="{(dnd.x + 12) / zoom}px" style:top="{(dnd.y + 12) / zoom}px"><Icon name="doc" size={14} /><span class="lbl">{dnd.call.title}</span></div>
   {/if}
-  {#if ui.toast}<div class="toast" role="status"><span class="lbl">{ui.toast}</span>{#if ui.toastAction}{@const act = ui.toastAction}<button class="ta" onclick={() => { act.run(); ui.toast = null; ui.toastAction = null; }}>{act.label}</button>{#if act.dismissLabel}<button class="ta" onclick={() => { ui.toast = null; ui.toastAction = null; }}>{act.dismissLabel}</button>{/if}{/if}</div>{/if}
+  {#if ui.toast}<div class="toast" role="status"><span class="lbl">{ui.toast}</span>{#if ui.toastAction}{@const act = ui.toastAction}<button class="ta" onclick={() => { act.run(); ui.closeToast(); }}>{act.label}</button>{#if act.dismissLabel}<button class="ta" onclick={() => { ui.closeToast(); }}>{act.dismissLabel}</button>{/if}{/if}</div>{/if}
 {/if}
 
 <style>
+  @media (min-width: 861px) {
+    .ob { display: flex; flex-direction: column; height: calc(100vh / var(--z, 1)); }
+    .ob :global(.win) { flex: 1; height: auto; min-height: 0; }
+  }
   .lostbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) var(--s4); background: rgba(245, 165, 36, 0.2); border-bottom: 1px solid rgba(245, 165, 36, 0.75); color: var(--tx); font-size: 13px; line-height: 20px; }
   .lostbar button { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; }
   .lostbar button:focus-visible { text-decoration: underline; }
@@ -181,7 +211,7 @@
   .crumb a:hover { color: var(--tx); }
   .crumb b { color: var(--tx); font-weight: 550; }
   .s { color: var(--tx3); flex: none; display: grid; }
-  .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+  .content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   .ctr { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; min-height: 0; height: 100%; }
   .toast { display: flex; align-items: center; gap: var(--s3); position: fixed; bottom: var(--s6); left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); padding: var(--s2) var(--s4); font-size: 13px; box-shadow: var(--sh); z-index: 60; max-width: calc(100% - 32px); }
   .ta { all: unset; cursor: pointer; color: var(--ac); font-weight: 600; flex: none; }

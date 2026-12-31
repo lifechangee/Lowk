@@ -19,10 +19,11 @@ function scroller(fromTop = false) {
     footerHeight = 0;
     pad = 0;
     clientHeight = 100;
+    children: { isConnected: boolean; getBoundingClientRect(): { top: number; bottom: number } }[] = [];
     style = { setProperty: (name: string, v: string) => { if (name === '--snap-pad') this.pad = parseFloat(v); } };
     top = 0;
     get scrollHeight() { return Math.max(this.clientHeight, this.textHeight + this.footerHeight + (this.footerHeight ? this.pad : 0)); }
-    get scrollTop() { return this.top; }
+    get scrollTop() { return (this.top = Math.min(this.top, this.scrollHeight - this.clientHeight)); }
     set scrollTop(value: number) { this.top = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); }
     setAttribute() {}
     getBoundingClientRect() { return { top: 20 }; }
@@ -52,6 +53,79 @@ describe('answer text follow', () => {
     mutate();
     expect(node.scrollTop).toBe(350);
     expect(onState).toHaveBeenLastCalledWith({ overflow: true, atEnd: false, cutTop: true });
+    action.destroy();
+  });
+
+  it('reports the end being out of view only when it lasted 1500 ms or more', () => {
+    let now = 0;
+    vi.stubGlobal('performance', { now: () => now });
+    const { node, action, opts } = scroller();
+    const onBack = vi.fn();
+    action.update({ ...opts, fromTop: false, onBack });
+    for (const away of [1499, 1500]) {
+      node.scrollTo(0);
+      now += away;
+      node.scrollTo(300);
+    }
+    expect(onBack.mock.calls).toEqual([[1500]]);
+    action.destroy();
+  });
+
+  it('keeps the line a reader scrolled to when older lines leave, without restarting the pause', () => {
+    vi.useFakeTimers();
+    const { node, action, mutate, opts } = scroller();
+    const line = () => {
+      const el = {
+        isConnected: true,
+        getBoundingClientRect: () => {
+          const top = 20 + node.children.indexOf(el) * 25 - node.scrollTop;
+          return { top, bottom: top + 25 };
+        },
+      };
+      return el;
+    };
+    node.children = Array.from({ length: 16 }, line);
+    action.update({ ...opts, fromTop: false, idleMs: 4000 });
+    node.scrollTo(100);
+    const read = node.children[4]!;
+    vi.advanceTimersByTime(3000);
+    node.children.shift()!.isConnected = false;
+    node.children.push(line());
+    mutate();
+    node.dispatchEvent(new Event('scroll'));
+    expect(node.scrollTop).toBe(75);
+    expect(read.getBoundingClientRect().top).toBe(20);
+    vi.advanceTimersByTime(1000);
+    expect(node.scrollTop).toBe(300);
+    action.destroy();
+    vi.useRealTimers();
+  });
+
+  it('does not subtract twice when the browser has already clamped near the end', () => {
+    const { node, action, mutate, opts } = scroller();
+    const line = (height: number) => {
+      const el = {
+        height,
+        isConnected: true,
+        getBoundingClientRect: () => {
+          const top = 20 + node.children.slice(0, node.children.indexOf(el)).reduce((sum, c) => sum + (c as typeof el).height, 0) - node.scrollTop;
+          return { top, bottom: top + height };
+        },
+      };
+      return el;
+    };
+    node.children = [line(100), ...Array.from({ length: 48 }, () => line(20))];
+    node.clientHeight = 40;
+    node.textHeight = 1060;
+    action.update({ ...opts, fromTop: false });
+    node.scrollTo(1000);
+    const read = node.children[46]!;
+    node.children.shift()!.isConnected = false;
+    node.children.push(line(20));
+    node.textHeight = 980;
+    mutate();
+    expect(node.scrollTop).toBe(900);
+    expect(read.getBoundingClientRect().top).toBe(20);
     action.destroy();
   });
 

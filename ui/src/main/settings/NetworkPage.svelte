@@ -23,11 +23,7 @@
   let saveError = $state('');
   async function save() {
     saveError = '';
-    try {
-      await prefs.patch({ network: { proxy: draft.trim() } });
-      const got = prefs.value.network?.proxy ?? '';
-      if (got !== draft.trim()) saveError = tm('net.bad');
-    } catch (e) { saveError = errText(e); }
+    if (!(await prefs.patch({ network: { proxy: draft.trim() } }))) saveError = tm('net.bad');
   }
 
   let checking = $state(false);

@@ -1,4 +1,5 @@
 import type {
+  KeyCheck,
   AiIssue,
   AboutInfo,
   AppError,
@@ -29,7 +30,7 @@ import type {
   PermKind,
   QaOrigin,
   Scenario,
-  RecoveredCall,
+  StuckOutcome, RecoveredCall,
   PermState,
   PinnedUsage,
   ReindexScope,
@@ -40,7 +41,7 @@ import type {
   SearchResults,
   SelfTestReport,
   SessionState,
-  StealthStatus,
+  StealthStatus, Template,
   SttDiagnostics,
   UpdateStatus,
   Settings,
@@ -110,6 +111,7 @@ export type FolderDetail = { meta: FolderMeta; instructions: string };
 
 export type LibrarySnapshot = { folders: FolderMeta[]; calls: CallMeta[]; summarized: string[] };
 
+export type NavRoute = { kind: 'source'; source: SourceRef } | { kind: 'settings'; page: string } | { kind: 'notice'; code: string } | { kind: 'engine'; need: EngineNeeded };
 export type PickedFile = { name: string; path: string; size_bytes: number };
 
 export class CommandError extends Error {
@@ -176,6 +178,7 @@ export interface Backend {
   embedderInstall(): Promise<void>;
   embedderInstallCancel(): Promise<void>;
 
+  llmTidyInstructions(folder: string, notes: string): Promise<string>;
   llmReadableText(call: string): Promise<string>;
   llmReadableTextCancel(call: string): Promise<void>;
   llmSummarize(call: string): Promise<void>;
@@ -183,8 +186,19 @@ export interface Backend {
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void;
   llmProviderStatus(): Promise<LlmProviderStatus>;
   llmDetectLocal(): Promise<LocalServer[]>;
-  llmKeyTest(): Promise<void>;
+  llmKeyTest(providerId: string): Promise<KeyCheck>;
   llmModels(): Promise<string[]>;
+  folderCardUnreadable(key: FolderKey): Promise<boolean>;
+  settingsWarning(): Promise<boolean>;
+  settingsWarningDismiss(): Promise<void>;
+  navTake(): Promise<NavRoute | null>;
+  onNav(cb: () => void): Promise<void>;
+  stuckEdit(title: string | null): Promise<void>;
+  stuckEditSaved(ticket: number, ok: boolean): Promise<void>;
+  stuckRestart(): Promise<void>;
+  onStuckSave(cb: (ticket: number) => void): () => void;
+  stuckOutcomeTake(): Promise<StuckOutcome | null>;
+  onStuckOutcome(cb: () => void): () => void;
 
   retxStatus(call: string): Promise<RetxStatus>;
   retxStart(call: string): Promise<void>;
@@ -211,6 +225,7 @@ export interface Backend {
   hwProbe(): Promise<HwInfo>;
   permStatus(): Promise<Record<PermKind, PermState>>;
   stealthStatus(): Promise<StealthStatus>;
+  stealthMainRefused(): Promise<boolean>;
   stealthSelftest(): Promise<SelfTestReport>;
   onStealthStatus(cb: (s: StealthStatus) => void): () => void;
   permRequest(kind: PermKind): Promise<PermState>;
@@ -221,7 +236,7 @@ export interface Backend {
   secretStatus(provider: SecretProvider): Promise<boolean>;
   secretSet(provider: SecretProvider, value: string): Promise<void>;
   secretDelete(provider: SecretProvider): Promise<void>;
-  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }>;
+  secretCheck(provider: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }>;
   pickVaultDir(): Promise<string | null>;
   revealPath(path: string): Promise<void>;
   logsReveal(): Promise<void>;
@@ -234,6 +249,7 @@ export interface Backend {
   diagnosticsSave(dest: string): Promise<DiagnosticsSaved>;
   bindReport(): Promise<BindReport>;
 
+  templateDefaults(): Promise<Template[]>;
   sessionStart(opts: StartOpts): Promise<SessionState>;
   sessionStop(): Promise<void>;
   sessionState(): Promise<SessionState>;

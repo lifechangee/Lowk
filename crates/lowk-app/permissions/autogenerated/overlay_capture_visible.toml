@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-capture-visible"
+description = "Enables the overlay_capture_visible command without any pre-configured scope."
+commands.allow = ["overlay_capture_visible"]
+
+[[permission]]
+identifier = "deny-overlay-capture-visible"
+description = "Denies the overlay_capture_visible command without any pre-configured scope."
+commands.deny = ["overlay_capture_visible"]

@@ -36,6 +36,7 @@ fn payload(ev: &AppEvent) -> Value {
         AppEvent::Level(e) => v(serde_json::to_value(e)),
         AppEvent::MyAnswer(e) => v(serde_json::to_value(e)),
         AppEvent::SttError(e) => v(serde_json::to_value(e)),
+        AppEvent::SttRecovered(stream) => json!({ "stream": stream }),
         AppEvent::SttLoading(l) => json!({ "loading": l }),
         AppEvent::EngineProgress(e) => v(serde_json::to_value(e)),
         AppEvent::SttBehind(b) => v(serde_json::to_value(b)),
@@ -44,7 +45,7 @@ fn payload(ev: &AppEvent) -> Value {
         AppEvent::Index(e) => v(serde_json::to_value(e)),
         AppEvent::Summary(e) => v(serde_json::to_value(e)),
         AppEvent::Retx(e) => v(serde_json::to_value(e)),
-        AppEvent::AiHealth(issue) => json!({ "issue": issue }),
+        AppEvent::AiHealth { issue, service } => json!({ "issue": issue, "service": service }),
     }
 }
 
@@ -126,6 +127,10 @@ fn interactive_edge(was: &AtomicBool, m: OverlayMode) -> bool {
 
 impl EventSink for UiEmitter {
     fn emit(&self, ev: AppEvent) {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let AppEvent::Stealth(s) = &ev {
+            crate::tray::stealth_changed(&self.app, s);
+        }
         if let AppEvent::Overlay(OverlayEvent::Mode(m)) = &ev {
             if interactive_edge(&self.was_interactive, *m) {
                 lowk_input::platform::request_resync();

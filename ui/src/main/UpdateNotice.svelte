@@ -30,11 +30,12 @@
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct ?? undefined} aria-label={tm('upd.downloading', { v })}><i style:width="{pct ?? 0}%"></i></div>
     {:else if st.phase === 'ready'}
       <b class="t lbl">{tm('upd.ready', { v })}</b>
+      {#if session.stuck}<p class="notes">{tm('m.stuckLine')}</p>{/if}
       {#if st.restart_pending}
-        <p class="notes" data-testid="update-waiting">{tm('upd.restartWaiting')}</p>
+        {#if !session.stuck}<p class="notes" data-testid="update-waiting">{tm('upd.restartWaiting')}</p>{/if}
       {:else}
         <div class="act">
-          <Button variant="primary" size="sm" onclick={() => void updates.restart()}>{recording ? tm('upd.restartAfterRec') : tm('upd.restart')}</Button>
+          {#if !session.stuck}<Button variant="primary" size="sm" onclick={() => void updates.restart()}>{recording ? tm('upd.restartAfterRec') : tm('upd.restart')}</Button>{/if}
           <Button size="sm" onclick={() => updates.later(v)}>{tm('upd.later')}</Button>
         </div>
       {/if}

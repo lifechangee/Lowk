@@ -1,3 +1,4 @@
+use crate::log_clean::{clean_log, known_model, known_template, HIDDEN};
 use lowk_types::*;
 use regex::{Captures, Regex};
 use serde_json::{json, Value};
@@ -14,8 +15,8 @@ pub struct Report {
     pub hw: HwProbe,
     pub engines: Value,
     pub settings: Value,
-    pub log: Option<String>,
-    pub prev_log: Option<String>,
+    pub log: Option<std::io::Result<Vec<u8>>>,
+    pub prev_log: Option<std::io::Result<Vec<u8>>>,
     pub home: String,
     pub secrets: Vec<String>,
     pub created: u64,
@@ -27,6 +28,7 @@ struct Patterns {
     google: Regex,
     github: Regex,
     assign: Regex,
+    userinfo: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -40,6 +42,7 @@ fn patterns() -> &'static Patterns {
             r#"(?i)("?(?:api[_-]?key|authorization|access[_-]?token|token|secret|password|passwd)"?\s*[:=]\s*)("?)[^\s",;}\]]+"#,
         )
         .expect("regex"),
+        userinfo: Regex::new(r"(://)[^/\s?#]+@").expect("regex"),
     })
 }
 
@@ -49,6 +52,7 @@ pub fn redact_text(s: &str, home: &str, secrets: &[String]) -> String {
         out = out.replace(v.trim(), REDACTED);
     }
     let p = patterns();
+    out = p.userinfo.replace_all(&out, "$1[redacted]@").into_owned();
     out = p.bearer.replace_all(&out, "Bearer [redacted]").into_owned();
     out = p.key.replace_all(&out, "[redacted-key]").into_owned();
     out = p.google.replace_all(&out, "[redacted-key]").into_owned();
@@ -81,45 +85,137 @@ fn looks_like_path(s: &str) -> bool {
         || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
 }
 
-fn secret_key(k: &str) -> bool {
-    let k = k.to_ascii_lowercase();
-    [
-        "key",
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "authorization",
-        "credential",
-    ]
-    .iter()
-    .any(|w| k.contains(w))
+const SHOWN: &[&str] = &[
+    "schema_version",
+    "ui.language",
+    "ui.font_px",
+    "onboarding.step",
+    "onboarding.done",
+    "onboarding.recording_notice_ack",
+    "onboarding.tour_done",
+    "vault.path",
+    "audio.default_source.kind",
+    "audio.last_source.kind",
+    "audio.last_scenario",
+    "audio.aec",
+    "audio.keep_audio",
+    "audio.record_mic",
+    "audio.stop_after_lost_min",
+    "stt.engine",
+    "stt.languages",
+    "stt.last_languages",
+    "stt.cloud_vendor",
+    "stt.background_correction",
+    "stt.retranscribe_after",
+    "stt.retranscribe_cloud",
+    "stt.benchmark.engine",
+    "stt.benchmark.rtf",
+    "stt.benchmark.p95_final_ms",
+    "stt.benchmark.app_version",
+    "llm.provider",
+    "llm.base_url",
+    "llm.model",
+    "llm.reasoning",
+    "llm.data_collection_deny",
+    "llm.default_template",
+    "llm.summary_model",
+    "llm.pinned_provider",
+    "llm.pinned_model",
+    "llm.local_base_url",
+    "llm.local_model",
+    "llm.vision_model",
+    "llm.local_vision_model",
+    "llm.ask_context_tokens",
+    "llm.presend",
+    "embedder.mode",
+    "embedder.model",
+    "embedder.cloud_model",
+    "docs.pinned_budget_tokens",
+    "docs.warn_slow_mb",
+    "docs.max_file_mb",
+    "docs.ocr",
+    "docs.retrieved_budget_tokens",
+    "overlay.opacity",
+    "overlay.font_px",
+    "overlay.size.w",
+    "overlay.size.h",
+    "overlay.visibility",
+    "overlay.pill_edge",
+    "overlay.tone_mode",
+    "overlay.accent",
+    "overlay.adaptive_scrim",
+    "capture.monitors",
+    "capture.default_source",
+    "binds.action",
+    "binds.swallow",
+    "binds.trigger.kind",
+    "binds.trigger.key",
+    "binds.trigger.button",
+    "binds.trigger.mods.ctrl",
+    "binds.trigger.mods.alt",
+    "binds.trigger.mods.shift",
+    "binds.trigger.mods.meta",
+    "hold_delay_ms",
+    "stealth.hide_main",
+    "stealth.overlay_capture_visible",
+    "stealth.verify_interval_ms",
+    "updates.check_daily",
+    "updates.last_checked",
+    "updates.skipped_version",
+    "updates.auto_install",
+    "network.proxy",
+];
+
+fn local_origin(address: &str) -> String {
+    url::Url::parse(address)
+        .ok()
+        .filter(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+        .map_or_else(|| "[custom url]".into(), |u| u.origin().ascii_serialization())
 }
 
 pub fn redact_settings(v: &Value, home: &str, secrets: &[String]) -> Value {
-    fn walk(k: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
+    fn walk(path: &str, v: &Value, home: &str, secrets: &[String]) -> Value {
+        let shown = SHOWN.contains(&path);
+        let holds_shown = path.is_empty()
+            || SHOWN
+                .iter()
+                .any(|s| s.strip_prefix(path).is_some_and(|rest| rest.starts_with('.')));
+        let collapsed = |n: usize| json!({ "count": n, "content": REDACTED });
         match v {
-            Value::Object(m) => Value::Object(
+            Value::Null => Value::Null,
+            Value::Object(m) if holds_shown => Value::Object(
                 m.iter()
-                    .map(|(k2, v2)| {
-                        if k2 == "templates" {
-                            let n = v2.as_array().map_or(0, Vec::len);
-                            return (k2.clone(), json!({ "count": n, "content": REDACTED }));
-                        }
-                        (k2.clone(), walk(k2, v2, home, secrets))
+                    .map(|(k, v)| {
+                        let below = if path.is_empty() {
+                            k.clone()
+                        } else {
+                            format!("{path}.{k}")
+                        };
+                        (k.clone(), walk(&below, v, home, secrets))
                     })
                     .collect(),
             ),
-            Value::Array(a) => Value::Array(a.iter().map(|x| walk(k, x, home, secrets)).collect()),
+            Value::Object(m) => collapsed(m.len()),
+            Value::Array(a) if shown || holds_shown => {
+                Value::Array(a.iter().map(|x| walk(path, x, home, secrets)).collect())
+            }
+            Value::Array(a) => collapsed(a.len()),
             Value::String(s) if s.is_empty() => v.clone(),
+            _ if !shown => json!(REDACTED),
             Value::String(s) => {
-                if secret_key(k) {
-                    return json!(REDACTED);
+                if path == "network.proxy" {
+                    return json!("[proxy]");
                 }
-                if k.ends_with("base_url") && !(s.contains("localhost") || s.contains("127.0.0.1")) {
-                    return json!("[custom url]");
+                if path.ends_with("model") && !known_model(s) {
+                    return json!("[custom model]");
                 }
-                if s != DEFAULT_VAULT_PATH && looks_like_path(s) {
+                if path == "llm.default_template" && !known_template(s) {
+                    return json!("[custom template]");
+                }
+                if path.ends_with("base_url") && s != DEFAULT_OPENROUTER_URL {
+                    return json!(local_origin(s));
+                }
+                if s != DEFAULT_VAULT_PATH && (path == "vault.path" || looks_like_path(s)) {
                     return json!("[path]");
                 }
                 json!(redact_text(s, home, secrets))
@@ -157,7 +253,7 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     let clean = |s: &str| redact_text(s, &r.home, &r.secrets);
     let pretty = |v: &Value| clean(&serde_json::to_string_pretty(v).unwrap_or_default());
     let info = &r.hw.report.info;
-    let manifest = json!({
+    let mut manifest = json!({
         "app": "Lowk",
         "version": r.version,
         "commit": r.commit,
@@ -167,8 +263,30 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
         "arch": info.arch,
         "created_unix": r.created,
     });
+    let logs: Vec<(&str, String)> = [("lowk.log", &r.log), ("lowk.prev.log", &r.prev_log)]
+        .into_iter()
+        .filter_map(|(name, read)| {
+            let cleaned = match read.as_ref()? {
+                Ok(bytes) => Ok(clean(&clean_log(&String::from_utf8_lossy(bytes)))),
+                Err(e) => Err(format!("left out: {:?}", e.kind())),
+            };
+            match cleaned {
+                Ok(text) => Some((name, text)),
+                Err(why) => {
+                    manifest[name] = json!(why);
+                    None
+                }
+            }
+        })
+        .collect();
     let hardware = serde_json::to_value(&r.hw).unwrap_or(Value::Null);
     let settings = redact_settings(&r.settings, &r.home, &r.secrets);
+    let mut engines = r.engines.clone();
+    for engine in engines.as_array_mut().into_iter().flatten() {
+        if let Some(message) = engine.pointer_mut("/installing/message").filter(|m| !m.is_null()) {
+            *message = json!(HIDDEN);
+        }
+    }
 
     let mut z = zip::ZipWriter::new(std::fs::File::create(path).map_err(io_err)?);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -178,20 +296,18 @@ fn write_zip_inner(path: &Path, r: &Report) -> Result<()> {
     };
     put("manifest.json", &pretty(&manifest))?;
     put("hardware.json", &pretty(&hardware))?;
-    put("engines.json", &pretty(&r.engines))?;
+    put("engines.json", &pretty(&engines))?;
     put("settings.json", &pretty(&settings))?;
-    if let Some(l) = &r.log {
-        put("lowk.log", &clean(l))?;
-    }
-    if let Some(l) = &r.prev_log {
-        put("lowk.prev.log", &clean(l))?;
+    for (name, text) in &logs {
+        put(name, text)?;
     }
     z.finish().map_err(zip_err)?;
     Ok(())
 }
 
 pub fn panic_report(thread: &str, message: &str, location: &str, backtrace: &str) -> String {
-    format!("PANIC in thread '{thread}' at {location}: {message}\nbacktrace:\n{backtrace}\n")
+    let header = format!("PANIC in thread '{thread}' at {location}: {message}").replace('\n', "\\n");
+    format!("{header}\nbacktrace:\n{backtrace}\n")
 }
 
 pub fn install_panic_hook() {
@@ -290,8 +406,8 @@ mod tests {
             hw: hw(),
             engines: json!([{ "id": "nemotron-local", "installed": true }]),
             settings,
-            log: Some(log.clone()),
-            prev_log: Some(log),
+            log: Some(Ok(log.clone().into())),
+            prev_log: Some(Ok(log.into())),
             home: home.display().to_string(),
             secrets: vec![FAKE_OR_KEY.into(), FAKE_STORE.into()],
             created: 1,
@@ -331,8 +447,160 @@ mod tests {
         assert!(!all.contains("Bearer abc") && !all.contains(&format!("Bearer {FAKE_OR_KEY}")));
         let manifest = &files.iter().find(|(n, _)| n == "manifest.json").unwrap().1;
         assert!(manifest.contains("0.0.1") && manifest.contains("abc123") && manifest.contains("26.0"));
-        assert!(all.contains("acme/some-model"));
+        assert!(all.contains(lowk_types::DEFAULT_VISION_MODEL));
         assert!(all.contains("Apple M4 Pro"));
+    }
+
+    #[test]
+    fn export_has_no_dictionary_words_and_no_proxy_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["stt"]["vocab_hints"] = json!(["Zarubina", "Кислицын"]);
+        settings["stt"]["hallucination_phrases"] = json!(["subscribe to Vasilek"]);
+        settings["network"]["proxy"] = json!("http://bob:pw9@gate.corp.example:8080");
+        let r = Report {
+            version: "0.0.1".into(),
+            commit: "abc123".into(),
+            build_date: "2026-10-25".into(),
+            hw: hw(),
+            engines: json!([]),
+            settings,
+            log: Some(Ok("WARN keyterm=Zarubina keyterm=Кислицын rejected\n".into())),
+            prev_log: Some(Ok("WARN dropped: subscribe to Vasilek\n".into())),
+            home: String::new(),
+            secrets: vec![],
+            created: 1,
+        };
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, &r).unwrap();
+        for (name, text) in zip_text(&dest) {
+            for bad in ["Zarubina", "Кислицын", "Vasilek", "gate.corp", "pw9"] {
+                assert!(!text.contains(bad), "{name} leaks {bad:?}:\n{text}");
+            }
+        }
+    }
+
+    fn report(settings: Value, log: &str) -> Report {
+        Report {
+            version: "0.0.1".into(),
+            commit: "abc123".into(),
+            build_date: "2026-10-25".into(),
+            hw: hw(),
+            engines: json!([]),
+            settings,
+            log: Some(Ok(log.into())),
+            prev_log: None,
+            home: String::new(),
+            secrets: vec![],
+            created: 1,
+        }
+    }
+
+    fn assert_absent(r: &Report, bad: &[&str]) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, r).unwrap();
+        for (name, text) in zip_text(&dest) {
+            let low = text.to_lowercase();
+            for bad in bad {
+                assert!(
+                    !low.contains(&bad.to_lowercase()),
+                    "{name} leaks {bad:?}:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_logs_carry_no_part_of_the_proxy_in_any_form() {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["network"]["proxy"] = json!("http://ivanov:pw9secret@gate.corp.example:3128");
+        let r = report(
+            settings,
+            "WARN cloud stt connect failed error=proxy http://gate.corp.example:3128: refused\n\
+             WARN download interrupted why=GATE.corp.example:3128 reset\n\
+             WARN model download failed detail=dns gate.corp.example login ivanov pw9secret\n\
+             WARN other url=socks5://petrov:zz1@10.9.8.7:1080\n",
+        );
+        assert_absent(&r, &["gate.corp", "3128", "ivanov", "pw9secret", "petrov", "zz1"]);
+    }
+
+    #[test]
+    fn a_setting_nobody_listed_is_hidden() {
+        let mut s = serde_json::to_value(Settings::default()).unwrap();
+        s["audio"]["mic_device"] = json!("Ivan's AirPods");
+        s["audio"]["last_source"] = json!({ "kind": "app", "id": "com.acme.secretapp" });
+        s["audio"]["brand_new_field"] = json!("Zarubina");
+        s["brand_new_section"] = json!({ "who": "Vasilek", "n": 424242 });
+        s["overlay"]["positions"] = json!({ "Ivan display": { "x": 1.0, "y": 2.0 } });
+        s["vault"]["unsorted_dir"] = json!("Petrov inbox");
+        s["llm"]["model"] = json!("acme/some-model");
+        s["llm"]["local_model"] = json!("petrov-finetune");
+        let out = redact_settings(&s, "", &[]).to_string();
+        for bad in [
+            "AirPods",
+            "secretapp",
+            "Zarubina",
+            "Vasilek",
+            "424242",
+            "Ivan display",
+            "Petrov",
+        ] {
+            assert!(!out.contains(bad), "{bad:?} in {out}");
+        }
+        for good in [
+            "[custom model]",
+            "\"kind\":\"app\"",
+            "\"provider\":\"openrouter\"",
+            "keep_audio",
+        ] {
+            assert!(out.contains(good), "{good:?} missing in {out}");
+        }
+    }
+
+    #[test]
+    fn one_bad_byte_keeps_the_log_and_an_unreadable_log_is_reported() {
+        let mut r = report(serde_json::to_value(Settings::default()).unwrap(), "");
+        r.log = Some(Ok(
+            b"2026-12-25T10:00:00.000+03:00  INFO lowk_app_lib: bind event action=\xff\n\
+              2026-12-25T10:00:01.000+03:00  INFO lowk_app_lib: update installed; relaunching\n"
+                .to_vec(),
+        ));
+        r.prev_log = Some(Err(std::io::ErrorKind::PermissionDenied.into()));
+        r.engines = json!([{ "installing": { "message": "cannot write /Volumes/Petrov/model" } }]);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.zip");
+        write_zip(&dest, &r).unwrap();
+        let files = zip_text(&dest);
+        let file = |n: &str| files.iter().find(|f| f.0 == n).map(|f| f.1.as_str());
+        assert!(file("lowk.log")
+            .unwrap()
+            .contains("update installed; relaunching"));
+        assert!(file("lowk.prev.log").is_none());
+        assert!(file("manifest.json")
+            .unwrap()
+            .contains("left out: PermissionDenied"));
+        assert!(!file("engines.json").unwrap().contains("Petrov"));
+    }
+
+    #[test]
+    fn a_server_address_shows_only_when_its_host_is_this_computer() {
+        for (address, shown) in [
+            ("https://llm.petrov.internal/v1?via=127.0.0.1", "[custom url]"),
+            ("http://localhost.petrov-corp.ru/v1", "[custom url]"),
+            ("http://petrov@10.0.0.1/localhost", "[custom url]"),
+            ("localhost:4000/teams/petrov", "[custom url]"),
+            ("http://localhost:4000/teams/petrov/v1", "http://localhost:4000"),
+            ("http://petrov:pw@127.0.0.1:11434/v1", "http://127.0.0.1:11434"),
+            ("http://[::1]:8080/petrov", "http://[::1]:8080"),
+        ] {
+            let mut s = serde_json::to_value(Settings::default()).unwrap();
+            s["llm"]["local_base_url"] = json!(address);
+            s["llm"]["base_url"] = json!(address);
+            let out = redact_settings(&s, "", &[]);
+            assert_eq!(out["llm"]["local_base_url"], shown, "{address}");
+            assert_eq!(out["llm"]["base_url"], shown, "{address}");
+        }
     }
 
     #[test]

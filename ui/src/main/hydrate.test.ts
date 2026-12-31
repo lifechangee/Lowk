@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
 import { library, session } from './state.svelte';
+
+vi.stubGlobal('location', { hash: '' });
 
 afterEach(async () => { await api.sessionStop(); });
 
@@ -22,10 +24,22 @@ describe('Session.hydrate', () => {
   });
 });
 
+describe('paused recording', () => {
+  it('is marked as paused until it resumes', async () => {
+    const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
+    session.sync({ ...running, phase: 'paused' });
+    expect([session.phase, session.paused]).toEqual(['recording', true]);
+    session.sync(running);
+    expect(session.paused).toBe(false);
+    session.sync({ ...running, phase: 'idle', call: null });
+  });
+});
+
 describe('forgotten recording', () => {
   it('mirrors the lost app while recording and keeps the auto-stop message until the next call', async () => {
     const running = await api.sessionStart({ title: null, folder: null, system: null, mic: null, demo: false, languages: null });
-    session.sync({ ...running, audio_lost: true });
+    session.sync({ ...running, audio_lost: true, cloud_cut: true });
+    expect(session.cloudCut).toBe(true);
     expect(session.audioLost).toBe(true);
     session.sync({ ...running, phase: 'idle', call: null, audio_lost: false, auto_stop: 'saved' });
     expect([session.phase, session.audioLost, session.autoStop]).toEqual(['idle', false, 'saved']);

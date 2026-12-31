@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "stuck",
+  "description": "The small stuck Stop window: reads what to show, reports its height and the pressed button. No core:window permissions.",
+  "windows": [
+    "stuck"
+  ],
+  "permissions": [
+    "core:event:default",
+    "allow-stuck-screen",
+    "allow-stuck-fit",
+    "allow-stuck-press"
+  ]
+}

@@ -27,10 +27,11 @@
       down.dragging = true;
       source.pillDragStart?.();
     }
-    if (down.dragging) source.pillDragTo?.(dx, dy);
+    if (down.dragging) source.pillDragTo?.();
   }
-  function pup() {
+  function pup(e: PointerEvent) {
     if (down?.dragging) {
+      if (e.type === 'pointerup') source.pillDragTo?.();
       source.pillDragEnd?.();
       suppress = true;
       setTimeout(() => (suppress = false), 0);

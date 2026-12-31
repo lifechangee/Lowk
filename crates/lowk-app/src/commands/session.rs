@@ -1,24 +1,26 @@
 use crate::state::{AppState, Shared};
 use lowk_types::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tauri::Manager;
 use tauri::State;
 
 pub(crate) fn demo_allowed() -> bool {
     cfg!(feature = "qa") || (cfg!(debug_assertions) && std::env::var_os("LOWK_DEMO").is_some())
 }
 
-#[derive(serde::Serialize)]
-struct EngineNeeded {
-    engine: String,
-    kind: &'static str,
-    size_mb: u32,
-    downloading: bool,
+#[derive(Clone, Debug, PartialEq, serde::Serialize, specta::Type)]
+pub struct EngineNeeded {
+    pub engine: String,
+    pub kind: &'static str,
+    pub size_mb: u32,
+    pub downloading: bool,
 }
 
 fn announce_engine_needed(st: &AppState) {
     let id = st.effective_engine().unwrap_or_default();
     let downloading = st.install_progress(&id).is_some();
-    tracing::info!(engine = %id, downloading, "record refused: no speech engine ready; showing the {} prompt", if downloading { "download progress" } else { "download / cloud" });
+    tracing::info!(engine = %id, downloading, "record refused: no speech engine ready; showing a prompt");
     let (kind, size_mb) = st
         .engines
         .available()
@@ -34,17 +36,22 @@ fn announce_engine_needed(st: &AppState) {
                 d.size_mb,
             )
         });
-    st.emitter.broadcast(
-        "engine://needed",
-        serde_json::to_value(EngineNeeded {
-            engine: id,
-            kind,
-            size_mb,
-            downloading,
-        })
-        .unwrap_or_default(),
-    );
+    let need = EngineNeeded {
+        engine: id,
+        kind,
+        size_mb,
+        downloading,
+    };
+    if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+        crate::commands::search::hold(crate::commands::search::NavRoute::Engine { need: need.clone() });
+    }
+    st.emitter
+        .broadcast("engine://needed", serde_json::to_value(need).unwrap_or_default());
     crate::windows::open_main(&st.app);
+}
+
+fn needs_ready_engine(vault: Option<&lowk_store::Vault>, folder: Option<&FolderRef>) -> bool {
+    !folder.is_some_and(|f| vault.is_some_and(|v| !crate::m2::folder_allows_cloud(v, f)))
 }
 
 fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
@@ -55,7 +62,8 @@ fn effective(st: &AppState, mut o: StartOpts) -> Result<StartOpts> {
         return Ok(o);
     }
     o.demo = false;
-    if !st.engine_ready() {
+    let needs_engine = needs_ready_engine(st.vault.read().as_ref(), o.folder.as_ref());
+    if needs_engine && !st.engine_ready() {
         announce_engine_needed(st);
         return Err(AppError::new(ErrorCode::EngineNotReady));
     }
@@ -67,17 +75,82 @@ fn start(st: &AppState, o: StartOpts) -> Result<SessionState> {
         st.open_vault(None)?;
     }
     st.heal_engine_setting();
-    let o = effective(st, o)?;
+    let mut o = effective(st, o)?;
     let folder = o.folder.clone();
-    let scenario = o.scenario.unwrap_or(Scenario::Listen);
+    let last = st.settings.get().audio.last_scenario;
+    let scenario = o.scenario.or(last).unwrap_or(Scenario::Assist);
+    o.scenario = Some(scenario);
+    if last != Some(scenario) {
+        let _ = st.settings.patch(SettingsPatch(
+            serde_json::json!({ "audio": { "last_scenario": scenario } }),
+        ));
+    }
     st.session.start(o)?;
     *st.template.lock() = scenario.template().into();
     st.spawn_ask_warmup(folder);
     Ok(st.session.state())
 }
 
+static STOPPING_BY_KEY: AtomicBool = AtomicBool::new(false);
+static TOGGLE_WAITING: AtomicBool = AtomicBool::new(false);
+
+fn waits_for_stop(by_key: bool, stuck: bool) -> bool {
+    by_key && !stuck
+}
+
+fn saving(st: &AppState) -> bool {
+    waits_for_stop(
+        STOPPING_BY_KEY.load(Ordering::SeqCst),
+        st.session.stuck().is_some(),
+    )
+}
+
+fn wait_turn(
+    waiting: &'static AtomicBool,
+    quitting: &'static AtomicBool,
+    saving: impl Fn() -> bool + Send + 'static,
+    then: impl FnOnce() + Send + 'static,
+) -> bool {
+    if waiting.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    std::thread::spawn(move || {
+        while saving() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        waiting.store(false, Ordering::SeqCst);
+        if !quitting.load(Ordering::SeqCst) {
+            then();
+        }
+    });
+    true
+}
+
 pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
-    match st.session.state().phase {
+    if crate::stuck_ui::bring_back(st) {
+        return Ok(());
+    }
+    if saving(st) {
+        let (watched, next) = (st.clone(), st.clone());
+        wait_turn(
+            &TOGGLE_WAITING,
+            &crate::sigterm::QUITTING,
+            move || saving(&watched),
+            move || {
+                crate::actions::dispatch(
+                    &next,
+                    BindEvent {
+                        action: ActionId::ToggleRecord,
+                        phase: Phase::Down,
+                        t_mono_ns: now_mono_ns(),
+                        template: None,
+                    },
+                )
+            },
+        );
+        return Ok(());
+    }
+    match st.session.phase() {
         SessionPhase::Idle => start(
             st,
             StartOpts {
@@ -91,7 +164,20 @@ pub fn toggle_record(st: &Arc<AppState>) -> Result<()> {
             },
         )
         .map(|_| ()),
-        SessionPhase::Recording | SessionPhase::Paused => st.session.stop(),
+        SessionPhase::Recording | SessionPhase::Paused => {
+            let session = st.session.clone();
+            STOPPING_BY_KEY.store(true, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let stopped = session.stop();
+                STOPPING_BY_KEY.store(false, Ordering::SeqCst);
+                if let Err(e) = stopped {
+                    if e.code != ErrorCode::SessionIdle {
+                        tracing::warn!(action = ?ActionId::ToggleRecord, %e, "bind action failed");
+                    }
+                }
+            });
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -127,11 +213,40 @@ pub fn session_set_mic_mode(st: State<'_, Shared>, mode: MicMode) -> Result<Sess
     Ok(st.session.state())
 }
 
+fn refusal_opens_main(code: ErrorCode) -> bool {
+    !matches!(code, ErrorCode::EngineNotReady | ErrorCode::SessionBusy)
+}
+
+pub fn tell_refused_start(st: &AppState, code: ErrorCode) {
+    if !refusal_opens_main(code) {
+        return;
+    }
+    if st.app.get_webview_window(lowk_stealth::MAIN).is_none() {
+        crate::commands::search::hold(crate::commands::search::NavRoute::Notice { code });
+    }
+    crate::windows::open_main(&st.app);
+    st.emitter.to_main(
+        lowk_types::events::APP_NOTICE,
+        serde_json::json!({ "code": code }),
+    );
+}
+
 #[tauri::command(async)]
 #[specta::specta]
-pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionState> {
+pub fn session_start(
+    webview: tauri::Webview,
+    st: State<'_, Shared>,
+    opts: StartOpts,
+) -> Result<SessionState> {
+    if webview.label() == lowk_stealth::PILL && crate::stuck_ui::bring_back(&st) {
+        return Ok(st.session.state());
+    }
     let langs = opts.languages.clone();
-    let state = start(&st, opts)?;
+    let state = start(&st, opts).inspect_err(|e| {
+        if webview.label() == lowk_stealth::PILL {
+            tell_refused_start(&st, e.code);
+        }
+    })?;
     if let Some(l) = langs.filter(|l| !l.is_empty()) {
         let l = lowk_types::langselect::normalize(&l);
         if l != st.settings.get().stt.last_languages {
@@ -147,18 +262,6 @@ pub fn session_start(st: State<'_, Shared>, opts: StartOpts) -> Result<SessionSt
 #[specta::specta]
 pub fn session_stop(st: State<'_, Shared>) -> Result<()> {
     st.session.stop()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn session_pause(st: State<'_, Shared>) -> Result<()> {
-    st.session.pause()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn session_resume(st: State<'_, Shared>) -> Result<()> {
-    st.session.resume()
 }
 
 #[tauri::command(async)]
@@ -189,12 +292,6 @@ pub fn demo_start_inner(st: &AppState) -> Result<SessionState> {
             languages: None,
         },
     )
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-pub fn demo_start(st: State<'_, Shared>) -> Result<SessionState> {
-    demo_start_inner(&st)
 }
 
 #[tauri::command(async)]
@@ -276,6 +373,33 @@ mod install_dispatch_tests {
     use super::*;
 
     #[test]
+    fn a_refused_start_opens_the_main_window_unless_it_already_has_its_say() {
+        assert!(refusal_opens_main(ErrorCode::NoAudioSource));
+        assert!(refusal_opens_main(ErrorCode::PermMicrophone));
+        assert!(!refusal_opens_main(ErrorCode::EngineNotReady));
+        assert!(!refusal_opens_main(ErrorCode::SessionBusy));
+    }
+
+    #[test]
+    fn only_a_folder_that_allows_the_cloud_is_refused_for_an_unready_engine() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = lowk_store::Vault::open(d.path()).unwrap();
+        let folder = |title: &str, allow_cloud| {
+            let new = NewFolder {
+                title: title.into(),
+                allow_cloud,
+                instructions: String::new(),
+            };
+            vault.create_folder(new).unwrap().id
+        };
+        let needs = |f: &FolderRef| needs_ready_engine(Some(&vault), Some(f));
+        assert!(!needs(&folder("Private", false)));
+        assert!(needs(&folder("Open", true)));
+        assert!(needs(&FolderRef::Unsorted));
+        assert!(needs_ready_engine(Some(&vault), None));
+    }
+
+    #[test]
     fn engine_install_work_runs_on_a_blocking_thread() {
         let caller = std::thread::current().id();
         let worker = tauri::async_runtime::block_on(blocking(|| Ok(std::thread::current().id()))).unwrap();
@@ -302,16 +426,60 @@ pub fn llm_cancel(st: State<'_, Shared>) -> Result<()> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn qa_done(st: State<'_, Shared>) -> Result<()> {
-    st.session.qa_done()
-}
-
-#[tauri::command(async)]
-#[specta::specta]
 pub fn llm_set_template(st: State<'_, Shared>, id: String) -> Result<()> {
     if !st.settings.get().templates.iter().any(|t| t.id == id) {
         return Err(AppError::new(ErrorCode::NotFound).with_detail("template"));
     }
     *st.template.lock() = id;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stop_made_by_the_record_key_queues_the_next_press() {
+        assert!(waits_for_stop(true, false));
+        assert!(
+            !waits_for_stop(true, true),
+            "a stuck Stop brings the window back instead"
+        );
+        assert!(
+            !waits_for_stop(false, false),
+            "stopped from the window or by itself"
+        );
+    }
+
+    #[test]
+    fn a_record_key_during_saving_takes_its_turn_once() {
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        static QUITTING: AtomicBool = AtomicBool::new(false);
+        let saving = Arc::new(AtomicBool::new(true));
+        let (ran, runs) = std::sync::mpsc::channel();
+        let press = || {
+            let (saving, ran) = (saving.clone(), ran.clone());
+            wait_turn(
+                &WAITING,
+                &QUITTING,
+                move || saving.load(Ordering::SeqCst),
+                move || ran.send(()).unwrap(),
+            )
+        };
+        assert!(press(), "the first press waits");
+        assert!(!press(), "not more than one");
+        let second = std::time::Duration::from_secs(1);
+        assert!(runs.recv_timeout(second / 4).is_err(), "not while saving");
+        saving.store(false, Ordering::SeqCst);
+        runs.recv_timeout(second).unwrap();
+        assert!(runs.recv_timeout(second / 4).is_err());
+        assert!(press(), "the next press may wait again");
+        runs.recv_timeout(second).unwrap();
+        QUITTING.store(true, Ordering::SeqCst);
+        assert!(press());
+        assert!(
+            runs.recv_timeout(second / 4).is_err(),
+            "no call starts while quitting"
+        );
+    }
 }

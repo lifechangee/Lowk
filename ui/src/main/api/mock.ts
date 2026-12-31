@@ -1,8 +1,8 @@
-import type { AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
+import type { KeyCheck, AboutInfo, AiIssue, AppError, BindReport, CallMeta, ChunkKind, DataDirInfo, DiagnosticsSaved, DocPatch, Document, EmbedderInfo, EngineDescriptor, EngineInfo, EngineProgress, FolderMeta, HwInfo, ImportSummary, IndexStatus, IngestProgress, LlmProviderStatus, LocalServer, MicMode, MicPreset, NetworkCheck, NetworkStatus, NewFolder, Os, PermKind, PermState, PinnedUsage, StuckOutcome, RecoveredCall, ReindexScope, RetxEvent, RetxPreset, RetxStatus, SearchHit, SearchQuery, SearchResults, SelfTestReport, SemanticState, SessionState, Settings, SourceInfo, Template, SourceRef, StartOpts, StealthStatus, SttDiagnostics, Summary, SummaryEvent, TrashedFolder, UpdateStatus } from '../../lib/ipc';
 import { defaultBinds } from '../binds';
 import { mergePatch } from '../merge';
 import { docMd, kindOfFile, LIVE_LINES, makeCalls, makeDetail, makeDocuments, makeFolderDetail, makeFolders, SUMMARY_MD, SUMMARY_MD_EN, ASSIST_SUMMARY_MD, ASSIST_SUMMARY_MD_EN, RUN_SUMMARY_MD, RUN_SUMMARY_MD_EN, summarizedIds } from './fixtures';
-import { CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
+import { type NavRoute, CommandError, detectOs, folderKey, folderRef, SYS_TRASH, SYS_UNSORTED, type Backend, type CallDetail, type FolderDetail, type FolderKey, type LibrarySnapshot, type LiveLine, type PickedFile, type SecretProvider, type EngineNeeded } from './types';
 
 const delay = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms));
 const qp = (name: string): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
@@ -10,8 +10,17 @@ const appErr = (code: AppError['code']): CommandError => new CommandError({ code
 type Searchable = { kind: ChunkKind; text: string; source: SourceRef; folder: FolderMeta | null; when: string; tags: string[]; id: string };
 const docUlid = (n: number): string => `01JC8Z3K6Q9X2M4N7R5T0V${String(n).padStart(4, '0')}`;
 
+const BUILTINS: Template[] = [
+  { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
+  { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+  { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+];
+
 export class MockBackend implements Backend {
   readonly isMock: boolean = true;
+  readonly mainRefused: boolean = qp('mainRefused') === '1';
   #os: Os = ((): Os => { const o = qp('os'); return o === 'windows' || o === 'macos' || o === 'linux' ? o : detectOs(); })();
   #now = Date.now();
   #folders: FolderMeta[] = makeFolders();
@@ -25,7 +34,7 @@ export class MockBackend implements Backend {
   #settings: Settings;
   #live = new Set<(l: LiveLine) => void>();
   #liveTimer: ReturnType<typeof setInterval> | null = null;
-  #session: SessionState = { phase: 'idle', call: null, demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false };
+  #session: SessionState = { phase: qp('stuck') ? 'stopping' : 'idle', call: qp('stuck'), demo: false, mic_on: true, mic_mode: 'on', mic_auto_unsupported: false, stuck: qp('stuck') ? { lost_lines: false } : null };
   #documents: Document[] = makeDocuments(this.#now);
   #docMds = new Map<string, string>();
   #docSubs = new Set<(p: IngestProgress) => void>();
@@ -51,31 +60,48 @@ export class MockBackend implements Backend {
       ui: { language: 'auto', font_px: 14 },
       onboarding: { step: Number(qp('step') ?? 0), done: !fresh, recording_notice_ack: !fresh || qp('ack') !== null, tour_done: !fresh },
       vault: { path: '~/Documents/Lowk', unsorted_dir: 'Unsorted', trash_dir: 'Trash' },
-      audio: { default_source: typeof location !== 'undefined' && /[?&]src=system\b/.test(location.search) ? null : { kind: 'app', id: 'us.zoom.xos' }, last_source: qp('last') === 'app' ? { kind: 'app', id: 'com.spotify.client' } : null, aec: 'auto', keep_audio: false },
+      audio: { default_source: fresh || (typeof location !== 'undefined' && /[?&]src=system\b/.test(location.search)) ? null : { kind: 'app', id: 'us.zoom.xos' }, last_source: qp('last') === 'app' ? { kind: 'app', id: 'com.spotify.client' } : null, aec: 'auto', keep_audio: false },
       stt: { engine: 'whisper-large-v3-turbo', languages: ['ru', 'en'], cloud_vendor: 'soniox' },
-      llm: { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4.1-flash-1017', reasoning: false, data_collection_deny: true, default_template: 'brief', summary_model: 'deepseek/deepseek-v4.1-flash-1017', pinned_provider: 'DeepInfra', local_base_url: '', local_model: '', vision_model: 'anthropic/claude-haiku-5.5', local_vision_model: '', ask_context_tokens: 0, presend: true },
+      llm: { provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-v4.1-flash-1017', reasoning: false, data_collection_deny: true, default_template: 'brief', summary_model: 'deepseek/deepseek-v4.1-flash-1017', pinned_provider: 'DeepInfra', local_base_url: '', local_model: '', vision_model: 'anthropic/claude-haiku-5.5', local_vision_model: '', ask_context_tokens: 0, presend: true, saved_models: {} },
       embedder: { mode: qp('embedder') === 'off' ? 'off' : 'local', model: 'embeddinggemma-2-q8_0', cloud_model: 'openai/text-embedding-3-small' },
       docs: { pinned_budget_tokens: 6000, warn_slow_mb: Number(qp('warnmb') ?? 50), max_file_mb: 500, ocr: true, retrieved_budget_tokens: 3000 },
-      overlay: { opacity: 60, font_px: 14, display: 'primary', visibility: 'recording_only', pill_edge: 'right', tone_mode: 'auto' },
+      overlay: { opacity: 25, font_px: 14, display: 'primary', visibility: 'recording_only', pill_edge: 'right', tone_mode: 'auto' },
       capture: { monitors: 'active' },
       binds: defaultBinds(this.#os),
       stealth: { hide_main: false, overlay_capture_visible: false, verify_interval_ms: 5000 },
       network: { proxy: '' },
       updates: { check_daily: true, last_checked: new Date(this.#now - 3 * 3600_000).toISOString(), skipped_version: null, auto_install: false },
       templates: [
-        { id: 'brief', names: { ru: 'Кратко', en: 'Brief' }, instruction: 'Кратко ответь на вопрос, заданный в системе/приложении.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'complement', names: { ru: 'Дополни мой ответ', en: 'Complement my answer' }, instruction: 'Я уже ответил. Добавь недостающие детали, не повторяя сказанное.', needs_my_answer: true, vision: false, reasoning: null },
-        { id: 'summary', names: { ru: 'Резюме', en: 'Summary' }, instruction: 'Сделай краткое резюме созвона: ключевые темы, решения, договорённости и следующие шаги. Отвечай на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'say', names: { ru: 'Что сказать?', en: 'What to say?' }, instruction: 'Кратко предложи, что сказать дальше по контексту созвона. Ответь одной-двумя короткими фразами на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
-        { id: 'recap', names: { ru: 'Рекап', en: 'Recap' }, instruction: 'Кратко перескажи главные мысли последних пяти минут разговора. Ответь не более чем в трёх коротких пунктах на языке разговора.', needs_my_answer: false, vision: false, reasoning: null },
+        ...structuredClone(BUILTINS),
         { id: 'objection', names: { ru: 'Возражение клиента', en: 'Client objection' }, instruction: 'Предложи вежливый ответ на возражение клиента: признай сомнение, приведи один аргумент и задай уточняющий вопрос.', needs_my_answer: false, vision: false, reasoning: true },
       ],
     };
     if (qp('readable') === 'localonly') for (const folder of this.#folders) folder.allow_cloud = false;
+    if (qp('card') === 'bad') this.#folders[0]!.allow_cloud = false;
     if (qp('empty')) { this.#folders = []; this.#calls = []; this.#documents = []; }
     for (const f of this.#folders) this.#instructions.set(folderKey(f.id), makeFolderDetail(f).instructions);
+    if (qp('stuck')) this.#call(qp('stuck')!)!.ended = null;
   }
 
+  #nav = qp('nav');
+  emitNav = (): void => {};
+  async onNav(cb: () => void): Promise<void> { this.emitNav = cb; }
+  async navTake(): Promise<NavRoute | null> {
+    const [kind, value] = this.#nav?.split(':') ?? [];
+    this.#nav = null;
+    if (!value) return null;
+    if (kind === 'engine') return { kind: 'engine', need: { engine: 'soniox', kind: value as 'cloud', size_mb: 0 } };
+    return kind === 'notice' ? { kind: 'notice', code: value } : { kind: 'settings', page: value };
+  }
+  async stuckEdit(title: string | null): Promise<void> { (globalThis as { __lowkStuckEdit?: string | null }).__lowkStuckEdit = title; }
+  async stuckEditSaved(ticket: number, ok: boolean): Promise<void> { (globalThis as { __lowkStuckSaved?: unknown }).__lowkStuckSaved = { ticket, ok }; }
+  async stuckRestart(): Promise<void> { (globalThis as { __lowkStuckRestart?: number }).__lowkStuckRestart = 1; }
+  onStuckSave(cb: (ticket: number) => void): () => void { (globalThis as { __lowkStuckSave?: typeof cb }).__lowkStuckSave = cb; return () => {}; }
+  async stuckOutcomeTake(): Promise<StuckOutcome | null> { return qp('outcome') === 'failed' ? { kind: 'failed', file: '/vault/call.jsonl' } : null; }
+  onStuckOutcome(): () => void { return () => {}; }
+  async settingsWarning(): Promise<boolean> { return qp('settings') === 'reset' && !sessionStorage.getItem('mock.warningDismissed'); }
+  async settingsWarningDismiss(): Promise<void> { sessionStorage.setItem('mock.warningDismissed', '1'); }
+  async folderCardUnreadable(key: FolderKey): Promise<boolean> { return qp('card') === 'bad' && key === folderKey(this.#folders[0]!.id); }
   platform(): Os { return this.#os; }
   async localeGet(): Promise<string> {
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : null;
@@ -130,8 +156,9 @@ export class MockBackend implements Backend {
     if (u.available?.version === version) Object.assign(u, { phase: 'idle', available: null, error: null });
     return structuredClone(u);
   }
+  async templateDefaults(): Promise<Template[]> { return structuredClone(BUILTINS); }
   async settingsPatch(patch: unknown): Promise<Settings> {
-    this.#settings = mergePatch(this.#settings, patch);
+    this.#settings = mergePatch(this.#settings, JSON.parse(JSON.stringify(patch)));
     return structuredClone(this.#settings);
   }
 
@@ -161,7 +188,10 @@ export class MockBackend implements Backend {
     const scenario = this.#callScenario();
     if (!d) { d = makeDetail(meta, scenario); this.#details.set(id, d); }
     const summarized = this.#summaries.has(id) || ((scenario === 'assist' || scenario === 'run') && !!d.summary);
-    return { ...structuredClone(d), meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
+    const copy = structuredClone(d);
+    const said = (globalThis as { __lowkMockAnswer?: string }).__lowkMockAnswer;
+    if (said && copy.qa[0]) copy.qa[0].answer = said;
+    return { ...copy, meta: structuredClone(meta), summary: summarized ? (this.#summaryText.get(id) ?? d.summary ?? this.#summaryFor(meta)) : null };
   }
   async callImage(id: string, relPath: string): Promise<string> {
     const detail = await this.callGet(id);
@@ -185,6 +215,8 @@ export class MockBackend implements Backend {
     }
     if (patch.instructions !== undefined) this.#instructions.set(id, patch.instructions);
     if (patch.allow_cloud !== undefined) f.allow_cloud = patch.allow_cloud;
+    const cloud = this.#session.cloud_folder;
+    if (patch.allow_cloud === false && cloud && folderKey(cloud) === id) this.#session = { ...this.#session, cloud_folder: null, cloud_cut: true };
     if (patch.mic !== undefined) f.mic = patch.mic;
     if (patch.retx !== undefined) f.retx = patch.retx;
   }
@@ -263,7 +295,7 @@ export class MockBackend implements Backend {
     return (await this.engines()).map((d) => ({
       descriptor: d,
       fitness: { kind: 'recommended' as const },
-      installed: d.kind === 'cloud' || this.#engineInstalled.has(d.id),
+      installed: d.kind === 'cloud' || this.#engineInstalled.has(d.id) || (d.id === 'voxtral-mini' && qp('localModel') !== 'none'),
       recommended: d.id === 'whisper-large-v3-turbo',
       needs_key: d.kind === 'cloud',
       license_url: 'https://openmdw.ai/license/1-1/',
@@ -279,7 +311,10 @@ export class MockBackend implements Backend {
     const mode = qp('install');
     for (let i = 1; i <= 10; i++) {
       await delay(mode === 'slow' || mode === 'jitter' || mode === 'repair' ? 320 : 60);
-      if (this.#installCancel) throw new Error('cancelled');
+      if (this.#installCancel) {
+        for (const f of this.#engineSubs) f({ engine: id, file: '', phase: 'failed', done_bytes: 0, total_bytes: 0, message: 'cancelled' });
+        throw new Error('cancelled');
+      }
       const phase = i === 10 ? 'verifying' : 'downloading';
       if (mode === 'jitter' && phase === 'downloading') for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i - 3 * 1048576, total_bytes: total, message: null });
       for (const f of this.#engineSubs) f({ engine: id, file: 'model.gguf', phase, done_bytes: (total / 10) * i, total_bytes: total, message: null });
@@ -320,11 +355,12 @@ export class MockBackend implements Backend {
   })();
   #stealthSubs = new Set<(s: StealthStatus) => void>();
   async stealthStatus(): Promise<StealthStatus> { return structuredClone(this.#stealth); }
+  async stealthMainRefused(): Promise<boolean> { return this.mainRefused; }
   async stealthSelftest(): Promise<SelfTestReport> {
     await delay(150);
     if (qp('stealth') === 'flip') { this.#stealth = { state: 'verified' }; for (const f of this.#stealthSubs) f(this.#stealth); }
     const hidden = this.#stealth.state === 'verified';
-    return { overlay_hidden: hidden, main_visible: false, details: `overlay flag: ${this.#stealth.state}; pixels: overlay sentinel px=${hidden ? 0 : 9000}; ` };
+    return { overlay_hidden: hidden, pixels_checked: qp('pixels') !== 'skipped', main_visible: false, details: `overlay flag: ${this.#stealth.state}; pixels: overlay sentinel px=${hidden ? 0 : 9000}; ` };
   }
   onStealthStatus(cb: (s: StealthStatus) => void): () => void { this.#stealthSubs.add(cb); return () => this.#stealthSubs.delete(cb); }
   async appRelaunch(): Promise<void> { await delay(); }
@@ -337,12 +373,11 @@ export class MockBackend implements Backend {
   async secretStatus(p: SecretProvider): Promise<boolean> { return this.#secrets.has(p); }
   async secretSet(p: SecretProvider, value: string): Promise<void> { if (value.trim()) this.#secrets.add(p); }
   async secretDelete(p: SecretProvider): Promise<void> { this.#secrets.delete(p); }
-  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; balance?: string; error?: AppError }> {
-    if (p === 'openrouter') {
-      try { await this.llmKeyTest(); return { ok: true, balance: '$4.20' }; } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
-    }
-    await delay(500);
-    return this.#secrets.has(p) ? { ok: true } : { ok: false };
+  async secretCheck(p: SecretProvider): Promise<{ ok: boolean; check?: KeyCheck; balance?: string; error?: AppError }> {
+    try {
+      const check = await this.llmKeyTest(p);
+      return { ok: true, check, ...(p === 'openrouter' ? { balance: '$4.20' } : {}) };
+    } catch (e) { return { ok: false, error: e instanceof CommandError ? e.app : { code: 'unknown' } }; }
   }
   async pickVaultDir(): Promise<string | null> { return this.#os === 'windows' ? 'D:\\Notes\\Lowk' : '~/Obsidian/Lowk'; }
   async revealPath(_path: string): Promise<void> { await delay(); }
@@ -492,6 +527,8 @@ export class MockBackend implements Backend {
   }
   async docGetMd(id: string): Promise<string> { return this.#docMds.get(id) ?? docMd(this.#doc(id)); }
   async docSaveMd(id: string, md: string): Promise<Document> {
+    if (qp('docsave') === 'fail') throw appErr('io');
+    if (qp('docsave') === 'slow') await new Promise((done) => setTimeout(done, 6000));
     const d = this.#doc(id);
     this.#docMds.set(id, md);
     d.status = 'indexing';
@@ -729,6 +766,11 @@ export class MockBackend implements Backend {
   onSummaryEvent(cb: (e: SummaryEvent) => void): () => void { this.#sumSubs.add(cb); return () => this.#sumSubs.delete(cb); }
   #readableCancelled = new Set<string>();
   async llmReadableTextCancel(call: string): Promise<void> { this.#readableCancelled.add(call); }
+  async llmTidyInstructions(_folder: string, notes: string): Promise<string> {
+    await delay(qp('tidy') === 'hold' ? 3000 : 100);
+    if (qp('tidy') === 'error') throw appErr('network');
+    return `- ${notes.trim()}`;
+  }
   async llmReadableText(call: string): Promise<string> {
     this.#readableCancelled.delete(call);
     const detail = this.#details.get(call);
@@ -791,13 +833,16 @@ export class MockBackend implements Backend {
     if (mode === 'one') return [o];
     return [o, { kind: 'lmstudio', base_url: 'http://127.0.0.1:1234/v1', models: [{ name: 'llama-3.2-3b', vision: false }] }];
   }
-  async llmKeyTest(): Promise<void> {
+  async llmKeyTest(providerId: string): Promise<KeyCheck> {
     await delay(400);
-    if (!this.#secrets.has('openrouter')) throw appErr('api_key_missing');
+    if (!this.#secrets.has(providerId as SecretProvider)) throw appErr('api_key_missing');
+    if (providerId === 'stt-cloud') return 'saved';
     if (qp('key') === 'bad') throw appErr('llm_provider');
+    if (qp('key') === 'rejected') throw appErr('api_key_rejected');
+    return 'works';
   }
 
-  async llmModels(): Promise<string[]> { return ['deepseek-chat', 'deepseek-reasoner']; }
+  async llmModels(): Promise<string[]> { return ['deepseek-flash', 'deepseek-v4-pro']; }
 
   async pickSavePath(defaultName: string): Promise<string | null> { return `~/Downloads/${defaultName}`; }
   async pickOpenPath(extension: string): Promise<string | null> { return `~/Downloads/lowk-export.${extension}`; }
@@ -806,13 +851,13 @@ export class MockBackend implements Backend {
   async folderImport(_src: string): Promise<ImportSummary> {
     await delay(400);
     if (qp('import') === 'fail') throw appErr('archive_invalid');
-    return { files_copied: 14, skipped: 1, ids_reassigned: 2, folders_merged: 0 };
+    return { files_copied: 14, skipped: 1, ids_reassigned: 2, folders_merged: 0, folders_made_local: 0 };
   }
   async exportVault(_dest: string): Promise<number> { await delay(500); return 212; }
   async importVault(_src: string): Promise<ImportSummary> {
     await delay(500);
     if (qp('import') === 'fail') throw appErr('archive_invalid');
-    return { files_copied: 212, skipped: 0, ids_reassigned: 5, folders_merged: 3 };
+    return { files_copied: 212, skipped: 0, ids_reassigned: 5, folders_merged: 3, folders_made_local: 1 };
   }
 
   async sessionStart(opts: StartOpts): Promise<SessionState> {
@@ -827,6 +872,7 @@ export class MockBackend implements Backend {
     const g = this.#settings.audio?.record_mic as unknown;
     const globalMode: MicMode = g === false || g === 'off' ? 'off' : g === 'auto' ? 'auto' : 'on';
     this.#session = this.#micState(preset === 'inherit' ? globalMode : preset, (globalThis as { __lowkMockAutoApp?: boolean }).__lowkMockAutoApp ?? opts.system?.kind === 'app', { phase: 'recording', call: id, demo: true, scenario: opts.scenario ?? null });
+    if (qp('stt') === 'cloud' && opts.folder?.kind === 'user') this.#session.cloud_folder = opts.folder;
     let i = 0;
     this.#liveTimer = setInterval(() => { const l = LIVE_LINES[i++ % LIVE_LINES.length]!; this.#live.forEach((cb) => cb(l)); }, 2600);
     return this.#session;

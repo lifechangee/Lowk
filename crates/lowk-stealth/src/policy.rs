@@ -4,6 +4,7 @@ pub enum WindowRole {
     Main,
     Pill,
     Area,
+    Stuck,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,12 @@ impl WindowPolicy {
     };
     pub const AREA: WindowPolicy = WindowPolicy {
         role: WindowRole::Area,
+        capture_excluded: true,
+        hidden_from_switchers: true,
+        activates: false,
+    };
+    pub const STUCK: WindowPolicy = WindowPolicy {
+        role: WindowRole::Stuck,
         capture_excluded: true,
         hidden_from_switchers: true,
         activates: false,
@@ -66,6 +73,7 @@ mod tests {
         assert!(WindowPolicy::OVERLAY.is_stealth());
         assert!(WindowPolicy::PILL.is_stealth());
         assert!(WindowPolicy::AREA.is_stealth());
+        assert!(WindowPolicy::STUCK.is_stealth() && WindowPolicy::STUCK.capture_excluded);
         const { assert!(!WindowPolicy::OVERLAY.activates) };
     }
     #[test]

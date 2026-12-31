@@ -32,12 +32,12 @@ fn every_command_is_allowed_by_some_capability() {
     let all: BTreeSet<String> = perms("main.json")
         .union(&perms("overlay.json"))
         .chain(perms("area.json").iter())
+        .chain(perms("stuck.json").iter())
         .cloned()
         .collect();
-    const BACKEND_ONLY: &[&str] = &["overlay_show", "overlay_hide"];
     let missing: Vec<String> = commands()
         .into_iter()
-        .filter(|c| !BACKEND_ONLY.contains(&c.as_str()) && !all.contains(&allow(c)))
+        .filter(|c| !all.contains(&allow(c)))
         .collect();
     assert!(missing.is_empty(), "commands without a capability: {missing:?}");
 }
@@ -102,4 +102,17 @@ fn the_area_window_may_only_report_its_selection() {
             "{other} must not confirm a selection"
         );
     }
+}
+
+#[test]
+fn the_stuck_stop_window_may_only_draw_itself_and_press_its_buttons() {
+    let want: BTreeSet<String> = [
+        "core:event:default",
+        "allow-stuck-screen",
+        "allow-stuck-fit",
+        "allow-stuck-press",
+    ]
+    .map(String::from)
+    .into();
+    assert_eq!(perms("stuck.json"), want);
 }

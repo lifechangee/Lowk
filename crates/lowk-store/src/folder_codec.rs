@@ -127,7 +127,10 @@ pub fn parse(md: &str) -> FolderDoc {
     let get = |k: &str| front.get(k).map(fm::scalar).filter(|s| !s.is_empty());
     let mut doc = FolderDoc::new(&get("id").unwrap_or_default(), &get("title").unwrap_or_default());
     doc.tags = front.get("tags").map(fm::list).unwrap_or_default();
-    doc.allow_cloud = get("allow_cloud").map(|v| v != "false").unwrap_or(true);
+    doc.allow_cloud = front
+        .get("allow_cloud")
+        .map(fm::scalar)
+        .is_none_or(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on"));
     doc.default_template = get("default_template");
     doc.mic = match get("record_mic").as_deref() {
         Some("on" | "true") => MicPreset::On,

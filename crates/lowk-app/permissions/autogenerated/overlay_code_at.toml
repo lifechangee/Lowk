@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-code-at"
+description = "Enables the overlay_code_at command without any pre-configured scope."
+commands.allow = ["overlay_code_at"]
+
+[[permission]]
+identifier = "deny-overlay-code-at"
+description = "Denies the overlay_code_at command without any pre-configured scope."
+commands.deny = ["overlay_code_at"]

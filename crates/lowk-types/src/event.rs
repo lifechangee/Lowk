@@ -11,12 +11,16 @@ pub enum AppEvent {
     Overlay(OverlayEvent),
     Stealth(StealthStatus),
     Bind(BindEvent),
-    Perm { kind: PermKind, state: PermState },
+    Perm {
+        kind: PermKind,
+        state: PermState,
+    },
     Queue(QueueState),
     Store(StoreChange),
     Level(AudioLevel),
     MyAnswer(QaUpdate),
     SttError(SttError),
+    SttRecovered(Stream),
     SttLoading(bool),
     EngineProgress(EngineProgress),
     SttBehind(SttBehind),
@@ -25,7 +29,10 @@ pub enum AppEvent {
     Index(IndexStatus),
     Summary(SummaryEvent),
     Retx(RetxEvent),
-    AiHealth(Option<AiIssue>),
+    AiHealth {
+        issue: Option<AiIssue>,
+        service: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -33,6 +40,7 @@ pub enum AppEvent {
 pub enum AiIssue {
     Offline,
     Key,
+    NoKey,
     Credit,
     Unavailable,
     Busy,
@@ -44,9 +52,10 @@ impl AiIssue {
         let status = e.params.get("status").and_then(|s| s.parse::<u16>().ok());
         Some(match (e.code, status) {
             (ErrorCode::Network, _) => Self::Offline,
-            (ErrorCode::ApiKeyMissing, _) => Self::Key,
+            (ErrorCode::ApiKeyMissing, _) => Self::NoKey,
+            (ErrorCode::ApiKeyRejected, _) => Self::Key,
             (ErrorCode::ProviderBlocked, _) => Self::Unavailable,
-            (ErrorCode::LlmProvider, Some(402)) => Self::Credit,
+            (ErrorCode::NoCredit, _) => Self::Credit,
             (ErrorCode::LlmProvider, Some(429)) => Self::Busy,
             (ErrorCode::LlmProvider, Some(400 | 404 | 500..)) => Self::Unavailable,
             (ErrorCode::LlmProvider | ErrorCode::LlmBadResponse, _) => Self::Unknown,
@@ -77,6 +86,7 @@ impl AppEvent {
             AppEvent::Level(_) => AUDIO_LEVEL,
             AppEvent::MyAnswer(_) => QA_MY_ANSWER,
             AppEvent::SttError(_) => STT_ERROR,
+            AppEvent::SttRecovered(_) => STT_RECOVERED,
             AppEvent::SttLoading(_) => STT_LOADING,
             AppEvent::EngineProgress(_) => ENGINE_PROGRESS,
             AppEvent::SttBehind(_) => STT_BEHIND,
@@ -85,7 +95,7 @@ impl AppEvent {
             AppEvent::Index(_) => INDEX_STATUS,
             AppEvent::Summary(_) => SUMMARY_EVENT,
             AppEvent::Retx(_) => RETX_EVENT,
-            AppEvent::AiHealth(_) => AI_HEALTH,
+            AppEvent::AiHealth { .. } => AI_HEALTH,
         }
     }
 }

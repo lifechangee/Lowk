@@ -3,9 +3,16 @@ use super::procs::{self, Group};
 use super::tap::{self, MicSession, TapSession, TapTarget};
 use crate::aec::{aec_should_run, mic_action, AecLink, MicAction};
 use crate::pipeline::{spawn_worker, Meter, WorkerHandle};
-use crate::{AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink, MIC_NONE};
+use crate::target_watch::{SystemFaults, TargetWatch};
+use crate::{
+    start_failure, AudioBackend, AudioEvent, AudioEventSink, CaptureConfig, CaptureHandle, FrameSink,
+    MIC_NONE,
+};
 use lowk_platform::perm;
-use lowk_types::{AppError, AudioApp, DeviceInfo, ErrorCode, PermKind, PermState, Result, Stream, Target};
+use lowk_types::{
+    AppError, AudioApp, DeviceInfo, ErrorCode, MicIssue, PermKind, PermState, Result, Stream, SystemIssue,
+    Target,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -78,7 +85,7 @@ impl Drop for Handle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(j) = self.join.take() {
-            let _ = j.join();
+            crate::join_until(j, std::time::Instant::now() + crate::JOIN_LIMIT);
         }
     }
 }
@@ -100,17 +107,17 @@ struct Supervisor {
     last_rebuild: Instant,
     last_tap_try: Instant,
     last_mic_try: Instant,
-    tap_fail_count: u32,
+    faults: SystemFaults,
     mic_default_at_start: Option<String>,
     watchdog_trips: u32,
     last_loud: u64,
-    target_gone_since: Option<Instant>,
-    target_lost_sent: bool,
+    target: TargetWatch,
     identity: Option<procs::Identity>,
     out: Option<OutInfo>,
     mic_zero_checked: bool,
     mic_was_off: bool,
     sys_perm_reported: bool,
+    mic_issue: Option<MicIssue>,
 }
 
 impl Supervisor {
@@ -132,11 +139,11 @@ impl Supervisor {
     ) {
         let aec = AecLink::new(false);
         let want_mic = cfg.mic.as_deref() != Some(MIC_NONE);
-        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), ev.clone(), Some(aec.clone())));
+        let me_w = want_mic.then(|| spawn_worker(Stream::Me, sink.clone(), Some(aec.clone())));
         let sys_w = cfg
             .system
             .is_some()
-            .then(|| spawn_worker(Stream::System, sink.clone(), ev.clone(), Some(aec.clone())));
+            .then(|| spawn_worker(Stream::System, sink.clone(), Some(aec.clone())));
         let mic_was_off = !mic_on.load(Ordering::SeqCst);
         let mut s = Supervisor {
             cfg,
@@ -151,17 +158,17 @@ impl Supervisor {
             last_rebuild: Instant::now(),
             last_tap_try: Instant::now(),
             last_mic_try: Instant::now(),
-            tap_fail_count: 0,
+            faults: SystemFaults::default(),
             mic_default_at_start: None,
             watchdog_trips: 0,
             last_loud: 0,
-            target_gone_since: None,
-            target_lost_sent: false,
+            target: TargetWatch::default(),
             identity: None,
             out: devices::default_output(),
             mic_zero_checked: false,
             mic_was_off,
             sys_perm_reported: false,
+            mic_issue: None,
         };
 
         let mic_res = if s.want_mic() && s.mic_switched_on() {
@@ -176,18 +183,8 @@ impl Supervisor {
             None
         };
         s.update_aec();
-        let hard_fail =
-            |r: &Option<Result<()>>| matches!(r, Some(Err(e)) if e.code != ErrorCode::AudioTargetLost);
-        let both_failed = [&mic_res, &tap_res]
-            .iter()
-            .all(|r| r.as_ref().map(|r| r.is_err()).unwrap_or(true));
-        let first_err = mic_res
-            .iter()
-            .chain(tap_res.iter())
-            .find_map(|r| r.as_ref().err().cloned());
-        let fatal = both_failed && (hard_fail(&mic_res) || hard_fail(&tap_res)) && first_err.is_some();
-        if fatal {
-            let _ = ready.send(Err(first_err.unwrap()));
+        if let Some(e) = start_failure(s.mic_switched_on(), mic_res, tap_res) {
+            let _ = ready.send(Err(e));
             return;
         }
         let _ = ready.send(Ok(()));
@@ -221,17 +218,32 @@ impl Supervisor {
             .filter(|m| !m.is_empty() && *m != "default")
     }
 
+    fn report_mic(&mut self, issue: Option<MicIssue>) {
+        if issue != self.mic_issue {
+            self.mic_issue = issue;
+            self.emit(AudioEvent::Mic(issue));
+        }
+    }
+
     fn start_mic(&mut self) -> Result<()> {
         self.last_mic_try = Instant::now();
+        let r = self.open_mic();
+        let issue = r.as_ref().err().map(MicIssue::of);
+        if let (Err(e), true) = (&r, issue != self.mic_issue) {
+            tracing::warn!(?e, "mic start failed, trying again every 3 s");
+        }
+        self.report_mic(issue);
+        r
+    }
+
+    fn open_mic(&mut self) -> Result<()> {
         match perm::status(PermKind::Microphone) {
             PermState::Denied => {
-                self.emit(AudioEvent::Permission(PermKind::Microphone));
                 return Err(AppError::new(ErrorCode::PermMicrophone));
             }
             PermState::NotDetermined
                 if perm::request(PermKind::Microphone).ok() == Some(PermState::Denied) =>
             {
-                self.emit(AudioEvent::Permission(PermKind::Microphone));
                 return Err(AppError::new(ErrorCode::PermMicrophone));
             }
             _ => {}
@@ -254,7 +266,9 @@ impl Supervisor {
         let res = match tap::start_mic(uid.as_deref(), ring) {
             Ok(m) => Ok(m),
             Err(e) if uid.is_some() => {
-                tracing::warn!(?e, "selected mic unavailable, using default input");
+                if self.mic_issue.is_none() {
+                    tracing::warn!(?e, "selected mic unavailable, using default input");
+                }
                 ring2 = w.new_ring(96_000);
                 tap::start_mic(None, ring2)
             }
@@ -262,15 +276,12 @@ impl Supervisor {
         };
         match res {
             Ok(m) => {
-                tracing::info!(name = %m.name, rate = m.rate, "mic started");
+                tracing::info!(rate = m.rate, name = %m.name, "mic started");
                 self.mic = Some(m);
                 self.mic_zero_checked = false;
                 Ok(())
             }
-            Err(e) => {
-                tracing::warn!(?e, "mic start failed");
-                Err(e)
-            }
+            Err(e) => Err(e),
         }
     }
 
@@ -301,20 +312,19 @@ impl Supervisor {
                 self.tap = Some(t);
                 self.tap_objs = objs;
                 self.last_rebuild = Instant::now();
-                self.tap_fail_count = 0;
-                self.target_gone_since = None;
-                self.target_lost_sent = false;
+                if let Some(e) = self.faults.working() {
+                    self.emit(e);
+                }
                 self.out = devices::default_output();
                 Ok(())
             }
             Err(e) => {
-                self.tap_fail_count += 1;
-                tracing::warn!(?e, n = self.tap_fail_count, "tap start failed");
-                if self.tap_fail_count == 3 {
+                tracing::warn!(?e, "tap start failed");
+                if let Some(report) = self.faults.failed(SystemIssue::NoPermission) {
                     lowk_platform::perm::report_system_audio_probe(
                         lowk_platform::perm::SystemAudioProbe::Failed,
                     );
-                    self.emit(AudioEvent::Permission(PermKind::SystemAudio));
+                    self.emit(report);
                 }
                 Err(e)
             }
@@ -351,7 +361,7 @@ impl Supervisor {
 
     fn check(&mut self) {
         match mic_action(self.want_mic(), self.mic_switched_on(), self.mic.is_some()) {
-            MicAction::Idle => {}
+            MicAction::Idle => self.report_mic(None),
             MicAction::Close => {
                 tracing::info!("mic switched off: releasing the input device");
                 self.mic = None;
@@ -364,8 +374,9 @@ impl Supervisor {
             }
             MicAction::Open => {
                 if self.mic_was_off || self.last_mic_try.elapsed() > Duration::from_secs(3) {
-                    self.mic_was_off = false;
-                    tracing::info!("mic switched on: opening the input device");
+                    if std::mem::take(&mut self.mic_was_off) {
+                        tracing::info!("mic switched on: opening the input device");
+                    }
                     if self.start_mic().is_ok() {
                         self.aec.restart();
                         self.update_aec();
@@ -397,7 +408,7 @@ impl Supervisor {
                             if w.shared.zero_ms.load(Ordering::Relaxed) >= 3_000 {
                                 self.mic_zero_checked = true;
                                 if perm::status(PermKind::Microphone) == PermState::Denied {
-                                    self.emit(AudioEvent::Permission(PermKind::Microphone));
+                                    self.report_mic(Some(MicIssue::NoPermission));
                                 }
                             } else if w.shared.loud_frames.load(Ordering::Relaxed) > 0 {
                                 self.mic_zero_checked = true;
@@ -430,15 +441,11 @@ impl Supervisor {
         match self.cfg.system.clone() {
             Some(Target::App(id)) => match procs::resolve_app_or_identity(&id, self.identity.as_ref()) {
                 Ok(g) => {
-                    if self.target_lost_sent || self.target_gone_since.is_some() {
+                    if let Some(e) = self.target.present() {
                         tracing::info!(name = %g.name, "capture target re-acquired");
-                        if self.target_lost_sent {
-                            self.emit(AudioEvent::TargetRestored);
-                        }
+                        self.emit(e);
                     }
                     self.identity = Some(procs::identity_of(&g));
-                    self.target_gone_since = None;
-                    self.target_lost_sent = false;
                     let objs = g.objs();
                     if self.tap.is_none() {
                         if self.last_tap_try.elapsed() > Duration::from_secs(2) {
@@ -452,15 +459,9 @@ impl Supervisor {
                     }
                 }
                 Err(_) => {
-                    let since = *self.target_gone_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() > Duration::from_secs(3) {
-                        if self.tap.is_some() {
-                            self.tap = None;
-                        }
-                        if !self.target_lost_sent {
-                            self.target_lost_sent = true;
-                            self.emit(AudioEvent::TargetLost);
-                        }
+                    if let Some(e) = self.target.missing(Instant::now()) {
+                        self.tap = None;
+                        self.emit(e);
                     }
                     return;
                 }
@@ -487,6 +488,9 @@ impl Supervisor {
         let loud = sys.loud_frames.load(Ordering::Relaxed);
         if loud > self.last_loud {
             self.last_loud = loud;
+            if self.watchdog_trips >= 3 {
+                self.emit(AudioEvent::System(None));
+            }
             self.watchdog_trips = 0;
         }
 
@@ -501,7 +505,7 @@ impl Supervisor {
             );
             self.rebuild_tap("silent tap");
             if self.watchdog_trips == 3 {
-                self.emit(AudioEvent::SilentTap);
+                self.emit(AudioEvent::System(Some(SystemIssue::Silent)));
             }
         }
     }

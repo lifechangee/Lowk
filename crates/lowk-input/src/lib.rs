@@ -9,6 +9,7 @@ pub mod lowlevel;
 pub mod manager;
 pub mod matcher;
 pub mod platform;
+pub mod typing;
 
 pub use combo::{ComboBackend, ComboEvents, ComboRegistrar};
 pub use conflicts::{analyze as analyze_conflicts, soft_warning, Conflict, ConflictKind};
@@ -16,3 +17,4 @@ pub use cursor::SystemCursor;
 pub use lowlevel::LowLevelBackend;
 pub use manager::{InputManager, InputStatus};
 pub use platform::{HookError, PermSnapshot};
+pub use typing::Typed;

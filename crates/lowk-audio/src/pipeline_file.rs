@@ -149,7 +149,7 @@ impl AudioBackend for PipelineFileSource {
         let (mut me_sh, mut sys_sh) = (None, None);
         for (st, pcm) in [(Stream::Me, me), (Stream::System, sys)] {
             let Some(pcm) = pcm else { continue };
-            let w = spawn_worker(st, sink.clone(), ev.clone(), Some(aec.clone()));
+            let w = spawn_worker(st, sink.clone(), Some(aec.clone()));
             let ring = w.new_ring(DEVICE_RATE);
             match st {
                 Stream::Me => me_sh = Some(w.shared.clone()),

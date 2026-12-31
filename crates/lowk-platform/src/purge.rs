@@ -1,4 +1,5 @@
 use crate::dirs::{self, Layout, BUNDLE_ID, ROOT_SUBDIRS};
+use crate::migrate::{is_link, remove_link};
 use std::path::{Path, PathBuf};
 
 pub const SECRET_PROVIDERS: [&str; 3] = ["openrouter", "deepseek", "stt-cloud"];
@@ -36,7 +37,7 @@ pub struct Report {
 
 pub fn targets(l: &Layout, x: &Extras) -> Vec<PathBuf> {
     let mut t = vec![l.app_data.clone()];
-    t.extend(ROOT_SUBDIRS.iter().map(|s| l.data_root.join(s)));
+    t.extend(dirs::owned(&l.data_root));
     t.extend(x.webview_dirs.iter().cloned());
     t.extend(x.local_fallback.iter().cloned());
     let mut seen: Vec<PathBuf> = vec![];
@@ -56,22 +57,38 @@ pub fn purge(l: &Layout, x: &Extras, delete_secret: &mut dyn FnMut(&str) -> Resu
     let mut r = Report::default();
     for t in targets(l, x) {
         if let Some(v) = x.protected.iter().find(|v| overlaps(&t, v)) {
-            tracing::warn!("purge: {} overlaps the vault {}", t.display(), v.display());
+            tracing::warn!(dir = %t.display(), vault = %v.display(), "purge: a folder overlaps the vault, kept");
             r.kept.push(t);
             continue;
         }
-        if !t.exists() {
+        if t.parent()
+            .is_some_and(|p| p != l.data_root && p.starts_with(&l.data_root) && is_link(p))
+        {
+            r.kept.push(t);
             continue;
         }
-        match std::fs::remove_dir_all(&t) {
+        if !t.exists() && !is_link(&t) {
+            continue;
+        }
+        let removed = if is_link(&t) {
+            remove_link(&t)
+        } else if t.is_dir() {
+            std::fs::remove_dir_all(&t)
+        } else {
+            std::fs::remove_file(&t)
+        };
+        match removed {
             Ok(()) => r.removed.push(t),
             Err(e) => r.failed.push((t, e.to_string())),
         }
     }
-    if l.data_root.is_dir() && !x.protected.iter().any(|v| overlaps(&l.data_root, v)) {
-        match std::fs::remove_dir(&l.data_root) {
-            Ok(()) => r.removed.push(l.data_root.clone()),
-            Err(_) => r.kept.push(l.data_root.clone()),
+    let emptied = ROOT_SUBDIRS.iter().map(|s| l.data_root.join(s));
+    for d in emptied.chain([l.data_root.clone()]) {
+        if d.is_dir() && !is_link(&d) && !x.protected.iter().any(|v| overlaps(&d, v)) {
+            match std::fs::remove_dir(&d) {
+                Ok(()) => r.removed.push(d),
+                Err(_) => r.kept.push(d),
+            }
         }
     }
     if let Some(v) = &x.default_vault {
@@ -125,8 +142,10 @@ mod tests {
             }
         }
         for d in [l.models(), l.engines(), l.logs()] {
-            touch(&d.join("some/file.bin"));
+            std::fs::create_dir_all(&d).unwrap();
         }
+        touch(&l.models().join("embedder/file.bin"));
+        touch(&l.engines().join("lowk-stt-worker"));
         for w in &x.webview_dirs {
             touch(&w.join("EBWebView/Default/Local Storage/x"));
         }
@@ -156,7 +175,7 @@ mod tests {
     fn custom_data_root_keeps_foreign_files() {
         let (t, mut l, x) = setup();
         l.data_root = t.path().join("D/LowkModels");
-        touch(&l.models().join("m.bin"));
+        touch(&l.models().join("embedder/m.bin"));
         touch(&l.data_root.join("mine.txt"));
         purge(&l, &x, &mut |_| Ok(()));
         assert!(!l.models().exists());
@@ -164,6 +183,50 @@ mod tests {
             l.data_root.join("mine.txt").exists(),
             "only Lowk's own folders are removed"
         );
+    }
+
+    #[test]
+    fn custom_data_root_keeps_the_users_own_folders_of_the_same_names() {
+        let (t, mut l, x) = setup();
+        l.data_root = t.path().join("D/Stuff");
+        let ours = [
+            l.models().join("nemotron-local/model.bin"),
+            l.models().join("embedder/model.gguf.part"),
+            l.engines().join("lowk-stt-worker"),
+            l.log_file(),
+            l.prev_log_file(),
+        ];
+        let theirs = [
+            l.models().join("mine/car.obj"),
+            l.engines().join("v8.txt"),
+            l.logs().join("diary.txt"),
+        ];
+        ours.iter().chain(&theirs).for_each(|p| touch(p));
+        let rep = purge(&l, &x, &mut |_| Ok(()));
+        assert!(rep.failed.is_empty(), "{:?}", rep.failed);
+        for p in &theirs {
+            assert!(p.exists(), "{} was removed", p.display());
+        }
+        for p in &ours {
+            assert!(!p.exists(), "{} survived", p.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn purge_never_deletes_through_a_link() {
+        let (t, mut l, x) = setup();
+        l.data_root = t.path().join("D/Stuff");
+        let outside = t.path().join("disk/embedder/m.gguf");
+        touch(&outside);
+        fs::create_dir_all(&l.data_root).unwrap();
+        std::os::unix::fs::symlink(t.path().join("disk"), l.models()).unwrap();
+        fs::create_dir_all(l.engines()).unwrap();
+        std::os::unix::fs::symlink(t.path().join("disk"), l.engines().join("lowk-linked")).unwrap();
+        let rep = purge(&l, &x, &mut |_| Ok(()));
+        assert!(rep.failed.is_empty(), "{:?}", rep.failed);
+        assert!(outside.exists());
+        assert!(fs::symlink_metadata(l.engines().join("lowk-linked")).is_err());
     }
 
     #[test]
@@ -182,10 +245,10 @@ mod tests {
     fn a_root_inside_the_vault_is_left_alone() {
         let (t, mut l, x) = setup();
         l.data_root = t.path().join("Documents/Lowk/.lowk-data");
-        touch(&l.models().join("m.bin"));
+        touch(&l.models().join("embedder/m.bin"));
         let rep = purge(&l, &x, &mut |_| Ok(()));
-        assert!(l.models().join("m.bin").exists());
-        assert!(rep.kept.contains(&l.models()));
+        assert!(l.models().join("embedder/m.bin").exists());
+        assert!(rep.kept.contains(&l.models().join("embedder")));
     }
 
     #[test]

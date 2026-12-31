@@ -31,6 +31,9 @@ pub trait SttEngine: Send {
     fn push(&mut self, frame: &Frame16k) -> Result<()>;
     fn flush(&mut self) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
+    fn abort(&mut self) -> Result<()> {
+        self.stop()
+    }
     fn backlog_ms(&self) -> u32;
     fn lookahead_ms(&self) -> u32 {
         0
@@ -95,15 +98,26 @@ impl EngineRegistry {
             .create(stream)
     }
 
+    fn on_device(f: &dyn SttEngineFactory) -> bool {
+        let d = f.descriptor();
+        d.kind == EngineKind::Local && d.id != "fake"
+    }
+    pub fn usable_local(&self, preferred: &str) -> Option<String> {
+        let usable =
+            |f: &&dyn SttEngineFactory| Self::on_device(*f) && f.installed() && f.runtime_available();
+        self.factory(preferred)
+            .filter(usable)
+            .or_else(|| self.factories.iter().map(|f| &**f).find(usable))
+            .map(|f| f.descriptor().id)
+    }
     pub fn recommended(&self, rep: &HwReport, cloud_vendor: &str) -> Option<String> {
         let rec = lowk_platform::hw::recommend(rep);
         if rec.local() {
-            if let Some(f) = self.factories.iter().find(|f| {
-                let d = f.descriptor();
-                d.kind == EngineKind::Local
-                    && d.id != "fake"
-                    && !matches!(f.fitness(&rep.info), Fitness::Unsupported(_))
-            }) {
+            if let Some(f) = self
+                .factories
+                .iter()
+                .find(|f| Self::on_device(&***f) && !matches!(f.fitness(&rep.info), Fitness::Unsupported(_)))
+            {
                 return Some(f.descriptor().id);
             }
         }
@@ -381,5 +395,51 @@ mod tests {
         let weak = rep(Os::Macos, "Intel", 16.0, None);
         assert_eq!(r.recommended(&weak, "deepgram").as_deref(), Some("deepgram"));
         assert!(r.infos(&m4, "soniox").iter().all(|i| i.descriptor.id != "fake"));
+    }
+
+    struct OnDisk {
+        id: &'static str,
+        installed: bool,
+        runs: bool,
+    }
+    impl SttEngineFactory for OnDisk {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: self.id.into(),
+                kind: EngineKind::Local,
+                ..fake_descriptor()
+            }
+        }
+        fn fitness(&self, _: &HwInfo) -> Fitness {
+            Fitness::Possible
+        }
+        fn create(&self, _: Stream) -> Result<Box<dyn SttEngine>> {
+            Err(AppError::new(ErrorCode::NotImplemented))
+        }
+        fn assets(&self) -> Vec<lowk_platform::download::DownloadSpec> {
+            vec![]
+        }
+        fn installed(&self) -> bool {
+            self.installed
+        }
+        fn runtime_available(&self) -> bool {
+            self.runs
+        }
+    }
+
+    #[test]
+    fn a_usable_local_engine_is_installed_can_run_and_prefers_the_selected_one() {
+        let mut r = EngineRegistry::default();
+        for (id, installed, runs) in [
+            ("missing", false, true),
+            ("no-worker", true, false),
+            ("first", true, true),
+            ("second", true, true),
+        ] {
+            r.register(Box::new(OnDisk { id, installed, runs }));
+        }
+        assert_eq!(r.usable_local("second").as_deref(), Some("second"));
+        assert_eq!(r.usable_local("no-worker").as_deref(), Some("first"));
+        assert_eq!(r.usable_local("").as_deref(), Some("first"));
     }
 }

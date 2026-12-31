@@ -11,7 +11,7 @@ BIN="${CARGO_TARGET_DIR:-$ROOT/target}/debug/lowk"
 
 CTL="$OUT/app.ctl"; LOG="$OUT/app.log"; : > "$CTL"; : > "$LOG"
 printf '[onboarding]\ndone = true\nrecording_notice_ack = true\n[vault]\npath = "%s/vault"\n' "$OUT" > "$OUT/data/settings.toml"
-LOWK_DATA_DIR="$OUT/data" LOWK_PROBE=1 LOWK_PROBE_CTL="$CTL" "$BIN" >"$OUT/stdout.log" 2>&1 &
+LOWK_DATA_DIR="$OUT/data" LOWK_DEMO=1 LOWK_PROBE=1 LOWK_PROBE_CTL="$CTL" "$BIN" >"$OUT/stdout.log" 2>&1 &
 PID=$!
 cleanup() { echo quit > "$CTL" 2>/dev/null; sleep 0.6; kill "$PID" 2>/dev/null; }
 trap cleanup EXIT
@@ -44,8 +44,12 @@ ctl "magnet 150 250 400 350" 1.5; check 6-after-magnet "$HID"
 ctl "policy-flip" 1.5; check 7-policy-flip "$HID"
 ctl "exclusion off"; check 8-NEGATIVE-CONTROL "overlay=visible,main=visible"
 ctl "exclusion on";  check 9-exclusion-back-on "$HID"
+ctl "demo-start" 2.0
 ctl "panic"; check 10-panic-hidden "overlay=hidden,main=visible"
+ctl "exclusion off"; check 10b-panic-off-screen "overlay=hidden,main=visible"; ctl "exclusion on"
 ctl "panic" 1.5; check 11-panic-restored "$HID"
+ctl "exclusion off"; check 11b-restored-on-screen "overlay=visible,main=visible"; ctl "exclusion on"
+ctl "demo-stop" 1.5
 ctl "overlay-hide"; check 12-overlay-hidden "overlay=hidden,main=visible"; ctl "overlay-show"
 ctl "hide-main on"; check 13-hide-main-on "overlay=hidden,main=hidden"
 ctl "hide-main off"; check 14-hide-main-off "$HID"

@@ -273,7 +273,7 @@ impl ModelStore {
                 Err(Fail::Fatal(e)) => return Err(e),
                 Err(Fail::Restart(why)) => {
                     retries += 1;
-                    tracing::warn!(file = %s.file, why, via_proxy, "download restarts from the beginning");
+                    tracing::warn!(file = %s.file, via_proxy, why, "download restarts from the beginning");
                     let _ = fs::remove_file(part);
                     failed = true;
                     fails += 1;
@@ -288,7 +288,7 @@ impl ModelStore {
                     if fails > t.max_failures {
                         return Err(AppError::new(ErrorCode::Network).with_detail(why));
                     }
-                    tracing::warn!(file = %s.file, fails, why, via_proxy, "download interrupted; resuming");
+                    tracing::warn!(file = %s.file, fails, via_proxy, why, "download interrupted; resuming");
                 }
             }
             if failed {

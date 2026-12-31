@@ -20,6 +20,7 @@ pub struct QaOutput {
 pub struct QaTracker {
     records: Vec<QaRecord>,
     open: Option<usize>,
+    unsaved: Vec<QaId>,
     partial: String,
     mic_on: bool,
     started_at: MonoNs,
@@ -33,6 +34,7 @@ impl Default for QaTracker {
         Self {
             records: vec![],
             open: None,
+            unsaved: vec![],
             partial: String::new(),
             mic_on: true,
             started_at: 0,
@@ -125,6 +127,8 @@ impl QaTracker {
                     Some(o) if o > i => Some(o - 1),
                     other => other,
                 };
+            } else {
+                self.unsaved.push(*qa);
             }
         }
     }
@@ -139,7 +143,14 @@ impl QaTracker {
             return out;
         }
         let text = ev.text.trim();
-        if text.is_empty() || ev.t_audio_end_ns <= self.records[i].armed_at {
+        if text.is_empty() {
+            if !std::mem::take(&mut self.partial).is_empty() {
+                out.updates
+                    .push(self.update(Some(i), MyAnswerState::Listening, ev.t_audio_end_ns));
+            }
+            return out;
+        }
+        if ev.t_audio_end_ns <= self.records[i].armed_at {
             return out;
         }
         if ev.t_audio_end_ns.saturating_sub(self.started_at) >= ANSWER_LIMIT_NS {
@@ -190,6 +201,10 @@ impl QaTracker {
             ev.t_audio_end_ns,
         ));
         out
+    }
+
+    pub fn skip(&mut self, paused_ns: u64, now: MonoNs) {
+        self.started_at = self.started_at.saturating_add(paused_ns).min(now);
     }
 
     pub fn set_mic(&mut self, on: bool, at: MonoNs) -> QaOutput {
@@ -253,7 +268,7 @@ impl QaTracker {
             self.partial.clear();
             out.updates.push(self.update(Some(i), MyAnswerState::Closed, at));
             let r = &self.records[i];
-            if !r.my_answer.is_empty() {
+            if !r.my_answer.is_empty() && !self.unsaved.contains(&r.qa_id) {
                 out.closed.push(ClosedAnswer {
                     qa_id: r.qa_id,
                     text: r.my_answer.clone(),
@@ -321,6 +336,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_does_not_use_up_the_answer_time() {
+        let mut t = QaTracker::default();
+        t.arm(qa(1), "q".into(), "h".into(), 10 * S);
+        t.skip(600 * S, 620 * S);
+        let o = t.on_stt(&fin(Stream::Me, 621, 622, "после паузы"));
+        assert_eq!(o.updates[0].text, "после паузы");
+    }
+
+    #[test]
     fn next_ask_and_rearm_close_previous_link() {
         let mut t = QaTracker::default();
         t.arm(qa(1), "q1".into(), "h1".into(), 0);
@@ -357,6 +381,8 @@ mod tests {
         assert!(t.on_stt(&p).updates.is_empty());
         p.t_audio_end_ns += 150_000_000;
         assert_eq!(t.on_stt(&p).updates[0].partial_text, "ну да");
+        p.text = String::new();
+        assert_eq!(t.on_stt(&p).updates[0].partial_text, "");
     }
 
     #[test]

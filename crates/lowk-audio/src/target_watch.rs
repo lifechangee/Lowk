@@ -1,7 +1,23 @@
 use crate::AudioEvent;
+use lowk_types::SystemIssue;
 use std::time::{Duration, Instant};
 
 const GRACE: Duration = Duration::from_secs(3);
+const FAILURES_BEFORE_REPORT: u32 = 3;
+
+#[derive(Default)]
+pub struct SystemFaults(u32);
+
+impl SystemFaults {
+    pub fn failed(&mut self, issue: SystemIssue) -> Option<AudioEvent> {
+        self.0 = self.0.saturating_add(1);
+        (self.0 == FAILURES_BEFORE_REPORT).then_some(AudioEvent::System(Some(issue)))
+    }
+
+    pub fn working(&mut self) -> Option<AudioEvent> {
+        (std::mem::take(&mut self.0) >= FAILURES_BEFORE_REPORT).then_some(AudioEvent::System(None))
+    }
+}
 
 #[derive(Default)]
 pub struct TargetWatch {
@@ -45,5 +61,22 @@ mod tests {
         assert_eq!(w.present(), None);
         assert_eq!(w.missing(at(10_000)), None);
         assert_eq!(w.missing(at(13_000)), Some(AudioEvent::TargetLost));
+    }
+
+    #[test]
+    fn a_system_capture_that_keeps_failing_is_reported_once_until_it_works() {
+        let mut f = SystemFaults::default();
+        let failed = |f: &mut SystemFaults| f.failed(SystemIssue::Failed);
+        assert_eq!(f.working(), None);
+        assert_eq!((failed(&mut f), failed(&mut f)), (None, None));
+        assert_eq!(f.working(), None, "a short gap is silent");
+        assert_eq!((failed(&mut f), failed(&mut f)), (None, None));
+        assert_eq!(
+            failed(&mut f),
+            Some(AudioEvent::System(Some(SystemIssue::Failed)))
+        );
+        assert_eq!(failed(&mut f), None);
+        assert_eq!(f.working(), Some(AudioEvent::System(None)));
+        assert_eq!(f.working(), None);
     }
 }

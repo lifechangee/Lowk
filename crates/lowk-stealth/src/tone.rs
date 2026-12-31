@@ -1356,6 +1356,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "benchmark of wall time, run alone: cargo test -p lowk-stealth tick_cost -- --ignored --nocapture"]
     fn tick_cost_is_small() {
         let mut x = 0x1234_5678_u32;
         let mut r = move || {

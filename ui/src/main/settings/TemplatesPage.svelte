@@ -1,10 +1,16 @@
+<script module lang="ts">
+  import type { Draft } from '../templates';
+
+  let kept = $state<Record<string, Draft>>({});
+</script>
+
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import type { Template } from '../../lib/ipc';
   import Badge from '../../lib/components/Badge.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import Kbd from '../../lib/components/Kbd.svelte';
-  import { defaultAskNote } from '../os';
   import Modal from '../../lib/components/Modal.svelte';
   import Select from '../../lib/components/Select.svelte';
   import SettingRow from '../../lib/components/SettingRow.svelte';
@@ -12,17 +18,19 @@
   import Toggle from '../../lib/components/Toggle.svelte';
   import { locale } from '../../lib/i18n/locale.svelte';
   import { api } from '../api';
+  import { errText } from '../errors';
   import { bindFor, formatTrigger, withBind } from '../binds';
   import { tm } from '../i18n';
   import { mouseNames } from '../names';
-  import { prefs } from '../state.svelte';
-  import { applyDraft, bindSlot, defaultId, draftOf, duplicate, fillNames, isBuiltin, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Draft, type Lang } from '../templates';
+  import { prefs, ui } from '../state.svelte';
+  import { applyDraft, bindSlot, draftOf, duplicate, fillNames, isBuiltin, keepDraft, move, nameOf, newTemplate, restoreBuiltins, validate, visible, type Lang } from '../templates';
   import BindEditor from './BindEditor.svelte';
 
   const os = api.platform();
+  let builtins = $state<Template[]>([]);
+  onMount(() => void api.templateDefaults().then((list) => (builtins = list)).catch((e) => ui.notify(errText(e))));
   const all = $derived<Template[]>(prefs.value.templates ?? []);
   const list = $derived(visible(all));
-  const def = $derived(defaultId(all, prefs.value.llm?.default_template));
   const lang = $derived<Lang>(locale.lang === 'ru' ? 'ru' : 'en');
 
   let openId = $state<string | null>(null);
@@ -41,13 +49,28 @@
     { value: 'off', label: tm('m.tpl.reasoning.off') },
   ]);
 
-  function open(t: Template, fresh = false) {
-    openId = t.id; isNew = fresh; draft = draftOf(t); tried = false;
+  const NEW = '';
+  function stash() {
+    if (!draft) return;
+    const saved = all.find((t) => t.id === draft!.id) ?? { ...newTemplate(all), id: draft.id };
+    kept = keepDraft(kept, isNew ? NEW : draft.id, draft, draftOf(saved));
   }
-  function close() { openId = null; isNew = false; draft = null; tried = false; }
+  function forget(key: string) { const { [key]: _, ...rest } = kept; kept = rest; }
+  function open(t: Template, fresh = false) {
+    stash();
+    openId = t.id; isNew = fresh; draft = kept[fresh ? NEW : t.id] ?? draftOf(t); tried = false;
+  }
+  onDestroy(stash);
+  function clearEditor() { openId = null; isNew = false; draft = null; tried = false; }
+  function close() { stash(); clearEditor(); }
+  function cancel() { forget(isNew ? NEW : openId!); clearEditor(); }
   const toggleRow = (t: Template) => (openId === t.id ? close() : open(t));
 
-  function create() { open(newTemplate(all), true); }
+  function create() {
+    if (isNew) return;
+    const t = newTemplate(all);
+    open({ ...t, id: kept[NEW]?.id ?? t.id }, true);
+  }
 
   async function save() {
     if (!draft) return;
@@ -55,42 +78,43 @@
     if (errors.length) return;
     const d = fillNames(draft, lang);
     const base = isNew ? newTemplate(all) : all.find((t) => t.id === d.id);
-    if (!base) return close();
+    if (!base) return cancel();
     const next = applyDraft(isNew ? { ...base, id: d.id } : base, d);
     const out = isNew ? [...all, next] : all.map((t) => (t.id === next.id ? next : t));
-    await prefs.patch({ templates: out });
+    if (!(await prefs.patch({ templates: out }))) return;
+    forget(isNew ? NEW : next.id);
     openId = next.id; isNew = false; draft = draftOf(next); tried = false;
   }
 
   async function dup(t: Template) {
     const id = newTemplate(all).id;
-    await prefs.patch({ templates: duplicate(all, t.id, id) });
+    if (!(await prefs.patch({ templates: duplicate(all, t.id, id) }))) return;
     const copy = (prefs.value.templates ?? []).find((x) => x.id === id);
     if (copy) open(copy);
   }
 
   async function remove(t: Template) {
     confirmDelete = null;
-    if (isBuiltin(t.id)) return;
+    if (isBuiltin(t.id, builtins)) return;
     const patch: Record<string, unknown> = { templates: all.filter((x) => x.id !== t.id) };
-    if (def === t.id || prefs.value.llm?.default_template === t.id) patch.llm = { default_template: 'brief' };
-    const bound = bindSlot(t.id, '');
+    if (prefs.value.llm?.default_template === t.id) patch.llm = { default_template: 'brief' };
+    const bound = bindSlot(t.id);
     if (bindFor(prefs.value.binds, bound.action, bound.template)) patch.binds = withBind(prefs.value.binds ?? [], bound.action, null, bound.template);
-    await prefs.patch(patch);
-    if (openId === t.id) close();
+    if (!(await prefs.patch(patch))) return;
+    forget(t.id);
+    if (openId === t.id) clearEditor();
   }
 
   const reorder = (t: Template, dir: -1 | 1) => prefs.patch({ templates: move(all, t.id, dir) });
-  const makeDefault = (t: Template) => prefs.patch({ llm: { default_template: t.id } });
-  async function reset() { confirmReset = false; await prefs.patch({ templates: restoreBuiltins(all) }); if (draft && !isNew) { const t = (prefs.value.templates ?? []).find((x) => x.id === draft!.id); if (t) draft = draftOf(t); } }
+  async function reset() { confirmReset = false; if (!(await prefs.patch({ templates: restoreBuiltins(all, builtins) }))) return; kept = Object.fromEntries(Object.entries(kept).filter(([id]) => !isBuiltin(id, builtins))); if (draft && !isNew && isBuiltin(draft.id, builtins)) { const t = (prefs.value.templates ?? []).find((x) => x.id === draft!.id); if (t) draft = draftOf(t); } }
 
   const chip = (id: string): string[] => {
-    const s = bindSlot(id, def);
+    const s = bindSlot(id);
     const b = bindFor(prefs.value.binds, s.action, s.template);
     return b ? formatTrigger(b.trigger, os, mouseNames()) : [];
   };
   const reasoningValue = (r: boolean | null): string => (r === true ? 'on' : r === false ? 'off' : 'inherit');
-  const errText = (e: string) => tm(`m.tpl.err.${e}` as 'm.tpl.err.name');
+  const draftError = (e: string) => tm(`m.tpl.err.${e}` as 'm.tpl.err.name');
 </script>
 
 <h2>{tm('m.tpl.title')}</h2>
@@ -107,7 +131,7 @@
         </div>
         <button class="main" aria-expanded={openId === t.id && !isNew} aria-label={tm('m.tpl.edit') + ': ' + nameOf(t, lang)} onclick={() => toggleRow(t)}>
           <span class="nm"><span class="n">{nameOf(t, lang)}</span>
-            {#if t.id === def}<Badge text={tm('m.tpl.default')} />{/if}
+            {#if kept[t.id] && openId !== t.id}<Badge text={tm('docs.unsaved')} />{/if}
             {#if t.needs_my_answer}<Badge text={tm('m.tpl.myAnswer')} />{/if}
           </span>
           <span class="pv">{t.instruction}</span>
@@ -121,6 +145,11 @@
       {/if}
     </li>
   {/each}
+  {#if !isNew && kept[NEW]}
+    <li class="tp" data-tpl="new">
+      <div class="head"><span></span><button class="main" onclick={create}><span class="nm"><span class="n">{(lang === 'ru' ? kept[NEW].ru || kept[NEW].en : kept[NEW].en || kept[NEW].ru) || tm('m.tpl.newTitle')}</span><Badge text={tm('docs.unsaved')} /></span></button></div>
+    </li>
+  {/if}
   {#if isNew && draft}
     <li class="tp open" data-tpl="new">
       <div class="head"><span class="main static"><span class="nm"><span class="n">{tm('m.tpl.newTitle')}</span></span></span></div>
@@ -132,14 +161,14 @@
 
 <div class="foot">
   <Button variant="primary" size="sm" icon="plus" onclick={create}>{tm('m.tpl.new')}</Button>
-  <Button size="sm" icon="restore" onclick={() => (confirmReset = true)}>{tm('m.tpl.reset')}</Button>
+  <Button size="sm" icon="restore" disabled={!builtins.length} onclick={() => (confirmReset = true)}>{tm('m.tpl.reset')}</Button>
 </div>
 
 {#snippet editor(t: Template | null)}
   {#if draft}
     <div class="ed" data-testid="tpl-editor">
       {#if (t ?? current)?.needs_my_answer}<p class="note acc" data-testid="tpl-myanswer">{tm('m.tpl.myAnswerNote')}</p>
-      {:else if t && isBuiltin(t.id)}<p class="note" data-testid="tpl-builtin">{tm('m.tpl.builtinNote')}</p>{/if}
+      {:else if t && isBuiltin(t.id, builtins)}<p class="note" data-testid="tpl-builtin">{tm('m.tpl.builtinNote')}</p>{/if}
       <SettingRow label={tm('m.tpl.nameRu')} stack>
         <TextInput bind:value={draft.ru} label={tm('m.tpl.nameRu')} maxlength={60} autofocus={isNew} />
       </SettingRow>
@@ -157,21 +186,18 @@
       </SettingRow>
       {#if t}
         <div class="bind" data-testid="tpl-bindeditor">
-          <BindEditor actions={[]} templates={[{ slot: bindSlot(t.id, def), label: tm('m.tpl.bind') }]} showReset={false} hints={false} />
-          {#if t.id === def}<p class="note">{tm('m.tpl.bindDefaultHint')}</p>{/if}
+          <BindEditor actions={[]} templates={[{ slot: bindSlot(t.id), label: tm('m.tpl.bind') }]} showReset={false} hints={false} />
         </div>
       {:else}
         <p class="note">{tm('m.tpl.bindNewHint')}</p>
       {/if}
-      {#if shown.length}<div class="errs" role="alert">{#each shown as e (e)}<p class="wn">{errText(e)}</p>{/each}</div>{/if}
+      {#if shown.length}<div class="errs" role="alert">{#each shown as e (e)}<p class="wn">{draftError(e)}</p>{/each}</div>{/if}
       <div class="acts">
         <Button variant="primary" size="sm" icon="check" onclick={save}>{tm('m.tpl.save')}</Button>
-        <Button size="sm" onclick={close}>{tm('m.tpl.cancel')}</Button>
+        <Button size="sm" onclick={cancel}>{tm('m.tpl.cancel')}</Button>
         {#if t}
-          {#if t.id === def}<span class="isdef">{defaultAskNote()}</span>
-          {:else}<Button size="sm" icon="star" onclick={() => makeDefault(t)}>{tm('m.tpl.makeDefault')}</Button>{/if}
           <Button size="sm" icon="copy" onclick={() => dup(t)}>{tm('m.tpl.duplicate')}</Button>
-          {#if !isBuiltin(t.id)}<Button size="sm" variant="danger" icon="trash" onclick={() => (confirmDelete = t)}>{tm('m.tpl.delete')}</Button>{/if}
+          {#if builtins.length && !isBuiltin(t.id, builtins)}<Button size="sm" variant="danger" icon="trash" onclick={() => (confirmDelete = t)}>{tm('m.tpl.delete')}</Button>{/if}
         {/if}
       </div>
     </div>
@@ -223,7 +249,6 @@
   .errs { margin-top: var(--s2); }
   .wn { margin: 0; font-size: 12px; line-height: 16px; color: var(--warn); }
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s4); }
-  .isdef { color: var(--tx3); font-size: 12px; line-height: 16px; flex: 1 1 220px; min-width: 0; }
   .foot { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s4) 0; }
   .mp { margin: 0; color: var(--tx2); font-size: 13px; line-height: 20px; }
 </style>

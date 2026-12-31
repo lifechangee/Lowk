@@ -2,6 +2,7 @@ use super::{truncate, Embedder};
 use lowk_types::{AppError, ErrorCode, Result};
 use std::time::Duration;
 
+const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
 pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 
 pub struct CloudEmbedder {
@@ -36,35 +37,14 @@ impl CloudEmbedder {
                 .tls_config(tls)
                 .proxy(proxy.and_then(|p| ureq::Proxy::new(p).ok()))
                 .timeout_connect(Some(Duration::from_secs(15)))
-                .timeout_global(Some(Duration::from_secs(60)))
+                .timeout_global(Some(BATCH_TIMEOUT))
                 .http_status_as_error(false)
                 .build()
                 .into()
         })
     }
-}
 
-impl Embedder for CloudEmbedder {
-    fn is_cloud(&self) -> bool {
-        true
-    }
-    fn id(&self) -> &str {
-        &self.id
-    }
-    fn dim(&self) -> usize {
-        self.dim
-    }
-    fn format_doc(&self, title: &str, text: &str) -> String {
-        if title.trim().is_empty() {
-            text.to_string()
-        } else {
-            format!("{title}\n{text}")
-        }
-    }
-    fn format_query(&self, q: &str) -> String {
-        q.to_string()
-    }
-    fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+    fn request(&self, texts: &[String], limit: Duration) -> Result<Vec<Vec<f32>>> {
         if self.key.is_empty() {
             return Err(AppError::new(ErrorCode::ApiKeyMissing));
         }
@@ -75,6 +55,9 @@ impl Embedder for CloudEmbedder {
             .post(&url)
             .header("Authorization", &format!("Bearer {}", self.key))
             .header("Content-Type", "application/json")
+            .config()
+            .timeout_global(Some(limit))
+            .build()
             .send(body.to_string())
             .map_err(|e| AppError::new(ErrorCode::Network).with_detail(e.to_string()))?;
         let status = resp.status().as_u16();
@@ -83,7 +66,7 @@ impl Embedder for CloudEmbedder {
             .read_to_string()
             .map_err(|e| AppError::new(ErrorCode::Network).with_detail(e.to_string()))?;
         if status == 401 || status == 403 {
-            return Err(AppError::new(ErrorCode::ApiKeyMissing).with_param("status", status));
+            return Err(AppError::new(ErrorCode::ApiKeyRejected).with_param("status", status));
         }
         if !(200..300).contains(&status) {
             return Err(AppError::new(ErrorCode::EmbedFailed)
@@ -112,6 +95,36 @@ impl Embedder for CloudEmbedder {
             return Err(AppError::new(ErrorCode::EmbedFailed).with_detail("unexpected embeddings shape"));
         }
         Ok(rows.into_iter().map(|r| truncate(r.1, self.dim)).collect())
+    }
+}
+
+impl Embedder for CloudEmbedder {
+    fn is_cloud(&self) -> bool {
+        true
+    }
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.dim
+    }
+    fn format_doc(&self, title: &str, text: &str) -> String {
+        if title.trim().is_empty() {
+            text.to_string()
+        } else {
+            format!("{title}\n{text}")
+        }
+    }
+    fn format_query(&self, q: &str) -> String {
+        q.to_string()
+    }
+    fn embed_docs(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.request(texts, BATCH_TIMEOUT)
+    }
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        self.request(&[text.to_string()], super::QUERY_TIMEOUT)?
+            .pop()
+            .ok_or_else(|| AppError::new(ErrorCode::EmbedFailed))
     }
 }
 
@@ -171,12 +184,21 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_provider_does_not_hold_a_query() {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let e = CloudEmbedder::new(&format!("http://{}", silent.local_addr().unwrap()), "k", "m", 2);
+        let t0 = std::time::Instant::now();
+        assert_eq!(e.embed_query("q").unwrap_err().code, ErrorCode::Network);
+        assert!(t0.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
     fn maps_errors() {
         let url = serve(401, "{}".into());
         let e = CloudEmbedder::new(&url, "k", "m", 2);
         assert_eq!(
             e.embed_docs(&["a".into()]).unwrap_err().code,
-            ErrorCode::ApiKeyMissing
+            ErrorCode::ApiKeyRejected
         );
         let e = CloudEmbedder::new("http://127.0.0.1:1", "", "m", 2);
         assert_eq!(

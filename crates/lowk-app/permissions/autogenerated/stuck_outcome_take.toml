@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stuck-outcome-take"
+description = "Enables the stuck_outcome_take command without any pre-configured scope."
+commands.allow = ["stuck_outcome_take"]
+
+[[permission]]
+identifier = "deny-stuck-outcome-take"
+description = "Denies the stuck_outcome_take command without any pre-configured scope."
+commands.deny = ["stuck_outcome_take"]

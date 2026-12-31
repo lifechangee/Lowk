@@ -15,9 +15,11 @@
 
   const sw = (window as unknown as { __swatch?: { tone: ToneEvent; color: string } }).__swatch;
   let bg = $state<'dark' | 'light' | 'color' | 'live' | 'split' | 'swatch'>((q.get('bg') as 'dark') ?? 'dark');
-  store.transparency = Number(q.get('t') ?? 60);
+  store.transparency = Number(q.get('t') ?? 25);
   store.captureVisible = q.get('capvis') === '1';
   store.setScenario(q.get('scenario') === 'null' ? null : q.get('scenario') === 'listen' ? 'listen' : q.get('scenario') === 'run' ? 'run' : 'assist');
+  store.fontPx = Number(q.get('font') ?? 14);
+  if (q.get('place') === 'bottom') store.layout = { bottom: true, limit: 664, own: null, height: 384, above: 0, inset: 0, revision: 0 };
   store.lang = q.get('lang') === 'en' ? 'en' : 'ru';
   let view = $state<'overlay' | 'pill'>(q.get('view') === 'pill' ? 'pill' : 'overlay');
   let pos = $state({ x: 0, y: 0 });
@@ -58,7 +60,6 @@
     store.applyLlm({ type: 'delta', req_id: 'r', seq: 0, text: ru ? '**EBITDA margin** вырос с 21,3% до **23,4%** (+2,1 п.п.). **CAC** снизился на 11%, с 86 до 77 тыс. ₽, за счёт partner-канала. Стоит упомянуть one-off эффект в марже.' : '**One-off items** added about **1.2 pp** to the Q3 margin, so the Q4 forecast should exclude them. Underlying margin is roughly 22.2%.' });
     store.applyLlm({ type: 'done', req_id: 'r', truncated: false, usage: null });
     store.applyStt({ stream: 'me', utt: 2, rev: 0, kind: 'final', text: ru ? 'EBITDA margin вырос до двадцати трёх и четырёх, а CAC упал на одиннадцать процентов.' : 'The one-offs added around one point two, so I would exclude them.', lang: null, t_start_ns: 0, t_audio_end_ns: 0, t_emit_ns: 0 });
-    store.applyQa({ qa_id: 'mock-qa' as never, state: 'closed', text: ru ? 'EBITDA margin вырос до двадцати трёх и четырёх, а CAC упал на одиннадцать процентов.' : 'The one-offs added around one point two, so I would exclude them.', partial_text: '', elapsed_ms: 47_000, char_count: 70 });
     store.setQueue(2, [fakeThumb(0), fakeThumb(1)]);
   }
 
@@ -66,13 +67,6 @@
     if (q.get('expose') === '1') (window as unknown as { __ovStore: OverlayStore }).__ovStore = store;
     source.start(store);
     if (q.get('still') === '1') preload();
-    const myState = q.get('my');
-    if (myState && ['before_first_ask', 'listening', 'paused', 'limit', 'closed'].includes(myState)) {
-      const state = myState as 'before_first_ask' | 'listening' | 'paused' | 'limit' | 'closed';
-      if (state === 'closed') store.applyQa({ qa_id: 'mock-qa' as never, state: 'listening', text: '', partial_text: '', elapsed_ms: 0, char_count: 0 });
-      const text = q.get('myText') ?? (state === 'before_first_ask' || state === 'paused' ? '' : 'Я заранее подготовил короткий ответ с основными цифрами и выводом.');
-      store.applyQa({ qa_id: state === 'before_first_ask' ? null : 'mock-qa' as never, state, text, partial_text: state === 'listening' ? q.get('partial') ?? 'Говорю сейчас' : '', elapsed_ms: Number(q.get('elapsed') ?? 12_000), char_count: text.length });
-    }
     if (q.get('slow') === '1') store.applyLlm({ type: 'start', req_id: 'slow', qa_id: 'slow-qa' as never });
     if (q.get('slowAt')) store.backdateAsk(Number(q.get('slowAt')) * 1000);
     if (q.get('emptyComplement') === '1') {
@@ -106,13 +100,7 @@
     }
     if (typing(e) && e.key !== 'Escape') return;
     if (e.key === 'Escape') {
-      if ((e.target as HTMLElement).closest?.('.my') && store.myAnswerState === 'listening') {
-        e.preventDefault();
-        source.doneMyAnswer?.();
-        return;
-      }
-      if (store.menuOpen) store.menuOpen = false;
-      else store.setMode('passive');
+      if (!store.menuOpen) store.setMode('passive');
     } else if (e.key.toLowerCase() === 'i') store.setMode(store.mode === 'interactive' ? 'passive' : 'interactive');
     else if (e.key === 'Enter') source.ask();
     else if (e.key.toLowerCase() === 's') source.screenshot();
@@ -162,7 +150,7 @@ export const fmt = (x: number) =&gt; (x * 100).toFixed(1) + '%'</pre>
     <div class="slide"><h2>Выручка +38% год к году</h2><p>Q3 2026 · итоги и приоритеты на Q4</p></div>
   {/if}{/if}
 
-  <div class="frame" class:pillf={view === 'pill'} style:left="{pos.x}px" style:top="{pos.y}px">
+  <div class="frame" class:pillf={view === 'pill'} class:low={store.layout?.bottom} style:left="{pos.x}px" style:top="{pos.y}px" style:height={view === 'pill' || !store.layout ? undefined : `${store.layout.height}px`}>
     <Overlay {store} {source} />
   </div>
 
@@ -192,9 +180,10 @@ export const fmt = (x: number) =&gt; (x * 100).toFixed(1) + '%'</pre>
   .slide { padding: 200px 40px 0; color: #fff; }
   .slide h2 { font: 700 40px/1.1 sans-serif; max-width: 420px; margin: 0 0 8px; }
   .frame { position: absolute; width: 600px; height: 384px; margin: 16px 0 0 calc(50vw - 300px); }
+  .frame.low { top: auto !important; bottom: 60px; margin-top: 0; }
   .frame.pillf { width: 140px; height: 22px; margin-left: calc(100vw - 160px); margin-top: 300px; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: #111; color: #eee; }
   .tip { color: #999; }
-  .bare .frame, .bare .frame.pillf { inset: 0; margin: 0; width: auto; height: auto; left: 0 !important; top: 0 !important; }
+  .bare .frame, .bare .frame.pillf { inset: 0; margin: 0; width: auto; height: auto !important; bottom: 0; left: 0 !important; top: 0 !important; }
   .bare .bar { display: none; }
 </style>

@@ -8,7 +8,7 @@
   import ModelChip, { type ModelState } from './ModelChip.svelte';
   import ModelProgress from './ModelProgress.svelte';
 
-  let { engine }: { engine: string } = $props();
+  let { engine, forLocalOnly = false }: { engine: string; forLocalOnly?: boolean } = $props();
 
   let info = $state<EngineInfo | null>(null);
   let cpu = $state(false);
@@ -42,7 +42,7 @@
 {#if info && info.descriptor.kind === 'local'}
   <div class="card" data-testid="engine-card">
     <div class="top">
-      <b class="name">{tm('m.engine.title', { name: info.descriptor.name })}</b>
+      <b class="name">{tm(forLocalOnly ? 'm.engine.offlineTitle' : 'm.engine.title', { name: info.descriptor.name })}</b>
       <ModelChip state={mst} />
     </div>
     <ModelProgress state={mst} view={dl.view} reason={error ? reason(error) : ''} sizeMb={!info.installed ? info.descriptor.size_mb + extra : 0} />
@@ -52,16 +52,16 @@
         <Button size="sm" onclick={() => installs.cancel(engine)}>{tm('common.cancel')}</Button>
       </div>
     {:else if needsInstall}
-      <p class="note" data-testid="engine-total">{extra > 0 ? tm('m.engine.needsDownloadBoth', { size: totalGb, live: (info.descriptor.size_mb / 1000).toFixed(1), corr: (extra / 1000).toFixed(1) }) : tm('m.engine.needsDownload', { size: totalGb })}</p>
+      <p class="note" data-testid="engine-total">{forLocalOnly ? (info.installed ? tm('m.engine.whisperNote') : tm('m.engine.offlineNeedsDownload', { size: totalGb })) : extra > 0 ? tm('m.engine.needsDownloadBoth', { size: totalGb, live: (info.descriptor.size_mb / 1000).toFixed(1), corr: (extra / 1000).toFixed(1) }) : tm('m.engine.needsDownload', { size: totalGb })}</p>
       <div class="acts">
         <Button variant="primary" size="sm" onclick={install}>{error ? tm('m.engine.retry') : tm('m.engine.install', { size: totalGb })}</Button>
       </div>
       <p class="note">{tm('m.engine.license', { license: info.descriptor.license })} · {info.license_url}</p>
     {:else if info.runtime_missing}
-      <p class="note msg err" role="alert" data-testid="engine-runtime-missing">{tm('m.engine.runtimeMissing')}</p>
+      <p class="note msg err" role="alert" data-testid="engine-runtime-missing">{tm(forLocalOnly ? 'm.engine.offlineRuntimeMissing' : 'm.engine.runtimeMissing')}</p>
     {:else}
-      <p class="note">{tm('m.engine.ready')}</p>
-      {#if cpu}<p class="note msg" role="status" data-testid="engine-cpu-notice">{tm('m.engine.cpuNotice')}</p>{/if}
+      <p class="note">{tm(forLocalOnly ? 'm.engine.offlineReady' : 'm.engine.ready')}</p>
+      {#if cpu && !forLocalOnly}<p class="note msg" role="status" data-testid="engine-cpu-notice">{tm('m.engine.cpuNotice')}</p>{/if}
     {/if}
   </div>
 {/if}

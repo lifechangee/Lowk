@@ -6,6 +6,7 @@ pub mod magnet;
 pub mod mode;
 mod native;
 pub mod palette;
+pub mod placement;
 pub mod policy;
 #[cfg(any(test, feature = "swatches"))]
 pub mod swatches;
@@ -13,7 +14,9 @@ pub mod tone;
 
 pub use backend::{Readback, WindowBackend};
 pub use capture::CaptureSwitch;
-pub use controller::{AreaCtl, OverlayCtl, PillCtl, WindowEventKind, AREA, MAIN, OVERLAY, PILL};
+pub use controller::{
+    AreaCtl, OverlayCtl, PillCtl, StuckCtl, WindowEventKind, AREA, MAIN, OVERLAY, PILL, STUCK,
+};
 pub use guard::StealthGuard;
 pub use mode::{Interaction, ModeChange, ModeInput, ModeMachine};
 pub use policy::{WindowPolicy, WindowRole};
@@ -51,6 +54,7 @@ pub struct RawWindows {
     pub main: Option<RawWindow>,
     pub pill: Option<RawWindow>,
     pub area: Option<RawWindow>,
+    pub stuck: Option<RawWindow>,
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +80,7 @@ pub struct Stealth {
     pub guard: StealthGuard,
     pub pill: Option<PillCtl>,
     pub area: Option<AreaCtl>,
+    pub stuck: Option<StuckCtl>,
     tone: Arc<ToneShared>,
     pub capture: CaptureSwitch,
     _watchdog: std::thread::JoinHandle<()>,
@@ -195,22 +200,30 @@ pub fn create_stealth(
         guard.protect_backend(AREA, WindowPolicy::AREA, b.clone())?;
         area = Some(AreaCtl::new(guard.clone(), main_thread.clone(), b));
     }
+    let mut stuck = None;
+    if let Some(w) = win.stuck {
+        let b = native::make_backend(&w)?;
+        if let Err(e) = guard.protect_backend(STUCK, WindowPolicy::STUCK, b.clone()) {
+            tracing::warn!(%e, "the stuck Stop window cannot be hidden from capture");
+        }
+        stuck = Some(StuckCtl::new(guard.clone(), main_thread.clone(), b));
+    }
 
     tracing::info!(
         overlay_capture_visible = cfg.overlay_capture_visible,
-        "overlay capture exclusion at startup: {}",
-        if cfg.overlay_capture_visible {
-            "VISIBLE to capture (user setting)"
-        } else {
-            "excluded from capture"
-        }
+        "overlay capture exclusion at startup"
     );
     let ctl = OverlayCtl::new(guard.clone(), main_thread.clone(), ob);
     if let Some(b) = main_be {
         ctl.set_main_backend(Some(b));
     }
     let g2 = guard.clone();
-    native::install_observers(Arc::new(move || g2.on_policy_change()));
+    let c2 = ctl.clone();
+    native::install_observers(
+        &overlay_raw,
+        Arc::new(move || g2.on_policy_change()),
+        Arc::new(move || c2.displays_changed()),
+    );
     let watchdog = guard.spawn_watchdog(Duration::from_millis(u64::from(cfg.verify_interval_ms.max(100))));
     let capture = CaptureSwitch::new(guard.clone(), pill.is_some());
     Ok(Stealth {
@@ -219,6 +232,7 @@ pub fn create_stealth(
         guard,
         pill,
         area,
+        stuck,
         tone: Arc::new(ToneShared {
             state: Mutex::new(AdaptiveTone::new(ToneMode::Auto)),
             cb: Mutex::new(tone),

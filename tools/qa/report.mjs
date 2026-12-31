@@ -26,11 +26,9 @@ const records = existsSync(recDir) ? readdirSync(recDir).map((f) => readJson(joi
 const byId = new Map();
 for (const r of records) {
   const k = `${r.group}|${r.id}`;
-  if (!byId.has(k)) byId.set(k, { id: r.id, group: r.group, title: r.title, lang: r.lang, size: r.size, mockup: r.mockup, per: {} });
+  if (!byId.has(k)) byId.set(k, { id: r.id, group: r.group, title: r.title, lang: r.lang, size: r.size, per: {} });
   byId.get(k).per[r.project] = r;
 }
-const mock = {};
-for (const k of ['ov', 'mn', 'ob']) mock[k] = copy(join(e2e, 'mockups', `${k}.png`), `mockups/${k}.png`);
 
 const results = readJson(join(e2e, 'results.json'));
 const tests = [];
@@ -65,14 +63,13 @@ for (const g of [...byId.values()].sort((a, b) => (a.group + a.id).localeCompare
     const src = copy(join(e2e, r.shot), r.shot);
     return `<figure><figcaption>${esc(p)}</figcaption>${src ? `<a href="${src}"><img loading="lazy" src="${src}"></a>` : '(no shot)'}</figure>`;
   });
-  if (g.mockup && mock[g.mockup]) imgs.push(`<figure class="mk"><figcaption>v3 mockup (${g.mockup})</figcaption><a href="${mock[g.mockup]}"><img loading="lazy" src="${mock[g.mockup]}"></a></figure>`);
   const lines = projs.flatMap((p) => [...g.per[p].issues.map(issueBadge), ...g.per[p].contrast.map(contrastBadge)].map((l) => l.replace('<li ', `<li data-p="${p}" `)));
   const uniq = [...new Set(lines)];
   cards.push(`<section class="card ${bad ? 'fail' : known ? 'knownc' : 'ok'}" data-g="${g.group}" data-state="${bad ? 'fail' : known ? 'known' : 'ok'}"><h3>${esc(g.title)} <small>${esc(g.group)} / ${esc(g.lang)} / ${esc(g.size)}</small></h3><div class="shots">${imgs.join('')}</div>${uniq.length ? `<ul>${uniq.join('')}</ul>` : ''}</section>`);
 }
 
 const realCards = real.flatMap((r) =>
-  (r.checks ?? []).map((c) => `<section class="card ${c.ok ? 'ok' : c.fid ? 'knownc' : 'fail'}" data-state="${c.ok ? 'ok' : c.fid ? 'known' : 'fail'}"><h3>${esc(c.name)} <small>real app</small></h3><div class="shots">${(c.shots ?? []).map((s) => { const src = copy(join(realDir, s), 'real/' + s); return src ? `<figure><a href="${src}"><img loading="lazy" src="${src}"></a></figure>` : ''; }).join('')}</div><ul><li class="${c.ok ? 'okl' : c.fid ? 'known' : 'bad'}">${c.fid ? `<b>${esc(c.fid)}</b> ` : ''}${esc(c.detail ?? '')}</li></ul></section>`),
+  (r.checks ?? []).map((c) => `<section class="card ${c.ok ? 'ok' : c.fid || c.ok === null ? 'knownc' : 'fail'}" data-state="${c.ok ? 'ok' : c.fid || c.ok === null ? 'known' : 'fail'}"><h3>${esc(c.name)} <small>real app</small></h3><div class="shots">${(c.shots ?? []).map((s) => { const src = copy(join(realDir, s), 'real/' + s); return src ? `<figure><a href="${src}"><img loading="lazy" src="${src}"></a></figure>` : ''; }).join('')}</div><ul><li class="${c.ok ? 'okl' : c.fid || c.ok === null ? 'known' : 'bad'}">${c.ok === null ? 'NOT CHECKED: ' : ''}${c.fid ? `<b>${esc(c.fid)}</b> ` : ''}${esc(c.detail ?? '')}</li></ul></section>`),
 );
 
 const fSummary = Object.entries(fRows).sort().map(([fid, ts]) => `<tr><td><b>${fid}</b></td><td>${esc(ts[0].title)}</td><td>${[...new Set(ts.map((t) => `${t.project}: ${verdict(t)}`))].join('<br>')}</td></tr>`).join('');
@@ -90,11 +87,11 @@ button{background:var(--p);color:var(--t);border:1px solid var(--l);border-radiu
 .card{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px;margin:12px 0}
 .card.fail{border-color:#ff4d4f;box-shadow:0 0 0 1px #ff4d4f}.card.knownc{border-color:#d9a441}
 .shots{display:flex;gap:8px;overflow-x:auto}figure{margin:0;flex:none}figcaption{color:var(--t2);font-size:11px}
-img{height:300px;border:1px solid var(--l);display:block}figure.mk img{border-color:#4a7bd0}
+img{height:300px;border:1px solid var(--l);display:block}
 ul{margin:8px 0 0;padding-left:18px;font-size:12px}li.bad{color:#ff8f90}li.known{color:#e8c070}li.warn{color:var(--t2)}li.okl{color:#6fcf97}code{color:var(--t2)}
 </style>
 <h1>Lowk QA report <small style="color:var(--t2);font-weight:400">${new Date().toISOString().slice(0, 16)}Z</small></h1>
-<p>Browser suite: ${passed}/${total} tests as expected. Cards: ${nCards} (<b style="color:#ff8f90">${nBad} with new failures</b>, <b style="color:#e8c070">${nKnown} with known issues</b>). Red = new failure, amber = known bug (F-id or N-id, see ui/e2e/known.ts), blue frame = v3 mockup reference.</p>
+<p>Browser suite: ${passed}/${total} tests as expected. Cards: ${nCards} (<b style="color:#ff8f90">${nBad} with new failures</b>, <b style="color:#e8c070">${nKnown} with known issues</b>). Red = new failure, amber = known bug (F-id or N-id, see ui/e2e/known.ts).</p>
 <h2>Reported bugs: detector status</h2>
 <table><tr><th>ID</th><th>Check</th><th>Result</th></tr>${fSummary}${realF}</table>
 <div class="bar"><button data-f="all">all</button><button data-f="fail">new failures</button><button data-f="known">known</button><button data-f="ok">ok</button></div>

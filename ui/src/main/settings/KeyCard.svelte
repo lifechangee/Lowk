@@ -7,6 +7,7 @@
   import { appErrorText, errText } from '../errors';
   import { tm } from '../i18n';
   import { keyStorageHint, keyStoredText } from '../os';
+  import { ui } from '../state.svelte';
 
   let { provider, title, placeholder, note }: { provider: SecretProvider; title: string; placeholder: string; note?: string } = $props();
 
@@ -14,6 +15,12 @@
   let value = $state('');
   let msg = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
+  let asked = 0;
+  function forget() {
+    asked += 1;
+    busy = false;
+    msg = null;
+  }
 
   onMount(async () => { present = await api.secretStatus(provider); });
 
@@ -23,17 +30,21 @@
       await api.secretSet(provider, value.trim());
       value = '';
       present = true;
-      msg = null;
+      forget();
     } catch (e) { msg = { ok: false, text: errText(e) }; }
   }
   async function check() {
     busy = true;
     msg = null;
+    const mine = ++asked;
     const r = await api.secretCheck(provider);
+    if (mine !== asked) return;
     busy = false;
-    msg = r.ok ? { ok: true, text: r.balance ? tm('m.keyWorksBalance', { amount: r.balance }) : tm('onboarding.apiKey.ok') } : { ok: false, text: r.error ? appErrorText(r.error) : tm('m.keyNotWorking') };
+    msg = r.ok ? { ok: true, text: r.check === 'saved' ? tm('m.keySaved') : r.balance ? tm('m.keyWorksBalance', { amount: r.balance }) : tm('onboarding.apiKey.ok') } : { ok: false, text: r.error ? appErrorText(r.error) : tm('m.keyNotWorking') };
   }
-  async function remove() { await api.secretDelete(provider); present = false; msg = null; }
+  async function remove() {
+    try { await api.secretDelete(provider); present = false; forget(); } catch (e) { ui.notify(errText(e)); }
+  }
 </script>
 
 <div class="card">

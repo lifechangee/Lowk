@@ -76,7 +76,13 @@ impl CompactPlan {
         (upto > HEAD).then_some(Self { upto })
     }
 
-    pub fn summarize(&self, ledger: &ChatLedger, client: &dyn ChatClient, max_tokens: u32) -> Result<String> {
+    pub fn summarize(
+        &self,
+        ledger: &ChatLedger,
+        client: &dyn ChatClient,
+        max_tokens: u32,
+        should_continue: &dyn Fn() -> bool,
+    ) -> Result<String> {
         let transcript = transcript_of(&ledger.messages()[HEAD..self.upto]);
         let mut l = ChatLedger::new();
         l.append_system(
@@ -93,7 +99,7 @@ impl CompactPlan {
             session_id: None,
             single_attempt: false,
         };
-        let out = client.stream_ex(&l, &opts, &mut |_| {}, &|| true)?;
+        let out = client.stream_ex(&l, &opts, &mut |_| {}, should_continue)?;
         let t = out.text.trim().to_string();
         if t.is_empty() {
             return Err(AppError::new(ErrorCode::LlmBadResponse).with_detail("empty compaction summary"));
@@ -102,7 +108,6 @@ impl CompactPlan {
     }
 
     pub fn apply(&self, ledger: &ChatLedger, summary: Option<&str>) -> ChatLedger {
-        let msgs = ledger.messages();
         let replaced = self.upto - HEAD;
         let text = match summary {
             Some(s) => format!("[Earlier in this call - summary of {replaced} earlier messages]\n{s}"),
@@ -110,26 +115,27 @@ impl CompactPlan {
                 "[Earlier in this call: {replaced} earlier messages were omitted to fit the context window]"
             ),
         };
-        let mut out: Vec<String> = msgs[..HEAD].to_vec();
-        out.push(serde_json::json!({ "role": "assistant", "content": text }).to_string());
-        out.extend_from_slice(&msgs[self.upto..]);
-        let mut ev = ledger.compactions().to_vec();
-        let new = ChatLedger::from_parts(out, Vec::new());
-        ev.push(CompactionEvent {
+        let mut note = ChatLedger::new();
+        note.append_assistant(&text);
+        let mut summary_turn = note.turns().remove(0);
+        let mut turns = ledger.turns();
+        summary_turn.1.replaced = turns.drain(HEAD..self.upto).collect();
+        turns.insert(HEAD, summary_turn);
+        let mut events = ledger.compactions().to_vec();
+        let mut out = ChatLedger::from_turns(turns, Vec::new());
+        events.push(CompactionEvent {
             replaced,
             tokens_before: estimate_tokens(ledger),
-            tokens_after: estimate_tokens(&new),
+            tokens_after: estimate_tokens(&out),
             summarized: summary.is_some(),
         });
-        ChatLedger::from_parts(new.messages().to_vec(), ev)
+        out.set_compactions(events);
+        out
     }
 
     pub fn still_applies(&self, base: &ChatLedger, ledger: &ChatLedger) -> bool {
         let (a, b) = (base.messages(), ledger.messages());
-        b.len() >= a.len()
-            && a.len() > self.upto
-            && a[..HEAD] == b[..HEAD]
-            && a[self.upto - 1] == b[self.upto - 1]
+        b.len() >= a.len() && a.len() > self.upto && a[..self.upto] == b[..self.upto]
     }
 }
 
@@ -137,9 +143,10 @@ pub fn compact_ledger(
     ledger: &ChatLedger,
     policy: &CompactPolicy,
     client: Option<&dyn ChatClient>,
+    should_continue: &dyn Fn() -> bool,
 ) -> Option<ChatLedger> {
     let plan = CompactPlan::new(ledger, policy.keep_recent_turns)?;
-    let summary = client.and_then(|c| plan.summarize(ledger, c, 700).ok());
+    let summary = client.and_then(|c| plan.summarize(ledger, c, 700, should_continue).ok());
     Some(plan.apply(ledger, summary.as_deref()))
 }
 
@@ -243,6 +250,7 @@ mod tests {
             &l,
             &CompactPolicy::for_window(1000),
             Some(&FakeLlm("SUMMARY TEXT".into())),
+            &|| true,
         )
         .unwrap();
         let (a, b) = (old.messages(), c.messages());
@@ -261,17 +269,17 @@ mod tests {
 
     #[test]
     fn nothing_to_compact_in_a_short_conversation() {
-        assert!(compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None).is_none());
+        assert!(compact_ledger(&convo(2), &CompactPolicy::for_window(1000), None, &|| true).is_none());
     }
 
     #[test]
     fn failed_summary_falls_back_to_truncation() {
         let l = convo(8);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing)).unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), Some(&Failing), &|| true).unwrap();
         assert!(c.messages()[2].contains("omitted"));
         assert!(!c.compactions()[0].summarized);
         assert_eq!(l.messages()[l.len() - 8..], c.messages()[c.len() - 8..]);
-        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None).unwrap();
+        let c = compact_ledger(&l, &CompactPolicy::for_window(1000), None, &|| true).unwrap();
         assert!(!c.compactions()[0].summarized);
     }
 
@@ -289,6 +297,21 @@ mod tests {
         assert!(
             !plan.still_applies(&base, &other)
                 || other.messages()[plan.upto - 1] == base.messages()[plan.upto - 1]
+        );
+    }
+
+    #[test]
+    fn a_plan_is_dropped_when_any_message_it_summarizes_has_changed() {
+        let base = convo(8);
+        let plan = CompactPlan::new(&base, 4).unwrap();
+        assert!(plan.upto > HEAD + 2);
+        let mut changed = ChatLedger::new();
+        for (i, m) in base.messages().iter().enumerate() {
+            changed.append(if i == HEAD { "{}".into() } else { m.clone() });
+        }
+        assert!(
+            !plan.still_applies(&base, &changed),
+            "a summary of withdrawn text would be applied"
         );
     }
 

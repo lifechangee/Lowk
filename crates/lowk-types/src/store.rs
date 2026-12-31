@@ -210,3 +210,17 @@ pub struct RecoveredCall {
     pub title: String,
     pub duration_s: u64,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StuckOutcome {
+    Recovered {
+        id: Ulid,
+        title: String,
+        duration_s: u64,
+        partly: bool,
+    },
+    Failed {
+        file: String,
+    },
+}

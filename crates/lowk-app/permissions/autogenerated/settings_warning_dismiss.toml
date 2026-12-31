@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-warning-dismiss"
+description = "Enables the settings_warning_dismiss command without any pre-configured scope."
+commands.allow = ["settings_warning_dismiss"]
+
+[[permission]]
+identifier = "deny-settings-warning-dismiss"
+description = "Denies the settings_warning_dismiss command without any pre-configured scope."
+commands.deny = ["settings_warning_dismiss"]

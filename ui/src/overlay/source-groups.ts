@@ -22,7 +22,7 @@ export function groupSources(sources: readonly SourceRef[], lang: Lang): { ref: 
     const where = pages.size
       ? ot('overlay.src.page', lang, { n: list([...pages].map(String)) })
       : list([...times].map(mmss));
-    return { ref, label: n + ref.title + (where ? ` · ${where}` : '') };
+    return { ref, label: n + ref.title + (where ? `, ${where}` : '') };
   });
 }
 

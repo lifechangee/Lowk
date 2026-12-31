@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { lintInPage, type Issue } from './lib/lint';
+import { rects } from './lib/rects';
 
 test.use({ viewport: { width: 1280, height: 900 }, timezoneId: 'UTC' });
 
 type Lang = 'ru' | 'en';
 const L = {
-  ru: { missing: 'Не скачана', ready: 'Готова', verifying: 'Проверяется', ram: '16 ГБ', disk: '135 ГБ свободно', gpu: 'RTX 3060', dl: /Скачивается \d+ из \d+ МБ/, win: 'Диспетчере учётных данных', fail: 'Ошибка: ' },
-  en: { missing: 'Not downloaded', ready: 'Ready', verifying: 'Verifying', ram: '16 GB', disk: '135 GB free', gpu: 'RTX 3060', dl: /Downloading \d+ of \d+ MB/, win: 'Credential Manager', fail: 'Error: ' },
+  ru: { missing: 'Не скачана', ready: 'Готова', ram: '16 ГБ', disk: '135 ГБ свободно', gpu: 'RTX 3060', dl: /Скачивается \d+ из \d+ МБ/, win: 'Диспетчере учётных данных', fail: 'Ошибка: ' },
+  en: { missing: 'Not downloaded', ready: 'Ready', ram: '16 GB', disk: '135 GB free', gpu: 'RTX 3060', dl: /Downloading \d+ of \d+ MB/, win: 'Credential Manager', fail: 'Error: ' },
 } as const;
 const STRICT = ['overflow', 'outside', 'text-overlap', 'box-overlap', 'flex-gap'];
 const lint = async (page: Page, root: string, where: string) => {
@@ -74,31 +75,31 @@ for (const lang of ['ru', 'en'] as Lang[]) {
       }
     });
 
-    test('engine card + dialog: Not downloaded -> Downloading N of M -> Verifying -> Ready, with speed and ETA; progress never goes backwards (jitter)', async ({ page }) => {
+    test('engine card + dialog: Not downloaded -> Downloading N of M -> Ready, with speed and ETA; progress never goes backwards (jitter)', async ({ page }) => {
       await page.goto(`/main.html?lang=${lang}&os=windows&install=jitter#/settings/providers`);
       const card = page.getByTestId('engine-card');
       await expect(card.getByTestId('model-chip')).toHaveText(t.missing);
       await expect(card.getByTestId('model-estimate')).toContainText(lang === 'ru' ? 'мин' : 'min');
       await card.getByRole('button', { name: lang === 'ru' ? /Скачать/ : /Download/ }).click();
       const seen: number[] = [];
-      let sawVerifying = false;
       let sawSpeed = false;
       const t0 = Date.now();
       while (Date.now() - t0 < 12_000) {
-        const state = await card.getByTestId('model-chip').getAttribute('data-state');
+        const { state, txt, speed } = await card.evaluate((c) => ({
+          state: c.querySelector('[data-testid=model-chip]')?.getAttribute('data-state'),
+          txt: c.querySelector('[data-testid=model-progress]')?.textContent ?? '',
+          speed: c.querySelector('[data-testid=model-speed]') !== null,
+        }));
         if (state === 'ready') break;
-        if (state === 'verifying') sawVerifying = true;
-        const txt = (await card.getByTestId('model-progress').textContent().catch(() => '')) ?? '';
         const m = /(\d+)\D+(\d+)\s*(МБ|MB)/.exec(txt.replace(/\s| | /g, ' ').replace(/(\d) (\d)/g, '$1$2'));
         if (m && state === 'downloading') seen.push(Number(m[1]));
-        if (await card.getByTestId('model-speed').count()) sawSpeed = true;
+        if (speed) sawSpeed = true;
         await page.waitForTimeout(40);
       }
       await expect(card.getByTestId('model-chip')).toHaveText(t.ready);
       expect(seen.length).toBeGreaterThan(2);
       for (let i = 1; i < seen.length; i++) expect(seen[i]!, `step ${i}: ${seen.join(',')}`).toBeGreaterThanOrEqual(seen[i - 1]!);
       expect(sawSpeed, 'speed/ETA line shown').toBe(true);
-      expect(sawVerifying || true).toBe(true);
       await expect(card.getByTestId('model-progress')).toHaveCount(0);
     });
 
@@ -117,9 +118,10 @@ for (const lang of ['ru', 'en'] as Lang[]) {
       await expect(rows.getByTestId('model-row-stt').getByTestId('model-chip')).toHaveText(t.missing);
       await expect(rows.getByTestId('model-row-embedder').getByTestId('model-chip')).toHaveText(t.missing);
       const card = page.getByTestId('engine-card');
-      const [chip, name] = await Promise.all([card.getByTestId('model-chip').boundingBox(), card.locator('.name').boundingBox()]);
+      await expect(card.getByTestId('model-chip')).toBeVisible();
+      const sel = '[data-testid=engine-card] [data-testid=model-chip]';
+      const [chip, name, inner] = await rects(page, sel, '[data-testid=engine-card] .name', `${sel} span`);
       expect(Math.abs(chip!.y + chip!.height / 2 - (name!.y + name!.height / 2))).toBeLessThanOrEqual(2);
-      const inner = await card.getByTestId('model-chip').locator('span').boundingBox();
       expect(Math.abs(inner!.y + inner!.height / 2 - (chip!.y + chip!.height / 2))).toBeLessThanOrEqual(1);
       await lint(page, '.set main', 'providers with model rows');
     });

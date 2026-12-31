@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-llm-tidy-instructions"
+description = "Enables the llm_tidy_instructions command without any pre-configured scope."
+commands.allow = ["llm_tidy_instructions"]
+
+[[permission]]
+identifier = "deny-llm-tidy-instructions"
+description = "Denies the llm_tidy_instructions command without any pre-configured scope."
+commands.deny = ["llm_tidy_instructions"]

@@ -37,7 +37,7 @@ test('only the LEFT column dark: scrim cell variables map by column and row', as
 
 test('only the LEFT column dark: painted scrim is dark on the left, light on the right, in every row', async ({ page }) => {
   await open(page, grid((c) => c === 0));
-  const box = await page.locator('.frame').boundingBox();
+  const box = await page.locator('.ov').boundingBox();
   expect(box).toBeTruthy();
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
   const buf = await page.screenshot({ clip: box! });
@@ -90,8 +90,8 @@ test('only the LEFT column dark: a long text line is light-on-dark at the left a
   }
 });
 
-test('only the last cell dark: rows are independent', async ({ page }) => {
-  await open(page, grid((c, r) => c === 11 && r === 7));
+test('only one cell under the text dark: rows are independent', async ({ page }) => {
+  await open(page, grid((c, r) => c === 0 && r === 3));
   const layers = await page.evaluate(() => {
     const root = document.querySelector('.ov') as HTMLElement;
     const rr = root.getBoundingClientRect();
@@ -108,13 +108,13 @@ test('only the last cell dark: rows are independent', async ({ page }) => {
   expect(layers.length).toBeGreaterThan(0);
   for (const { row, img } of layers) {
     const red = hard(img);
-    expect(red.slice(0, 11), `row ${row}`).toEqual(Array(11).fill(12));
-    expect(red[11], `row ${row}`).toBe(row === 7 ? 247 : 12);
+    expect(red.slice(1), `row ${row}`).toEqual(Array(11).fill(12));
+    expect(red[0], `row ${row}`).toBe(row === 3 ? 247 : 12);
   }
 });
 
 async function profile(page: import('@playwright/test').Page, axis: 'x' | 'y', at: number) {
-  const box = await page.locator('.frame').boundingBox();
+  const box = await page.locator('.ov').boundingBox();
   await page.addStyleTag({ content: '.ov [data-blk], .ov [data-blk] * { visibility: hidden !important }' });
   const buf = await page.screenshot({ clip: box! });
   return page.evaluate(
@@ -133,7 +133,7 @@ async function profile(page: import('@playwright/test').Page, axis: 'x' | 'y', a
         const d = ax === 'x' ? g.getImageData(i, Math.floor((img.height - 1) * (fr as number)), 1, 1).data : g.getImageData(Math.floor((img.width - 1) * (fr as number)), i, 1, 1).data;
         lum.push((d[0]! + d[1]! + d[2]!) / 3);
       }
-      return { lum, scale: img.width / (document.querySelector('.frame') as HTMLElement).getBoundingClientRect().width };
+      return { lum, scale: img.width / (document.querySelector('.ov') as HTMLElement).getBoundingClientRect().width };
     },
     [buf.toString('base64'), axis, at] as const,
   );

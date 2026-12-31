@@ -59,3 +59,12 @@ test('AI-down notice is shown during a call, above the content, and goes away', 
   await send(null);
   await expect(notice).toHaveCount(0);
 });
+
+test('the record dot pulses in steps, not on every frame', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const timing = (sel: string) => page.locator(sel).evaluate((e) => getComputedStyle(e).animationTimingFunction);
+  await openLive(page, 'en');
+  expect(await timing('.livebar .rdot.pulse')).toBe('steps(16)');
+  await page.goto('/overlay.html?still=1&bare=1');
+  await expect.poll(() => timing('.head .rec:not(.off) i')).toBe('steps(16)');
+});
